@@ -54,7 +54,12 @@ class PsiphonSessionTest {
 
     @Test
     fun removesInheritedProxyVariablesFromTheChildEnvironment() {
-        val environment = mutableMapOf("HTTP_PROXY" to "secret", "https_proxy" to "secret", "NO_PROXY" to "secret", "PATH" to "keep")
+        val environment = mutableMapOf(
+            "HTTP_PROXY" to "secret",
+            "https_proxy" to "secret",
+            "NO_PROXY" to "secret",
+            "PATH" to "keep",
+        )
         clearPsiphonProxyEnvironment(environment)
         assertEquals(mapOf("PATH" to "keep"), environment)
     }
@@ -63,7 +68,10 @@ class PsiphonSessionTest {
     fun onlyReportsOwnedSessionAndProbesTheFinalProxy() = runBlocking {
         val process = Child()
         val probes = mutableListOf<Int>()
-        val engine = session(process) { probes += it; it == 1080 }
+        val engine = session(process) {
+            probes += it
+            it == 1080
+        }
         assertFalse(engine.isReady())
         assertFalse(engine.verifyRoute(1080))
         assertEquals(12345, engine.start(bean()))
@@ -94,7 +102,9 @@ class PsiphonSessionTest {
         assertFailsWith<IllegalArgumentException> { engine.start(bean().apply { targetServerEntry = "" }) }
         assertFailsWith<IllegalArgumentException> { engine.start(bean().apply { egressRegion = "usa" }) }
         assertFailsWith<IllegalArgumentException> { engine.start(bean().apply { sponsorId = "a\nb" }) }
-        assertFailsWith<IllegalArgumentException> { engine.start(bean().apply { propagationChannelId = "a".repeat(65537) }) }
+        assertFailsWith<IllegalArgumentException> {
+            engine.start(bean().apply { propagationChannelId = "a".repeat(65537) })
+        }
         assertTrue(root.listFiles().orEmpty().isEmpty())
         assertEquals(0, child.received.size())
     }
@@ -109,7 +119,9 @@ class PsiphonSessionTest {
         }
         for (entry in listOf("", "ab".repeat(15), "a".repeat(33), "ab".repeat(32769), "g" + "0".repeat(31), "entry")) {
             val child = Child()
-            assertFailsWith<IllegalArgumentException> { session(child).start(bean().apply { targetServerEntry = entry }) }
+            assertFailsWith<IllegalArgumentException> {
+                session(child).start(bean().apply { targetServerEntry = entry })
+            }
             assertEquals(0, child.received.size())
             assertTrue(root.listFiles().orEmpty().isEmpty())
         }
@@ -183,7 +195,10 @@ class PsiphonSessionTest {
         check(entered.await(3, TimeUnit.SECONDS))
         val stopping = launch(Dispatchers.IO) { engine.stop() }
         release.countDown()
-        withTimeout(3_000) { starting.join(); stopping.join() }
+        withTimeout(3_000) {
+            starting.join()
+            stopping.join()
+        }
         assertFalse(child.running)
         assertFalse(engine.isReady())
         assertTrue(root.listFiles().orEmpty().isEmpty())
@@ -201,7 +216,10 @@ class PsiphonSessionTest {
         assertFalse(second.isCompleted)
         assertFailsWith<IllegalStateException> { engine.start(bean()) }
         child.blockDestroy?.countDown()
-        withTimeout(3_000) { first.join(); second.join() }
+        withTimeout(3_000) {
+            first.join()
+            second.join()
+        }
         assertFalse(child.running)
     }
 
@@ -221,9 +239,28 @@ class PsiphonSessionTest {
     }
 
     @Test
+    fun forcedTerminationReapsChildAndRemovesWorkspace() = runBlocking {
+        val child = Child().apply { refuseStop = true }
+        var forced = 0
+        val engine = PsiphonSession(::workspace, { true }, launch = { child }, forceStop = {
+            forced++
+            child.running = false
+        })
+        engine.start(bean())
+        engine.stop()
+        assertEquals(1, forced)
+        assertFalse(child.running)
+        assertFalse(engine.isReady())
+        assertFalse(root.resolve("private").exists())
+    }
+
+    @Test
     fun cannotVerifyRouteIfTheTunnelDiesDuringProbe() = runBlocking {
         val child = Child()
-        val engine = session(child) { child.running = false; true }
+        val engine = session(child) {
+            child.running = false
+            true
+        }
         engine.start(bean())
         assertFalse(engine.verifyRoute(1080))
         engine.stop()

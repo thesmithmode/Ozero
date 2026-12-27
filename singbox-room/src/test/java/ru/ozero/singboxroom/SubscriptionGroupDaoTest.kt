@@ -114,6 +114,39 @@ class SubscriptionGroupDaoTest {
     }
 
     @Test
+    fun `refresh order preserves all group options and refresh status`() = runBlocking {
+        val dao = db.subscriptionGroupDao()
+        val regular = SubscriptionGroup(id = 41, name = "Regular", userOrder = 0)
+        val configured = SubscriptionGroup(
+            id = 42,
+            name = "Configured",
+            subscriptionUrl = "https://example.invalid/sub",
+            isBuiltin = true,
+            autoUpdate = false,
+            autoUpdateDelay = 45,
+            lastUpdated = 101,
+            lastAttemptAt = 102,
+            refreshGeneration = 3,
+            lastRefreshErrorCode = "timeout",
+            lastServerCount = 4,
+            bytesUsed = 50,
+            bytesRemaining = 60,
+            expiryDate = 103,
+            userOrder = 1,
+            updateWhenConnectedOnly = true,
+            allowInsecureTls = true,
+        )
+        dao.insert(regular)
+        dao.insert(configured)
+        db.proxyProfileDao().insert(
+            ProxyProfile(groupId = regular.id, name = "Cached", beanBlob = byteArrayOf(1), protocolType = 1),
+        )
+
+        assertEquals(listOf(configured, regular), dao.getAllForRefresh())
+        assertEquals(listOf(regular, configured), dao.getAll())
+    }
+
+    @Test
     fun `should return null when url not found`() = runBlocking {
         val result = db.subscriptionGroupDao().getByUrl("https://notfound.example.com")
         assertNull(result)

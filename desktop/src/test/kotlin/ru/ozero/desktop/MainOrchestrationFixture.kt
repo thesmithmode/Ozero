@@ -215,12 +215,16 @@ internal abstract class MainOrchestrationFixture {
     }
 
     protected fun ComposeUiTest.openSingboxMore(label: String) {
-        click(onNodeWithTag("singbox_more_button"))
+        click(onNodeWithTag("singbox_advanced_settings_button"))
+        click(onNodeWithTag("singbox_advanced_more_button"))
         click(label)
     }
 
     protected fun ComposeUiTest.closeSingboxDialog() {
         click("Отмена")
+        if (onAllNodes(hasTestTag("singbox_advanced_back")).fetchSemanticsNodes().isNotEmpty()) {
+            click(onNodeWithTag("singbox_advanced_back"))
+        }
     }
 
     protected fun ComposeUiTest.openGroupDetails(group: DesktopSubscriptionGroup) {

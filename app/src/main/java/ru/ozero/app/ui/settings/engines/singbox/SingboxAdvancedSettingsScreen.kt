@@ -12,6 +12,7 @@ import ru.ozero.app.R
 import ru.ozero.app.ui.settings.engines.SingboxAdvancedLabels
 import ru.ozero.app.ui.settings.engines.SingboxAdvancedScreen
 import ru.ozero.app.ui.settings.engines.SingboxAdvancedState
+import ru.ozero.app.ui.settings.engines.SingboxMainMenuAction
 import ru.ozero.enginewarp.DnsPresets
 
 @Composable
@@ -38,6 +39,11 @@ fun SingboxAdvancedSettingsScreen(
             canPing = state.groups.isNotEmpty() && state.isPinging.isEmpty(),
             canRefresh = state.groups.isNotEmpty() && state.isRefreshing.isEmpty(),
             restoring = state.isRestoringDefaults,
+            menuActions = if (state.pinnedProfileId != null && state.pinnedProfile == null) {
+                listOf(SingboxMainMenuAction("unpin", stringResource(R.string.saved_strategy_unpin)))
+            } else {
+                emptyList()
+            },
         ),
         labels = SingboxAdvancedLabels(
             title = stringResource(R.string.singbox_advanced_title),
@@ -67,5 +73,8 @@ fun SingboxAdvancedSettingsScreen(
         onRefresh = { viewModel.onRefresh() },
         onRestore = { viewModel.onRestoreDefaults() },
         snackbarHostState = snackbar,
+        onMenuAction = { action ->
+            if (action == "unpin") state.pinnedProfileId?.let(viewModel::onUnpinProfile)
+        },
     )
 }

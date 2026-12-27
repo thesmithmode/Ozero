@@ -214,6 +214,7 @@ class GfVpnEngine(
     override suspend fun stop() {
         // A blocked probe/network callback cannot prevent the remote process from being aborted.
         val owner = runtime
+        if (owner != null) stopConfirmed = false
         if (!mutex.tryLock()) {
             owner?.close()
             mutex.withLock { if (runtime === owner) reset() }

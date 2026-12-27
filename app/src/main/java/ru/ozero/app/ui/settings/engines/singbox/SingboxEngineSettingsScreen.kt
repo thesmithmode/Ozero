@@ -188,7 +188,6 @@ private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
     return SingboxMainState(
         groups = singboxMainGroups(state),
         autoSelected = state.isAutoSelectMode && state.autoGroupId == null,
-        missingPinnedProfileId = state.pinnedProfileId?.takeIf { it !in profiles }?.toString(),
         currentServer = if (state.isAutoSelectMode) {
             null
         } else {

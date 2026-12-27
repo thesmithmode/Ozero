@@ -9,8 +9,11 @@ import ru.ozero.singboxroom.entity.SubscriptionGroup
 internal class SubscriptionUrlStorage(cipher: ProfileBlobCipher = KeystoreProfileBlobCipher) {
     private val blobs = ProfileBlobStorage(cipher)
 
-    fun seal(url: String): String = if (url.isEmpty()) url else
+    fun seal(url: String): String = if (url.isEmpty()) {
+        url
+    } else {
         PREFIX + Base64.encodeToString(blobs.seal(url.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+    }
 
     fun open(value: String): String {
         if (!isSealed(value)) return value

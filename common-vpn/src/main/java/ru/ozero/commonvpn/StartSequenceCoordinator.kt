@@ -376,11 +376,6 @@ class StartSequenceCoordinator(
         }
     }
 
-    private fun sameAutoSettings(latest: SettingsModel?, expected: SettingsModel): Boolean =
-        latest != null &&
-            latest.manualEngine == null &&
-            latest.copy(trafficMode = expected.trafficMode) == expected
-
     /** Claims only one confirmed failure from the currently connected auto round. */
     fun claimConfirmedFailure(engineId: EngineId): (suspend () -> Unit)? {
         val round = autoRound.get() ?: return null
@@ -408,7 +403,8 @@ class StartSequenceCoordinator(
         if (!retryAllowed(engineId, round, network, cleaned = true)) return
         attemptHistory?.failed(network, engineId)
         startCandidates(
-            round.remaining, null, round.settings, round.split, round.mode, round.killswitch, round.network, round.revision,
+            round.remaining, null, round.settings, round.split,
+            round.mode, round.killswitch, round.network, round.revision,
         )
     }
 
@@ -1004,3 +1000,8 @@ private class StartChainRuntime(
         const val HEV_STOP_TIMEOUT_MS = 7_000L
     }
 }
+
+private fun sameAutoSettings(latest: SettingsModel?, expected: SettingsModel): Boolean =
+    latest != null &&
+        latest.manualEngine == null &&
+        latest.copy(trafficMode = expected.trafficMode) == expected

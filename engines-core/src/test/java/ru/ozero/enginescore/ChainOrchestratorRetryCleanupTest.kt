@@ -146,7 +146,10 @@ class ChainOrchestratorRetryCleanupTest {
         var confirmed = false
         var starts = 0
         val plugin = StartingFailure(
-            onStart = { starts++; StartResult.Failure("failed") },
+            onStart = {
+                starts++
+                StartResult.Failure("failed")
+            },
             onStop = { stops++ },
             isStopped = { confirmed },
         )

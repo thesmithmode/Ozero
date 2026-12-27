@@ -26,7 +26,9 @@ class PsiphonSession(
     private var stopFinished: CompletableDeferred<Result<Unit>>? = null
     private var child: Process? = null
     private var workspace: PsiphonWorkspace? = null
+
     @Volatile private var selectedPort = 0
+
     override val port: Int get() = selectedPort
 
     override suspend fun start(bean: LocalProxyBean): Int {
@@ -62,27 +64,7 @@ class PsiphonSession(
                 }
                 process.outputStream.write((config + "\n").toByteArray(Charsets.UTF_8))
                 process.outputStream.flush()
-                val result = withTimeoutOrNull(startupTimeoutMs) {
-                    val buffer = StringBuilder()
-                    while (true) {
-                        if (!process.running()) error("Psiphon exited during startup")
-                        while (process.inputStream.available() > 0) {
-                            val c = process.inputStream.read()
-                            if (c < 0) error("Psiphon exited during startup")
-                            if (c == 10) {
-                                val match = Regex("PSIPHON ([1-9][0-9]{0,4})").matchEntire(buffer.toString())
-                                val value = match?.groupValues?.get(1)?.toIntOrNull()
-                                check(value != null && value in 1..65535) { "Psiphon startup failed" }
-                                return@withTimeoutOrNull value
-                            }
-                            check(buffer.length < 32) { "Psiphon startup failed" }
-                            buffer.append(c.toChar())
-                        }
-                        delay(20)
-                    }
-                    @Suppress("UNREACHABLE_CODE")
-                    0
-                } ?: error("Psiphon startup timed out")
+                val result = readStartupPort(process)
                 synchronized(lock) {
                     check(ticket == generation && process.running()) { "Psiphon startup failed" }
                     selectedPort = result
@@ -100,6 +82,28 @@ class PsiphonSession(
             }
         }
     }
+
+    private suspend fun readStartupPort(process: Process): Int = withTimeoutOrNull(startupTimeoutMs) {
+        val buffer = StringBuilder()
+        while (true) {
+            if (!process.running()) error("Psiphon exited during startup")
+            while (process.inputStream.available() > 0) {
+                val c = process.inputStream.read()
+                if (c < 0) error("Psiphon exited during startup")
+                if (c == 10) {
+                    val match = Regex("PSIPHON ([1-9][0-9]{0,4})").matchEntire(buffer.toString())
+                    val value = match?.groupValues?.get(1)?.toIntOrNull()
+                    check(value != null && value in 1..65535) { "Psiphon startup failed" }
+                    return@withTimeoutOrNull value
+                }
+                check(buffer.length < 32) { "Psiphon startup failed" }
+                buffer.append(c.toChar())
+            }
+            delay(20)
+        }
+        @Suppress("UNREACHABLE_CODE")
+        0
+    } ?: error("Psiphon startup timed out")
 
     override fun isReady(): Boolean = synchronized(lock) { selectedPort != 0 && child?.running() == true }
 

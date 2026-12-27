@@ -1,6 +1,7 @@
 package ru.ozero.app.ui.settings.engines
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -9,9 +10,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,6 +49,8 @@ internal data class SingboxAdvancedState(
     val sortByName: Boolean, val dnsPresetId: String, val dnsOptions: List<Pair<String, String>>,
     val timeoutSeconds: Int, val canEdit: Boolean, val canPing: Boolean, val canRefresh: Boolean,
     val restoring: Boolean = false, val commitTimeoutOnRelease: Boolean = false,
+    val canRestore: Boolean = canEdit,
+    val menuActions: List<SingboxMainMenuAction> = emptyList(),
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -61,6 +67,8 @@ internal fun SingboxAdvancedScreen(
     onRestore: () -> Unit,
     modifier: Modifier = Modifier,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
+    onMenuAction: (String) -> Unit = {},
+    extraDialogs: @Composable () -> Unit = {},
 ) {
     var showRestore by remember { mutableStateOf(false) }
     var timeout by remember(state.timeoutSeconds) { mutableIntStateOf(state.timeoutSeconds) }
@@ -73,13 +81,14 @@ internal fun SingboxAdvancedScreen(
                 TextButton(onClick = {
                     showRestore = false
                     onRestore()
-                }, enabled = state.canEdit) {
+                }, enabled = state.canRestore) {
                     Text(labels.restore)
                 }
             },
             dismissButton = { TextButton(onClick = { showRestore = false }) { Text(labels.cancel) } },
         )
     }
+    extraDialogs()
     Scaffold(
         modifier = modifier,
         topBar = {
@@ -88,6 +97,28 @@ internal fun SingboxAdvancedScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("singbox_advanced_back")) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
+                    }
+                },
+                actions = {
+                    if (state.menuActions.isNotEmpty()) {
+                        var expanded by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton(
+                                onClick = { expanded = true },
+                                modifier = Modifier.testTag("singbox_advanced_more_button"),
+                            ) { Icon(Icons.Default.MoreVert, contentDescription = labels.actions) }
+                            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                state.menuActions.forEach { action ->
+                                    DropdownMenuItem(
+                                        text = { Text(action.label) }, enabled = action.enabled,
+                                        onClick = {
+                                            expanded = false
+                                            onMenuAction(action.id)
+                                        },
+                                    )
+                                }
+                            }
+                        }
                     }
                 },
             )
@@ -145,7 +176,7 @@ internal fun SingboxAdvancedScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Button(
-                    onClick = { showRestore = true }, enabled = state.canEdit && !state.restoring,
+                    onClick = { showRestore = true }, enabled = state.canRestore && !state.restoring,
                     modifier = Modifier.fillMaxWidth().testTag("singbox_restore_defaults_button"),
                 ) {
                     if (state.restoring) {

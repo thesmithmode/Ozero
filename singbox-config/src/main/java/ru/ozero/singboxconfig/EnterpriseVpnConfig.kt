@@ -8,7 +8,8 @@ object EnterpriseVpnConfig {
 
     fun profile(bean: EnterpriseVpnBean): String {
         val vpn = validatedCopy(bean)
-        val healthCheck = if (vpn.healthCheckUrl.isEmpty()) "" else ",\"health_check_url\":${jsonString(vpn.healthCheckUrl)}"
+        val healthCheck =
+            if (vpn.healthCheckUrl.isEmpty()) "" else ",\"health_check_url\":${jsonString(vpn.healthCheckUrl)}"
         return """{"endpoints":[${endpoint(vpn)}]$healthCheck}"""
     }
 

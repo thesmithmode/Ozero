@@ -38,7 +38,9 @@ internal class EnterpriseVpnSession(
     },
 ) : ManualProfileSession {
     @Volatile private var child: Process? = null
+
     @Volatile private var authenticated = false
+
     private var protection: EndpointProtection? = null
 
     override suspend fun start(bridgePort: Int): String = withContext(Dispatchers.IO) {
@@ -95,7 +97,11 @@ internal class EnterpriseVpnSession(
                 if (process.running()) {
                     process.destroy()
                     if (!process.awaitExit()) {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) process.destroyForcibly() else process.destroy()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            process.destroyForcibly()
+                        } else {
+                            process.destroy()
+                        }
                         check(process.awaitExit())
                     }
                 }

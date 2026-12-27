@@ -38,15 +38,19 @@ class SingboxConnectedChoicesComposeTest {
     @Test
     fun connectedChoicesUseTheProductionScreen() {
         lateinit var view: View
-        val group = SubscriptionGroup(id = 8, name = "Fixture subscription", subscriptionUrl = "https://example.org/sub")
+        val group = SubscriptionGroup(
+            id = 8, name = "Fixture subscription", subscriptionUrl = "https://example.org/sub",
+        )
         val profiles = listOf("Primary", "Berlin", "Tokyo", "Paris").mapIndexed { i, name ->
             ProxyProfile((i + 1).toLong(), group.id, name, byteArrayOf(), 0)
         }
-        val screenState = MutableStateFlow(SingboxSettingsUiState(
-            groups = listOf(group), allProfiles = profiles, groupProfiles = mapOf(group.id to profiles),
-            expandedGroupId = group.id,
-            selectedProfileId = 1, chainProfileIds = listOf(2, 3),
-        ))
+        val screenState = MutableStateFlow(
+            SingboxSettingsUiState(
+                groups = listOf(group), allProfiles = profiles, groupProfiles = mapOf(group.id to profiles),
+                expandedGroupId = group.id,
+                selectedProfileId = 1, chainProfileIds = listOf(2, 3),
+            ),
+        )
         val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
         every { model.state } returns screenState
         val chainModel = mockk<ByeDpiChainViewModel>(relaxed = true)

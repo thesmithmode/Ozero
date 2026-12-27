@@ -16,9 +16,15 @@ class TorSessionTest {
     @Test
     fun `a result from an earlier session cannot establish readiness after restart`() = runTest {
         lateinit var session: TorSession
-        val bean = LocalProxyBean().apply { protocol = "tor"; serverPort = 9050 }
+        val bean = LocalProxyBean().apply {
+            protocol = "tor"
+            serverPort = 9050
+        }
         session = TorSession(listener = { true }, check = {
-            runBlocking { session.stop(); session.start(bean) }
+            runBlocking {
+                session.stop()
+                session.start(bean)
+            }
             true
         })
         session.start(bean)
@@ -29,9 +35,15 @@ class TorSessionTest {
     @Test
     fun `listener result from a stopped session cannot mark its replacement ready`() = runTest {
         lateinit var session: TorSession
-        val bean = LocalProxyBean().apply { protocol = "tor"; serverPort = 9050 }
+        val bean = LocalProxyBean().apply {
+            protocol = "tor"
+            serverPort = 9050
+        }
         session = TorSession(listener = {
-            runBlocking { session.stop(); session.start(bean) }
+            runBlocking {
+                session.stop()
+                session.start(bean)
+            }
             true
         }, check = { true })
         session.start(bean)
@@ -43,7 +55,10 @@ class TorSessionTest {
     fun `readiness requires the active local SOCKS listener and stop invalidates it`() = runTest {
         var listening = true
         val session = TorSession(listener = { listening }, check = { true })
-        val bean = LocalProxyBean().apply { protocol = "tor"; serverPort = 9050 }
+        val bean = LocalProxyBean().apply {
+            protocol = "tor"
+            serverPort = 9050
+        }
         session.start(bean)
         assertTrue(session.isReady())
         listening = false
@@ -75,7 +90,10 @@ class TorSessionTest {
                     }
                 }
                 val session = TorSession()
-                val bean = LocalProxyBean().apply { protocol = "tor"; serverPort = server.localPort }
+                val bean = LocalProxyBean().apply {
+                    protocol = "tor"
+                    serverPort = server.localPort
+                }
                 session.start(bean)
                 assertFalse(session.verifyRoute(server.localPort))
                 assertEquals("check.torproject.org", request.get(5, TimeUnit.SECONDS))
@@ -89,8 +107,14 @@ class TorSessionTest {
     @Test
     fun `route checks use requested proxy and stop invalidates session`() = runTest {
         val ports = mutableListOf<Int>()
-        val session = TorSession { ports.add(it); it == 9050 }
-        val bean = LocalProxyBean().apply { protocol = "tor"; serverPort = 9050 }
+        val session = TorSession {
+            ports.add(it)
+            it == 9050
+        }
+        val bean = LocalProxyBean().apply {
+            protocol = "tor"
+            serverPort = 9050
+        }
         assertEquals(9050, session.start(bean))
         assertTrue(session.verifyRoute(9050))
         assertFalse(session.verifyRoute(10818))

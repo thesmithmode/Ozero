@@ -85,6 +85,89 @@ class DesktopPolicyAutoTransferTest {
         ).get(5, TimeUnit.SECONDS)
 
     @Test
+    fun `routing failure after confirmed loss cleans old routes and keeps guard`() = runBlocking {
+        runtime().use { runtime ->
+            val session = runtime.startFirst()
+            assertTrue(runtime.markVerified(session, proof))
+            exit.complete(1)
+            val pass = DesktopAutoPass(listOf("SINGBOX", "BYEDPI"))
+            val previous = DesktopAutoContinuation(
+                DesktopEngineSwitch.Cancellation("SINGBOX"), session, pass,
+                DesktopAutoHistory().selection(listOf("net"), pass.order),
+            )
+            val recovery = DesktopAutoRecovery(previous, "BYEDPI", AutoPolicyLoss.TARGET_EXIT)
+            val switch = DesktopEngineSwitch()
+            val owner = checkNotNull(switch.registerCancellation("BYEDPI"))
+            val result = recovery.rejectRoutingFailure(
+                runtime, switch, owner, null, "invalid ByeDPI configuration",
+                current = { true }, eligible = { true }, routes = { emptySet() },
+            )
+            assertEquals(DesktopEngineStartOutcome.Failed(false, "invalid ByeDPI configuration"), result)
+            assertNull(runtime.currentPolicySession)
+            assertTrue("target:singbox" in events && "routes:close" in events)
+            assertFalse("release" in events)
+            assertEquals(1, events.count { it == "acquire" })
+            assertEquals(State.FAILED, runtime.snapshot().state)
+        }
+    }
+
+    @Test
+    fun `routing failure leaves session untouched for foreign routes or stale selection`() = runBlocking {
+        runtime().use { runtime ->
+            val session = runtime.startFirst()
+            assertTrue(runtime.markVerified(session, proof))
+            exit.complete(1)
+            val pass = DesktopAutoPass(listOf("SINGBOX", "BYEDPI"))
+            val previous = DesktopAutoContinuation(
+                DesktopEngineSwitch.Cancellation("SINGBOX"), session, pass,
+                DesktopAutoHistory().selection(listOf("net"), pass.order),
+            )
+            val recovery = DesktopAutoRecovery(previous, "BYEDPI", AutoPolicyLoss.TARGET_EXIT)
+            val routeCases = listOf(null, setOf(DesktopVpnRouteOwner("tun9", "VPN")), emptySet())
+            for ((index, routes) in routeCases.withIndex()) {
+                val switch = DesktopEngineSwitch()
+                val owner = checkNotNull(switch.registerCancellation("BYEDPI"))
+                val result = recovery.rejectRoutingFailure(
+                    runtime, switch, owner, null, "invalid ByeDPI configuration",
+                    current = { index != 2 }, eligible = { true }, routes = { routes },
+                )
+                assertTrue(result is DesktopEngineStartOutcome.Failed && !result.cleanupComplete)
+                assertTrue(runtime.currentPolicySession === session)
+                assertFalse("routes:close" in events || "release" in events)
+            }
+        }
+    }
+
+    @Test
+    fun `routing failure from old recovery cannot stop a newer policy session`() = runBlocking {
+        runtime().use { runtime ->
+            val session = runtime.startFirst()
+            assertTrue(runtime.markVerified(session, proof))
+            exit.complete(1)
+            val pass = DesktopAutoPass(listOf("SINGBOX", "BYEDPI"))
+            val previous = DesktopAutoContinuation(
+                DesktopEngineSwitch.Cancellation("SINGBOX"), session, pass,
+                DesktopAutoHistory().selection(listOf("net"), pass.order),
+            )
+            val recovery = DesktopAutoRecovery(previous, "BYEDPI", AutoPolicyLoss.TARGET_EXIT)
+            assertTrue(runtime.disconnectForAutoLoss(session).get(5, TimeUnit.SECONDS))
+            assertEquals(StartOutcome.Started, runtime.next(session))
+            val newer = checkNotNull(runtime.currentPolicySession)
+            val closesBefore = events.count { it == "routes:close" }
+            val switch = DesktopEngineSwitch()
+            val owner = checkNotNull(switch.registerCancellation("BYEDPI"))
+            val result = recovery.rejectRoutingFailure(
+                runtime, switch, owner, null, "invalid ByeDPI configuration",
+                current = { true }, eligible = { true }, routes = { emptySet() },
+            )
+            assertTrue(result is DesktopEngineStartOutcome.Failed && !result.cleanupComplete)
+            assertTrue(runtime.currentPolicySession === newer)
+            assertEquals(closesBefore, events.count { it == "routes:close" })
+            assertFalse("release" in events)
+        }
+    }
+
+    @Test
     fun `local proxy cannot reserve a helper lease before the startup gate`() {
         runtime().use { runtime ->
             val outcome = runtime.startTargets(

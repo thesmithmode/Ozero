@@ -168,6 +168,9 @@ def stage(target, ndk, source_bundle=None):
         for file in (ROOT / 'scripts/psiphon').glob('*.go'):
             shutil.copyfile(file, app / file.name)
         prepare_dependencies(source, env)
+        if target_env['GOOS'] == 'android':
+            # Android uses direct connections; exclude both sides of in-proxy.
+            env['GOFLAGS'] += ' -tags=PSIPHON_DISABLE_INPROXY'
         # Tests run on the runner before cross compilation.
         test_env = env.copy()
         for key in ('GOOS', 'GOARCH', 'CC'):

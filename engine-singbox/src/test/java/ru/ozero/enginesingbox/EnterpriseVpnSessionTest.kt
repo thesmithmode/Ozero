@@ -41,7 +41,10 @@ class EnterpriseVpnSessionTest {
             launch = { process }, awaitListener = { _, _, _ -> true },
             internalProbe = { url ->
                 target = url
-                SingboxRoutedProbe { checkedPort -> port = checkedPort; 4L }
+                SingboxRoutedProbe { checkedPort ->
+                    port = checkedPort
+                    4L
+                }
             },
         )
         session.start(14000)
@@ -60,10 +63,13 @@ class EnterpriseVpnSessionTest {
             awaitListener = { _, _, _ -> true },
         )
         session.start(14000)
-        val response = session.probe(14000, SingboxRoutedProbe {
-            process.destroy()
-            10L
-        })
+        val response = session.probe(
+            14000,
+            SingboxRoutedProbe {
+                process.destroy()
+                10L
+            },
+        )
         assertIs<RoutedProbeResult.Failure>(response)
         session.stop()
         verify(exactly = 1) { process.destroy() }
@@ -110,7 +116,10 @@ class EnterpriseVpnSessionTest {
         var launched = false
         val session = EnterpriseVpnSession(
             testEnterpriseBean(), config(proxy = false), File("unused"),
-            launch = { launched = true; error("unexpected") },
+            launch = {
+                launched = true
+                error("unexpected")
+            },
             protectServer = { error("VPN service unavailable") },
         )
         assertFailsWith<IllegalStateException> { session.start(14000) }

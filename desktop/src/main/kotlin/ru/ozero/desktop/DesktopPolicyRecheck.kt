@@ -40,27 +40,9 @@ internal fun DesktopPolicyRuntime.schedulePolicyRecheck(
     lateinit var task: Job
     task = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
         val periodicClaim = isPeriodicProbe(session, task)
-        val result = try {
-            val before = physicalNetwork()
-            currentCoroutineContext().ensureActive()
-            if (periodicClaim && (!periodicOwner(session) || !periodicNetwork(before))) return@launch
-            if (before.isNullOrEmpty()) {
-                LinuxPolicyProbeResult.Unavailable("Не удалось определить физическую сеть для повторной проверки.")
-            } else {
-                val evidence = probe.verify(session)
-                val after = physicalNetwork()
-                currentCoroutineContext().ensureActive()
-                if (periodicClaim && (!periodicOwner(session) || !periodicNetwork(after))) return@launch
-                if (after.isNullOrEmpty() || before != after) {
-                    LinuxPolicyProbeResult.Unavailable("Физическая сеть изменилась во время проверки.")
-                } else {
-                    evidence
-                }
-            }
-        } catch (_: Exception) {
-            currentCoroutineContext().ensureActive()
-            LinuxPolicyProbeResult.Unavailable("Не удалось повторно проверить соединение.")
-        }
+        val result = probePolicyNetwork(
+            probe, session, periodicClaim, periodicOwner, periodicNetwork, physicalNetwork,
+        ) ?: return@launch
         currentCoroutineContext().ensureActive()
         if (periodicClaim && !periodicOwner(session)) return@launch
         completeRecheck(session, task, result)
@@ -72,4 +54,35 @@ internal fun DesktopPolicyRuntime.schedulePolicyRecheck(
     }
     task.start()
     return task
+}
+
+private suspend fun probePolicyNetwork(
+    probe: DesktopPolicyProbe,
+    session: DesktopPolicyRuntime.PolicySession,
+    periodicClaim: Boolean,
+    periodicOwner: (DesktopPolicyRuntime.PolicySession) -> Boolean,
+    periodicNetwork: (List<String>?) -> Boolean,
+    physicalNetwork: () -> List<String>?,
+): LinuxPolicyProbeResult? = try {
+    val before = physicalNetwork()
+    currentCoroutineContext().ensureActive()
+    if (periodicClaim && (!periodicOwner(session) || !periodicNetwork(before))) {
+        null
+    } else if (before.isNullOrEmpty()) {
+        LinuxPolicyProbeResult.Unavailable("Не удалось определить физическую сеть для повторной проверки.")
+    } else {
+        val evidence = probe.verify(session)
+        val after = physicalNetwork()
+        currentCoroutineContext().ensureActive()
+        if (periodicClaim && (!periodicOwner(session) || !periodicNetwork(after))) {
+            null
+        } else if (after.isNullOrEmpty() || before != after) {
+            LinuxPolicyProbeResult.Unavailable("Физическая сеть изменилась во время проверки.")
+        } else {
+            evidence
+        }
+    }
+} catch (_: Exception) {
+    currentCoroutineContext().ensureActive()
+    LinuxPolicyProbeResult.Unavailable("Не удалось повторно проверить соединение.")
 }

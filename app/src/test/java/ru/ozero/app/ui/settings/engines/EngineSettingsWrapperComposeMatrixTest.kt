@@ -162,7 +162,7 @@ class EngineSettingsWrapperComposeMatrixTest {
         composeRule.onNodeWithText("Matrix group").assertIsDisplayed()
         composeRule.onNodeWithText(app.getString(R.string.singbox_group_status_error, invalidUrl)).assertIsDisplayed()
         composeRule.onNodeWithText(app.getString(R.string.singbox_refresh_error, invalidUrl)).assertIsDisplayed()
-        composeRule.onNodeWithTag("singbox_more_button").performClick()
+
         composeRule.onNodeWithTag("singbox_advanced_settings_button").performClick()
         assertEquals(1, advancedCalls)
     }

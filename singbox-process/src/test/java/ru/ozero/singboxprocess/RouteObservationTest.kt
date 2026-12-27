@@ -2,6 +2,7 @@ package ru.ozero.singboxprocess
 
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -193,5 +194,169 @@ class RouteObservationTest {
             assertEquals(RouteNetwork.TCP to RoutePath.PROXY, classifyRoute("TCP", outbound.uppercase()))
         }
         assertEquals(RouteNetwork.UDP to RoutePath.DIRECT, classifyRoute("UDP", "DIRECT"))
+    }
+
+    @Test
+    fun `invalid and unrecognized events cannot turn stale attempts into traffic`() {
+        val observation = startObservation()
+        val handler = Libbox.client.handler
+        val pending = FakeConnection("tcp", "direct", downlinkTotal = 0)
+        try {
+            handler.writeConnectionEvents(
+                FakeEvents(
+                    listOf(
+                        FakeEvent(0, pending, null),
+                        FakeEvent(0, pending, ""),
+                        FakeEvent(0, pending, "x".repeat(65)),
+                        FakeEvent(0, FakeConnection("tcp", "direct", outbound = null), "no-tag"),
+                        FakeEvent(0, FakeConnection("tcp", "direct", outbound = "missing"), "unknown-tag"),
+                        FakeEvent(0, pending, "replaced"),
+                        FakeEvent(0, null, "replaced"),
+                        FakeEvent(1, null, "replaced", 1),
+                        FakeEvent(0, FakeConnection("tcp", "direct", downlinkTotal = 0, closedAt = null), "closed"),
+                        FakeEvent(1, null, "closed", 1),
+                        FakeEvent(0, pending, "unknown-type"),
+                        FakeEvent(null, null, "unknown-type"),
+                        FakeEvent(1, null, "unknown-type", 1),
+                        FakeEvent(0, pending, "closed-without-connection"),
+                        FakeEvent(2, null, "closed-without-connection"),
+                        FakeEvent(1, null, "closed-without-connection", 1),
+                        FakeEvent(2, pending, "missing"),
+                        FakeEvent(0, FakeConnection("tcp", "direct", downlinkTotal = null), "null-reply"),
+                        FakeEvent(1, null, "null-reply", null),
+                    ),
+                ),
+            )
+            assertTrue(RouteLogs.buffer.events.value.isEmpty())
+            handler.writeConnectionEvents(FakeEvents(listOf(FakeEvent(1, null, "null-reply", 1))))
+            assertEquals(listOf("#1 TCP DIRECT DIRECT"), RouteLogs.buffer.events.value.map(::formatRouteLogEvent))
+        } finally {
+            observation.close()
+        }
+    }
+
+    @Test
+    fun `disconnect discards unconfirmed attempts before later updates`() {
+        val observation = startObservation()
+        val handler = Libbox.client.handler
+        try {
+            handler.writeConnectionEvents(
+                FakeEvents(listOf(FakeEvent(0, FakeConnection("tcp", "direct", downlinkTotal = 0), "before"))),
+            )
+            handler.writeConnectionEvents(null)
+            handler.disconnected()
+            handler.writeConnectionEvents(FakeEvents(listOf(FakeEvent(1, null, "before", 1))))
+            assertTrue(RouteLogs.buffer.events.value.isEmpty())
+        } finally {
+            observation.close()
+        }
+    }
+
+    @Test
+    fun `pending limit evicts oldest attempt and keeps newer attempts`() {
+        val observation = startObservation()
+        val handler = Libbox.client.handler
+        val pending = FakeConnection("tcp", "direct", downlinkTotal = 0)
+        try {
+            handler.writeConnectionEvents(FakeEvents((0..1024).map { FakeEvent(0, pending, "id-$it") }))
+            handler.writeConnectionEvents(FakeEvents(listOf(FakeEvent(1, null, "id-0", 1))))
+            assertTrue(RouteLogs.buffer.events.value.isEmpty())
+            handler.writeConnectionEvents(FakeEvents(listOf(FakeEvent(1, null, "id-1", 1))))
+            assertEquals(listOf("#1 TCP DIRECT DIRECT"), RouteLogs.buffer.events.value.map(::formatRouteLogEvent))
+        } finally {
+            observation.close()
+        }
+    }
+
+    @Test
+    fun `broken event stream clears pending attempts but permits later observations`() {
+        val observation = startObservation()
+        val handler = Libbox.client.handler
+        val pending = FakeConnection("tcp", "direct", downlinkTotal = 0)
+        try {
+            handler.writeConnectionEvents(FakeEvents(listOf(FakeEvent(0, pending, "before"))))
+            handler.writeConnectionEvents(FakeEvents(emptyList(), failOnIterator = true))
+            handler.writeConnectionEvents(
+                FakeEvents(
+                    listOf(
+                        FakeEvent(1, null, "before", 1),
+                        FakeEvent(0, pending, "after"),
+                        FakeEvent(1, null, "after", 1),
+                    ),
+                ),
+            )
+            assertEquals(listOf("#1 TCP DIRECT DIRECT"), RouteLogs.buffer.events.value.map(::formatRouteLogEvent))
+        } finally {
+            observation.close()
+        }
+    }
+
+    @Test
+    fun `closing while native client is being created prevents connection`() {
+        val enteringFactory = CountDownLatch(1)
+        val continueFactory = CountDownLatch(1)
+        val worker = AtomicReference<Thread>()
+        Libbox.connected = CountDownLatch(1)
+        val observation = RouteObservation(SingboxRoutes("""{"outbounds":[]}""")) { name ->
+            when (name) {
+                "io.nekohasekai.libbox.CommandClientHandler" -> CommandClientHandler::class.java
+                "io.nekohasekai.libbox.CommandClientOptions" -> CommandClientOptions::class.java
+                "io.nekohasekai.libbox.Libbox" -> {
+                    worker.set(Thread.currentThread())
+                    enteringFactory.countDown()
+                    check(continueFactory.await(5, TimeUnit.SECONDS))
+                    Libbox::class.java
+                }
+
+                else -> error("unexpected class")
+            }
+        }
+        try {
+            observation.start()
+            assertTrue(enteringFactory.await(5, TimeUnit.SECONDS))
+            observation.close()
+            continueFactory.countDown()
+            worker.get().join(5_000)
+            assertFalse(worker.get().isAlive)
+            assertEquals(1L, Libbox.connected.count)
+        } finally {
+            continueFactory.countDown()
+            observation.close()
+        }
+    }
+
+    @Test
+    fun `closing during connect disconnects again when the native call returns`() {
+        val connecting = CountDownLatch(1)
+        val continueConnect = CountDownLatch(1)
+        val worker = AtomicReference<Thread>()
+        Libbox.connected = CountDownLatch(1)
+        Libbox.onConnect = {
+            worker.set(Thread.currentThread())
+            connecting.countDown()
+            check(continueConnect.await(5, TimeUnit.SECONDS))
+        }
+        val observation = RouteObservation(SingboxRoutes("""{"outbounds":[]}""")) { name ->
+            when (name) {
+                "io.nekohasekai.libbox.CommandClientHandler" -> CommandClientHandler::class.java
+                "io.nekohasekai.libbox.CommandClientOptions" -> CommandClientOptions::class.java
+                "io.nekohasekai.libbox.Libbox" -> Libbox::class.java
+                else -> error("unexpected class")
+            }
+        }
+        try {
+            observation.start()
+            assertTrue(connecting.await(5, TimeUnit.SECONDS))
+            observation.close()
+            assertEquals(1, Libbox.client.disconnectCount)
+            continueConnect.countDown()
+            worker.get().join(5_000)
+            assertFalse(worker.get().isAlive)
+            assertEquals(2, Libbox.client.disconnectCount)
+        } finally {
+            continueConnect.countDown()
+            Libbox.onConnect = null
+            observation.close()
+        }
     }
 }

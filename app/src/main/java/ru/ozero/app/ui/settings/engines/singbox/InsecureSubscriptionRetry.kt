@@ -11,7 +11,7 @@ import ru.ozero.singboxsubscription.SubscriptionRefreshErrorCode
 
 internal class InsecureSubscriptionRetry(
     private val scope: CoroutineScope,
-    private val _uiState: MutableStateFlow<SingboxSettingsUiState>,
+    private val uiState: MutableStateFlow<SingboxSettingsUiState>,
     private val retry: suspend (Long) -> Unit,
 ) {
     private val pendingInsecureRefreshes = ArrayDeque<InsecureRefreshConsent>()
@@ -58,19 +58,19 @@ internal class InsecureSubscriptionRetry(
         if (pendingInsecureRefreshes.none { it.groupId == consent.groupId }) {
             pendingInsecureRefreshes.addLast(consent)
         }
-        if (_uiState.value.pendingInsecureRefreshGroupId == null) {
-            _uiState.update {
+        if (uiState.value.pendingInsecureRefreshGroupId == null) {
+            uiState.update {
                 it.copy(pendingInsecureRefreshGroupId = pendingInsecureRefreshes.peekFirst()?.groupId)
             }
         }
     }
 
     private fun consumePendingInsecureRefresh(): InsecureRefreshConsent? = synchronized(pendingInsecureRefreshLock) {
-        val current = _uiState.value.pendingInsecureRefreshGroupId ?: return@synchronized null
+        val current = uiState.value.pendingInsecureRefreshGroupId ?: return@synchronized null
         val consent = pendingInsecureRefreshes.firstOrNull { it.groupId == current }
             ?: return@synchronized null
         pendingInsecureRefreshes.removeFirstOccurrence(consent)
-        _uiState.update {
+        uiState.update {
             it.copy(pendingInsecureRefreshGroupId = pendingInsecureRefreshes.peekFirst()?.groupId)
         }
         consent
@@ -114,8 +114,8 @@ internal class InsecureSubscriptionRetry(
         confirmedInsecureRefreshes.firstOrNull { it.groupId == groupId }?.let {
             confirmedInsecureRefreshes.removeFirstOccurrence(it)
         }
-        if (_uiState.value.pendingInsecureRefreshGroupId == groupId) {
-            _uiState.update {
+        if (uiState.value.pendingInsecureRefreshGroupId == groupId) {
+            uiState.update {
                 it.copy(pendingInsecureRefreshGroupId = pendingInsecureRefreshes.peekFirst()?.groupId)
             }
         }
@@ -126,7 +126,7 @@ internal class InsecureSubscriptionRetry(
         synchronized(pendingInsecureRefreshLock) {
             pendingInsecureRefreshes.clear()
             confirmedInsecureRefreshes.clear()
-            _uiState.update { it.copy(pendingInsecureRefreshGroupId = null) }
+            uiState.update { it.copy(pendingInsecureRefreshGroupId = null) }
         }
     }
 

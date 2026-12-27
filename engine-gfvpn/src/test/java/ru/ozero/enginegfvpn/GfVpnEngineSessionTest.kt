@@ -17,6 +17,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
@@ -168,9 +169,20 @@ class GfVpnEngineSessionTest {
         rejected = GfVpnProcessService.STOP
         drain { engine.stop() }
         assertFalse(engine.isStoppedForRetry())
+        assertEquals(1, requests.count { it == GfVpnProcessService.STOP })
         assertEquals(before, connectivity.networkCallbacks)
         assertEquals(1, unbinds)
         assertEquals(ProbeResult.Failure("gfVPN not started"), engine.probe())
+    }
+
+    @Test
+    fun `rejected stop clears an earlier stop confirmation`() = runBlocking {
+        attachSession()
+        rejected = GfVpnProcessService.STOP
+        drain { engine.stop() }
+        assertFalse(engine.isStoppedForRetry())
+        assertEquals(1, requests.count { it == GfVpnProcessService.STOP })
+        assertEquals(1, unbinds)
     }
 
     @Test
@@ -537,6 +549,10 @@ class GfVpnEngineSessionTest {
             main.idle()
             yield()
         }
+        val lock = GfVpnEngine::class.java.getDeclaredField("mutex").apply {
+            isAccessible = true
+        }.get(engine) as kotlinx.coroutines.sync.Mutex
+        drain { lock.withLock { } }
     }
 
     private suspend fun <T> drain(block: suspend () -> T): T = coroutineScope {

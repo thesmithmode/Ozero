@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Checkbox
@@ -131,7 +132,6 @@ internal data class SingboxMainState(
     val manualError: String?,
     val savingManual: Boolean,
     val showInsecureConfirmation: Boolean,
-    val menuActions: List<SingboxMainMenuAction> = emptyList(),
     val autoEnabled: Boolean = true,
     val chainEnabled: Boolean = true,
     val byeDpiChainEnabled: Boolean = false,
@@ -142,8 +142,6 @@ internal data class SingboxMainState(
     val addSubscriptionEnabled: Boolean = true,
     val manualLinksEnabled: Boolean = true,
     val importFileEnabled: Boolean = true,
-    val missingPinnedProfileId: String? = null,
-    val unpinMissingEnabled: Boolean = true,
     val addGroupConfirmEnabled: Boolean = true,
     val canCancelRefresh: Boolean = true,
     val listTag: String? = null,
@@ -205,7 +203,6 @@ internal data class SingboxMainActions(
     val pinProfile: (String, Boolean) -> Unit = { _, _ -> },
     val groupExtra: (String, String) -> Unit = { _, _ -> },
     val byeDpiChainChange: (Boolean) -> Unit = {},
-    val menuAction: (String) -> Unit = {},
 )
 
 @Suppress("LongMethod", "CyclomaticComplexMethod", "CognitiveComplexMethod", "NestedBlockDepth")
@@ -346,8 +343,7 @@ internal fun SingboxMainScreen(
     extraDialogs()
     Scaffold(modifier = modifier, topBar = {
         TopAppBar(title = {
-            Text(labels.title, modifier = Modifier.testTag("singbox_title"), maxLines = 1,
-                style = MaterialTheme.typography.titleMedium)
+            Text(labels.title, modifier = Modifier.testTag("singbox_title"))
         }, navigationIcon = {
             IconButton(onClick = actions.back, modifier = Modifier.testTag("singbox_back_button")) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
@@ -410,7 +406,12 @@ internal fun SingboxMainScreen(
                     Icon(Icons.Default.Refresh, contentDescription = labels.refreshAll)
                 }
             }
-            SingboxMainMenu(state, labels, actions)
+            IconButton(
+                onClick = actions.openAdvanced,
+                modifier = Modifier.testTag("singbox_advanced_settings_button"),
+            ) {
+                Icon(Icons.Default.Settings, contentDescription = null)
+            }
         })
     }) { padding ->
         SingboxSettingsContent(
@@ -419,21 +420,23 @@ internal fun SingboxMainScreen(
             listState = listState,
             leading = { Spacer(Modifier.height(8.dp)) },
             autoSelection = {
-                SingboxAutoSelectionRow(
-                    state.autoSelected, state.autoEnabled, labels.autoTitle,
-                    modifier = Modifier.clickable(enabled = state.autoEnabled, onClick = actions.selectAuto)
-                        .testTag("singbox_auto_mode_item"),
-                )
-                state.currentServer?.let {
-                    Text(
-                        it, style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 12.dp, bottom = 4.dp),
+                if (state.groups.isNotEmpty()) {
+                    SingboxAutoSelectionRow(
+                        state.autoSelected, state.autoEnabled, labels.autoTitle,
+                        modifier = Modifier.clickable(enabled = state.autoEnabled, onClick = actions.selectAuto)
+                            .testTag("singbox_auto_mode_item"),
                     )
+                    state.currentServer?.let {
+                        Text(
+                            it, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 12.dp, bottom = 4.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    HorizontalDivider(modifier = Modifier.testTag("singbox_auto_divider"))
+                    Spacer(Modifier.height(8.dp))
                 }
-                Spacer(Modifier.height(4.dp))
-                HorizontalDivider()
-                Spacer(Modifier.height(8.dp))
             },
             chain = {
                 if (state.byeDpiChainAvailable || state.byeDpiChainEnabled) {
@@ -486,7 +489,8 @@ internal fun SingboxMainScreen(
                                     LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
                                         items(state.chainAddable, key = { it.id }) { entry ->
                                             Row(
-                                                modifier = Modifier.fillMaxWidth().testTag("singbox_chain_choice_${entry.id}")
+                                                modifier = Modifier.fillMaxWidth()
+                                                    .testTag("singbox_chain_choice_${entry.id}")
                                                     .clickable(enabled = entry.enabled) {
                                                         addChain = false
                                                         actions.chainAdd(entry.id)
@@ -679,40 +683,4 @@ private fun SingboxMainProfileItem(
             }
         },
     )
-}
-
-@Composable
-private fun SingboxMainMenu(state: SingboxMainState, labels: SingboxMainLabels, actions: SingboxMainActions) {
-    var menuOpen by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(40.dp).testTag("singbox_more_button")) {
-            Icon(Icons.Default.MoreVert, contentDescription = labels.groupSettings)
-        }
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-            state.missingPinnedProfileId?.let { pinId ->
-                DropdownMenuItem(
-                    text = { Text(labels.unpin) },
-                    enabled = state.unpinMissingEnabled,
-                    onClick = {
-                        menuOpen = false
-                        actions.pinProfile(pinId, false)
-                    },
-                )
-            }
-            DropdownMenuItem(
-                modifier = Modifier.testTag("singbox_advanced_settings_button"),
-                text = { Text(labels.groupSettings) },
-                onClick = {
-                    menuOpen = false
-                    actions.openAdvanced()
-                },
-            )
-            state.menuActions.forEach { action ->
-                DropdownMenuItem(text = { Text(action.label) }, enabled = action.enabled, onClick = {
-                    menuOpen = false
-                    actions.menuAction(action.id)
-                })
-            }
-        }
-    }
 }

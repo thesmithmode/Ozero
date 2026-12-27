@@ -1195,7 +1195,6 @@ abstract class EngineWatchdogFixture {
 @OptIn(ExperimentalCoroutinesApi::class)
 class EngineWatchdogRouteProbeTest : EngineWatchdogFixture() {
 
-
     @Test
     fun `health degraded with killswitch and tun enters killswitch mode`() = runTest {
         val health = degradingHealthMonitor()

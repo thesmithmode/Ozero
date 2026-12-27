@@ -43,9 +43,11 @@ class FptnProductionComparisonScreenshotTest {
             FptnServer("North", "north.example", 443, "north", "DE"),
             FptnServer("South", "south.example", 443, "south", "US"),
         )
-        val state = MutableStateFlow(FptnSettingsUiState(
-            savedToken = "token", tokenData = FptnTokenData(1, "user", "password", servers), autoSelect = true,
-        ))
+        val state = MutableStateFlow(
+            FptnSettingsUiState(
+                savedToken = "token", tokenData = FptnTokenData(1, "user", "password", servers), autoSelect = true,
+            ),
+        )
         val model = mockk<FptnEngineSettingsViewModel>(relaxed = true)
         every { model.uiState } returns state
         compose.setContent {

@@ -3,9 +3,11 @@ package ru.ozero.singboxprocess
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.InetAddresses
 import io.mockk.Called
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
 import io.mockk.verify
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -76,7 +78,7 @@ class AndroidConnectionOwnerTest {
     @Test
     fun `non numeric and malformed endpoints never query ownership`() {
         val addresses = listOf(
-            "", "localhost", "127.1", "256.0.0.1", "1234.0.0.1",
+            "", "localhost", "127.1", "1..0.1", "256.0.0.1", "1234.0.0.1",
             "1a.0.0.1", "::gg", "::1%", "::1%bad%scope", "::1%bad!",
         )
         for (address in addresses) {
@@ -114,5 +116,28 @@ class AndroidConnectionOwnerTest {
     fun `older Android never queries ownership`() {
         assertTrue(connectionOwnerPackages(context, connectivity, 6, "192.0.2.1", 1234, "198.51.100.2", 443).isEmpty())
         verify { connectivity wasNot Called }
+    }
+
+    @Test
+    fun `scoped numeric IPv6 endpoints are passed to Android parser without name resolution`() {
+        val sourceAddress = "fe80::1%net_1-2.3"
+        val destinationAddress = "2001:db8::2"
+        val sourceIp = java.net.InetAddress.getByName("fe80::1")
+        val destinationIp = java.net.InetAddress.getByName(destinationAddress)
+        val source = InetSocketAddress(sourceIp, 1234)
+        val destination = InetSocketAddress(destinationIp, 443)
+        every { connectivity.getConnectionOwnerUid(17, source, destination) } returns 10042
+        every { context.packageManager } returns packages
+        every { packages.getPackagesForUid(10042) } returns arrayOf("org.example.scoped")
+
+        mockkStatic(InetAddresses::class) {
+            every { InetAddresses.parseNumericAddress(sourceAddress) } returns sourceIp
+            every { InetAddresses.parseNumericAddress(destinationAddress) } returns destinationIp
+            assertEquals(
+                listOf("org.example.scoped"),
+                connectionOwnerPackages(context, connectivity, 17, sourceAddress, 1234, destinationAddress, 443),
+            )
+            verify(exactly = 1) { InetAddresses.parseNumericAddress(sourceAddress) }
+        }
     }
 }

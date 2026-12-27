@@ -155,7 +155,9 @@ class SingboxSelectionComparisonScreenshotTest {
         }
         val viewport = compose.onNodeWithTag("singbox_android_screen").assertIsDisplayed()
         compose.onNodeWithText("Sing-box").assertIsDisplayed()
-        compose.onNodeWithText("Connects to the server with lowest ping, switches automatically when latency degrades").assertDoesNotExist()
+        compose.onNodeWithText(
+            "Connects to the server with lowest ping, switches automatically when latency degrades",
+        ).assertDoesNotExist()
         compose.onNodeWithText("Sing-box → ByeDPI").assertIsDisplayed()
         compose.onNodeWithText("Fixture subscription").assertIsDisplayed()
         compose.onAllNodesWithText("Berlin").assertCountEquals(2)
@@ -176,7 +178,7 @@ class SingboxSelectionComparisonScreenshotTest {
         screenState.value = state.copy(selectedProfileId = -1L, autoGroupId = group.id, isAutoSelectMode = true)
         compose.checkAutomaticGroup(group.id.toString())
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-group-auto-360.png") }
-        screenState.value = SingboxSettingsUiState(isAutoSelectMode = true)
+        screenState.value = state.copy(selectedProfileId = -1L, autoGroupId = null, isAutoSelectMode = true)
         compose.onNodeWithTag("singbox_auto_mode_item").assertIsSelected().assertIsDisplayed()
         compose.onNodeWithTag("singbox_auto_mode_item").performClick()
         verify(exactly = 1) { model.onSetAutoSelect(true) }

@@ -190,8 +190,8 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
         // Do not treat a failed catalogue read as first use and silently replace the user's profiles.
         return@attempt failedBeforeStart(WARP_CATALOG_RECOVERY)
     }
-    if (engineId == DesktopEngineOption.SINGBOX.name && !singboxAutomaticSelected &&
-        manualSingboxProfileForStart?.isLocalProxy == true
+    if (engineId == DesktopEngineOption.SINGBOX.name && !singboxAutomaticSelected
+        && manualSingboxProfileForStart?.isLocalProxy == true
     ) {
         if (selection.autoPriority != null) {
             return@attempt failedBeforeStart("Локальный прокси доступен только при ручном выборе sing-box.")
@@ -229,11 +229,21 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
     coroutineScope.future {
         val manualProfile = if (engineId == DesktopEngineOption.SINGBOX.name && selection.autoPriority == null) {
             resolveConfiguredSingbox().getOrNull()?.takeIf { it.isLocalProxy }
-        } else null
+        } else {
+            null
+        }
         val routingFailure = if (manualProfile != null) null else desktopRoutingSetupFailure(engineId)
         val recovery = selection.recovery
         val outcome = if (routingFailure != null) {
-            failedBeforeStart(routingFailure).await()
+            if (recovery == null) {
+                failedBeforeStart(routingFailure).await()
+            } else {
+                recovery.rejectRoutingFailure(
+                    policyRuntime, engineSwitch, cancellation, selection.retryGuard, routingFailure,
+                    current = selection.current,
+                    eligible = { recovery.eligibleOnCurrentNetwork(appState) },
+                )
+            }
         } else {
             val sessions = if (recovery == null) {
                 switchSessions
@@ -263,7 +273,9 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                                     resolveConfiguredSingbox().getOrNull()?.sourceJson == manualProfile.sourceJson &&
                                     cancellation.commit()
                             }
-                            if (started) DesktopEngineStartOutcome.Started else {
+                            if (started) {
+                                DesktopEngineStartOutcome.Started
+                            } else {
                                 if (manualProxyOwner.snapshot().state == DesktopVpnController.State.STOPPED) {
                                     cancellation.confirmCancelledStartupCleanup()
                                     DesktopEngineStartOutcome.Cancelled
@@ -1027,6 +1039,45 @@ internal fun DesktopAppState.scheduleDesktopAutoContinuation() {
     )
 }
 
+private fun DesktopAppState.recordDesktopSelectionOutcome(
+    engine: String,
+    outcome: DesktopEngineStartOutcome,
+    selection: DesktopSelection,
+    owner: AtomicReference<DesktopEngineSwitch.Cancellation?>,
+    manualEngineId: String?,
+    pass: DesktopAutoPass,
+    history: Lazy<DesktopAutoHistory.Selection>,
+) {
+    val confirmed = selection.verified.get()?.takeIf {
+        it.first === owner.get() && it.first.engineId == engine && outcome == DesktopEngineStartOutcome.Started
+    }
+    if (manualEngineId == null || outcome == DesktopEngineStartOutcome.Started) {
+        history.value.record(engine, outcome, verified = confirmed != null)
+    }
+    val session = confirmed?.second ?: return
+    if (manualEngineId != null || confirmed.first.protectedAutoStart == null) return
+    if (policyRuntime.currentPolicySession === session) {
+        autoContinuation.set(DesktopAutoContinuation(confirmed.first, session, pass, history.value))
+    }
+}
+
+private fun DesktopAppState.desktopSelectionProtection(
+    recovery: DesktopAutoRecovery?,
+    manualEngineId: String?,
+    route: DesktopVpnRouteOwner?,
+    history: Lazy<DesktopAutoHistory.Selection>,
+    pass: DesktopAutoPass,
+    engineId: String,
+    eligible: (String) -> Boolean,
+): ProtectedAutoStart? {
+    if (recovery != null) return ProtectedAutoStart(recovery.previous.session)
+    if (manualEngineId != null || route != null || !history.value.knownNetwork) return null
+    val target = runCatching {
+        pass.transition(engineId, eligible, this::supportsProtectedAuto, this::canStartUnderAutoGuard)
+    }.getOrNull()
+    return if (target != null) ProtectedAutoStart() else null
+}
+
 private fun DesktopAppState.startDesktopSelection(
     priority: List<String>,
     manualEngineId: String?,
@@ -1045,10 +1096,9 @@ private fun DesktopAppState.startDesktopSelection(
     val expectedPriority = userPreferences.engineAutoPriority.toList()
     val configurationRevision = autoHistory.revision()
     val selectionCurrent = {
-        autoHistory.isCurrent(configurationRevision) && (recovery == null || recovery.current(this)) &&
-            if (manualEngineId == null) {
-                userPreferences.effectiveManualEngineId() == null &&
-                    userPreferences.engineAutoPriority == expectedPriority
+        autoHistory.isCurrent(configurationRevision) && (recovery == null || recovery.current(this))
+            && if (manualEngineId == null) {
+                userPreferences.effectiveManualEngineId() == null && userPreferences.engineAutoPriority == expectedPriority
             } else {
                 userPreferences.effectiveManualEngineId() == manualEngineId
             }
@@ -1077,18 +1127,9 @@ private fun DesktopAppState.startDesktopSelection(
                 autoHistorySelection.value.sameNetwork(DesktopPhysicalNetworkFingerprint.currentForPolicy())
         },
         onOutcome = { engine, outcome ->
-            val confirmed = selection.verified.get()?.takeIf {
-                it.first === owner.get() && it.first.engineId == engine && outcome == DesktopEngineStartOutcome.Started
-            }
-            if (manualEngineId == null || outcome == DesktopEngineStartOutcome.Started) {
-                autoHistorySelection.value.record(engine, outcome, verified = confirmed != null)
-            }
-            val session = confirmed?.second
-            if (manualEngineId == null && confirmed != null && session != null && confirmed.first.protectedAutoStart != null &&
-                policyRuntime.currentPolicySession === session
-            ) {
-                autoContinuation.set(DesktopAutoContinuation(confirmed.first, session, pass, autoHistorySelection.value))
-            }
+            recordDesktopSelectionOutcome(
+                engine, outcome, selection, owner, manualEngineId, pass, autoHistorySelection,
+            )
         },
         noEligibleEngineMessage = DesktopAutoConnectCoordinator.noEligibleEngineMessage(
             priority = priority,
@@ -1100,14 +1141,9 @@ private fun DesktopAppState.startDesktopSelection(
             owner.set(null)
             // The grant belongs to one attempt. Later candidates must perform their own preflight.
             val route = confirmedRoute?.takeIf { engineId == retryPrompt?.engineId }
-            val protection = when {
-                recovery != null -> ProtectedAutoStart(recovery.previous.session)
-                manualEngineId == null && route == null && autoHistorySelection.value.knownNetwork &&
-                    runCatching {
-                        pass.transition(engineId, eligible, this::supportsProtectedAuto, this::canStartUnderAutoGuard)
-                    }.getOrNull() != null -> ProtectedAutoStart()
-                else -> null
-            }
+            val protection = desktopSelectionProtection(
+                recovery, manualEngineId, route, autoHistorySelection, pass, engineId, eligible,
+            )
             startRegisteredDesktopAttempt(engineId, route != null, route, selection) {
                 it.protectedAutoStart = protection
                 owner.set(it)

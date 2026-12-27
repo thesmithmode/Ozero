@@ -9,7 +9,10 @@ class EndpointProtectionTest {
     fun `the child receives no acknowledgement for malformed requests or a failed protect`() {
         val response = ByteArrayOutputStream()
         val calls = mutableListOf<Int>()
-        val protect: (Int) -> Boolean = { calls += it; it == 9 }
+        val protect: (Int) -> Boolean = {
+            calls += it
+            it == 9
+        }
         acknowledgeProtectedSocket(0, listOf(9), response, protect)
         acknowledgeProtectedSocket(1, emptyList(), response, protect)
         acknowledgeProtectedSocket(1, listOf(9, 10), response, protect)

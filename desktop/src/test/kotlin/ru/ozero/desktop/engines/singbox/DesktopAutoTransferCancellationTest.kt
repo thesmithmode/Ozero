@@ -28,6 +28,61 @@ class DesktopAutoTransferCancellationTest {
     @TempDir lateinit var directory: Path
 
     @Test
+    fun `cancelling routing failure cleanup during transfer keeps guard`() = runBlocking {
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val entered = CountDownLatch(1)
+        val proceed = CountDownLatch(1)
+        val exit = CompletableFuture<Int>()
+        val guard = object : DesktopAutoGuard {
+            override fun requireActive() = Unit
+            override fun beforeTransfer() {
+                entered.countDown()
+                check(proceed.await(5, TimeUnit.SECONDS))
+            }
+            override fun close() { events += "release" }
+            override fun runner() = desktopPolicyRuntimeFakeRunner(directory, events)
+        }
+        val target = DesktopPolicyRuntimeTestTarget("singbox", 24001, events)
+        val watched = object : PolicyTunTarget by target {
+            override fun exitSignal() = exit
+            override fun isExited() = exit.isDone
+        }
+        DesktopPolicyRuntime(desktopPolicyTestStore(directory.resolve("policy.json"))).use { runtime ->
+            assertEquals(StartOutcome.Started, runtime.startTargets(
+                listOf(watched), false, autoStart = ProtectedAutoStart { guard },
+            ).get(5, TimeUnit.SECONDS))
+            val session = checkNotNull(runtime.currentPolicySession)
+            assertTrue(runtime.markVerified(session, LinuxPolicyProbeResult.Verified(
+                DesktopIpInfo("192.0.2.1", null, null, null),
+            )))
+            exit.complete(1)
+            val pass = DesktopAutoPass(listOf("SINGBOX", "BYEDPI"))
+            val previous = DesktopAutoContinuation(
+                DesktopEngineSwitch.Cancellation("SINGBOX"), session, pass,
+                DesktopAutoHistory().selection(listOf("net"), pass.order),
+            )
+            val recovery = DesktopAutoRecovery(previous, "BYEDPI", AutoPolicyLoss.TARGET_EXIT)
+            val switch = DesktopEngineSwitch()
+            val owner = checkNotNull(switch.registerCancellation("BYEDPI"))
+            val result = async(kotlinx.coroutines.Dispatchers.Default) {
+                recovery.rejectRoutingFailure(
+                    runtime, switch, owner, null, "invalid ByeDPI configuration",
+                    current = { true }, eligible = { true }, routes = { emptySet() },
+                )
+            }
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                assertTrue(switch.cancelDuringCleanup())
+            } finally {
+                proceed.countDown()
+            }
+            assertEquals(DesktopEngineStartOutcome.Cancelled, result.await())
+            assertTrue("routes:close" in events)
+            assertFalse("release" in events)
+        }
+    }
+
+    @Test
     fun `cancellation during transfer releases protection after the old routes close`() = runBlocking {
         val events = Collections.synchronizedList(mutableListOf<String>())
         val entered = CountDownLatch(1)

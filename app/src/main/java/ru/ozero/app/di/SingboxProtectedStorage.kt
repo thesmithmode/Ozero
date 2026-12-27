@@ -40,48 +40,56 @@ internal class ProfileBlobStorage(private val cipher: ProfileBlobCipher = Keysto
     }
 }
 
+private class ProtectedProfileCodec(cipher: ProfileBlobCipher) {
+    val blobs = ProfileBlobStorage(cipher)
+    fun seal(profile: ProxyProfile) = profile.copy(beanBlob = blobs.seal(profile.beanBlob))
+    fun open(profile: ProxyProfile) = profile.copy(beanBlob = blobs.open(profile.beanBlob))
+    fun open(profiles: List<ProxyProfile>) = profiles.map(::open)
+}
+
 /** Keeps the Room interface and its transaction boundaries while encrypting every profile write. */
 internal class ProtectedProxyProfileDao(
     private val raw: ProxyProfileDao,
     cipher: ProfileBlobCipher = KeystoreProfileBlobCipher,
 ) : ProxyProfileDao by raw {
-    private val blobs = ProfileBlobStorage(cipher)
-    private fun ProxyProfile.sealed() = copy(beanBlob = blobs.seal(beanBlob))
-    private fun ProxyProfile.opened() = copy(beanBlob = blobs.open(beanBlob))
-    private fun List<ProxyProfile>.opened() = map { it.opened() }
+    private val codec = ProtectedProfileCodec(cipher)
 
-    override suspend fun insert(profile: ProxyProfile): Long = raw.insert(profile.sealed())
-    override suspend fun insertAll(profiles: List<ProxyProfile>) = raw.insertAll(profiles.map { it.sealed() })
+    override suspend fun insert(profile: ProxyProfile): Long = raw.insert(codec.seal(profile))
+    override suspend fun insertAll(profiles: List<ProxyProfile>) = raw.insertAll(profiles.map(codec::seal))
     override suspend fun insertAllIgnoringConflicts(profiles: List<ProxyProfile>): List<Long> =
-        raw.insertAllIgnoringConflicts(profiles.map { it.sealed() })
-    override suspend fun update(profile: ProxyProfile) = raw.update(profile.sealed())
+        raw.insertAllIgnoringConflicts(profiles.map(codec::seal))
+    override suspend fun update(profile: ProxyProfile) = raw.update(codec.seal(profile))
     override suspend fun replaceForGroup(groupId: Long, profiles: List<ProxyProfile>) =
-        raw.replaceForGroup(groupId, profiles.map { it.sealed() })
+        raw.replaceForGroup(groupId, profiles.map(codec::seal))
     override suspend fun replaceForGroupAndReturnRemovedIds(groupId: Long, profiles: List<ProxyProfile>): Set<Long> =
-        raw.replaceForGroupAndReturnRemovedIds(groupId, profiles.map { it.sealed() })
+        raw.replaceForGroupAndReturnRemovedIds(groupId, profiles.map(codec::seal))
 
-    override suspend fun getById(id: Long): ProxyProfile? = raw.getById(id)?.opened()
-    override fun getByIdFlow(id: Long): Flow<ProxyProfile?> = raw.getByIdFlow(id).map { it?.opened() }
-    override fun getAllFlow(): Flow<List<ProxyProfile>> = raw.getAllFlow().map { it.opened() }
+    override suspend fun getById(id: Long): ProxyProfile? = raw.getById(id)?.let(codec::open)
+    override fun getByIdFlow(id: Long): Flow<ProxyProfile?> = raw.getByIdFlow(id).map { it?.let(codec::open) }
+    override fun getAllFlow(): Flow<List<ProxyProfile>> = raw.getAllFlow().map(codec::open)
     override fun getAllLimitedFlow(limit: Int): Flow<List<ProxyProfile>> =
-        raw.getAllLimitedFlow(limit).map { it.opened() }
+        raw.getAllLimitedFlow(limit).map(codec::open)
     override fun getAutoCandidatesFlow(limit: Int): Flow<List<ProxyProfile>> =
-        raw.getAutoCandidatesFlow(limit).map { it.opened() }
+        raw.getAutoCandidatesFlow(limit).map(codec::open)
     override fun getByGroupIdFlow(groupId: Long): Flow<List<ProxyProfile>> =
-        raw.getByGroupIdFlow(groupId).map { it.opened() }
+        raw.getByGroupIdFlow(groupId).map(codec::open)
     override fun getByGroupIdLimitedFlow(groupId: Long, limit: Int): Flow<List<ProxyProfile>> =
-        raw.getByGroupIdLimitedFlow(groupId, limit).map { it.opened() }
-    override suspend fun getByGroupId(groupId: Long): List<ProxyProfile> = raw.getByGroupId(groupId).opened()
+        raw.getByGroupIdLimitedFlow(groupId, limit).map(codec::open)
+    override suspend fun getByGroupId(groupId: Long): List<ProxyProfile> = codec.open(raw.getByGroupId(groupId))
     override suspend fun getByGroupIdLimited(groupId: Long, limit: Int): List<ProxyProfile> =
-        raw.getByGroupIdLimited(groupId, limit).opened()
+        codec.open(raw.getByGroupIdLimited(groupId, limit))
     override suspend fun getAutoCandidatesByGroupId(groupId: Long, limit: Int): List<ProxyProfile> =
-        raw.getAutoCandidatesByGroupId(groupId, limit).opened()
+        codec.open(raw.getAutoCandidatesByGroupId(groupId, limit))
 
     override suspend fun updateProbeResultIfCurrent(
         id: Long, protocolType: Int, beanBlob: ByteArray, latency: Int, probeError: String?, lastProbeAt: Long,
     ): Int {
         val current = raw.getById(id) ?: return 0
-        if (current.protocolType != protocolType || !blobs.open(current.beanBlob).contentEquals(beanBlob)) return 0
+        if (current.protocolType != protocolType ||
+            !codec.blobs.open(current.beanBlob).contentEquals(beanBlob)
+        ) {
+            return 0
+        }
         // The raw blob remains the compare-and-swap token, including when ciphertext changes concurrently.
         return raw.updateProbeResultIfCurrent(id, protocolType, current.beanBlob, latency, probeError, lastProbeAt)
     }
@@ -116,7 +124,8 @@ internal class ProtectedSingboxLegacyMigration(
 ) : DataMigration<Preferences> {
     private val codec = SingboxPreferencesCodec(cipher)
     override suspend fun shouldMigrate(currentData: Preferences): Boolean = codec.hasLegacy(currentData)
-    override suspend fun migrate(currentData: Preferences): Preferences = codec.seal(codec.open(currentData), currentData)
+    override suspend fun migrate(currentData: Preferences): Preferences =
+        codec.seal(codec.open(currentData), currentData)
     override suspend fun cleanUp() = Unit
 }
 

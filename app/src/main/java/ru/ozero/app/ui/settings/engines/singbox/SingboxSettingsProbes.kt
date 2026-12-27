@@ -44,7 +44,7 @@ private class GroupProbeCompletionTracker(
 
 internal class SingboxSettingsProbes(
     private val scope: CoroutineScope,
-    private val _uiState: MutableStateFlow<SingboxSettingsUiState>,
+    private val uiState: MutableStateFlow<SingboxSettingsUiState>,
     private val groupDao: SubscriptionGroupDao,
     private val profileDao: ProxyProfileDao,
     private val probeService: SingboxProbeService,
@@ -58,7 +58,7 @@ internal class SingboxSettingsProbes(
         probeGeneration.incrementAndGet()
         pingJob?.cancel()
         testingProfileCounts.clear()
-        _uiState.update {
+        uiState.update {
             it.copy(
                 isPinging = emptySet(),
                 testingProfileIds = emptySet(),
@@ -79,7 +79,7 @@ internal class SingboxSettingsProbes(
         launchProbe {
             val generation = probeGeneration.incrementAndGet()
             testingProfileCounts.clear()
-            _uiState.update {
+            uiState.update {
                 it.copy(
                     isPinging = emptySet(),
                     testingProfileIds = emptySet(),
@@ -97,10 +97,10 @@ internal class SingboxSettingsProbes(
                 probeProfiles = groupIds.flatMap { id -> profileDao.getByGroupId(id) }
                 val completionTracker = GroupProbeCompletionTracker(
                     profiles = probeProfiles,
-                    uiState = _uiState,
+                    uiState = uiState,
                     isCurrentGeneration = { generation == probeGeneration.get() },
                 )
-                _uiState.update { state ->
+                uiState.update { state ->
                     state.copy(
                         isPinging = state.isPinging + completionTracker.groupIds,
                         pendingProfileIds = state.pendingProfileIds + probeProfiles.map { it.id },
@@ -119,7 +119,7 @@ internal class SingboxSettingsProbes(
                 val refreshed = groupIds.associateWith { id ->
                     profileDao.getByGroupIdLimited(id, MAX_VISIBLE_PROFILES)
                 }
-                _uiState.update {
+                uiState.update {
                     it.copy(
                         isPinging = it.isPinging - groupIds.toSet(),
                         testingProfileIds = it.testingProfileIds -
@@ -137,7 +137,7 @@ internal class SingboxSettingsProbes(
         launchProbe {
             val generation = probeGeneration.incrementAndGet()
             testingProfileCounts.clear()
-            _uiState.update {
+            uiState.update {
                 it.copy(
                     isAutoSelecting = true,
                     isPinging = emptySet(),
@@ -154,10 +154,10 @@ internal class SingboxSettingsProbes(
                 if (probeProfiles.isNotEmpty()) {
                     val completionTracker = GroupProbeCompletionTracker(
                         profiles = probeProfiles,
-                        uiState = _uiState,
+                        uiState = uiState,
                         isCurrentGeneration = { generation == probeGeneration.get() },
                     )
-                    _uiState.update { state ->
+                    uiState.update { state ->
                         state.copy(
                             isPinging = state.isPinging + completionTracker.groupIds,
                             pendingProfileIds = state.pendingProfileIds + probeProfiles.map { it.id },
@@ -170,17 +170,17 @@ internal class SingboxSettingsProbes(
                         },
                         onProfileCompleted = completionTracker::complete,
                     )
-                    val groupIds = _uiState.value.groupProfiles.keys
+                    val groupIds = uiState.value.groupProfiles.keys
                     val refreshed = groupIds.associateWith { gid ->
                         profileDao.getByGroupIdLimited(gid, MAX_VISIBLE_PROFILES)
                     }
-                    _uiState.update { it.copy(groupProfiles = it.groupProfiles + refreshed) }
+                    uiState.update { it.copy(groupProfiles = it.groupProfiles + refreshed) }
                 }
             } finally {
                 if (generation == probeGeneration.get()) {
                     val profileIds = probeProfiles.map { it.id }.toSet()
                     val groupIds = probeProfiles.map { it.groupId }.toSet()
-                    _uiState.update { state ->
+                    uiState.update { state ->
                         state.copy(
                             isAutoSelecting = false,
                             isPinging = state.isPinging - groupIds,
@@ -200,7 +200,7 @@ internal class SingboxSettingsProbes(
                 (current ?: AtomicInteger(0)).apply { incrementAndGet() }
             }?.get() ?: 0
             if (count <= 0) return
-            _uiState.update {
+            uiState.update {
                 it.copy(
                     testingProfileIds = it.testingProfileIds + profileId,
                     pendingProfileIds = it.pendingProfileIds - profileId,
@@ -212,7 +212,7 @@ internal class SingboxSettingsProbes(
             if (current.decrementAndGet() <= 0) null else current
         }
         if (remaining != null) return
-        _uiState.update {
+        uiState.update {
             it.copy(
                 testingProfileIds = it.testingProfileIds - profileId,
                 pendingProfileIds = it.pendingProfileIds - profileId,

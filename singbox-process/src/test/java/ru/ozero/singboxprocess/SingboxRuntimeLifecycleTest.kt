@@ -13,12 +13,15 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import org.json.JSONObject
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -238,5 +241,26 @@ class SingboxRuntimeLifecycleTest {
             base.set(null, previousPath)
             done.setBoolean(null, initialized)
         }
+    }
+
+    @Test
+    fun `route observation is enabled for active runtime and removed on stop but excluded from probes`() = runBlocking {
+        val config = """{"outbounds":[{"type":"direct","tag":"direct"}]}"""
+        val observation = SingboxRuntime::class.java.getDeclaredField("routeObservation").apply { isAccessible = true }
+
+        SingboxRuntime.start(context, 1, -1, config, protector)
+        val validated = CommandServer.calls.single { it.startsWith("check:") }.removePrefix("check:")
+        assertNotNull(JSONObject(validated).getJSONObject("experimental").getJSONObject("clash_api"))
+        assertTrue(CommandServer.calls.contains("load:$validated"))
+        assertNotNull(observation.get(null))
+        SingboxRuntime.stop(1)
+        assertNull(observation.get(null))
+
+        CommandServer.calls.clear()
+        assertTrue(SingboxRuntime.startIfIdle(context, 2, config, protector))
+        assertTrue(CommandServer.calls.contains("check:$config"))
+        assertTrue(CommandServer.calls.contains("load:$config"))
+        assertNull(observation.get(null))
+        SingboxRuntime.stop(2)
     }
 }

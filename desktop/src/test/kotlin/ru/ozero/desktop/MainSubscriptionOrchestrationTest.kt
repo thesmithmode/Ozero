@@ -179,7 +179,7 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
         val preferences = DesktopPreferencesStore()
         preferences.save(DesktopUserPreferences())
         app(SettingsDestination.Singbox) {
-            click(onNode(hasTestTag("singbox_more_button")))
+
             click(onNode(hasTestTag("singbox_advanced_settings_button")))
             val sort = onNode(hasTestTag("singbox-sort-name"))
             blockWrites(DesktopPaths.current.preferences()) {
@@ -188,7 +188,7 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
                 singboxText("Не удалось сохранить порядок серверов sing-box.").assertExists()
             }
             assertFalse(preferences.load().singboxSortByName)
-            click(onNode(hasTestTag("singbox_more_button")))
+
             click(onNode(hasTestTag("singbox_advanced_settings_button")))
             click(sort)
             click(onNode(hasTestTag("singbox_advanced_back")))
@@ -198,7 +198,7 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
                 onNodeWithText("Local Alpha").fetchSemanticsNode().positionInRoot.y <
                     onNodeWithText("Local Zulu").fetchSemanticsNode().positionInRoot.y,
             )
-            click(onNode(hasTestTag("singbox_more_button")))
+
             click(onNode(hasTestTag("singbox_advanced_settings_button")))
             click(onNode(hasTestTag("singbox-sort-latency")))
             click(onNode(hasTestTag("singbox_advanced_back")))

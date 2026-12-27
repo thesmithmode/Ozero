@@ -26,13 +26,13 @@ object RawShareLinksParser {
     }
 
     fun parseSubscription(text: String, onRejectedModern: () -> Unit = {}): List<AbstractBean> {
-        if (EnterpriseVpnParser.matches(text) || isLocalProxyDocument(text)) return emptyList()
+        if (EnterpriseVpnParser.matches(text)) return emptyList()
+        val isLocalProxyDocument = runCatching {
+            text.length <= 128 * 1024 && JSONObject(text).optString("type") in setOf("tor", "psiphon")
+        }.getOrDefault(false)
+        if (isLocalProxyDocument) return emptyList()
         return parseStandardProfiles(text, onRejectedModern)
     }
-
-    private fun isLocalProxyDocument(text: String): Boolean = runCatching {
-        text.length <= 128 * 1024 && JSONObject(text).optString("type") in setOf("tor", "psiphon")
-    }.getOrDefault(false)
 
     private fun parseStandardProfiles(text: String, onRejectedModern: () -> Unit): List<AbstractBean> {
         val links = parseShareLinks(text, onRejectedModern)

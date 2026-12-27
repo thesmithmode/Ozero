@@ -69,8 +69,12 @@ class SingboxStorageUpgradeTest {
 
     @Test fun migrationProtectsLegacyAndPreservesExistingCiphertextAndPublicGroups() = runBlocking {
         val legacy = rawGroups.insert(SubscriptionGroup(name = "legacy", subscriptionUrl = url))
-        val public = rawGroups.insert(SubscriptionGroup(name = "public", subscriptionUrl = "https://example.invalid/list", isBuiltin = true))
-        val profile = rawProfiles.insert(ProxyProfile(groupId = legacy, name = "legacy", protocolType = 1, beanBlob = blob))
+        val public = rawGroups.insert(
+            SubscriptionGroup(name = "public", subscriptionUrl = "https://example.invalid/list", isBuiltin = true),
+        )
+        val profile = rawProfiles.insert(
+            ProxyProfile(groupId = legacy, name = "legacy", protocolType = 1, beanBlob = blob),
+        )
         val protectedId = ProtectedProxyProfileDao(rawProfiles, cipher).insert(
             ProxyProfile(groupId = legacy, name = "protected", protocolType = 1, beanBlob = blob),
         )
@@ -100,7 +104,10 @@ class SingboxStorageUpgradeTest {
         try {
             assertFalse(upgraded.subscriptionGroupDao().getById(id)!!.subscriptionUrl.contains("synthetic-secret"))
             assertFalse(upgraded.proxyProfileDao().getByGroupId(id).single().beanBlob.contentEquals(blob))
-            assertEquals(url, ProtectedSubscriptionGroupDao(upgraded.subscriptionGroupDao(), cipher).getById(id)!!.subscriptionUrl)
+            assertEquals(
+                url,
+                ProtectedSubscriptionGroupDao(upgraded.subscriptionGroupDao(), cipher).getById(id)!!.subscriptionUrl,
+            )
         } finally {
             upgraded.close()
             context.deleteDatabase(name)

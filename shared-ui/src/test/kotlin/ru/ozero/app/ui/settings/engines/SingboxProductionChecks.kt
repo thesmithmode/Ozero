@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.test.assertTrue
 
 internal fun SemanticsNodeInteractionsProvider.checkSingboxToolbar() {
-    val controls = listOf("back", "add", "ping_all", "refresh_all", "more")
+    val controls = listOf("back", "add", "ping_all", "refresh_all", "advanced_settings")
     var end = 0.dp
     for (control in controls) {
         val button = onNodeWithTag("singbox_${control}_button").assertIsDisplayed().assertIsEnabled()
@@ -40,10 +40,7 @@ internal fun SemanticsNodeInteractionsProvider.selectAutomaticGroup(group: Strin
     onNodeWithTag("singbox_bye_dpi_chain").assertIsOn()
     onNodeWithTag("singbox-profile-menu-$profile").performClick()
     onNodeWithText("Pin").assertIsEnabled().performClick()
-    onNodeWithTag("singbox_more_button").performClick()
-    onNodeWithTag("singbox-menu-auto").assertDoesNotExist()
-    onNodeWithText("Pin").assertDoesNotExist()
-    onNodeWithTag("singbox_advanced_settings_button").assertIsEnabled().performClick()
+    onNodeWithTag("singbox_more_button").assertDoesNotExist()
     onNodeWithTag("singbox-group-auto-$group").assertIsDisplayed().assertIsNotSelected().performClick()
 }
 

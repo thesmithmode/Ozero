@@ -49,7 +49,6 @@ import kotlin.test.assertTrue
 @Suppress("LargeClass", "TooManyFunctions")
 class StartSequenceCoordinatorBehaviorTest : StartSequenceFixture() {
 
-
     @Test
     fun `live singbox binder death hands protected TUN to the next auto candidate once`() = runTest {
         val first = FakeEnginePlugin(

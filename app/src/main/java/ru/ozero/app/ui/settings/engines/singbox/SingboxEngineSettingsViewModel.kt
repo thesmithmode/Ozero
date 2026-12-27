@@ -641,5 +641,4 @@ class SingboxEngineSettingsViewModel @Inject constructor(
 
     private suspend fun nextGroupOrder(): Int =
         (groupDao.getAll().maxOfOrNull { it.userOrder } ?: -1) + 1
-
 }

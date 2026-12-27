@@ -133,10 +133,16 @@ class DesktopSettingsScreenBranchMatrixTest {
         var selectedProfileId by mutableStateOf<String?>(null)
         var savedProfileId by mutableStateOf<String?>(null)
         var busyGroupId by mutableStateOf<String?>(ALL_SUBSCRIPTIONS_REFRESH_ID)
+        var advanced by mutableStateOf(false)
         setContent {
             Box(Modifier.size(900.dp, 2000.dp)) {
                 OzeroDesktopTheme {
                     SingboxProfileSettingsScreen(
+                        advanced = advanced,
+                        navigation = SingboxNavigationActions(
+                            onOpenAdvanced = { advanced = true },
+                            onAdvancedBack = { advanced = false },
+                        ),
                         importInputs = SingboxImportInputs(
                             profile = mainProfile,
                             profileId = "main-profile",
@@ -174,7 +180,8 @@ class DesktopSettingsScreenBranchMatrixTest {
             }
         }
 
-        onNodeWithTag("singbox_more_button").performClick()
+        onNodeWithTag("singbox_advanced_settings_button").performClick()
+        onNodeWithTag("singbox_advanced_more_button").performClick()
         onNodeWithText("Состояние").performClick()
         singboxText("Обновляются все подписки…").assertExists()
         singboxText(
@@ -182,6 +189,7 @@ class DesktopSettingsScreenBranchMatrixTest {
                 "профиль из подписки.",
         ).assertExists()
         onNodeWithText("Отмена").performClick()
+        onNodeWithTag("singbox_advanced_back").performClick()
         verifySubscriptionDiagnostics(groups)
         listOf(
             "Не удалось проверить TLS-сертификат подписки.",
@@ -201,17 +209,20 @@ class DesktopSettingsScreenBranchMatrixTest {
         onNodeWithText("Обновить все").assertDoesNotExist()
         busyGroupId = AUTO_SUBSCRIPTIONS_REFRESH_ID
         waitForIdle()
-        onNodeWithTag("singbox_more_button").performClick()
+        onNodeWithTag("singbox_advanced_settings_button").performClick()
+        onNodeWithTag("singbox_advanced_more_button").performClick()
         onNodeWithText("Состояние").performClick()
         singboxText("Выполняется автообновление подписок…").assertExists()
         onNodeWithText("Отмена").performClick()
+        onNodeWithTag("singbox_advanced_back").performClick()
 
         busyGroupId = null
         selectedProfileId = "main-profile"
         waitForIdle()
         singboxText("Main profile").assertIsSelected().assertIsEnabled()
         singboxText("Звено 1").assertExists()
-        onNodeWithTag("singbox_more_button").performClick()
+        onNodeWithTag("singbox_advanced_settings_button").performClick()
+        onNodeWithTag("singbox_advanced_more_button").performClick()
         onNodeWithText("Локальный профиль").performClick()
         onNodeWithText("Выбор сохранён").assertDoesNotExist()
         singboxText("Сохранить выбранный профиль").assertIsEnabled()
@@ -224,6 +235,7 @@ class DesktopSettingsScreenBranchMatrixTest {
         waitForIdle()
         singboxText("Выбор сохранён").assertExists()
         onNodeWithText("Отмена").performClick()
+        onNodeWithTag("singbox_advanced_back").performClick()
 
         onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG)
             .performScrollToKey("subscription:source-tls_certificate")
@@ -235,15 +247,19 @@ class DesktopSettingsScreenBranchMatrixTest {
         waitForIdle()
         assertTrue("insecure:source-tls_certificate" in events, events.toString())
         onNodeWithText("Отмена").performClick()
-        onNodeWithTag("singbox_more_button").performClick()
+        onNodeWithTag("singbox_advanced_settings_button").performClick()
+        onNodeWithTag("singbox_advanced_more_button").performClick()
         onNodeWithText("Локальный профиль").performClick()
         singboxText("Import diagnostic").assertExists()
         singboxText("Preferences diagnostic").assertExists()
         onNodeWithText("Отмена").performClick()
-        onNodeWithTag("singbox_more_button").performClick()
+        onNodeWithTag("singbox_advanced_back").performClick()
+        onNodeWithTag("singbox_advanced_settings_button").performClick()
+        onNodeWithTag("singbox_advanced_more_button").performClick()
         onNodeWithText("Состояние").performClick()
         singboxText("Global subscription diagnostic").assertExists()
         onNodeWithText("Отмена").performClick()
+        onNodeWithTag("singbox_advanced_back").performClick()
 
         verifySingboxShareLinkImport()
     }

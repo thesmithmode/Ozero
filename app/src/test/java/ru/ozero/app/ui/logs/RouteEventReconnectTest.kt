@@ -62,7 +62,9 @@ class RouteEventReconnectTest {
     fun `failed clear remains pending for the next poll`() = runTest {
         val snapshots = RouteEventSnapshots()
         val failing = object : RouteEventSource {
-            override suspend fun clearBefore(cutoffNanos: Long) { error("disconnected") }
+            override suspend fun clearBefore(cutoffNanos: Long) {
+                error("disconnected")
+            }
             override suspend fun read() = listOf(old)
         }
         val remote = FakeRouteSource(mutableListOf(10L to old, 30L to later))
@@ -103,7 +105,10 @@ class RouteEventReconnectTest {
         private val pause: CompletableDeferred<Unit>? = null,
     ) : RouteEventSource {
         override suspend fun clearBefore(cutoff: Long) {
-            pause?.let { it.complete(Unit); CompletableDeferred<Unit>().await() }
+            pause?.let {
+                it.complete(Unit)
+                CompletableDeferred<Unit>().await()
+            }
             events.removeAll { it.first < cutoff }
         }
         override suspend fun read(): List<RouteLogEvent> = events.map { it.second }

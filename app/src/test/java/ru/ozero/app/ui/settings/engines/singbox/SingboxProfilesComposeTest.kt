@@ -183,10 +183,36 @@ class SingboxProfilesComposeTest {
     }
 
     @Test
+    fun autoRowFollowsGroupPresenceEvenWithMissingPin() {
+        render(state.value.copy(groups = emptyList(), pinnedProfileId = 99L, selectedProfileId = 99L))
+        compose.onNodeWithTag("singbox_auto_mode_item").assertDoesNotExist()
+        compose.onNodeWithTag("singbox_auto_divider").assertDoesNotExist()
+        compose.onNodeWithTag("singbox_more_button").assertDoesNotExist()
+        update { copy(groups = listOf(group)) }
+        compose.onNodeWithTag("singbox_auto_mode_item").assertExists()
+        compose.onNodeWithTag("singbox_auto_divider").assertExists()
+    }
+
+    @Test
     @Config(qualifiers = "w360dp-h1100dp")
     fun missingPinnedProfileCanBeUnpinnedThroughAndroidOptions() {
-        render(state.value.copy(pinnedProfileId = 99L, selectedProfileId = 99L))
-        compose.onNodeWithTag("singbox_more_button").performClick()
+        state.value = state.value.copy(pinnedProfileId = 99L, selectedProfileId = 99L)
+        every { model.state } returns state
+        val advanced = androidx.compose.runtime.mutableStateOf(false)
+        compose.setContent {
+            OzeroTheme {
+                if (advanced.value) {
+                    SingboxAdvancedSettingsScreen(onBack = { advanced.value = false }, viewModel = model)
+                } else {
+                    SingboxEngineSettingsScreen(
+                        onBack = {}, onOpenAdvanced = { advanced.value = true },
+                        viewModel = model, chainViewModel = chainModel,
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("singbox_advanced_settings_button").performClick()
+        compose.onNodeWithTag("singbox_advanced_more_button").performClick()
         text(R.string.saved_strategy_unpin).performClick()
         verify(exactly = 1) { model.onUnpinProfile(99L) }
     }
@@ -628,7 +654,7 @@ class SingboxProfilesComposeTest {
                 )
             }
         }
-        compose.onNodeWithTag("singbox_more_button").performClick()
+
         compose.onNodeWithTag("singbox_advanced_settings_button").performClick()
         compose.onNodeWithTag("singbox_back_button").performClick()
         compose.runOnIdle {

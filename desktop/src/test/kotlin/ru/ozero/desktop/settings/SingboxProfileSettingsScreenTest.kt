@@ -157,7 +157,7 @@ class SingboxProfileSettingsScreenTest {
     @Test
     fun `automatic selection does not claim cached servers are available`() = runComposeUiTest {
         val events = mutableListOf<String>()
-        val initial = Model(snapshot = stopped, automaticSelected = true)
+        val initial = Model(snapshot = stopped, automaticSelected = true, subscriptions = listOf(group("one", "One", 0)))
         val update = render(initial, events)
 
         onNodeWithTag("singbox_auto_mode_item").assertIsSelected()
@@ -169,6 +169,21 @@ class SingboxProfileSettingsScreenTest {
         onNodeWithText("Нет доступных маршрутов. Проверьте подписки и цепочку.").assertExists()
         onAllNodesWithText("Доступные серверы:", substring = true).assertCountEquals(0)
         assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun `automatic row follows groups and settings opens directly`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val empty = Model(snapshot = stopped, automaticSelected = true, pinned = "missing")
+        val update = render(empty, events, width = 360)
+        onNodeWithTag("singbox_auto_mode_item").assertDoesNotExist()
+        onNodeWithTag("singbox_auto_divider").assertDoesNotExist()
+        onNodeWithTag("singbox_more_button").assertDoesNotExist()
+        onNodeWithTag("singbox_advanced_settings_button").performClick()
+        onNodeWithTag("singbox_advanced_back").performClick()
+        update(empty.copy(subscriptions = listOf(group("one", "One", 0))))
+        onNodeWithTag("singbox_auto_mode_item").assertIsDisplayed()
+        onNodeWithTag("singbox_auto_divider").assertExists()
     }
 
     @Test
@@ -530,14 +545,16 @@ class SingboxSubscriptionPolicyScreenTest {
         onNodeWithTag("singbox_restore_defaults_button").performScrollTo().assertIsNotEnabled()
         onNodeWithTag("singbox_advanced_back").performClick()
         onNodeWithTag("singbox_cancel_ping_button").performClick()
-        onNodeWithTag("singbox_more_button").performClick()
+        onNodeWithTag("singbox_advanced_settings_button").performClick()
+        onNodeWithTag("singbox_advanced_more_button").performClick()
         onNodeWithText("Состояние").performClick()
         onNodeWithText("failure").assertExists()
         onNodeWithText("Отмена").performClick()
-        onNodeWithTag("singbox_more_button").assertExists()
+        onNodeWithTag("singbox_advanced_back").performClick()
+        onNodeWithTag("singbox_advanced_settings_button").assertExists()
         update(initial.copy(advanced = false, probe = initial.probe.copy(running = false, cleanupPending = true)))
         onNodeWithTag("singbox_cancel_ping_button").performClick()
-        onNodeWithTag("singbox_more_button").performClick()
+
         onNodeWithTag("singbox_advanced_settings_button").performClick()
         onNodeWithTag("singbox_adv_ping_all").performScrollTo().assertIsNotEnabled()
         onNodeWithTag("singbox-sort-name").performScrollTo().assertIsNotEnabled()
@@ -573,7 +590,7 @@ class SingboxSubscriptionPolicyScreenTest {
                 )
             }
         }
-        onNodeWithTag("singbox_more_button").performClick()
+
         onNodeWithTag("singbox_advanced_settings_button").performClick()
         onNodeWithTag("singbox_advanced_back").performClick()
         assertEquals(listOf("open", "back"), events)
@@ -623,7 +640,8 @@ class SingboxSubscriptionPolicyScreenTest {
     fun `missing pinned profile can be unpinned from options at 360 dp`() = runComposeUiTest {
         val events = mutableListOf<String>()
         render(Model(snapshot = stopped, pinned = "missing"), events, width = 360)
-        onNodeWithTag("singbox_more_button").performClick()
+        onNodeWithTag("singbox_advanced_settings_button").performClick()
+        onNodeWithTag("singbox_advanced_more_button").performClick()
         onNodeWithText("Открепить").performClick()
         assertTrue("unpin:missing" in events)
     }
@@ -632,7 +650,8 @@ class SingboxSubscriptionPolicyScreenTest {
     fun `missing pin cannot be cleared while another session is active`() = runComposeUiTest {
         val events = mutableListOf<String>()
         render(Model(snapshot = stopped, pinned = "missing", anotherSession = true), events, width = 360)
-        onNodeWithTag("singbox_more_button").performClick()
+        onNodeWithTag("singbox_advanced_settings_button").performClick()
+        onNodeWithTag("singbox_advanced_more_button").performClick()
         onNodeWithText("Открепить").assertIsNotEnabled()
         assertTrue(events.none { it.startsWith("unpin:") })
     }
@@ -1118,6 +1137,29 @@ class SingboxSubscriptionSettingsScreenTest {
         }
 
     @Test
+    fun `advanced settings remain editable during an active session without starting a probe`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val initial = Model(
+            snapshot = stopped.copy(state = DesktopVpnController.State.VERIFIED),
+            advanced = true, subscriptions = listOf(group("one", "One", 0)),
+        )
+        val update = render(initial, events)
+        onNodeWithTag("singbox_advanced_more_button")
+            .assert(hasContentDescription(DesktopStrings.get("singbox_actions_section", "ru")))
+        onNodeWithTag("singbox-sort-name").assertIsEnabled().performClick()
+        singboxText("Google").assertIsEnabled().performClick()
+        onNodeWithTag("singbox_probe_timeout_slider").performScrollTo().assertIsEnabled()
+        onNodeWithTag("singbox_adv_ping_all").performScrollTo().assertIsNotEnabled()
+        onNodeWithTag("singbox_restore_defaults_button").performScrollTo().assertIsNotEnabled()
+        assertEquals(listOf("sort:true", "dns:google"), events)
+        update(initial.copy(snapshot = initial.snapshot.copy(operationPending = true)))
+        onNodeWithTag("singbox-sort-name").performScrollTo().assertIsNotEnabled()
+        singboxText("Google").assertIsNotEnabled()
+        onNodeWithTag("singbox_probe_timeout_slider").performScrollTo().assertIsNotEnabled()
+        onNodeWithTag("singbox_adv_ping_all").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test
     fun `advanced controls update sorting and refresh subscriptions`() = runComposeUiTest {
         val events = mutableListOf<String>()
         render(Model(snapshot = stopped, advanced = true, subscriptions = listOf(group("one", "One", 0))), events)
@@ -1292,6 +1334,7 @@ private fun ComposeUiTest.render(
                         importError = model.importError,
                         preferencesError = model.preferencesError,
                     ),
+                    dns = SingboxDnsSelection(onPresetSelected = { events += "dns:$it" }),
                     connectionSnapshot = model.snapshot,
                     subscriptionState = SingboxSubscriptionState(
                         subscriptions = model.subscriptions,
@@ -1396,24 +1439,28 @@ internal fun ComposeUiTest.singboxGroupText(
 
 @OptIn(ExperimentalTestApi::class)
 private fun ComposeUiTest.openLocalProfile() {
-    onNodeWithTag("singbox_more_button").performClick()
+    onNodeWithTag("singbox_advanced_settings_button").performClick()
+    onNodeWithTag("singbox_advanced_more_button").performClick()
     onNodeWithText("Локальный профиль").performClick()
 }
 
 @OptIn(ExperimentalTestApi::class)
 private fun ComposeUiTest.closeLocalProfile() {
     onNodeWithText("Отмена").performClick()
+    onNodeWithTag("singbox_advanced_back").performClick()
 }
 
 @OptIn(ExperimentalTestApi::class)
 private fun ComposeUiTest.openStatus() {
-    onNodeWithTag("singbox_more_button").performClick()
+    onNodeWithTag("singbox_advanced_settings_button").performClick()
+    onNodeWithTag("singbox_advanced_more_button").performClick()
     onNodeWithText("Состояние").performClick()
 }
 
 @OptIn(ExperimentalTestApi::class)
 private fun ComposeUiTest.closeStatus() {
     onNodeWithText("Отмена").performClick()
+    onNodeWithTag("singbox_advanced_back").performClick()
 }
 
 @OptIn(ExperimentalTestApi::class)

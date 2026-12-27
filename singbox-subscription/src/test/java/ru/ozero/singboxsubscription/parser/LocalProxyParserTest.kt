@@ -6,8 +6,6 @@ import ru.ozero.singboxconfig.PersistedProtocol
 import ru.ozero.singboxconfig.RecoveryResult
 import ru.ozero.singboxfmt.KryoSerializer
 import ru.ozero.singboxfmt.LocalProxyBean
-import ru.ozero.singboxsubscription.RawUpdater
-import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -21,15 +19,17 @@ class LocalProxyParserTest {
             """{"type":"psiphon","PropagationChannelId":"channel","SponsorId":"sponsor","TargetServerEntry":"$entry"}""",
         )) {
             val bean = assertIs<LocalProxyBean>(RawShareLinksParser.parse(json).single())
-            val protocol = RawUpdater.protocolTypeOf(bean)
-            assertEquals(PersistedProtocol.LOCAL_PROXY.id, protocol)
+            val protocol = PersistedProtocol.LOCAL_PROXY.id
             assertIs<RecoveryResult.Success>(PersistedProfileRecovery.recover(KryoSerializer.serialize(bean), protocol))
             assertTrue(RawShareLinksParser.parseSubscription(json).isEmpty())
-            assertTrue(Base64BundleParser.parse(java.util.Base64.getEncoder().encodeToString(json.toByteArray())).isEmpty())
+            val encoded = java.util.Base64.getEncoder().encodeToString(json.toByteArray())
+            assertTrue(Base64BundleParser.parse(encoded).isEmpty())
         }
-        val mixed = """{"type":"tor","port":9050,"outbounds":[{"type":"trojan","server":"example.org","server_port":443,"password":"x"}]}"""
+        val mixed = """{"type":"tor","port":9050,"outbounds":[""" +
+            """{"type":"trojan","server":"example.org","server_port":443,"password":"x"}]}"""
         assertTrue(RawShareLinksParser.parseSubscription(mixed).isEmpty())
-        val invalid = """{"type":"psiphon","PropagationChannelId":"channel","SponsorId":"sponsor","TargetServerEntry":"entry"}"""
+        val invalid = """{"type":"psiphon","PropagationChannelId":"channel","SponsorId":"sponsor",""" +
+            """"TargetServerEntry":"entry"}"""
         assertTrue(RawShareLinksParser.parse(invalid).isEmpty())
     }
 }

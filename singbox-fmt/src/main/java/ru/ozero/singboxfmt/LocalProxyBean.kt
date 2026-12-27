@@ -10,13 +10,18 @@ class LocalProxyBean : ManualProfileBean() {
     var targetServerEntry: String = ""
     var egressRegion: String = ""
 
-    fun isValid(): Boolean = serverAddress == "127.0.0.1" && serverPort in 1..65535 &&
+    fun isValid(): Boolean = serverAddress == "127.0.0.1" &&
+        serverPort in 1..65535 &&
         when (protocol) {
-            "tor" -> propagationChannelId.isEmpty() && sponsorId.isEmpty() &&
-                targetServerEntry.isEmpty() && egressRegion.isEmpty()
+            "tor" -> propagationChannelId.isEmpty() &&
+                sponsorId.isEmpty() &&
+                targetServerEntry.isEmpty() &&
+                egressRegion.isEmpty()
             "psiphon" -> listOf(propagationChannelId, sponsorId).all {
                 it.isNotBlank() && it.length <= 65536 && it.none(Char::isISOControl)
-            } && targetServerEntry.length in 32..65536 && targetServerEntry.length % 2 == 0 &&
+            } &&
+                targetServerEntry.length in 32..65536 &&
+                targetServerEntry.length % 2 == 0 &&
                 targetServerEntry.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' } &&
                 (egressRegion.isEmpty() || Regex("[A-Z]{2}").matches(egressRegion))
             else -> false
@@ -25,7 +30,9 @@ class LocalProxyBean : ManualProfileBean() {
     fun toJson(): String {
         require(isValid()) { "Invalid local proxy profile" }
         val json = JSONObject().put("type", protocol)
-        if (protocol == "tor") json.put("port", serverPort) else {
+        if (protocol == "tor") {
+            json.put("port", serverPort)
+        } else {
             json.put("PropagationChannelId", propagationChannelId)
                 .put("SponsorId", sponsorId).put("TargetServerEntry", targetServerEntry)
             if (egressRegion.isNotEmpty()) json.put("EgressRegion", egressRegion)
@@ -55,7 +62,8 @@ class LocalProxyBean : ManualProfileBean() {
                     propagationChannelId = requireNotNull(json.get("PropagationChannelId") as? String)
                     sponsorId = requireNotNull(json.get("SponsorId") as? String)
                     targetServerEntry = requireNotNull(json.get("TargetServerEntry") as? String)
-                    egressRegion = if (json.has("EgressRegion")) requireNotNull(json.get("EgressRegion") as? String) else ""
+                    egressRegion =
+                        if (json.has("EgressRegion")) requireNotNull(json.get("EgressRegion") as? String) else ""
                 }
                 require(isValid())
             }

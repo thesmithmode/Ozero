@@ -145,12 +145,29 @@ internal class DesktopAutoRecovery(
 
     fun eligibleOnCurrentNetwork(state: DesktopAppState): Boolean = next == previous.nextOnCurrentNetwork(state)
 
+    suspend fun rejectRoutingFailure(
+        runtime: DesktopPolicyRuntime,
+        switch: DesktopEngineSwitch,
+        attempt: DesktopEngineSwitch.Cancellation,
+        retryGuard: DesktopEngineSwitch.RetryGuard?,
+        message: String,
+        current: () -> Boolean,
+        eligible: () -> Boolean,
+        routes: () -> Set<DesktopVpnRouteOwner>? = DesktopVpnRoutes::snapshot,
+    ): DesktopEngineStartOutcome {
+        val cleanup = cleanupSession(runtime, attempt, current, eligible, routes, retainGuard = true)
+        return switch.connect(next, listOf(cleanup), attempt, allowReplacement = false, retryGuard = retryGuard) {
+            DesktopEngineStartOutcome.Failed(true, message)
+        }.withRecoveryCleanup(runtime)
+    }
+
     fun cleanupSession(
         runtime: DesktopPolicyRuntime,
         attempt: DesktopEngineSwitch.Cancellation,
         current: () -> Boolean,
         eligible: () -> Boolean,
         routes: () -> Set<DesktopVpnRouteOwner>? = DesktopVpnRoutes::snapshot,
+        retainGuard: Boolean = false,
     ): DesktopEngineSwitch.Session {
         var pending = true
         var transfer: java.util.concurrent.CompletableFuture<Boolean>? = null
@@ -172,7 +189,7 @@ internal class DesktopAutoRecovery(
         ).also { cleanupSession ->
             cleanupSession.cancelCleanup = {
                 val started = transfer
-                if (started == null) {
+                if (started == null || retainGuard) {
                     true
                 } else {
                     val cleanup = started.handle { _, _ -> Unit }

@@ -12,6 +12,44 @@ SPEC.loader.exec_module(staging)
 
 
 class StagingTest(unittest.TestCase):
+    def test_android_disables_inproxy_for_test_dependency_list_and_build(self):
+        for target in ('arm64-v8a', 'x86_64', 'linux-x86_64', 'windows-x86_64'):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                android = target in ('arm64-v8a', 'x86_64')
+                calls = []
+
+                def command(args, cwd, env=None, capture=False):
+                    if args[:2] == ['git', 'checkout']:
+                        (cwd / 'LICENSE').write_text('license')
+                    if args[:2] == ['git', 'rev-parse']:
+                        return staging.REVISION
+                    if args[:3] == ['go', 'env', 'GOVERSION']:
+                        return 'go' + staging.GO_VERSION
+                    if args[:2] in (['go', 'test'], ['go', 'list'], ['go', 'build']):
+                        calls.append((args, env.copy()))
+                    if args[:2] == ['go', 'list']:
+                        return ''
+                    if args[:2] == ['go', 'build']:
+                        Path(args[args.index('-o') + 1]).write_bytes(b'binary')
+
+                def prepare(source, env):
+                    env['GOFLAGS'] = '-mod=readonly -modfile=../ozero-build.mod'
+
+                config = ({'GOOS': 'android' if android else 'linux', 'GOARCH': 'amd64'},
+                          target.startswith('windows'))
+                with patch.object(staging, 'ROOT', root), patch.object(staging, 'target_config', return_value=config), \
+                        patch.object(staging, 'command', side_effect=command), \
+                        patch.object(staging, 'prepare_dependencies', side_effect=prepare), \
+                        patch.object(staging, 'smoke_native'):
+                    staging.stage(target, None)
+                self.assertEqual([args[1] for args, _ in calls], ['test', 'list', 'build'])
+                for args, env in calls:
+                    flags = env['GOFLAGS'].split()
+                    self.assertIn('-mod=readonly', flags)
+                    self.assertEqual('-tags=PSIPHON_DISABLE_INPROXY' in flags, android)
+                    self.assertNotIn('-checklinkname=0', flags + args)
+
     def test_download_preserves_pinned_files_and_accepts_verified_additional_sums(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

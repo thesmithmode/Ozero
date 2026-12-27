@@ -1,57 +1,17 @@
 package ru.ozero.app.ui.settings.engines.singbox
 
-import android.content.Context
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.mutablePreferencesOf
-import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
-import io.mockk.mockk
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.setMain
-import org.junit.jupiter.api.AfterEach
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import ru.ozero.enginesingbox.SINGBOX_AUTO_GROUP_KEY
-import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
-import ru.ozero.enginesingbox.SINGBOX_PIN_IDENTITY_KEY
-import ru.ozero.enginesingbox.singboxExcludedCountriesKey
-import ru.ozero.singboxroom.dao.ProxyChainDao
-import ru.ozero.singboxroom.dao.ProxyProfileDao
-import ru.ozero.singboxroom.dao.SubscriptionGroupDao
-import ru.ozero.singboxfmt.AbstractBean
-import ru.ozero.singboxfmt.KryoSerializer
-import ru.ozero.singboxconfig.PersistedProfileRecovery
-import ru.ozero.singboxconfig.PersistedProtocol
-import ru.ozero.singboxconfig.RecoveryResult
-import ru.ozero.singboxfmt.LocalProxyBean
-import ru.ozero.singboxfmt.VLESSBean
-import ru.ozero.singboxroom.entity.ProxyChainStep
-import ru.ozero.singboxroom.entity.ProxyProfile
-import ru.ozero.singboxroom.entity.SubscriptionGroup
 import ru.ozero.singboxsubscription.GroupSeeder
-import ru.ozero.singboxsubscription.RawUpdater
 import java.io.ByteArrayInputStream
-import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 class SingboxEngineSettingsViewModelCoverageTest : SingboxSettingsViewModelTestFixture() {
 

@@ -120,7 +120,8 @@ internal fun ProxyProfile.runtimeBeanPayload(): List<Byte> =
             if (manual != null) {
                 // Recovery created a fresh bean. Ignore label edits and retain only a digest.
                 manual.name = ""
-                return@runCatching MessageDigest.getInstance("SHA-256").digest(KryoSerializer.serialize(manual)).toList()
+                return@runCatching MessageDigest.getInstance("SHA-256")
+                    .digest(KryoSerializer.serialize(manual)).toList()
             }
             ConfigBuilder.buildSingboxConfigFromCanonical(
                 ConfigBuilder.canonicalBean(recovered.bean),

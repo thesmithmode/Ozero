@@ -1,50 +1,21 @@
 package ru.ozero.app.ui.settings.engines.singbox
 
-import android.os.ParcelFileDescriptor
-import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.byteArrayPreferencesKey
-import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.mutablePreferencesOf
-import androidx.datastore.preferences.core.stringSetPreferencesKey
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
-import ru.ozero.enginesingbox.RoutedProbeResult
-import ru.ozero.enginesingbox.SingboxEngine
-import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
-import ru.ozero.enginescore.EngineConfig
-import ru.ozero.enginescore.EngineId
-import ru.ozero.enginescore.VpnSocketProtector
-import ru.ozero.enginescore.VpnSocketProtectorHolder
-import ru.ozero.enginescore.settings.AppMode
-import ru.ozero.enginescore.settings.ByeDpiUiSettings
-import ru.ozero.enginescore.settings.HostsMode
 import ru.ozero.enginescore.settings.SettingsModel
-import ru.ozero.enginescore.settings.SettingsRepository
-import ru.ozero.enginescore.settings.SplitTunnelMode
-import ru.ozero.enginescore.settings.TrafficMode
 import ru.ozero.singboxconfig.PersistedProtocol
 import ru.ozero.singboxfmt.EnterpriseVpnBean
 import ru.ozero.singboxfmt.AbstractBean
 import ru.ozero.singboxfmt.KryoSerializer
-import ru.ozero.singboxfmt.VLESSBean
-import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.entity.ProxyProfile
-import java.net.InetAddress
-import java.net.ServerSocket
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -57,14 +28,16 @@ class SingboxProbeServiceBatchTest : SingboxProbeServiceTestFixture() {
         val manual = ProxyProfile(
             id = 910L, groupId = 1L, name = "manual",
             protocolType = PersistedProtocol.ENTERPRISE_VPN.id,
-            beanBlob = KryoSerializer.serialize(EnterpriseVpnBean().apply {
-                protocol = "ikev2"
-                serverAddress = "192.0.2.1"
-                serverPort = 500
-                serverName = "vpn.example.org"
-                username = "user"
-                password = "password"
-            }),
+            beanBlob = KryoSerializer.serialize(
+                EnterpriseVpnBean().apply {
+                    protocol = "ikev2"
+                    serverAddress = "192.0.2.1"
+                    serverPort = 500
+                    serverName = "vpn.example.org"
+                    username = "user"
+                    password = "password"
+                },
+            ),
         )
         knownProfiles[manual.id] = manual
         val ordinary = makeProfile(911L, "valid.example", 443)
@@ -85,19 +58,23 @@ class SingboxProbeServiceBatchTest : SingboxProbeServiceTestFixture() {
         val manual = ProxyProfile(
             id = 912L, groupId = 1L, name = "manual",
             protocolType = PersistedProtocol.ENTERPRISE_VPN.id,
-            beanBlob = KryoSerializer.serialize(EnterpriseVpnBean().apply {
-                protocol = "ikev2"
-                serverAddress = "192.0.2.1"
-                serverPort = 500
-                serverName = "vpn.example.org"
-                username = "user"
-                password = "password"
-            }),
+            beanBlob = KryoSerializer.serialize(
+                EnterpriseVpnBean().apply {
+                    protocol = "ikev2"
+                    serverAddress = "192.0.2.1"
+                    serverPort = 500
+                    serverName = "vpn.example.org"
+                    username = "user"
+                    password = "password"
+                },
+            ),
         )
         knownProfiles[manual.id] = manual
-        val prefs = MutableStateFlow<Preferences>(mutablePreferencesOf(
-            selectedProfileKey to manual.id, beanKey to manual.beanBlob,
-        ))
+        val prefs = MutableStateFlow<Preferences>(
+            mutablePreferencesOf(
+                selectedProfileKey to manual.id, beanKey to manual.beanBlob,
+            ),
+        )
         val ordinary = makeProfile(913L, "valid.example", 443)
         SingboxProbeService(dao, flowDataStore(prefs), FakeProfileProbe(mapOf("valid.example:443" to 1)))
             .probeAndAutoSelect(listOf(ordinary))
@@ -115,9 +92,11 @@ class SingboxProbeServiceBatchTest : SingboxProbeServiceTestFixture() {
             beanBlob = byteArrayOf(1, 2, 3),
         )
         knownProfiles[manual.id] = manual
-        val prefs = MutableStateFlow<Preferences>(mutablePreferencesOf(
-            selectedProfileKey to manual.id, beanKey to manual.beanBlob,
-        ))
+        val prefs = MutableStateFlow<Preferences>(
+            mutablePreferencesOf(
+                selectedProfileKey to manual.id, beanKey to manual.beanBlob,
+            ),
+        )
         val ordinary = makeProfile(915L, "valid.example", 443)
         SingboxProbeService(dao, flowDataStore(prefs), FakeProfileProbe(mapOf("valid.example:443" to 1)))
             .probeAndAutoSelect(listOf(ordinary))

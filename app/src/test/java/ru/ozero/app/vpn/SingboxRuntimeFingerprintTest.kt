@@ -22,15 +22,20 @@ class SingboxRuntimeFingerprintTest {
 
     @Test
     fun `manual fingerprint ignores labels but detects credential changes without retaining the password`() {
-        fun endpoint(label: String, secret: String) = profile(2, KryoSerializer.serialize(EnterpriseVpnBean().apply {
-            protocol = "ikev2"
-            serverAddress = "192.0.2.1"
-            serverPort = 500
-            serverName = "vpn.example.org"
-            username = "user"
-            password = secret
-            name = label
-        })).copy(protocolType = PersistedProtocol.ENTERPRISE_VPN.id)
+        fun endpoint(label: String, secret: String) = profile(
+            2,
+            KryoSerializer.serialize(
+                EnterpriseVpnBean().apply {
+                    protocol = "ikev2"
+                    serverAddress = "192.0.2.1"
+                    serverPort = 500
+                    serverName = "vpn.example.org"
+                    username = "user"
+                    password = secret
+                    name = label
+                },
+            ),
+        ).copy(protocolType = PersistedProtocol.ENTERPRISE_VPN.id)
         val first = endpoint("work", "private-password").runtimeBeanPayload()
         assertEquals(first, endpoint("work renamed", "private-password").runtimeBeanPayload())
         assertNotEquals(first, endpoint("work", "new-password").runtimeBeanPayload())
@@ -39,22 +44,30 @@ class SingboxRuntimeFingerprintTest {
 
     @Test
     fun `manual endpoint never participates in automatic restarts`() {
-        val enterprise = profile(2, KryoSerializer.serialize(EnterpriseVpnBean().apply {
-            protocol = "ikev2"
-            serverAddress = "192.0.2.1"
-            serverPort = 500
-            serverName = "vpn.example.org"
-            username = "user"
-            password = "password"
-        })).copy(protocolType = PersistedProtocol.ENTERPRISE_VPN.id)
+        val enterprise = profile(
+            2,
+            KryoSerializer.serialize(
+                EnterpriseVpnBean().apply {
+                    protocol = "ikev2"
+                    serverAddress = "192.0.2.1"
+                    serverPort = 500
+                    serverName = "vpn.example.org"
+                    username = "user"
+                    password = "password"
+                },
+            ),
+        ).copy(protocolType = PersistedProtocol.ENTERPRISE_VPN.id)
         val ordinary = profile(1, validBlob(1))
         val selected = prefs(selected = SingboxEngine.SELECTED_AUTO)
         val initial = singboxRuntimeFingerprint(selected, listOf(ordinary), emptyList())
         val updated = singboxRuntimeFingerprint(selected, listOf(ordinary, enterprise), emptyList())
         assertEquals(initial, updated)
-        assertEquals(enterprise.id, singboxRuntimeFingerprint(
-            prefs(selected = enterprise.id), listOf(enterprise), emptyList(),
-        ).selectedProfile?.id)
+        assertEquals(
+            enterprise.id,
+            singboxRuntimeFingerprint(
+                prefs(selected = enterprise.id), listOf(enterprise), emptyList(),
+            ).selectedProfile?.id,
+        )
     }
 
     @Test

@@ -166,11 +166,7 @@ internal object SingboxRuntime {
             "start role=$runtimeRole owner=$ownerId configLen=${singboxJsonConfig.length} fd=$tunFd",
         )
 
-        val socketFile = File(basePath, "command.sock")
-        if (socketFile.exists()) {
-            socketFile.delete()
-            PersistentLoggers.debug(TAG, "cleaned stale command.sock")
-        }
+        cleanStaleCommandSocket()
 
         val failureDiagnostics = NativeFailureDiagnostics()
         val platform = OzeroPlatformInterface(
@@ -245,6 +241,14 @@ internal object SingboxRuntime {
         }
         persistCheckpoint("runtime-started role=$runtimeRole owner=$ownerId fd=$tunFd")
         PersistentLoggers.info(TAG, "runtime started role=$runtimeRole owner=$ownerId fd=$tunFd")
+    }
+
+    private fun cleanStaleCommandSocket() {
+        val socketFile = File(basePath, "command.sock")
+        if (socketFile.exists()) {
+            socketFile.delete()
+            PersistentLoggers.debug(TAG, "cleaned stale command.sock")
+        }
     }
 
     suspend fun stop(ownerId: Long? = null) = withContext(Dispatchers.Main.immediate) {

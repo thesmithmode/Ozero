@@ -55,7 +55,9 @@ class EnterpriseVpnParserTest {
             assertNull(EnterpriseVpnParser.parse(input.replace(parsed.healthCheckUrl, url)), url)
         }
         assertNull(EnterpriseVpnParser.parse(input.dropLast(1) + ",\"health_check_url\":\"https://a/generate_204\"}"))
-        assertNull(EnterpriseVpnParser.parse(profile(ike.dropLast(1) + ",\"health_check_url\":\"https://a/generate_204\"}")))
+        assertNull(
+            EnterpriseVpnParser.parse(profile(ike.dropLast(1) + ",\"health_check_url\":\"https://a/generate_204\"}")),
+        )
     }
 
     @Test

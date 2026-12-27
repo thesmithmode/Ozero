@@ -495,7 +495,8 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
         withApp(singboxSettingsScrollState = reopenedScroll) {
             clickDock("Настройки")
             clickText("Sing-box")
-            onNodeWithTag("singbox_more_button").performClick()
+            onNodeWithTag("singbox_advanced_settings_button").performClick()
+            onNodeWithTag("singbox_advanced_more_button").performClick()
             onNodeWithText("Локальный профиль").performClick()
             val savedSelection = onNodeWithText("Выбор сохранён")
             savedSelection.assertIsDisplayed().assertIsNotEnabled()

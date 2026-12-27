@@ -1,53 +1,14 @@
 package ru.ozero.app.ui.settings.engines.singbox
 
-import android.content.Context
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.mutablePreferencesOf
-import io.mockk.coEvery
 import io.mockk.coVerify
-import io.mockk.every
-import io.mockk.mockk
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.setMain
-import org.junit.jupiter.api.AfterEach
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import ru.ozero.enginesingbox.SINGBOX_AUTO_GROUP_KEY
-import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
-import ru.ozero.enginesingbox.SINGBOX_PIN_IDENTITY_KEY
-import ru.ozero.enginesingbox.singboxExcludedCountriesKey
-import ru.ozero.singboxroom.dao.ProxyChainDao
-import ru.ozero.singboxroom.dao.ProxyProfileDao
-import ru.ozero.singboxroom.dao.SubscriptionGroupDao
-import ru.ozero.singboxfmt.AbstractBean
-import ru.ozero.singboxfmt.KryoSerializer
 import ru.ozero.singboxconfig.PersistedProfileRecovery
 import ru.ozero.singboxconfig.PersistedProtocol
 import ru.ozero.singboxconfig.RecoveryResult
-import ru.ozero.singboxfmt.LocalProxyBean
-import ru.ozero.singboxfmt.VLESSBean
-import ru.ozero.singboxroom.entity.ProxyChainStep
-import ru.ozero.singboxroom.entity.ProxyProfile
-import ru.ozero.singboxroom.entity.SubscriptionGroup
-import ru.ozero.singboxsubscription.GroupSeeder
-import ru.ozero.singboxsubscription.RawUpdater
-import java.io.ByteArrayInputStream
-import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -63,7 +24,8 @@ class SingboxEngineSettingsViewModelImportTest : SingboxSettingsViewModelTestFix
         val tor = """{"type":"tor","port":9050}"""
         val entry = """192.0.2.1    {"ipAddress":"192.0.2.1"}""".toByteArray()
             .joinToString("") { "%02x".format(it) }
-        val psiphon = """{"type":"psiphon","PropagationChannelId":"channel","SponsorId":"sponsor","TargetServerEntry":"$entry"}"""
+        val psiphon = """{"type":"psiphon","PropagationChannelId":"channel","SponsorId":"sponsor",""" +
+            """"TargetServerEntry":"$entry"}"""
 
         harness.viewModel.onManualLinksFieldChanged(input = tor)
         harness.viewModel.onConfirmManualLinks()?.join()
@@ -73,7 +35,9 @@ class SingboxEngineSettingsViewModelImportTest : SingboxSettingsViewModelTestFix
         assertEquals(2, harness.profileDao.insertedProfiles.size)
         harness.profileDao.insertedProfiles.forEach { profile ->
             assertEquals(PersistedProtocol.LOCAL_PROXY.id, profile.protocolType)
-            assertTrue(PersistedProfileRecovery.recover(profile.beanBlob, profile.protocolType) is RecoveryResult.Success)
+            assertTrue(
+                PersistedProfileRecovery.recover(profile.beanBlob, profile.protocolType) is RecoveryResult.Success,
+            )
         }
         harness.profilesFlow.value.forEach { selected ->
             harness.viewModel.onProfileSelect(selected)
@@ -101,7 +65,9 @@ class SingboxEngineSettingsViewModelImportTest : SingboxSettingsViewModelTestFix
         assertEquals(2, harness.profileDao.insertedProfiles.size)
         harness.profileDao.insertedProfiles.forEach { profile ->
             assertEquals(PersistedProtocol.ENTERPRISE_VPN.id, profile.protocolType)
-            assertTrue(PersistedProfileRecovery.recover(profile.beanBlob, profile.protocolType) is RecoveryResult.Success)
+            assertTrue(
+                PersistedProfileRecovery.recover(profile.beanBlob, profile.protocolType) is RecoveryResult.Success,
+            )
         }
         harness.profilesFlow.value.forEach { selected ->
             harness.viewModel.onProfileSelect(selected)
@@ -464,7 +430,7 @@ class SingboxEngineSettingsViewModelImportTest : SingboxSettingsViewModelTestFix
         harness.viewModel.onImportFromFile(
             """
                 vless://12345678-1234-1234-1234-123456789abc@vless.example.com:443?type=tcp#VLESS
-                $VMESS_LINK
+                $vmessLink
                 trojan://secret@trojan.example.com:443#Trojan
                 ss://YWVzLTI1Ni1nY206c2VjcmV0@ss.example.com:8388#SS
             """.trimIndent(),

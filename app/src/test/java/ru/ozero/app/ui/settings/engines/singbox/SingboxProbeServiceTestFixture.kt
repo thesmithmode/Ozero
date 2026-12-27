@@ -5,26 +5,16 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.byteArrayPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
-import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.runTest
-import org.junit.jupiter.api.Test
-import ru.ozero.enginesingbox.RoutedProbeResult
 import ru.ozero.enginesingbox.SingboxEngine
-import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
-import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.EngineId
-import ru.ozero.enginescore.VpnSocketProtector
-import ru.ozero.enginescore.VpnSocketProtectorHolder
 import ru.ozero.enginescore.settings.AppMode
 import ru.ozero.enginescore.settings.ByeDpiUiSettings
 import ru.ozero.enginescore.settings.HostsMode
@@ -32,25 +22,17 @@ import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.SettingsRepository
 import ru.ozero.enginescore.settings.SplitTunnelMode
 import ru.ozero.enginescore.settings.TrafficMode
-import ru.ozero.singboxconfig.PersistedProtocol
-import ru.ozero.singboxfmt.EnterpriseVpnBean
 import ru.ozero.singboxfmt.AbstractBean
 import ru.ozero.singboxfmt.KryoSerializer
 import ru.ozero.singboxfmt.VLESSBean
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.entity.ProxyProfile
-import java.net.InetAddress
-import java.net.ServerSocket
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 abstract class SingboxProbeServiceTestFixture {
     companion object {
-        protected val knownProfiles = ConcurrentHashMap<Long, ProxyProfile>()
+        internal val knownProfiles = ConcurrentHashMap<Long, ProxyProfile>()
     }
 
     protected val selectedProfileKey = longPreferencesKey("singbox_selected_profile_id")
@@ -151,14 +133,14 @@ abstract class SingboxProbeServiceTestFixture {
         override suspend fun delete(profile: ProxyProfile) = Unit
     }
 
-    protected class FakeProfileProbe(
+    internal class FakeProfileProbe(
         private val latenciesByAddress: Map<String, Int>,
     ) : SingboxProfileProbe {
         override suspend fun probeLatencyMs(bean: AbstractBean, settings: SingboxProfileProbeSettings): Int =
             latenciesByAddress[bean.displayAddress()] ?: SingboxProbeService.LATENCY_FAILED
     }
 
-    protected class TimeoutRecordingProfileProbe : SingboxProfileProbe {
+    internal class TimeoutRecordingProfileProbe : SingboxProfileProbe {
         val timeouts = mutableListOf<Int>()
         override suspend fun probeLatencyMs(bean: AbstractBean, settings: SingboxProfileProbeSettings): Int {
             timeouts += settings.timeoutMs
@@ -166,7 +148,7 @@ abstract class SingboxProbeServiceTestFixture {
         }
     }
 
-    protected class SettingsRecordingProfileProbe : SingboxProfileProbe {
+    internal class SettingsRecordingProfileProbe : SingboxProfileProbe {
         val settings = mutableListOf<SingboxProfileProbeSettings>()
         override suspend fun probeLatencyMs(bean: AbstractBean, settings: SingboxProfileProbeSettings): Int {
             this.settings += settings
@@ -174,14 +156,14 @@ abstract class SingboxProbeServiceTestFixture {
         }
     }
 
-    protected class TrackingProfileProbe : SingboxProfileProbe {
+    internal class TrackingProfileProbe : SingboxProfileProbe {
         override suspend fun probeLatencyMs(bean: AbstractBean, settings: SingboxProfileProbeSettings): Int {
             delay(10)
             return 1
         }
     }
 
-    protected class TrackingBatchProfileProbe : SingboxProfileProbe, SingboxBatchProfileProbe {
+    internal class TrackingBatchProfileProbe : SingboxProfileProbe, SingboxBatchProfileProbe {
         val startCount = AtomicInteger(0)
         val stopCount = AtomicInteger(0)
         val legacyCalls = AtomicInteger(0)
@@ -216,7 +198,7 @@ abstract class SingboxProbeServiceTestFixture {
         }
     }
 
-    protected class ActiveRuntimeBatchProfileProbe : SingboxProfileProbe, SingboxBatchProfileProbe {
+    internal class ActiveRuntimeBatchProfileProbe : SingboxProfileProbe, SingboxBatchProfileProbe {
         val batchCalls = AtomicInteger(0)
         val startCount = AtomicInteger(0)
         val stopCount = AtomicInteger(0)
@@ -235,7 +217,7 @@ abstract class SingboxProbeServiceTestFixture {
         }
     }
 
-    protected class DelayingProfileProbe(
+    internal class DelayingProfileProbe(
         private val delayMs: Long,
     ) : SingboxProfileProbe {
         override suspend fun probeLatencyMs(bean: AbstractBean, settings: SingboxProfileProbeSettings): Int {
@@ -244,7 +226,7 @@ abstract class SingboxProbeServiceTestFixture {
         }
     }
 
-    protected class CountingProfileProbe : SingboxProfileProbe {
+    internal class CountingProfileProbe : SingboxProfileProbe {
         val calls = AtomicInteger(0)
         override suspend fun probeLatencyMs(bean: AbstractBean, settings: SingboxProfileProbeSettings): Int {
             calls.incrementAndGet()
@@ -252,7 +234,7 @@ abstract class SingboxProbeServiceTestFixture {
         }
     }
 
-    protected class SlowProfileProbe : SingboxProfileProbe {
+    internal class SlowProfileProbe : SingboxProfileProbe {
         val calls = AtomicInteger(0)
         val started = CompletableDeferred<Unit>()
         override suspend fun probeLatencyMs(bean: AbstractBean, settings: SingboxProfileProbeSettings): Int {

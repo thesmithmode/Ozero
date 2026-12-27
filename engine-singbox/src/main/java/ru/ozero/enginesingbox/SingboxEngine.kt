@@ -354,26 +354,31 @@ class SingboxEngine @Inject constructor(
 
     private fun watchManualSession(session: ManualProfileSession, generation: Long, port: Int) {
         engineScope.launch {
-            while (manualSession === session && isCurrentLifecycle(generation)) {
-                delay(STATS_POLL_MS)
-                if (manualSession !== session || !isCurrentLifecycle(generation)) break
-                val healthy = try {
-                    session.monitor(port)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    false
-                }
-                if (healthy) continue
-                lifecycleMutex.withLock {
-                    if (manualSession === session && isCurrentLifecycle(generation)) {
-                        stopLocked()
-                        runCatching { onProcessDied() }
-                    }
-                }
-                break
+            var healthy = true
+            while (healthy && manualSession === session && isCurrentLifecycle(generation)) {
+                healthy = monitorManualSession(session, generation, port)
             }
         }
+    }
+
+    private suspend fun monitorManualSession(session: ManualProfileSession, generation: Long, port: Int): Boolean {
+        delay(STATS_POLL_MS)
+        if (manualSession !== session || !isCurrentLifecycle(generation)) return false
+        val healthy = try {
+            session.monitor(port)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        if (healthy) return true
+        lifecycleMutex.withLock {
+            if (manualSession === session && isCurrentLifecycle(generation)) {
+                stopLocked()
+                runCatching { onProcessDied() }
+            }
+        }
+        return false
     }
 
     private suspend fun stopManualSession() {
@@ -1063,8 +1068,12 @@ class SingboxEngine @Inject constructor(
                 return null
             }
         if (isManualProtocol(type)) {
-            if (settings == null || settings.manualEngine != EngineId.SINGBOX || settings.singboxUseByeDpiUpstream) return null
-            if (selectedProfile == null || snapshot.chainProfileIds.isNotEmpty() || settings.routingConfigJson != null) return null
+            if (settings == null || settings.manualEngine != EngineId.SINGBOX ||
+                settings.singboxUseByeDpiUpstream
+            ) return null
+            if (selectedProfile == null || snapshot.chainProfileIds.isNotEmpty() ||
+                settings.routingConfigJson != null
+            ) return null
         }
         val chainProfileIds = snapshot.chainProfileIds.filter { it != snapshot.selectedProfileId }
         val chainProfiles = chainProfileIds.map { id ->

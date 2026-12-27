@@ -40,11 +40,19 @@ class RoomDaoFlowCoverageTest {
         val group = db.subscriptionGroupDao().insert(SubscriptionGroup(name = "group"))
         val dao = db.proxyProfileDao()
         for ((order, protocol) in listOf(7, 8).withIndex()) {
-            dao.insert(ProxyProfile(groupId = group, name = "manual", beanBlob = byteArrayOf(1),
-                protocolType = protocol, userOrder = order))
+            dao.insert(
+                ProxyProfile(
+                    groupId = group, name = "manual", beanBlob = byteArrayOf(1),
+                    protocolType = protocol, userOrder = order,
+                ),
+            )
         }
-        val ordinary = dao.insert(ProxyProfile(groupId = group, name = "ordinary", beanBlob = byteArrayOf(2),
-            protocolType = 0, userOrder = 2))
+        val ordinary = dao.insert(
+            ProxyProfile(
+                groupId = group, name = "ordinary", beanBlob = byteArrayOf(2),
+                protocolType = 0, userOrder = 2,
+            ),
+        )
         assertEquals(listOf(ordinary), dao.getAutoCandidatesFlow(1).first().map { it.id })
         assertEquals(listOf(ordinary), dao.getAutoCandidatesByGroupId(group, 1).map { it.id })
     }

@@ -21,8 +21,15 @@ class AndroidPsiphonSupportTest {
     private class Child : Process() {
         var destroyed = 0
         var forced = 0
-        override fun destroy() { destroyed++ }
-        override fun destroyForcibly(): Process { forced++; return this }
+        override fun destroy() {
+            destroyed++
+        }
+
+        override fun destroyForcibly(): Process {
+            forced++
+            return this
+        }
+
         override fun getOutputStream() = ByteArrayOutputStream()
         override fun getInputStream() = ByteArrayInputStream(byteArrayOf())
         override fun getErrorStream() = ByteArrayInputStream(byteArrayOf())

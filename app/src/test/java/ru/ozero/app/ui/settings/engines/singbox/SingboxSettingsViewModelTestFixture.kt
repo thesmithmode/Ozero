@@ -6,10 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import io.mockk.coEvery
-import io.mockk.coVerify
-import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,39 +16,22 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Test
-import ru.ozero.enginesingbox.SINGBOX_AUTO_GROUP_KEY
-import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
-import ru.ozero.enginesingbox.SINGBOX_PIN_IDENTITY_KEY
-import ru.ozero.enginesingbox.singboxExcludedCountriesKey
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
 import ru.ozero.singboxfmt.AbstractBean
 import ru.ozero.singboxfmt.KryoSerializer
-import ru.ozero.singboxconfig.PersistedProfileRecovery
-import ru.ozero.singboxconfig.PersistedProtocol
-import ru.ozero.singboxconfig.RecoveryResult
-import ru.ozero.singboxfmt.LocalProxyBean
 import ru.ozero.singboxfmt.VLESSBean
 import ru.ozero.singboxroom.entity.ProxyChainStep
 import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 import ru.ozero.singboxsubscription.GroupSeeder
 import ru.ozero.singboxsubscription.RawUpdater
-import java.io.ByteArrayInputStream
 import java.util.concurrent.ConcurrentLinkedQueue
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 abstract class SingboxSettingsViewModelTestFixture {
     protected val sortOrderKey = intPreferencesKey("singbox_sort_order")
@@ -108,7 +88,7 @@ abstract class SingboxSettingsViewModelTestFixture {
             userOrder = userOrder,
         )
 
-    protected inner class Harness(
+    internal inner class Harness(
         initialPreferences: Preferences = mutablePreferencesOf(),
         initialGroups: List<SubscriptionGroup> = emptyList(),
         initialProfiles: List<ProxyProfile> = emptyList(),
@@ -225,7 +205,7 @@ abstract class SingboxSettingsViewModelTestFixture {
             }
     }
 
-    protected inner class RecordingProxyProfileDao(
+    internal inner class RecordingProxyProfileDao(
         private val flow: MutableStateFlow<List<ProxyProfile>>,
     ) : ProxyProfileDao {
         val insertedProfiles = mutableListOf<ProxyProfile>()
@@ -350,7 +330,7 @@ abstract class SingboxSettingsViewModelTestFixture {
             )
     }
 
-    protected inner class RecordingProxyChainDao(
+    internal inner class RecordingProxyChainDao(
         private val flow: MutableStateFlow<List<ProxyChainStep>>,
     ) : ProxyChainDao {
         val replaceCalls = mutableListOf<List<Long>>()
@@ -381,7 +361,7 @@ abstract class SingboxSettingsViewModelTestFixture {
         }
     }
 
-    protected class RecordingProfileProbe(
+    internal class RecordingProfileProbe(
         private val calls: ConcurrentLinkedQueue<String>,
     ) : SingboxProfileProbe {
         override suspend fun probeLatencyMs(bean: AbstractBean, settings: SingboxProfileProbeSettings): Int {
@@ -390,7 +370,7 @@ abstract class SingboxSettingsViewModelTestFixture {
         }
     }
 
-    protected class LiveOrderingBatchProbe : SingboxProfileProbe, SingboxBatchProfileProbe {
+    internal class LiveOrderingBatchProbe : SingboxProfileProbe, SingboxBatchProfileProbe {
         val secondTargetStarted = CompletableDeferred<Unit>()
         val releaseSecondTarget = CompletableDeferred<Unit>()
 
@@ -425,8 +405,8 @@ abstract class SingboxSettingsViewModelTestFixture {
         }
     }
 
-    protected val VMESS_LINK =
-            "vmess://eyJhZGQiOiJ2bWVzcy5leGFtcGxlLmNvbSIsInBvcnQiOjQ0MywiaWQiOiIxMjM0NTY3OC0" +
-                "xMjM0LTEyMzQtMTIzNC0xMjM0NTY3ODlhYmMiLCJhaWQiOjAsIm5ldCI6InRjcCIsInR5cGUiOiJu" +
-                "b25lIiwicHMiOiJWTWVzcyJ9"
+    protected val vmessLink =
+        "vmess://eyJhZGQiOiJ2bWVzcy5leGFtcGxlLmNvbSIsInBvcnQiOjQ0MywiaWQiOiIxMjM0NTY3OC0" +
+            "xMjM0LTEyMzQtMTIzNC0xMjM0NTY3ODlhYmMiLCJhaWQiOjAsIm5ldCI6InRjcCIsInR5cGUiOiJu" +
+            "b25lIiwicHMiOiJWTWVzcyJ9"
 }

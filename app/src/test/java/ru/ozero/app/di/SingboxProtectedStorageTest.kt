@@ -120,7 +120,10 @@ class SingboxProtectedStorageTest {
         val backing = MemoryPrefs()
         val store = ProtectedSingboxPreferences(backing, cipher)
         val journal = byteArrayPreferencesKey("restore.pending.new.bean")
-        store.edit { it[SingboxProbeService.BEAN_KEY] = secret; it[journal] = secret }
+        store.edit {
+            it[SingboxProbeService.BEAN_KEY] = secret
+            it[journal] = secret
+        }
         val persisted = backing.data.first()
         assertFalse(persisted[SingboxProbeService.BEAN_KEY]!!.toList().windowed(secret.size).contains(secret.toList()))
         assertTrue(persisted[SingboxProbeService.BEAN_KEY]!!.contentEquals(persisted[journal]))
@@ -182,7 +185,9 @@ class SingboxProtectedStorageTest {
             ),
         )
         val prefs = ProtectedSingboxPreferences(MemoryPrefs(), cipher)
-        val archive = requireNotNull(SingboxBackupStore(db, prefs, RuntimeEnvironment.getApplication(), dao, groups).export())
+        val archive = requireNotNull(
+            SingboxBackupStore(db, prefs, RuntimeEnvironment.getApplication(), dao, groups).export(),
+        )
         assertTrue(archive.json.contains("synthetic-password"))
         assertEquals(url, org.json.JSONObject(archive.json).getJSONArray("groups").getJSONObject(0).getString("url"))
         val target = Room.inMemoryDatabaseBuilder(
@@ -192,10 +197,13 @@ class SingboxProtectedStorageTest {
             val targetDao = ProtectedProxyProfileDao(target.proxyProfileDao(), FixtureCipher())
             val targetPrefs = ProtectedSingboxPreferences(MemoryPrefs(), FixtureCipher())
             val targetGroups = ProtectedSubscriptionGroupDao(target.subscriptionGroupDao(), cipher)
-            SingboxBackupStore(target, targetPrefs, RuntimeEnvironment.getApplication(), targetDao, targetGroups).restore(archive)
+            SingboxBackupStore(target, targetPrefs, RuntimeEnvironment.getApplication(), targetDao, targetGroups)
+                .restore(archive)
             val restoredGroup = targetGroups.getAll().single()
             assertEquals(url, restoredGroup.subscriptionUrl)
-            assertFalse(target.subscriptionGroupDao().getById(restoredGroup.id)!!.subscriptionUrl.contains("synthetic-secret"))
+            assertFalse(
+                target.subscriptionGroupDao().getById(restoredGroup.id)!!.subscriptionUrl.contains("synthetic-secret"),
+            )
             val restored = targetDao.getAllFlow().first().single()
             assertEquals("synthetic-password", KryoSerializer.deserialize<TrojanBean>(restored.beanBlob).password)
             val stored = target.proxyProfileDao().getById(restored.id)!!.beanBlob

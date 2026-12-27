@@ -31,6 +31,7 @@ import ru.ozero.app.ui.settings.engines.SingboxAdvancedLabels
 import ru.ozero.app.ui.settings.engines.SingboxAdvancedScreen
 import ru.ozero.app.ui.settings.engines.SingboxAdvancedState
 import ru.ozero.app.ui.settings.engines.SingboxConfirmDialog
+import ru.ozero.app.ui.settings.engines.SingboxMainMenuAction
 import ru.ozero.app.ui.settings.engines.SingboxSubscriptionEditorDialog
 import ru.ozero.app.ui.settings.engines.SingboxSubscriptionFieldLabels
 import ru.ozero.desktop.OzeroDesktopPalette
@@ -189,7 +190,15 @@ internal fun SingboxProfileSettingsScreen(
     isCurrentImportedProfile: (SingboxDesktopProfile) -> Boolean = { true },
 ) {
     val access = SingboxSettingsAccess.from(connectionSnapshot, subscriptionState)
+    val dialogs = remember { DesktopSingboxDialogsState() }
+    val inputs = DesktopSingboxMainInputs(importInputs, subscriptionState, selection, access)
+    val actions = DesktopSingboxMainActions(
+        subscriptionActions, onSelectImportedProfile, onImport, onSaveSelection, isCurrentImportedProfile,
+    )
     if (advanced) {
+        val missingPin = selection.pinnedProfileId?.takeIf { id ->
+            subscriptionState.subscriptions.none { group -> group.profiles.any { it.id == id } }
+        }
         SingboxAdvancedScreen(
             modifier = modifier,
             state = SingboxAdvancedState(
@@ -197,10 +206,19 @@ internal fun SingboxProfileSettingsScreen(
                 dnsPresetId = dns.presetId,
                 dnsOptions = DnsPresets.ALL.map { it.id to it.name },
                 timeoutSeconds = subscriptionState.probe.timeoutSeconds,
-                canEdit = access.canProbe,
+                canEdit = access.choicesAvailable && access.storeAvailable,
+                canRestore = access.canProbe,
                 canPing = access.canProbe && subscriptionState.subscriptions.isNotEmpty(),
                 canRefresh = access.canEditSubscriptions && subscriptionState.subscriptions.any { !it.local },
                 commitTimeoutOnRelease = true,
+                menuActions = listOf(
+                    SingboxMainMenuAction("profile", desktopSingboxText("Локальный профиль", "Local profile")),
+                    SingboxMainMenuAction("status", desktopSingboxText("Состояние", "Status")),
+                ) + listOfNotNull(
+                    missingPin?.let {
+                        SingboxMainMenuAction("unpin", desktopString("saved_strategy_unpin"), access.canSelectAutomatic)
+                    },
+                ),
             ),
             labels = SingboxAdvancedLabels(
                 title = desktopString("singbox_advanced_title"),
@@ -222,6 +240,16 @@ internal fun SingboxProfileSettingsScreen(
                 restoreConfirm = desktopString("singbox_restore_defaults_confirm"),
                 cancel = desktopString("singbox_cancel"),
             ),
+            extraDialogs = { DesktopSingboxDialogs(dialogs, inputs, actions) },
+            onMenuAction = { action ->
+                when (action) {
+                    "profile" -> dialogs.profileDialog = true
+                    "status" -> dialogs.statusDialog = true
+                    "unpin" -> if (access.canSelectAutomatic && missingPin != null) {
+                        selection.onUnpinMissingProfile(missingPin)
+                    }
+                }
+            },
             onBack = navigation.onAdvancedBack,
             onSort = selection.onSubscriptionProfileSortChanged,
             onDns = dns.onPresetSelected,
@@ -237,11 +265,6 @@ internal fun SingboxProfileSettingsScreen(
         )
         return
     }
-    val dialogs = remember { DesktopSingboxDialogsState() }
-    val inputs = DesktopSingboxMainInputs(importInputs, subscriptionState, selection, access)
-    val actions = DesktopSingboxMainActions(
-        subscriptionActions, onSelectImportedProfile, onImport, onSaveSelection, isCurrentImportedProfile,
-    )
     DesktopSingboxMain(
         modifier = modifier,
         scrollState = scrollState,

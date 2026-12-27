@@ -140,15 +140,15 @@ class SingboxEngineSettingsAutoSelectTest {
     }
 
     private fun buildViewModel(): SingboxEngineSettingsViewModel = SingboxEngineSettingsViewModel(
-            appContext = mockk(relaxed = true),
-            dataStore = dataStore,
-            groupDao = groupDao(),
-            profileDao = profileDao(),
-            proxyChainDao = proxyChainDao(),
-            rawUpdater = mockk(relaxed = true),
-            groupSeeder = mockk(relaxed = true),
-            probeService = mockk(relaxed = true),
-        )
+        appContext = mockk(relaxed = true),
+        dataStore = dataStore,
+        groupDao = groupDao(),
+        profileDao = profileDao(),
+        proxyChainDao = proxyChainDao(),
+        rawUpdater = mockk(relaxed = true),
+        groupSeeder = mockk(relaxed = true),
+        probeService = mockk(relaxed = true),
+    )
 
     @Test
     fun `onSetAutoSelect true stores selectedProfileId as -1L in DataStore`() = runTest {

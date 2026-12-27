@@ -11,7 +11,6 @@ import ru.ozero.app.ui.settings.engines.SingboxMainActions
 import ru.ozero.app.ui.settings.engines.SingboxMainChainEntry
 import ru.ozero.app.ui.settings.engines.SingboxMainGroup
 import ru.ozero.app.ui.settings.engines.SingboxMainLabels
-import ru.ozero.app.ui.settings.engines.SingboxMainMenuAction
 import ru.ozero.app.ui.settings.engines.SingboxMainProfile
 import ru.ozero.app.ui.settings.engines.SingboxMainScreen
 import ru.ozero.app.ui.settings.engines.SingboxMainState
@@ -109,12 +108,6 @@ internal fun DesktopSingboxMain(
             manualGroupName = dialogs.manualName,
             manualError = state.manualImportError,
             savingManual = !access.canEditSubscriptions, showInsecureConfirmation = false,
-            menuActions = listOf(
-                SingboxMainMenuAction("profile", desktopSingboxText("Локальный профиль", "Local profile")),
-                SingboxMainMenuAction("status", desktopSingboxText("Состояние", "Status")),
-            ),
-            missingPinnedProfileId = selection.pinnedProfileId?.takeIf { it !in profiles },
-            unpinMissingEnabled = access.canSelectAutomatic,
             autoEnabled = access.canSelectAutomatic,
             chainEnabled = access.canEditChain,
             byeDpiChainEnabled = selection.byeDpiChainEnabled,
@@ -244,12 +237,6 @@ private fun desktopSingboxActions(
             }
         },
         confirmInsecure = {},
-        menuAction = {
-            when (it) {
-                "profile" -> dialogs.profileDialog = true
-                "status" -> dialogs.statusDialog = true
-            }
-        },
         groupExtra = { id, action ->
             desktopSingboxGroupAction(id, action, groups, access, actions.subscriptions, dialogs)
         },

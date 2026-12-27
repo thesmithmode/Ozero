@@ -9,15 +9,22 @@ class EnterpriseVpnBean : ManualProfileBean() {
 
     fun isValid(): Boolean =
         (protocol == "ikev2" || protocol == "openconnect") &&
-            serverPort in 1..65535 && serverAddress.isVpnGateway() && serverName.isCertificateName() &&
-            hasRequiredOutboundCredentials() && username.isLiteral(256) && password.isLiteral(2048) &&
-            name.isLiteral(128) && (healthCheckUrl.isEmpty() || healthCheckUrl.isInternalHealthCheckUrl())
+            serverPort in 1..65535 &&
+            serverAddress.isVpnGateway() &&
+            serverName.isCertificateName() &&
+            hasRequiredOutboundCredentials() &&
+            username.isLiteral(256) &&
+            password.isLiteral(2048) &&
+            name.isLiteral(128) &&
+            (healthCheckUrl.isEmpty() || healthCheckUrl.isInternalHealthCheckUrl())
 }
 
 private val dnsLabel = Regex("[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?")
 
 private fun String.isCertificateName(): Boolean =
-    length <= 253 && '.' in this && substringAfterLast('.').any(Char::isLetter) &&
+    length <= 253 &&
+        '.' in this &&
+        substringAfterLast('.').any(Char::isLetter) &&
         split('.').all(dnsLabel::matches)
 
 private fun String.isLiteral(limit: Int): Boolean =
@@ -48,6 +55,7 @@ private fun String.isInternalHealthCheckUrl(): Boolean {
         .matchEntire(this) ?: return false
     val host = match.groupValues[1]
     val port = match.groupValues[2]
-    return host.length <= 253 && host.split('.').all(dnsLabel::matches) &&
+    return host.length <= 253 &&
+        host.split('.').all(dnsLabel::matches) &&
         (port.isEmpty() || port.toInt() in 1..65535)
 }

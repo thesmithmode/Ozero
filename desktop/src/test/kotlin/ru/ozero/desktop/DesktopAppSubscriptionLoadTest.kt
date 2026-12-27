@@ -68,7 +68,8 @@ class DesktopAppSubscriptionLoadTest {
                 }
                 settle()
                 openSingboxSettings(settingsScroll)
-                onNodeWithTag("singbox_more_button").performClick()
+                onNodeWithTag("singbox_advanced_settings_button").performClick()
+                onNodeWithTag("singbox_advanced_more_button").performClick()
                 onNodeWithText("Состояние").performClick()
                 onNodeWithText("Не удалось загрузить подписки sing-box.").assertIsDisplayed()
             }
