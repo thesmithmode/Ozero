@@ -106,6 +106,25 @@ class AndroidRuleSetValidationTest {
     }
 
     @Test
+    fun `nesting accepts depth limit and rejects one additional level`() {
+        fun nested(depth: Int, mode: Int, inverted: Int): ByteArray =
+            octets(1) + ByteArray(depth * 3) { index -> octets(1, mode, 1)[index % 3] } +
+                testDefaultRuleBytes() + ByteArray(depth) { inverted.toByte() }
+
+        for (mode in 0..1) {
+            for (inverted in 0..1) {
+                val cache = RuleSetValidationCache()
+                for (depth in listOf(64, 65)) {
+                    file.writeBytes(testRuleSetBytes(4, nested(depth, mode, inverted)))
+                    val expected = depth == 64
+                    assertTrue(isValidRuleSet(file) == expected, "depth=$depth mode=$mode inverted=$inverted")
+                    assertTrue(cache.isValid(file) == expected, "cache depth=$depth mode=$mode inverted=$inverted")
+                }
+            }
+        }
+    }
+
+    @Test
     fun `rejects malformed item lengths modes addresses and flags`() {
         val invalid = listOf(
             octets(1, 2), // Unknown rule type.
