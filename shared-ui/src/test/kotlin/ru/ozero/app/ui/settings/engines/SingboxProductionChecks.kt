@@ -35,11 +35,14 @@ internal fun SemanticsNodeInteractionsProvider.checkSingboxToolbar() {
         title.getLineStart(0) == 0 && title.getLineEnd(0, visibleEnd = true) == title.layoutInput.text.length,
     )
     assertTrue(!title.isLineEllipsized(0))
-    assertTrue((0 until title.layoutInput.text.length).all { offset ->
-        val bounds = title.getBoundingBox(offset)
-        bounds.left >= 0f && bounds.right <= title.size.width &&
-            bounds.top >= 0f && bounds.bottom <= title.size.height
-    })
+    assertTrue(
+        (0 until title.layoutInput.text.length).all { offset ->
+            val bounds = title.getBoundingBox(offset)
+            val horizontal = bounds.left >= 0f && bounds.right <= title.size.width
+            val vertical = bounds.top >= 0f && bounds.bottom <= title.size.height
+            horizontal && vertical
+        },
+    )
     assertTrue(
         title.lineCount == 1 && !title.hasVisualOverflow,
         "title: lines=${title.lineCount}, size=${title.size}, " +

@@ -186,7 +186,8 @@ internal fun SingboxMainChain(
 
 @Composable
 private fun SingboxChainAddDialog(
-    state: SingboxMainState, labels: SingboxMainLabels, actions: SingboxMainActions, onAddChainChange: (Boolean) -> Unit,
+    state: SingboxMainState, labels: SingboxMainLabels, actions: SingboxMainActions,
+    onAddChainChange: (Boolean) -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = { onAddChainChange(false) }, title = { Text(labels.chainAdd) },

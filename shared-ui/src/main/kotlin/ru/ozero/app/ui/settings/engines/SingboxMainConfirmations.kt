@@ -90,11 +90,13 @@ private fun SingboxCountryRow(
                 value = country.code in countryDraft(),
                 role = Role.Checkbox,
                 onValueChange = { checked ->
-                    onDraftChange(if (checked) {
-                        countryDraft() + country.code
-                    } else {
-                        countryDraft() - country.code
-                    })
+                    onDraftChange(
+                        if (checked) {
+                            countryDraft() + country.code
+                        } else {
+                            countryDraft() - country.code
+                        },
+                    )
                 },
             ),
         verticalAlignment = Alignment.CenterVertically,
