@@ -8,6 +8,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import ru.ozero.enginescore.settings.SettingsModel
+import ru.ozero.enginesingbox.SingboxCandidateMemory
+import ru.ozero.enginesingbox.SingboxNetworkSnapshot
 import ru.ozero.singboxconfig.PersistedProtocol
 import ru.ozero.singboxfmt.EnterpriseVpnBean
 import ru.ozero.singboxfmt.AbstractBean
@@ -175,6 +177,46 @@ class SingboxProbeServiceBatchTest : SingboxProbeServiceTestFixture() {
         assertEquals(profiles.associate { it.id to SingboxProbeService.LATENCY_FAILED }, dao.latencies)
         assertEquals(profiles.associate { it.id to SingboxProbeService.PROBE_ERROR_FAILED }, dao.errors)
         assertNull(prefsFlow.value[selectedProfileKey])
+    }
+
+    @Test
+    fun `batch failure retains completed result but does not confirm candidate history`() = runTest {
+        val dao = FakeProxyProfileDao()
+        val first = makeProfile(41L, "first.example", 443)
+        val second = makeProfile(42L, "second.example", 443)
+        val prefs = MutableStateFlow<Preferences>(mutablePreferencesOf())
+        val memory = SingboxCandidateMemory { SingboxNetworkSnapshot("wifi", 1) }
+        val events = mutableListOf<Pair<Long, Boolean>>()
+        val completed = mutableListOf<Long>()
+        val probe = object : SingboxProfileProbe, SingboxBatchProfileProbe {
+            override suspend fun probeLatencyMs(bean: AbstractBean, settings: SingboxProfileProbeSettings): Int =
+                error("unexpected legacy probe")
+
+            override suspend fun probeBatch(
+                targets: List<SingboxProfileProbeTarget>,
+                settings: SingboxProfileProbeSettings,
+                onTargetStarted: (Long) -> Unit,
+                onTargetCompleted: suspend (Long, SingboxProbeOutcome) -> Unit,
+            ): Map<Long, SingboxProbeOutcome> {
+                onTargetStarted(second.id)
+                onTargetCompleted(second.id, SingboxProbeOutcome.Success(12))
+                throw IllegalStateException("batch failed")
+            }
+        }
+
+        SingboxProbeService(dao, flowDataStore(prefs), probe, candidateMemory = memory).probeAndAutoSelect(
+            listOf(first, second),
+            onProfileTestingChanged = { id, testing -> events += id to testing },
+            onProfileCompleted = { completed += it },
+        )
+
+        assertEquals(12, dao.latencies[second.id])
+        assertEquals(SingboxProbeService.LATENCY_FAILED, dao.latencies[first.id])
+        assertEquals(SingboxProbeService.PROBE_ERROR_FAILED, dao.errors[first.id])
+        assertEquals(second.id, prefs.value[selectedProfileKey])
+        assertEquals(listOf(second.id to true, second.id to false, first.id to false), events)
+        assertEquals(listOf(second.id, first.id), completed)
+        assertEquals(listOf(first), memory.prioritize(listOf(first, second), 1, false))
     }
 
     @Test
