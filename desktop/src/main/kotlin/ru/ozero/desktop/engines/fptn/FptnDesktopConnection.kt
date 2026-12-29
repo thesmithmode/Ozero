@@ -200,8 +200,6 @@ class FptnDesktopConnection private constructor(
 
     private fun isIdle() = state == DesktopVpnController.State.STOPPED && !hasPendingCleanup()
 
-    private fun isBusy() = disconnectQueued || operation != null
-
     private fun scheduleConnect(
         token: FptnDesktopToken,
         candidates: List<FptnDesktopServer>,
@@ -221,7 +219,8 @@ class FptnDesktopConnection private constructor(
         val accepted = synchronized(lock) {
             if (
                 closed ||
-                isBusy() ||
+                disconnectQueued ||
+                operation != null ||
                 !isIdle()
             ) {
                 false
@@ -233,63 +232,72 @@ class FptnDesktopConnection private constructor(
                 errorMessage = null
                 diagnosticFailure = null
                 publishSnapshot()
-                executor.execute {
-                    var attemptResult = StartAttemptResult.FAILED_CLEANED_UP
-                    try {
-                        val active = startCandidates(
-                            token, candidates, sni, bypassLan, routingMode, policyGroupId,
-                            censorshipStrategy, automatic,
-                        )
-                        val cancelled = publishStartedRunner(active)
-                        if (cancelled) {
-                            try {
-                                stopRunner()
-                                attemptResult = StartAttemptResult.CANCELLED
-                            } catch (cleanupFailure: Throwable) {
-                                diagnosticFailure = cleanupFailure
-                                errorMessage = CLEANUP_FAILED
-                                state = DesktopVpnController.State.FAILED
-                                attemptResult = StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED
-                            }
-                        } else {
-                            watchFptnUnexpectedExit(active, ::scheduleUnexpectedExitCleanup)
-                            watchLinuxTun(active)
-                            attemptResult = StartAttemptResult.ACTIVE
-                        }
-                    } catch (failure: Throwable) {
-                        val cleanupLeaseRetained = hasPendingCleanup()
-                        if (cancelConnectRequested && !cleanupLeaseRetained) {
-                            errorMessage = null
-                            diagnosticFailure = null
-                            state = DesktopVpnController.State.STOPPED
-                            attemptResult = StartAttemptResult.CANCELLED
-                        } else {
-                            diagnosticFailure = failure
-                            errorMessage = safeFailure(failure)
-                            state = DesktopVpnController.State.FAILED
-                            attemptResult = classifyFptnStartupFailure(cleanupLeaseRetained)
-                        }
-                    } finally {
-                        synchronized(lock) {
-                            operation = null
-                            cancelConnectRequested = false
-                            publishSnapshot()
-                        }
-                    }
-                    if (attemptResult == StartAttemptResult.ACTIVE) {
-                        completion?.active()
-                    } else if (attemptResult == StartAttemptResult.CANCELLED) {
-                        completion?.cancelled()
-                    } else {
-                        completion?.failed(
-                            cleanupLeaseRetained = attemptResult == StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED,
-                        )
-                    }
-                }
+                executor.execute(ConnectAttempt(
+                    token, candidates, sni, bypassLan, routingMode, completion, policyGroupId,
+                    censorshipStrategy, automatic,
+                ))
                 true
             }
         }
         if (!accepted) completion?.notStarted()
+    }
+
+    private inner class ConnectAttempt(
+        private val token: FptnDesktopToken,
+        private val candidates: List<FptnDesktopServer>,
+        private val sni: String,
+        private val bypassLan: Boolean,
+        private val routingMode: RoutingMode,
+        private val completion: FptnStartAttemptCompletion?,
+        private val policyGroupId: String?,
+        private val censorshipStrategy: String,
+        private val automatic: Boolean,
+    ) : Runnable {
+        override fun run() {
+            var attemptResult = StartAttemptResult.FAILED_CLEANED_UP
+            try {
+                val active = startCandidates(
+                    token, candidates, sni, bypassLan, routingMode, policyGroupId,
+                    censorshipStrategy, automatic,
+                )
+                val cancelled = publishStartedRunner(active)
+                if (cancelled) {
+                    try {
+                        stopRunner()
+                        attemptResult = StartAttemptResult.CANCELLED
+                    } catch (cleanupFailure: Throwable) {
+                        diagnosticFailure = cleanupFailure
+                        errorMessage = CLEANUP_FAILED
+                        state = DesktopVpnController.State.FAILED
+                        attemptResult = StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED
+                    }
+                } else {
+                    watchFptnUnexpectedExit(active, ::scheduleUnexpectedExitCleanup)
+                    watchLinuxTun(active)
+                    attemptResult = StartAttemptResult.ACTIVE
+                }
+            } catch (failure: Throwable) {
+                val cleanupLeaseRetained = hasPendingCleanup()
+                if (cancelConnectRequested && !cleanupLeaseRetained) {
+                    errorMessage = null
+                    diagnosticFailure = null
+                    state = DesktopVpnController.State.STOPPED
+                    attemptResult = StartAttemptResult.CANCELLED
+                } else {
+                    diagnosticFailure = failure
+                    errorMessage = safeFailure(failure)
+                    state = DesktopVpnController.State.FAILED
+                    attemptResult = classifyFptnStartupFailure(cleanupLeaseRetained)
+                }
+            } finally {
+                synchronized(lock) {
+                    operation = null
+                    cancelConnectRequested = false
+                    publishSnapshot()
+                }
+            }
+            completion?.complete(attemptResult)
+        }
     }
 
     private fun startCandidates(
@@ -588,15 +596,7 @@ class FptnDesktopConnection private constructor(
         }
     }
 
-    internal fun parseRoutePlan(
-        event: JSONObject,
-        windows: Boolean = isWindows(),
-        bypassLan: Boolean = false,
-    ): RoutePlan = parseFptnRoutePlan(event, windows, bypassLan)
-
-    internal fun readEvent(reader: BufferedReader, process: Process): JSONObject = readEvent(reader, process, false)
-
-    internal fun readEvent(reader: BufferedReader, process: Process, automatic: Boolean): JSONObject =
+    internal fun readEvent(reader: BufferedReader, process: Process, automatic: Boolean = false): JSONObject =
         readFptnEvent(reader, process, automatic, { cancelConnectRequested })
 
     internal fun safeFailure(failure: Throwable): String = safeFptnFailure(failure)
@@ -630,6 +630,12 @@ class FptnDesktopConnection private constructor(
         private val FPTN_TUN_SYSFS_PATH = Path.of("/sys/class/net/ozero-fptn")
     }
 }
+
+internal fun FptnDesktopConnection.parseRoutePlan(
+    event: JSONObject,
+    windows: Boolean = isWindows(),
+    bypassLan: Boolean = false,
+): RoutePlan = parseFptnRoutePlan(event, windows, bypassLan)
 
 private fun FptnDesktopConnection.watchLinuxTun(active: FptnRunnerSession) {
     if (isWindows()) return
@@ -716,18 +722,7 @@ private fun FptnDesktopConnection.activateRunner(
                 throw failure
             }
         }
-        val egressTarget = if (routingMode == FptnDesktopConnection.RoutingMode.EGRESS_ONLY) {
-            DesktopFptnEgressTarget.create(
-                negotiatedPlan,
-                processAlive = child::isAlive,
-                exit = child.onExit().thenApply { it.exitValue() },
-                interfaceExists = { isWindows() || tunInterfaceExists() },
-                parentHelperLeaseId = (tunLease as? LinuxHelperLease)?.leaseId,
-                isWindows = isWindows(),
-            )
-        } else {
-            null
-        }
+        val egressTarget = createFptnEgressTarget(routingMode, negotiatedPlan, child, tunLease)
         val active = FptnRunnerSession(
             child,
             output,
@@ -747,6 +742,24 @@ private fun FptnDesktopConnection.activateRunner(
     } catch (failure: Throwable) {
         rollbackFailedStart(failure, child, routeLease, tunLease, workspace)
     }
+}
+
+private fun FptnDesktopConnection.createFptnEgressTarget(
+    routingMode: FptnDesktopConnection.RoutingMode,
+    plan: RoutePlan,
+    child: Process,
+    tunLease: AutoCloseable?,
+): DesktopFptnEgressTarget? = if (routingMode == FptnDesktopConnection.RoutingMode.EGRESS_ONLY) {
+    DesktopFptnEgressTarget.create(
+        plan,
+        processAlive = child::isAlive,
+        exit = child.onExit().thenApply { it.exitValue() },
+        interfaceExists = { isWindows() || tunInterfaceExists() },
+        parentHelperLeaseId = (tunLease as? LinuxHelperLease)?.leaseId,
+        isWindows = isWindows(),
+    )
+} else {
+    null
 }
 
 /**
@@ -1224,6 +1237,16 @@ internal fun isFptnTunLost(
 
 internal class FptnStartAttemptCompletion {
     val future: CompletableFuture<FptnDesktopConnection.StartAttemptResult> = CompletableFuture()
+
+    fun complete(result: FptnDesktopConnection.StartAttemptResult) {
+        if (result == FptnDesktopConnection.StartAttemptResult.ACTIVE) {
+            active()
+        } else if (result == FptnDesktopConnection.StartAttemptResult.CANCELLED) {
+            cancelled()
+        } else {
+            failed(cleanupLeaseRetained = result == FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED)
+        }
+    }
 
     fun active() {
         future.complete(FptnDesktopConnection.StartAttemptResult.ACTIVE)
