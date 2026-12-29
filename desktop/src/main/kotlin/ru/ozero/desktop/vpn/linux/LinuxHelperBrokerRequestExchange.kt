@@ -69,14 +69,15 @@ internal class LinuxHelperBrokerRequestExchange(
                 minOf(timeoutMillis, MAX_REQUEST_WRITE_TIMEOUT_MILLIS),
                 "Linux helper $operation request write",
             )
+        } catch (writeFailure: LinuxHelperBrokerException) {
+            pending.remove(requestId, responseFuture)
+            if (writeFailure.helperDidNotRun) throw writeFailure
+            requestWriter?.interrupt()
+            throw handleWriteFailure(writeFailure)
         } catch (writeFailure: Throwable) {
             pending.remove(requestId, responseFuture)
-            throw if (writeFailure is LinuxHelperBrokerException && writeFailure.helperDidNotRun) {
-                writeFailure
-            } else {
-                requestWriter?.interrupt()
-                handleWriteFailure(writeFailure)
-            }
+            requestWriter?.interrupt()
+            throw handleWriteFailure(writeFailure)
         }
         return try {
             val remainingNanos = remainingResponseTime(operation, timeoutMillis, requestStartedAtNanos)
