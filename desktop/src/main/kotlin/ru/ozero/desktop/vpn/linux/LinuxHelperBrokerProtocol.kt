@@ -52,17 +52,10 @@ internal fun parseLinuxHelperErrorResponse(frame: JSONObject): LinuxHelperBroker
     val rawError = frame.opt("error") as? String
         ?: throw LinuxHelperBrokerException("Linux helper returned an invalid error response")
     val error = rawError.take(MAX_ERROR_CHARS).replace('\n', ' ').replace('\r', ' ')
-    val code = if (structured) {
-        frame.opt("error_code") as? String
-            ?: throw LinuxHelperBrokerException("Linux helper returned an invalid error response")
+    val (code, params) = if (structured) {
+        parseLinuxHelperStructuredError(frame)
     } else {
-        "HELPER_FAILED"
-    }
-    val params = if (structured) {
-        frame.optJSONObject("error_params")
-            ?: throw LinuxHelperBrokerException("Linux helper returned invalid error parameters")
-    } else {
-        JSONObject()
+        "HELPER_FAILED" to JSONObject()
     }
     if (code !in HELPER_ERROR_CODES || !hasSafeErrorParams(code, params)) {
         throw LinuxHelperBrokerException("Linux helper returned an unsupported error code")
@@ -77,6 +70,14 @@ internal fun parseLinuxHelperErrorResponse(frame: JSONObject): LinuxHelperBroker
         handoverManager = params.opt("handoverManager") as? String,
         residualRule = if (code == "ROUTING_POLICY_UNVERIFIED") residualRoutingRule(params) else null,
     )
+}
+
+private fun parseLinuxHelperStructuredError(frame: JSONObject): Pair<String, JSONObject> {
+    val code = frame.opt("error_code") as? String
+        ?: throw LinuxHelperBrokerException("Linux helper returned an invalid error response")
+    val params = frame.optJSONObject("error_params")
+        ?: throw LinuxHelperBrokerException("Linux helper returned invalid error parameters")
+    return code to params
 }
 
 internal fun parseLinuxHelperSuccessResponse(frame: JSONObject): JSONObject {

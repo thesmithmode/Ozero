@@ -240,7 +240,12 @@ class DesktopPreferencesStore(
     private fun readSettingsProperties(
         rejectMalformed: Boolean = false,
         requireKnownPresence: Boolean = false,
-    ): Properties? = DesktopPreferencesFile.read(settingsFile, MAX_FILE_SIZE_BYTES, rejectMalformed, requireKnownPresence)
+    ): Properties? = DesktopPreferencesFile.read(
+        settingsFile,
+        MAX_FILE_SIZE_BYTES,
+        rejectMalformed,
+        requireKnownPresence,
+    )
 
     private fun readUrnetworkLocation(properties: Properties): UrnetworkDesktopLocationChoice? =
         properties.getProperty(KEY_URNETWORK_LOCATION)?.let {
@@ -488,7 +493,13 @@ class DesktopPreferencesStore(
         val contents = ByteArrayOutputStream().also {
             properties.store(it, "Ozero desktop preferences backup; non-secret values only")
         }.toByteArray()
-        DesktopPreferencesBackupFile.write(destination, contents, MAX_FILE_SIZE_BYTES, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX)
+        DesktopPreferencesBackupFile.write(
+            destination,
+            contents,
+            MAX_FILE_SIZE_BYTES,
+            TEMP_FILE_PREFIX,
+            TEMP_FILE_SUFFIX,
+        )
     }
 
     /**

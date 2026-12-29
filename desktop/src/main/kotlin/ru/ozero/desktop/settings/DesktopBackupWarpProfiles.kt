@@ -34,28 +34,10 @@ internal object DesktopBackupWarpProfiles {
         ids: MutableSet<String>,
         maxProfileBytes: Int,
     ): DesktopWarpProfileSlot {
-        val expectedFields = if (hasMetadata) PROFILE_FIELDS + "metadata" else PROFILE_FIELDS
-        if (item.keys().asSequence().toSet() != expectedFields) {
-            throw IOException("Backup WARP profile format is not supported")
-        }
+        validateProfileFields(item, hasMetadata, ids, maxProfileBytes)
         val id = item.optString("id")
         val name = item.optString("name")
-        val config = item.optString("config")
-        if (item.opt("id") !is String || item.opt("name") !is String || item.opt("config") !is String) {
-            throw IOException("Backup WARP profile is invalid")
-        }
-        if (!isUuid(id) || !ids.add(id) || !isSafeDesktopWarpProfileName(name)) {
-            throw IOException("Backup WARP profile is invalid")
-        }
-        if (config.toByteArray(Charsets.UTF_8).size > maxProfileBytes) {
-            throw IOException("Backup WARP profile is invalid")
-        }
-        val profile = when (val result = DesktopWarpProfile.parse(config)) {
-            is DesktopWarpProfileResult.Parsed -> result.profile
-            DesktopWarpProfileResult.UnsupportedPeerConfiguration -> throw UnsupportedDesktopWarpPeerException()
-            DesktopWarpProfileResult.InvalidProfile,
-            DesktopWarpProfileResult.TooLarge -> throw IOException("Backup WARP profile is invalid")
-        }
+        val profile = parseProfile(item.optString("config"))
         val restored = if (hasMetadata) {
             val metadata = item.optJSONObject("metadata") ?: throw IOException("Invalid WARP profile metadata")
             DesktopWarpProfileMetadata.apply(profile, metadata)
@@ -64,6 +46,35 @@ internal object DesktopBackupWarpProfiles {
         }
         return DesktopWarpProfileSlot(id = id, name = name, profile = restored)
     }
+
+    private fun validateProfileFields(
+        item: JSONObject,
+        hasMetadata: Boolean,
+        ids: MutableSet<String>,
+        maxProfileBytes: Int,
+    ) {
+        val expectedFields = if (hasMetadata) PROFILE_FIELDS + "metadata" else PROFILE_FIELDS
+        if (item.keys().asSequence().toSet() != expectedFields) {
+            throw IOException("Backup WARP profile format is not supported")
+        }
+        val id = item.optString("id")
+        val name = item.optString("name")
+        val config = item.optString("config")
+        if (item.opt("id") !is String || item.opt("name") !is String || item.opt("config") !is String ||
+            !isUuid(id) || !ids.add(id) || !isSafeDesktopWarpProfileName(name) ||
+            config.toByteArray(Charsets.UTF_8).size > maxProfileBytes
+        ) {
+            throw IOException("Backup WARP profile is invalid")
+        }
+    }
+
+    private fun parseProfile(config: String): DesktopWarpProfile =
+        when (val result = DesktopWarpProfile.parse(config)) {
+            is DesktopWarpProfileResult.Parsed -> result.profile
+            DesktopWarpProfileResult.UnsupportedPeerConfiguration -> throw UnsupportedDesktopWarpPeerException()
+            DesktopWarpProfileResult.InvalidProfile,
+            DesktopWarpProfileResult.TooLarge -> throw IOException("Backup WARP profile is invalid")
+        }
 
     private fun isUuid(value: String): Boolean = runCatching {
         UUID.fromString(value).toString() == value

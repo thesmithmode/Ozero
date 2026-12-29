@@ -559,32 +559,29 @@ internal object DesktopBackupArchive {
             throw IOException("Backup data is invalid")
         }
         val version = (root.opt("version") as? Number)?.toString()?.toIntOrNull() ?: -1
-        val rootFields = root.keys().asSequence().toSet()
-        val schema = FORMAT_SCHEMAS[version] ?: throw IOException("Backup data format is not supported")
-        if (rootFields !in schema) throw IOException("Backup data format is not supported")
-        if (version != archiveVersion) throw IOException("Backup data format is not supported")
-        if (root.opt("version") !is Number) throw IOException("Backup data format is not supported")
-        if (version < FORMAT_VERSION && root.optString("appMode") !in APP_MODES) {
-            throw IOException("Backup data format is not supported")
-        }
-        if (version < FORMAT_VERSION && root.opt("appMode") !is String) {
-            throw IOException("Backup data format is not supported")
-        }
+        validateBackupRootFormat(root, version, archiveVersion)
         return root to version
     }
 
+    private fun validateBackupRootFormat(root: JSONObject, version: Int, archiveVersion: Int) {
+        val rootFields = root.keys().asSequence().toSet()
+        val schema = FORMAT_SCHEMAS[version] ?: throw IOException("Backup data format is not supported")
+        if (rootFields !in schema || version != archiveVersion || root.opt("version") !is Number ||
+            (version < FORMAT_VERSION &&
+                (root.optString("appMode") !in APP_MODES || root.opt("appMode") !is String))
+        ) {
+            throw IOException("Backup data format is not supported")
+        }
+    }
+
     private fun validateBackupPreferences(preferencesJson: JSONObject, version: Int) {
-        if (!PREFERENCE_FIELDS.containsAll(preferencesJson.keys().asSequence().toSet())) {
-            throw IOException("Backup preferences contain unsupported fields")
-        }
-        val fptnFieldsPresent = preferencesJson.keys().asSequence().filter { it in FPTN_SETTINGS_FIELDS }.toSet()
-        if (fptnFieldsPresent != if (version >= FPTN_SETTINGS_VERSION) FPTN_SETTINGS_FIELDS else emptySet()) {
-            throw IOException("Backup preferences contain unsupported fields")
-        }
-        if (preferencesJson.has("warpTransportId") != (version >= WARP_TRANSPORT_CHOICE_VERSION)) {
-            throw IOException("Backup preferences contain unsupported fields")
-        }
-        if (version < URNETWORK_PROVIDE_NETWORK_VERSION && preferencesJson.has("urNetworkProvideNetwork")) {
+        val fields = preferencesJson.keys().asSequence().toSet()
+        val fptnFieldsPresent = fields.filter { it in FPTN_SETTINGS_FIELDS }.toSet()
+        val expectedFptnFields = if (version >= FPTN_SETTINGS_VERSION) FPTN_SETTINGS_FIELDS else emptySet()
+        if (!PREFERENCE_FIELDS.containsAll(fields) || fptnFieldsPresent != expectedFptnFields ||
+            preferencesJson.has("warpTransportId") != (version >= WARP_TRANSPORT_CHOICE_VERSION) ||
+            (version < URNETWORK_PROVIDE_NETWORK_VERSION && preferencesJson.has("urNetworkProvideNetwork"))
+        ) {
             throw IOException("Backup preferences contain unsupported fields")
         }
         validateBackupPreferencePolicy(preferencesJson, version)
@@ -596,15 +593,18 @@ internal object DesktopBackupArchive {
         )
         val hasUnexpectedPolicyFields = version < SINGBOX_POLICY_VERSION && policyFields.any(preferencesJson::has)
         val missingPolicySelection = version >= SINGBOX_POLICY_VERSION && !preferencesJson.has("singboxSelectionId")
-        if (hasUnexpectedPolicyFields || missingPolicySelection) {
-            throw IOException("Backup preferences contain unsupported fields")
-        }
-        if (version < AUTOMATIC_SELECTION_VERSION && preferencesJson.has("singboxAutoSelect")) {
+        if (hasUnexpectedPolicyFields || missingPolicySelection ||
+            (version < AUTOMATIC_SELECTION_VERSION && preferencesJson.has("singboxAutoSelect"))
+        ) {
             throw IOException("Backup preferences contain unsupported fields")
         }
         if (version == AUTOMATIC_SELECTION_VERSION && preferencesJson.opt("singboxAutoSelect") != true) {
             throw IOException("Backup sing-box auto-select mode is invalid")
         }
+        validateBackupPreferenceTypes(preferencesJson)
+    }
+
+    private fun validateBackupPreferenceTypes(preferencesJson: JSONObject) {
         for (key in preferencesJson.keys()) {
             val value = preferencesJson.opt(key)
             if ((key in BOOLEAN_PREFERENCE_FIELDS && value !is Boolean) ||
