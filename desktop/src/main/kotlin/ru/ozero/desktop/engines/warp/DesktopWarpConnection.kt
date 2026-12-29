@@ -2,7 +2,6 @@ package ru.ozero.desktop.engines.warp
 
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
-import ru.ozero.desktop.vpn.linux.LinuxWarpRelayStartupFailure
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionStarting
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
@@ -13,7 +12,6 @@ import ru.ozero.desktop.vpn.routing.UpstreamBypassResolver
 import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
 import ru.ozero.desktop.vpn.routing.WindowsRouteSafety
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
-import ru.ozero.desktop.vpn.windows.WindowsScopedWarpSocketConnector
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.Executors
@@ -136,16 +134,6 @@ class DesktopWarpConnection internal constructor(
     @Volatile
     private var session: AutoCloseable? = null
 
-    @Volatile
-    private var routedSocksAllowed = false
-
-    @Volatile
-    private var routedSocksIpv4Only = false
-
-    @Volatile
-    private var routedSocksServer: WarpRoutedSocksServer? = null
-    private var pendingRoutedSocksStartup: AutoCloseable? = null
-    private var routedSocksFullFallback = false
     private var exitCleanup: CompletableFuture<Unit>? = null
     private var closeTask: Future<Boolean>? = null
     @Volatile
@@ -163,6 +151,10 @@ class DesktopWarpConnection internal constructor(
 
     private var physicalNetworkChanged = false
     private var egressOnlySession = false
+
+    private val routedSocksLease = DesktopWarpRoutedSocksLease(
+        lock, { session }, { activeEgressTarget }, ::isRoutedSocksLeaseActive, linuxScopedConnectorFactory,
+    )
 
     private val trafficMonitor = DesktopWarpTrafficMonitor(
         lock, trafficSampler, trafficExecutor,
@@ -287,16 +279,13 @@ class DesktopWarpConnection internal constructor(
     fun egressTarget(): DesktopWarpEgressTarget? = activeEgressTarget
 
     internal fun fullLinuxFallbackIpv6Available(): Boolean = synchronized(lock) {
-        activeEgressTarget != null &&
-            routedSocksServer?.isClosed() == false &&
-            routedSocksFullFallback &&
-            !routedSocksIpv4Only
+        routedSocksLease.fullFallbackIpv6Available()
     }
 
     private fun ownsConnect(attempt: Long): Boolean = generation == attempt && operation == Operation.CONNECT
 
     private fun hasSessionResources(): Boolean =
-        session != null || routedSocksServer != null || pendingRoutedSocksStartup != null || activeEgressTarget != null
+        session != null || routedSocksLease.hasResources() || activeEgressTarget != null
 
     private fun canRetryFailure(): Boolean = state == State.FAILED && !hasSessionResources()
 
@@ -306,7 +295,7 @@ class DesktopWarpConnection internal constructor(
         errorMessage = null
         diagnosticFailure = null
         activeProfileName = null
-        routedSocksAllowed = false
+        routedSocksLease.allowed = false
         peerHandshakeConfirmed = false
         activeEgressTarget = null
         clearTrafficSample()
@@ -317,80 +306,7 @@ class DesktopWarpConnection internal constructor(
     internal fun createRoutedSocksConfig(
         baseJson: String,
         fullLinuxFallback: Boolean = false,
-    ): String = synchronized(lock) {
-        check(isRoutedSocksLeaseActive()) { "An active WARP route lease is required for WARP SOCKS." }
-        check(pendingRoutedSocksStartup == null) { "Stop must finish the previous WARP relay cleanup first." }
-        val existingServer = routedSocksServer
-        if (existingServer?.isClosed() == false) {
-            check(routedSocksFullFallback == fullLinuxFallback) {
-                "Stop the previous WARP SOCKS relay before changing its scope."
-            }
-        }
-        if (fullLinuxFallback) {
-            check(System.getProperty("os.name").startsWith("Linux", ignoreCase = true) && activeEgressTarget != null) {
-                "Full WARP fallback requires an owned Linux egress-only adapter."
-            }
-        }
-        if (existingServer?.isClosed() == true) {
-            existingServer.close()
-            routedSocksServer = null
-        }
-        val server = routedSocksServer ?: run {
-            val targetConnector = try {
-                createRoutedSocksConnector(fullLinuxFallback)
-            } catch (failure: LinuxWarpRelayStartupFailure) {
-                pendingRoutedSocksStartup = failure.pendingCleanup
-                throw failure
-            }
-            val created = try {
-                createLoggedWarpSocksServer(
-                    routeActive = ::isRoutedSocksLeaseActive,
-                    targetConnector = targetConnector,
-                    ipv4Only = routedSocksIpv4Only || (activeEgressTarget != null && !fullLinuxFallback),
-                )
-            } catch (failure: Throwable) {
-                if (targetConnector != null) {
-                    runCatching(targetConnector::close).onFailure { cleanupFailure ->
-                        pendingRoutedSocksStartup = targetConnector
-                        if (cleanupFailure !== failure) failure.addSuppressed(cleanupFailure)
-                    }
-                }
-                throw failure
-            }
-            routedSocksServer = created
-            routedSocksFullFallback = fullLinuxFallback
-            created
-        }
-        server.start().applyToEngineConfig(baseJson)
-    }
-
-    private fun createRoutedSocksConnector(fullLinuxFallback: Boolean): WarpTargetSocketConnector? = when {
-        System.getProperty("os.name").startsWith("Windows", ignoreCase = true) -> {
-            val target = activeEgressTarget
-                ?: error("A verified WARP adapter is required for WARP SOCKS on Windows.")
-            WindowsScopedWarpSocketConnector(target.interfaceName)
-        }
-        System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
-            activeEgressTarget != null -> {
-            val target = activeEgressTarget
-                ?: error("A verified Linux WARP adapter is required for scoped egress routing.")
-            check(session is LinuxWarpSessionProvider.LinuxWarpSession) {
-                "A live Linux WARP session is required for scoped egress routing."
-            }
-            check(target.addresses.any { ':' !in it }) {
-                "WARP SOCKS requires a complete IPv4 WARP peer route."
-            }
-            val parentLeaseId = target.parentHelperLeaseId
-                ?: error("The Linux WARP route lease is unavailable for scoped egress.")
-            if (fullLinuxFallback) {
-                LinuxWarpFullSocksConnector(parentLeaseId, target.interfaceName, !routedSocksIpv4Only)
-            } else {
-                checkNotNull(linuxScopedConnectorFactory) { "A scoped WARP connector is unavailable." }
-                    .invoke(parentLeaseId, target.interfaceName)
-            }
-        }
-        else -> null
-    }
+    ): String = routedSocksLease.createConfig(baseJson, fullLinuxFallback)
 
     private fun isRoutedSocksLeaseActive(): Boolean {
         val current = session
@@ -399,7 +315,7 @@ class DesktopWarpConnection internal constructor(
             operation == null &&
             current != null &&
             !closed &&
-            (routedSocksAllowed || egressTarget?.ready == true) &&
+            (routedSocksLease.allowed || egressTarget?.ready == true) &&
             ((current as? LinuxWarpSessionProvider.LinuxWarpSession)?.isAlive() ?: true)
     }
 
@@ -489,7 +405,7 @@ class DesktopWarpConnection internal constructor(
         return synchronized(lock) {
             if (ownsConnect(sessionGeneration)) {
                 diagnosticFailure = failure
-                routedSocksAllowed = false
+                routedSocksLease.allowed = false
                 peerHandshakeConfirmed = false
                 activeEgressTarget = null
                 clearTrafficSample()
@@ -525,7 +441,7 @@ class DesktopWarpConnection internal constructor(
         }
         synchronized(lock) {
             if (ownsConnect(sessionGeneration)) {
-                routedSocksAllowed = false
+                routedSocksLease.allowed = false
                 peerHandshakeConfirmed = false
                 activeEgressTarget = null
                 clearTrafficSample()
@@ -573,8 +489,8 @@ class DesktopWarpConnection internal constructor(
         if (!ownsConnect(sessionGeneration)) return@synchronized previous
         session = outcome.session
         activeProbeDnsServers = outcome.dnsServers.toList()
-        routedSocksAllowed = outcome.routedSocksAllowed
-        routedSocksIpv4Only = outcome.routedSocksIpv4Only
+        routedSocksLease.allowed = outcome.routedSocksAllowed
+        routedSocksLease.ipv4Only = outcome.routedSocksIpv4Only
         peerHandshakeConfirmed = outcome.peerHandshakeConfirmed
         if (egressOnly) {
             val interfaceName = outcome.interfaceName
@@ -621,7 +537,7 @@ class DesktopWarpConnection internal constructor(
         previous: StartupAttemptResult,
     ): StartupAttemptResult = synchronized(lock) {
         if (!ownsConnect(sessionGeneration)) return@synchronized previous
-        routedSocksAllowed = false
+        routedSocksLease.allowed = false
         peerHandshakeConfirmed = false
         activeEgressTarget = null
         if (outcome.pendingCleanup != null) {
@@ -756,14 +672,13 @@ class DesktopWarpConnection internal constructor(
     private fun stopSession(): Boolean {
         return try {
             awaitExitCleanup()
-            closePendingRoutedSocksStartup()
-            routedSocksServer?.close()
+            routedSocksLease.closePendingStartup()
+            routedSocksLease.closeServer()
             val current = session
             if (current != null) current.close()
             synchronized(lock) {
                 session = null
-                routedSocksServer = null
-                routedSocksAllowed = false
+                routedSocksLease.releaseAfterStop()
             }
             clearTrafficSample()
             peerHandshakeConfirmed = false
@@ -790,23 +705,23 @@ class DesktopWarpConnection internal constructor(
         val server = synchronized(lock) {
             if (generation != generationAtStart || !state.isActive()) return
             state = State.FAILED
-            routedSocksAllowed = false
+            val server = routedSocksLease.revokeForExit()
             exitCleanup = cleanup
-            routedSocksServer
+            server
         }
         val cleanupFailed = runCatching {
-            closePendingRoutedSocksStartup()
+            routedSocksLease.closePendingStartup()
             server?.close()
         }.isFailure
         synchronized(lock) {
-            if (!cleanupFailed && routedSocksServer === server) routedSocksServer = null
+            if (!cleanupFailed) routedSocksLease.clearClosedServer(server)
             exitCleanup = null
             cleanup.complete(Unit)
             if (generation != generationAtStart || state == State.STOPPING || state == State.STOPPED) return
             clearTrafficSample()
             peerHandshakeConfirmed = false
             activeEgressTarget = null
-            routedSocksServer = if (cleanupFailed) server else null
+            routedSocksLease.retainAfterExit(server, cleanupFailed)
             state = State.FAILED
             errorMessage = if (session is WindowsNetworkBrokerClient.WindowsWarpBrokerSession) {
                 "Потеряна связь со службой WARP в Windows. Трафик может идти без VPN. " +
@@ -822,14 +737,6 @@ class DesktopWarpConnection internal constructor(
                     "The WARP SOCKS relay could not be stopped. Routes remain fail-closed until cleanup succeeds."
             }
             publishSnapshot()
-        }
-    }
-
-    private fun closePendingRoutedSocksStartup() {
-        val pending = synchronized(lock) { pendingRoutedSocksStartup } ?: return
-        pending.close()
-        synchronized(lock) {
-            if (pendingRoutedSocksStartup === pending) pendingRoutedSocksStartup = null
         }
     }
 

@@ -245,16 +245,17 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
             assertTrue(first.getString("warpSocksUsername").isNotBlank())
             assertTrue(first.getString("warpSocksPassword").isNotBlank())
 
-            val field = DesktopWarpConnection::class.java.getDeclaredField("routedSocksServer").apply {
+            val field = DesktopWarpConnection::class.java.getDeclaredField("routedSocksLease").apply {
                 isAccessible = true
             }
-            val closedServer = field.get(connection) as WarpRoutedSocksServer
+            val lease = field.get(connection) as DesktopWarpRoutedSocksLease
+            val closedServer = checkNotNull(lease.server)
             val repeated = JSONObject(connection.createRoutedSocksConfig("{\"outbounds\":[]}"))
             assertEquals(firstPort, repeated.getInt("warpSocksPort"))
 
             closedServer.close()
             val recreated = JSONObject(connection.createRoutedSocksConfig("{\"outbounds\":[]}"))
-            val replacement = field.get(connection)
+            val replacement = lease.server
             assertNotNull(replacement)
             assertNotSame(closedServer, replacement)
             assertTrue(recreated.getInt("warpSocksPort") in 1..65_535)
@@ -367,9 +368,10 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
                 assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, attempt)
                 val config = JSONObject(connection.createRoutedSocksConfig("{}"))
                 assertTrue(config.getInt("warpSocksPort") in 1..65_535)
-                val field = DesktopWarpConnection::class.java.getDeclaredField("routedSocksServer")
+                val field = DesktopWarpConnection::class.java.getDeclaredField("routedSocksLease")
                 field.isAccessible = true
-                val server = field.get(connection) as WarpRoutedSocksServer
+                val lease = field.get(connection) as DesktopWarpRoutedSocksLease
+                val server = checkNotNull(lease.server)
                 assertFalse(server.isClosed())
                 exit.complete(1)
                 assertTrue(server.isClosed())
@@ -415,13 +417,13 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
         val parsed = DesktopWarpProfile.parse(
             """
             [Interface]
-            PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+            PrivateKey = ${java.util.Base64.getEncoder().encodeToString(ByteArray(32) { 1 })}
             Address = 10.64.0.2/32, fd00::2/128
             DNS = 1.1.1.1
             MTU = 1280
 
             [Peer]
-            PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+            PublicKey = ${java.util.Base64.getEncoder().encodeToString(ByteArray(32) { 1 })}
             AllowedIPs = 0.0.0.0/0, ::/0
             Endpoint = 198.51.100.12:2408
             PersistentKeepalive = 25
