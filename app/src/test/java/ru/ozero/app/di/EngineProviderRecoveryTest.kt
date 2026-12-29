@@ -53,6 +53,7 @@ class EngineProviderRecoveryTest {
         val settings = mockk<SettingsRepository>()
         every { settings.settings } returns flowOf(SettingsModel(ipv6Enabled = true))
         val bridge = mockk<WarpSdkBridge>(relaxUnitFun = true)
+        every { bridge.isStopConfirmed() } returns true
         val ranker = WarpModule.provideMirrorRanker(context)
         val auto = WarpModule.provideWarpAutoConfig(WarpModule.provideWarpHttpClient(), ranker)
         val warp = WarpModule.provideWarpEngineDirect(
@@ -66,11 +67,13 @@ class EngineProviderRecoveryTest {
         assertEquals("fd00::1", warp.tunSpec()?.ipv6Address)
         assertEquals(listOf("192.0.2.11"), warp.tunSpec()?.dnsServers)
         warp.stop()
+        assertTrue(warp.isStoppedForRetry())
 
         coEvery { bridge.startProxy(any(), any(), any(), any(), any()) } returns WarpSdkBridge.ProxyResult.Success
         assertEquals(StartResult.Success(1081), warp.start(EngineConfig.WarpProxy(1081)))
         coVerify(exactly = 1) { bridge.startProxy(any(), any(), root.absolutePath, 1081, any()) }
         warp.stop()
+        assertTrue(warp.isStoppedForRetry())
         assertTrue(WarpModule.provideWarpConfFileImporter().import(" ".byteInputStream()).isFailure)
     }
 

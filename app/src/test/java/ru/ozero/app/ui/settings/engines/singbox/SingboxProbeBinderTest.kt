@@ -320,16 +320,31 @@ class SingboxProbeBinderTest {
     }
 
     @Test
+    fun processBindingDeathWakesPendingWaitAndRejectsFutureWaits() = runTest {
+        val processBinding = SingboxProbeProcessBinding(context)
+        val binding = checkNotNull(processBinding.bind())
+        try {
+            assertTrue(processBinding.waitWhileProcessAlive(binding, 0L))
+            val waiting = async(start = CoroutineStart.UNDISPATCHED) {
+                processBinding.waitWhileProcessAlive(binding, 3_000L)
+            }
+            assertFalse(waiting.isCompleted)
+            recipient.captured.binderDied()
+            assertFalse(waiting.await())
+            assertFalse(processBinding.waitWhileProcessAlive(binding, 0L))
+        } finally {
+            binder.unlinkToDeath(recipient.captured, 0)
+            context.unbindService(connection.captured)
+        }
+    }
+
+    @Test
     fun deathWakesReadinessWaitAndRejectsFutureChecksOnTheSameBinding() = runTest {
         val methods = runtimeProbe.javaClass.declaredMethods
-        val bind = methods.single { it.name == "bindProcess" }.apply { isAccessible = true }
-        val binding = checkNotNull(bind.invoke(runtimeProbe))
-        val wait = methods.single { it.name == "waitWhileProcessAlive" }.apply { isAccessible = true }
-        suspend fun aliveAfter(delayMs: Long): Boolean = suspendCoroutineUninterceptedOrReturn { continuation ->
-            wait.invoke(runtimeProbe, binding, delayMs, continuation)
-        }
+        val processBinding = SingboxProbeProcessBinding(context)
+        val binding = checkNotNull(processBinding.bind())
         try {
-            assertTrue(aliveAfter(0L))
+            assertTrue(processBinding.waitWhileProcessAlive(binding, 0L))
             val ready = methods.single { it.name == "isProbeRuntimeReady" }.apply { isAccessible = true }
             val readiness = async(start = CoroutineStart.UNDISPATCHED) {
                 suspendCoroutineUninterceptedOrReturn<Boolean> { continuation ->
@@ -339,7 +354,7 @@ class SingboxProbeBinderTest {
             assertFalse(readiness.isCompleted)
             recipient.captured.binderDied()
             assertFalse(readiness.await())
-            assertFalse(aliveAfter(0L))
+            assertFalse(processBinding.waitWhileProcessAlive(binding, 0L))
             verify(exactly = 0) { process.runtimeRunning() }
         } finally {
             binder.unlinkToDeath(recipient.captured, 0)

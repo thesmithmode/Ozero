@@ -98,11 +98,18 @@ class EnginePluginRegistrationTest {
     fun `routeTrafficForEngine ищет engine по EngineId через firstOrNull`() {
         val src = File(
             moduleRoot,
+            "../common-vpn/src/main/java/ru/ozero/commonvpn/StartChainRuntime.kt",
+        ).readText()
+        val coordinator = File(
+            moduleRoot,
             "../common-vpn/src/main/java/ru/ozero/commonvpn/StartSequenceCoordinator.kt",
         ).readText()
         val signature = "suspend fun routeTrafficForEngine("
         assertTrue(src.contains(signature))
         val routeBlock = src.substringAfter(signature).substringBefore("private suspend fun startNativeTunnel")
+        assertTrue(coordinator.contains("chainRuntime.routeTrafficForEngine("))
+        val routeCall = coordinator.substringAfter("chainRuntime.routeTrafficForEngine(").substringBefore("\n            )")
+        assertTrue(routeCall.contains("routingEngineId = routingEngineId"))
         assertTrue(
             routeBlock.contains("deps.enginePlugins.firstOrNull { it.id == routingEngineId }") &&
                 routeBlock.contains("routingEngineId: EngineId = engineId"),

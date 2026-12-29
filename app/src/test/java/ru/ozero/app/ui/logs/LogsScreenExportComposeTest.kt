@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Looper
 import androidx.activity.ComponentActivity
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.core.content.FileProvider
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -27,6 +29,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -59,6 +62,14 @@ class LogsScreenExportComposeTest {
     private var backs = 0
     private val clipboard get() = checkNotNull(compose.activity.getSystemService(ClipboardManager::class.java))
     private val app get() = compose.activity.application
+
+    private fun initializeFileProvider() {
+        val authority = app.packageName + ".fileprovider"
+        val info = checkNotNull(app.packageManager.resolveContentProvider(authority, PackageManager.GET_META_DATA))
+        assertFalse(info.exported)
+        assertTrue(info.grantUriPermissions)
+        FileProvider().attachInfo(app, info)
+    }
 
     private fun render(levels: List<LogLevel> = LogLevel.entries): StateRestorationTester {
         LogFileStore.resetForTest()
@@ -178,7 +189,19 @@ class LogsScreenExportComposeTest {
     }
 
     @Test
+    fun manifestFileProviderAllowsLogsButRejectsOtherInternalFiles() {
+        initializeFileProvider()
+        val authority = app.packageName + ".fileprovider"
+        val uri = FileProvider.getUriForFile(app, authority, app.filesDir.resolve("logs/ozero_warn.log"))
+        assertEquals(listOf("logs_internal", "ozero_warn.log"), uri.pathSegments)
+        assertThrows(IllegalArgumentException::class.java) {
+            FileProvider.getUriForFile(app, authority, app.filesDir.resolve("outside.log"))
+        }
+    }
+
+    @Test
     fun shareUsesReadOnlyContentUriForTheChosenSeverity() {
+        initializeFileProvider()
         render()
         compose.onNodeWithTag(LogsScreenTestTags.SHARE_MENU)
             .assertContentDescriptionEquals(app.getString(R.string.logs_share_cd))
