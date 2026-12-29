@@ -14,6 +14,7 @@ import java.io.File
 import java.io.DataInputStream
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -26,6 +27,15 @@ class EnterpriseVpnLifecycleEdgesTest {
     private val config = EngineConfig.Singbox(
         byteArrayOf(), PersistedProtocol.ENTERPRISE_VPN.id, profileId = 12L, proxyMode = true,
     )
+
+    private fun Socket.readGreeting(): DataInputStream {
+        soTimeout = 2000
+        val reader = DataInputStream(getInputStream())
+        check(reader.readUnsignedByte() == 5)
+        check(reader.readUnsignedByte() == 1)
+        check(reader.readUnsignedByte() == 2)
+        return reader
+    }
 
     @Test
     fun `default listener rejects a process that has already exited`() = runTest {
@@ -42,7 +52,7 @@ class EnterpriseVpnLifecycleEdgesTest {
     }
 
     @Test
-    fun `default listener requires the credentials sent to the child`() = runTest {
+    fun `default listener retries an interrupted handshake and requires the credentials sent to the child`() = runTest {
         var alive = true
         var server: ServerSocket? = null
         val exchange = CompletableFuture<Pair<String, String>>()
@@ -54,13 +64,17 @@ class EnterpriseVpnLifecycleEdgesTest {
                 server = socket
                 thread(isDaemon = true) {
                     try {
+                        socket.accept().use { interrupted ->
+                            interrupted.readGreeting()
+                            interrupted.setSoLinger(true, 0)
+                        }
+                        socket.accept().use { downgrade ->
+                            downgrade.readGreeting()
+                            downgrade.getOutputStream().write(byteArrayOf(5, 0))
+                        }
                         socket.accept().use { client ->
-                            client.soTimeout = 2000
-                            val reader = DataInputStream(client.getInputStream())
+                            val reader = client.readGreeting()
                             val writer = client.getOutputStream()
-                            check(reader.readUnsignedByte() == 5)
-                            check(reader.readUnsignedByte() == 1)
-                            check(reader.readUnsignedByte() == 2)
                             writer.write(byteArrayOf(5, 2))
                             writer.flush()
                             check(reader.readUnsignedByte() == 1)

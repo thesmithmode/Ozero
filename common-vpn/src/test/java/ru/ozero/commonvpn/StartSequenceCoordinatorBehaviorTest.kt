@@ -2006,6 +2006,7 @@ abstract class StartSequenceFixture {
         var preflightCalls = 0
         var probeCalls = 0
         var probeResult: ProbeResult = ProbeResult.Success(1L)
+        var probeException: Exception? = null
 
         override suspend fun start(config: EngineConfig, upstream: Upstream): StartResult {
             onStart()
@@ -2021,6 +2022,7 @@ abstract class StartSequenceFixture {
 
         override suspend fun probe(): ProbeResult {
             probeCalls++
+            probeException?.let { throw it }
             return probeResult
         }
 

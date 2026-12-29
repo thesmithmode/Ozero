@@ -2,8 +2,12 @@ package ru.ozero.enginesingbox
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkConstructor
+import io.mockk.unmockkConstructor
 import java.io.File
 import java.io.IOException
 import kotlin.test.assertEquals
@@ -58,6 +62,28 @@ class AndroidPsiphonSessionTest {
         assertFailsWith<IOException> { engine.start(profile()) }
         assertFalse(engine.isReady())
         assertEquals(listOf(executable.name), root.list().orEmpty().toList())
+    }
+
+    @Test
+    fun routeVerificationUsesTheBridgePortAndAcceptsZeroLatencyOnlyAfterStartup() = runBlocking {
+        val executable = root.resolve("libozero_psiphon.so")
+        executable.writeText("#!/bin/sh\nIFS= read -r config\nprintf 'PSIPHON 32123\\n'\nexec cat >/dev/null\n")
+        assertTrue(executable.setExecutable(true))
+        val engine = session()
+        mockkConstructor(SingboxHttp204RoutedProbe::class)
+        try {
+            coEvery { anyConstructed<SingboxHttp204RoutedProbe>().probeLatencyMs(any()) } returns -1L andThen 0L
+            assertFalse(engine.verifyRoute(14000))
+            assertEquals(32123, engine.start(profile()))
+            assertFalse(engine.verifyRoute(14000))
+            assertTrue(engine.verifyRoute(14000))
+            engine.stop()
+            assertFalse(engine.verifyRoute(14000))
+            coVerify(exactly = 2) { anyConstructed<SingboxHttp204RoutedProbe>().probeLatencyMs(14000) }
+        } finally {
+            unmockkConstructor(SingboxHttp204RoutedProbe::class)
+            engine.stop()
+        }
     }
 
     @Test

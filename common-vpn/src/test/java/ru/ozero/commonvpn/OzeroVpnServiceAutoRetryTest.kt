@@ -6,6 +6,7 @@ import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -66,6 +67,49 @@ class OzeroVpnServiceAutoRetryTest {
         assertFalse(service.flag("starting").get())
         assertFalse(called.get())
         activeJob.cancel()
+    }
+
+    @Test
+    fun `stop while claiming a failure cancels the queued retry and releases the guard`() {
+        val sequence = mockk<StartSequenceCoordinator>()
+        val service = serviceWith(sequence)
+        val called = AtomicBoolean(false)
+        val retry: suspend () -> Unit = { called.set(true) }
+        every { sequence.claimConfirmedFailure(EngineId.WARP) } answers {
+            service.flag("stopping").set(true)
+            retry
+        }
+        service.startJob().set(Job().apply { complete() })
+
+        assertTrue(service.retry(EngineId.WARP))
+
+        assertFalse(called.get())
+        assertNull(service.startJob().get())
+        assertFalse(service.flag("starting").get())
+        assertFalse(service.retry(EngineId.WARP))
+        verify(exactly = 1) { sequence.claimConfirmedFailure(EngineId.WARP) }
+    }
+
+    @Test
+    fun `late retry completion cannot clear the start guard of its replacement`() = runTest {
+        val sequence = mockk<StartSequenceCoordinator>()
+        val service = serviceWith(sequence)
+        OzeroVpnService::class.java.getDeclaredField("serviceScope").apply {
+            isAccessible = true
+            set(service, this@runTest)
+        }
+        val replacement = Job()
+        val retry: suspend () -> Unit = { service.startJob().set(replacement) }
+        every { sequence.claimConfirmedFailure(EngineId.WARP) } returns retry
+
+        assertTrue(service.retry(EngineId.WARP))
+        val retiring = checkNotNull(service.startJob().get())
+        retiring.join()
+
+        assertSame(replacement, service.startJob().get())
+        assertTrue(service.flag("starting").get())
+        assertFalse(service.retry(EngineId.WARP))
+        replacement.complete()
     }
 
     @Test

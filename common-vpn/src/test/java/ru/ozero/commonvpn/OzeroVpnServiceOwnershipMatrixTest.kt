@@ -1,11 +1,14 @@
 package ru.ozero.commonvpn
 
 import android.net.NetworkCapabilities
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
 import io.mockk.verify
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -13,9 +16,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import ru.ozero.enginescore.EngineId
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
@@ -103,13 +108,95 @@ class OzeroVpnServiceOwnershipMatrixTest {
     }
 
     @Test
+    fun `teardown timeout stops only a live waiting service and never transfers ownership`() {
+        mockkObject(ServiceTeardownBarrier) {
+            coEvery { ServiceTeardownBarrier.awaitIdle(any()) } returns false
+            for (interruption in listOf(null, "stopping", "destroyed")) {
+                val service = Robolectric.buildService(OzeroVpnService::class.java).get()
+                val initialId = shadowOf(service).stopSelfId
+                service.field<AtomicInteger>("latestStartId").set(23)
+                interruption?.let { service.flag(it).set(true) }
+                val coordinator = service.lazyValue<OzeroVpnServiceStartCoordinator>("startCoordinator")
+                val deps = coordinator.field<OzeroVpnServiceStartCoordinator.Dependencies>("deps")
+
+                runBlocking { assertFalse(deps.acquireRuntime()) }
+
+                assertFalse(service.flag("ownsRuntime").get())
+                assertEquals(if (interruption == null) 23 else initialId, shadowOf(service).stopSelfId)
+            }
+        }
+    }
+
+    @Test
+    fun `loss of ownership while preparing restart leaves the active runtime alone`() {
+        for (interruption in listOf("ownsRuntime", "destroyed")) {
+            val service = Robolectric.buildService(OzeroVpnService::class.java).get()
+            service.flag("ownsRuntime").set(true)
+            val shutdown = mockk<ShutdownCoordinator>(relaxed = true)
+            service.installShutdown {
+                service.flag(interruption).set(interruption == "destroyed")
+                shutdown
+            }
+
+            service.call("restartVpn")
+
+            verify(exactly = 0) { shutdown.stopVpn(any()) }
+            assertFalse(service.flag("runtimeConfigRestartInProgress").get())
+            assertFalse(service.flag("stopping").get())
+        }
+    }
+
+    @Test
+    fun `destruction while preparing stop prevents a duplicate shutdown`() {
+        val service = Robolectric.buildService(OzeroVpnService::class.java).get()
+        service.flag("ownsRuntime").set(true)
+        val shutdown = mockk<ShutdownCoordinator>(relaxed = true)
+        service.installShutdown {
+            service.flag("destroyed").set(true)
+            shutdown
+        }
+
+        service.call("stopVpn")
+
+        verify(exactly = 0) { shutdown.stopVpn(any()) }
+    }
+
+    @Test
+    fun `cancelled shutdown or destruction during restart prevents foreground relaunch`() = runTest {
+        for (destroyed in listOf(false, true)) {
+            val service = Robolectric.buildService(OzeroVpnService::class.java).get()
+            service.flag("ownsRuntime").set(true)
+            service.field<AtomicInteger>("latestStartId").set(31)
+            val initialId = shadowOf(service).stopSelfId
+            val shutdown = mockk<ShutdownCoordinator>(relaxed = true)
+            service.installShutdown { shutdown }
+            OzeroVpnService::class.java.getDeclaredField("serviceScope").apply {
+                isAccessible = true
+                set(service, this@runTest)
+            }
+            val pending = Job()
+            service.reference("shutdownJobRef").set(pending)
+            service.call("restartVpn")
+            testScheduler.runCurrent()
+            verify(exactly = 1) { shutdown.stopVpn(false) }
+            assertTrue(service.flag("runtimeConfigRestartInProgress").get())
+
+            service.flag("destroyed").set(destroyed)
+            if (destroyed) pending.complete() else pending.cancel()
+            testScheduler.runCurrent()
+
+            assertFalse(service.field<Lazy<*>>("notificationFactory\$delegate").isInitialized())
+            assertFalse(service.field<Lazy<*>>("startCoordinator\$delegate").isInitialized())
+            assertEquals(if (destroyed) initialId else 31, shadowOf(service).stopSelfId)
+            if (!destroyed) assertFalse(service.flag("runtimeConfigRestartInProgress").get())
+        }
+    }
+
+    @Test
     fun `stop and restart respect ownership destruction and an existing stop`() {
         val service = Robolectric.buildService(OzeroVpnService::class.java).get()
         val shutdown = mockk<ShutdownCoordinator>(relaxed = true)
-        OzeroVpnService::class.java.getDeclaredField("shutdownCoord\$delegate").apply {
-            isAccessible = true
-            set(service, lazy { shutdown })
-        }
+        service.installShutdown { shutdown }
         val pendingStart = Job()
         service.reference("startJobRef").set(pendingStart)
         service.flag("starting").set(true)
@@ -136,6 +223,13 @@ class OzeroVpnServiceOwnershipMatrixTest {
             android.app.Service.START_NOT_STICKY,
             service.onStartCommand(null, 0, 7),
         )
+    }
+
+    private fun OzeroVpnService.installShutdown(create: () -> ShutdownCoordinator) {
+        OzeroVpnService::class.java.getDeclaredField("shutdownCoord\$delegate").apply {
+            isAccessible = true
+            set(this@installShutdown, lazy(create))
+        }
     }
 
     private fun Any.fieldValue(name: String): Any =

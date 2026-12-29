@@ -12,6 +12,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
@@ -20,6 +21,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.EnginePlugin
+import ru.ozero.enginescore.ProbeResult
 import ru.ozero.enginescore.StartResult
 import ru.ozero.enginescore.Upstream
 import ru.ozero.singboxconfig.PersistedProtocol
@@ -31,6 +33,7 @@ import ru.ozero.singboxroom.entity.ProxyChainStep
 import ru.ozero.singboxroom.entity.ProxyProfile
 import java.net.ServerSocket
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -121,6 +124,71 @@ class SingboxEngineWarmReadinessTest {
         }
         engine.stop()
         coVerify(exactly = 1) { session.stop() }
+    }
+
+    @Test
+    fun `successful manual probe confirms only its original session and listener`() = runTest {
+        val engine = buildEngine()
+        val process = mockk<ISingboxEngineProcess>()
+        every { process.runtimeRunning() } returns true
+        engine.setPrivateField("proxy", process)
+        val session = mockk<ManualProfileSession>()
+        engine.setPrivateField("manualSession", session)
+        openLocalSocksListener().use { listener ->
+            val port = listener.localPort
+            engine.setPrivateField("activeSocksPort", port)
+            coEvery { session.probe(port, any()) } returns RoutedProbeResult.Success(0L)
+            assertIs<EnginePlugin.ReadyResult.Ready>(engine.awaitReady())
+            coEvery { session.probe(port, any()) } coAnswers {
+                engine.setPrivateField("activeSocksPort", 0)
+                RoutedProbeResult.Success(1L)
+            }
+            assertEquals("stale sing-box readiness", assertIs<EnginePlugin.ReadyResult.Timeout>(engine.awaitReady()).reason)
+            engine.setPrivateField("activeSocksPort", port)
+            coEvery { session.probe(port, any()) } coAnswers {
+                engine.setPrivateField("manualSession", mockk<ManualProfileSession>())
+                RoutedProbeResult.Success(1L)
+            }
+            assertEquals("stale sing-box readiness", assertIs<EnginePlugin.ReadyResult.Timeout>(engine.awaitReady()).reason)
+            coVerify(exactly = 3) { session.probe(port, any()) }
+        }
+    }
+
+    @Test
+    fun `manual route exception is reported as an IO failure without dropping the runtime`() = runTest {
+        val engine = buildEngine()
+        val process = mockk<ISingboxEngineProcess>()
+        every { process.runtimeRunning() } returns true
+        val session = mockk<ManualProfileSession>()
+        coEvery { session.probe(any(), any()) } throws IllegalStateException("endpoint failed")
+        engine.setPrivateField("proxy", process)
+        engine.setPrivateField("manualSession", session)
+        openLocalSocksListener().use { listener ->
+            engine.setPrivateField("activeSocksPort", listener.localPort)
+
+            val failure = assertIs<ProbeResult.Failure>(engine.probe())
+
+            assertEquals(ProbeResult.Failure.Code.ROUTED_PROBE_FAILED, failure.code)
+            assertEquals("sing-box outbound I/O failed", failure.reason)
+            assertEquals(listener.localPort, engine.privateIntField("activeSocksPort"))
+        }
+    }
+
+    @Test
+    fun `manual route cancellation propagates without dropping the runtime`() = runTest {
+        val engine = buildEngine()
+        val process = mockk<ISingboxEngineProcess>()
+        every { process.runtimeRunning() } returns true
+        val session = mockk<ManualProfileSession>()
+        coEvery { session.probe(any(), any()) } throws CancellationException("cancelled")
+        engine.setPrivateField("proxy", process)
+        engine.setPrivateField("manualSession", session)
+        openLocalSocksListener().use { listener ->
+            engine.setPrivateField("activeSocksPort", listener.localPort)
+
+            assertFailsWith<CancellationException> { engine.probe() }
+            assertEquals(listener.localPort, engine.privateIntField("activeSocksPort"))
+        }
     }
 
     @Test

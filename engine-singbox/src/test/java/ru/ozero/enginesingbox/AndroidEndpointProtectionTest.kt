@@ -66,6 +66,38 @@ class AndroidEndpointProtectionTest {
     }
 
     @Test
+    fun continuesAcceptingPeersAfterHandlerThrows() {
+        VpnSocketProtectorHolder.bind(protector)
+        val broken = mockk<LocalSocket>(relaxed = true)
+        val next = mockk<LocalSocket>(relaxed = true)
+        val credentials = mockk<Credentials>()
+        every { broken.peerCredentials } throws IOException("peer disconnected")
+        every { next.peerCredentials } returns credentials
+        every { credentials.uid } returns Process.myUid() + 1
+        var calls = 0
+        every { server.accept() } answers {
+            when (calls++) {
+                0 -> broken
+                1 -> next
+                else -> {
+                    accepted.countDown()
+                    throw IOException("closed")
+                }
+            }
+        }
+        val endpoint = AndroidEndpointProtection { server }
+        try {
+            assertTrue(accepted.await(3, TimeUnit.SECONDS))
+            verify(exactly = 1) { broken.close() }
+            verify(exactly = 1) { next.close() }
+            verify(exactly = 1) { next.peerCredentials }
+            assertTrue(protected.isEmpty())
+        } finally {
+            endpoint.close()
+        }
+    }
+
+    @Test
     fun rejectsForeignPeersWithoutReadingTheirDescriptors() {
         VpnSocketProtectorHolder.bind(protector)
         val endpoint = AndroidEndpointProtection { server }

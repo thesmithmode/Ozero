@@ -5,20 +5,27 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Test
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.StartResult
 import ru.ozero.enginescore.Upstream
+import ru.ozero.singboxconfig.PersistedProtocol
 import ru.ozero.singboxfmt.KryoSerializer
 import ru.ozero.singboxfmt.VLESSBean
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 class SingboxBindingRecoveryTest {
     private val context = mockk<Context>(relaxed = true)
@@ -41,6 +48,35 @@ class SingboxBindingRecoveryTest {
         protocolType = SingboxEngine.PROTOCOL_VLESS,
         proxyMode = true,
     )
+
+    @Test
+    fun `service disconnect releases a pending manual endpoint exactly once`() = runTest {
+        val stopped = CountDownLatch(1)
+        val session = mockk<ManualProfileSession>()
+        coEvery { session.start(any()) } returns "{}"
+        every { session.isReady() } returns true
+        coEvery { session.monitor(any()) } returns true
+        coEvery { session.stop() } coAnswers { stopped.countDown() }
+        engine.manualSessionFactory = { _, _ -> session }
+        every { binder.queryLocalInterface(any()) } returns service
+        every { context.bindService(any<Intent>(), any<ServiceConnection>(), any<Int>()) } answers {
+            val connection = secondArg<ServiceConnection>()
+            connections += connection
+            connection.onServiceConnected(component, binder)
+            true
+        }
+        val manual = EngineConfig.Singbox(
+            KryoSerializer.serialize(testEnterpriseBean()), PersistedProtocol.ENTERPRISE_VPN.id, profileId = 12L,
+        )
+        assertIs<StartResult.Success>(engine.start(manual, Upstream.None))
+        connections.single().onServiceDisconnected(component)
+        connections.single().onBindingDied(component)
+        assertTrue(withContext(Dispatchers.IO) { stopped.await(5, TimeUnit.SECONDS) })
+        engine.stop()
+        assertEquals(1, crashes)
+        coVerify(exactly = 1) { session.stop() }
+        verify(exactly = 1) { context.unbindService(connections.single()) }
+    }
 
     @Test
     fun `binding lost while reading the pid cannot publish the stale service`() = recover(async = false) { connection ->

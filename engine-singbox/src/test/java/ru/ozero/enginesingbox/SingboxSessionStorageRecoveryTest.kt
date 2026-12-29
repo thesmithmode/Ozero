@@ -73,6 +73,51 @@ class SingboxSessionStorageRecoveryTest {
     }
 
     @Test
+    fun `local bridge publishes the policy listener in TUN and proxy modes`() = runTest {
+        for (proxy in listOf(false, true)) {
+            var applied = ""
+            val adapter = SingboxRoutingAdapter { raw, policy, ipv6, proxyMode ->
+                assertEquals("rules", policy)
+                assertEquals(proxy, proxyMode)
+                assertTrue(ipv6)
+                val json = JSONObject(raw)
+                val upstream = json.getJSONArray("outbounds").getJSONObject(0)
+                assertEquals("127.0.0.1", upstream.getString("server"))
+                assertEquals(1080, upstream.getInt("server_port"))
+                json.put("route", JSONObject().put("final", "proxy")).toString().also { applied = it }
+            }
+            val bridge = SingboxEngine(context, store, profiles, chain, routingAdapter = adapter)
+            val config = config(proxy).copy(localSocksBridge = true, routingConfigJson = "rules", ipv6Enabled = true)
+            val result = assertIs<StartResult.Success>(bridge.start(config, Upstream.Socks5("127.0.0.1", 1080)))
+            val inbounds = JSONObject(applied).getJSONArray("inbounds")
+            val listener = (0 until inbounds.length()).map(inbounds::getJSONObject).single { it.has("listen_port") }
+            assertEquals("127.0.0.1", listener.getString("listen"))
+            assertEquals(listener.getInt("listen_port"), result.socksPort)
+            assertTrue(result.socksPort in 1..65535 && result.socksPort != 1080)
+            if (proxy) {
+                verify(exactly = 1) { process.startProxyMode(any(), applied, any()) }
+            } else {
+                verify(exactly = 0) { process.startProxyMode(any(), any(), any()) }
+            }
+            bridge.stop()
+        }
+    }
+
+    @Test
+    fun `unavailable policy and chained policy fail before acquiring the service`() = runTest {
+        val routed = config().copy(routingConfigJson = "rules")
+        assertEquals(StartResult.Failure("routing policy unavailable"), engine.start(routed, Upstream.None))
+        assertEquals(
+            StartResult.Failure("routing policy unavailable for chained upstream"),
+            engine.start(routed, Upstream.Socks5("127.0.0.1", 1080)),
+        )
+        assertTrue(connections.isEmpty())
+        assertIs<StartResult.Success>(engine.start(config(), Upstream.None))
+        assertEquals(1, connections.size)
+        engine.stop()
+    }
+
+    @Test
     fun `saved profiles without a selection recover protocol and default DNS before proxy startup`() = runTest {
         val saved = byteArrayPreferencesKey("singbox_vless_bean")
         coEvery { chain.getAll() } returns emptyList()

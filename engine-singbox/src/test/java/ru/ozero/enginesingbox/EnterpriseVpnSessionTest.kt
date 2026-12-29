@@ -6,6 +6,7 @@ import io.mockk.verify
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.singboxconfig.PersistedProtocol
 import java.io.ByteArrayOutputStream
@@ -18,6 +19,79 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class EnterpriseVpnSessionTest {
+    @Test
+    fun `default launcher rejects a missing or non executable endpoint before accepting a child`(
+        @TempDir root: File,
+    ) = runTest {
+        val binary = root.resolve("endpoint")
+        val session = EnterpriseVpnSession(testEnterpriseBean(), config(proxy = true), binary)
+        assertFailsWith<IllegalStateException> { session.start(14000) }
+        binary.writeText("#!/bin/sh\ncat > \"\$0.received\"\nexit 1\n")
+        assertTrue(binary.setExecutable(false, false))
+        assertFailsWith<IllegalStateException> { session.start(14000) }
+        val received = root.resolve("endpoint.received")
+        assertFalse(received.exists())
+        assertTrue(binary.setExecutable(true))
+        try {
+            assertFailsWith<IllegalStateException> { session.start(14000) }
+            val listener = JSONObject(received.readText()).getJSONArray("inbounds").getJSONObject(0)
+            assertEquals("127.0.0.1", listener.getString("listen"))
+            assertFalse(session.isReady())
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test
+    fun `failed TUN launch retains its protector until stop and permits a fresh start afterwards`() = runTest {
+        val protection = mockk<EndpointProtection>(relaxed = true)
+        every { protection.path } returns "@ozero-12345678-9abc-4def-8012-3456789abcde"
+        val process = childProcess(ByteArrayOutputStream())
+        var launches = 0
+        val session = EnterpriseVpnSession(
+            testEnterpriseBean(), config(proxy = false), File("unused"),
+            launch = {
+                if (++launches == 1) throw java.io.IOException("launch failed")
+                process
+            },
+            protectServer = { protection },
+            awaitListener = { _, _, _ -> true },
+        )
+        assertFailsWith<java.io.IOException> { session.start(14000) }
+        assertFailsWith<IllegalStateException> { session.start(14000) }
+        assertEquals(1, launches)
+        assertFalse(session.isReady())
+        session.stop()
+        verify(exactly = 1) { protection.close() }
+        session.start(14000)
+        assertFailsWith<IllegalStateException> { session.start(14000) }
+        assertEquals(2, launches)
+        assertTrue(session.isReady())
+        session.stop()
+        verify(exactly = 2) { protection.close() }
+        verify(exactly = 1) { process.destroy() }
+    }
+
+    @Test
+    fun `unconfirmed process termination blocks restart but releases socket protection`() = runTest {
+        val protection = mockk<EndpointProtection>(relaxed = true)
+        every { protection.path } returns "@ozero-12345678-9abc-4def-8012-3456789abcde"
+        val process = childProcess(ByteArrayOutputStream())
+        every { process.destroy() } returns Unit
+        every { process.destroyForcibly() } returns process
+        val session = EnterpriseVpnSession(
+            testEnterpriseBean(), config(proxy = false), File("unused"),
+            launch = { process }, protectServer = { protection }, awaitListener = { _, _, _ -> true },
+        )
+        session.start(14000)
+        assertFailsWith<IllegalStateException> { session.stop() }
+        assertFalse(session.isReady())
+        assertFailsWith<IllegalStateException> { session.start(14000) }
+        every { process.exitValue() } returns 0
+        session.stop()
+        verify(exactly = 1) { protection.close() }
+    }
+
     @Test
     fun `SOCKS readiness requires password authentication and a successful reply`() {
         val downgrade = ByteArrayOutputStream()
