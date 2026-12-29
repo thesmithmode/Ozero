@@ -64,12 +64,18 @@ class DesktopSettingsRecompositionTest {
         val profile = manualProfile()
         var id by mutableStateOf<String?>(null)
         var disconnecting by mutableStateOf(true)
+        var advanced by mutableStateOf(false)
         val calls = mutableListOf<String>()
         setContent {
             OzeroDesktopTheme {
                 SingboxProfileSettingsScreen(
                     modifier = Modifier.size(900.dp, 900.dp),
                     scrollState = rememberLazyListState(),
+                    advanced = advanced,
+                    navigation = SingboxNavigationActions(
+                        onOpenAdvanced = { advanced = true },
+                        onAdvancedBack = { advanced = false },
+                    ),
                     importInputs = SingboxImportInputs(
                         profile = profile,
                         profileId = id,
@@ -90,15 +96,23 @@ class DesktopSettingsRecompositionTest {
         }
         val addMenu = onNodeWithTag("singbox_add_button")
         addMenu.assertIsNotEnabled()
+        onNodeWithTag("singbox_advanced_settings_button").performClick()
+        onNodeWithTag("singbox_advanced_more_button").performClick()
+        onNodeWithText("Локальный профиль").performClick()
         val warning = onNodeWithText("Ранее выбранный профиль sing-box недоступен.", substring = true)
         warning.assertExists()
         onNodeWithText("Экспортировать JSON-профиль").assertDoesNotExist()
+        onNodeWithText("Отмена").performClick()
+        onNodeWithTag("singbox_advanced_back").performClick()
         runOnIdle { disconnecting = false }
         addMenu.assertIsEnabled().performClick()
         onNodeWithText("Импортировать JSON-профиль").assertIsEnabled().performClick()
         runOnIdle { id = "new" }
+        onNodeWithTag("singbox_advanced_settings_button").performClick()
+        onNodeWithTag("singbox_advanced_more_button").performClick()
+        onNodeWithText("Локальный профиль").performClick()
         warning.assertDoesNotExist()
-        onNodeWithText("Сохранить выбранный профиль").performScrollTo().performClick()
+        onNodeWithText("Сохранить выбранный профиль").assertIsEnabled().performClick()
         runOnIdle { id = "saved" }
         onNodeWithText("Выбор сохранён").assertIsNotEnabled()
         assertEquals(listOf("import", "save"), calls)

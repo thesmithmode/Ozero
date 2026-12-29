@@ -16,7 +16,6 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
@@ -38,9 +37,11 @@ import org.junit.jupiter.api.Timeout
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
+import ru.ozero.desktop.settings.DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG
+import ru.ozero.desktop.settings.DESKTOP_SPLIT_TUNNEL_SCROLL_TAG
+import ru.ozero.desktop.settings.DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopPreferencesStore
-import ru.ozero.desktop.settings.DesktopSingboxProfileStore
 import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
@@ -90,6 +91,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
         DesktopPreferencesStore().save(preferences)
         DesktopWarpProfileStore().save(listOf(localWarpSlot("Home WARP")))
         val calls = AtomicInteger()
+        val observedSupport = java.util.concurrent.atomic.AtomicReference<DesktopWarpRuntimeState>()
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)
         DesktopAppTestFixture(home).use { fixture ->
@@ -106,19 +108,21 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                             check(release.await(30, TimeUnit.SECONDS))
                             windowsWarpSupport(serviceAvailable = true)
                         }
+                        observedSupport.set(support.state)
                         fixture.Content(settingsScrollState = settingsScroll, warpRuntimeSupport = support)
                     }
                     settle()
                     assertTrue(started.await(5, TimeUnit.SECONDS))
                     clickDock("Настройки")
                     clickText("WARP")
-                    onNodeWithText("Проверяем доступность службы WARP…").assertIsDisplayed()
+                    onNodeWithText("Home WARP").assertIsDisplayed()
+                    assertEquals(DesktopWarpRuntimeState.CHECKING, observedSupport.get())
                     assertEquals("SINGBOX", DesktopPreferencesStore().load().manualEngineId)
                     assertEquals(preferences.engineAutoPriority, DesktopPreferencesStore().load().engineAutoPriority)
                     release.countDown()
                     waitUntil(timeoutMillis = 10_000) {
                         mainClock.advanceTimeByFrame()
-                        onAllNodesWithText("Проверяем доступность службы WARP…").fetchSemanticsNodes().isEmpty()
+                        observedSupport.get() != DesktopWarpRuntimeState.CHECKING
                     }
                     back()
                     back()
@@ -177,11 +181,12 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             runComposeUiTest {
                 mainClock.autoAdvance = false
                 val settingsScroll = LazyListState()
+                val splitTunnelScroll = ScrollState(0)
                 settingsOverviewScrollState = settingsScroll
                 lateinit var data: CompositionData
                 setContent {
                     data = currentComposer.compositionData
-                    fixture.Content(settingsScrollState = settingsScroll)
+                    fixture.Content(settingsScrollState = settingsScroll, splitTunnelScrollState = splitTunnelScroll)
                 }
                 settle()
                 val appState = runOnIdle { data.rememberedAppState() }
@@ -206,7 +211,15 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                 for (destination in destinations) {
                     println("navigation: $destination at ${System.currentTimeMillis()}")
                     clickDock("Настройки")
-                    clickText(if (destination == "Статистика трафика") "История сессий" else destination)
+                    if (destination == "DNS для TUN") {
+                        clickText("Раздельное туннелирование")
+                        val dns = onAllNodesWithText(destination).filterToOne(hasClickAction() and !isSelectable())
+                        scrollToTarget(splitTunnelScroll, DESKTOP_SPLIT_TUNNEL_SCROLL_TAG, dns)
+                        dns.performSemanticsAction(SemanticsActions.OnClick)
+                        settle()
+                    } else {
+                        clickText(if (destination == "Статистика трафика") "История сессий" else destination)
+                    }
                     val title = if (destination == "ByeDPI args") "ByeDPI" else destination
                     assertTrue(onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty(), "Missing title: $title")
                     if (destination == "gfVPN") {
@@ -414,6 +427,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             settle()
 
             onNodeWithTag("singbox_add_button").assertIsEnabled().performClick()
+            settle()
             onNodeWithText("Загрузить из файла").assertIsDisplayed().assertIsEnabled()
             assertEquals(DesktopEngineOption.SINGBOX.name, DesktopPreferencesStore().load().manualEngineId)
         }
@@ -461,48 +475,61 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
 
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
-    fun `root share link import validates selects and persists only the Sing-box profile identity`() {
+    fun `root share link import saves a local group and persists the selected profile`() {
         val singboxScroll = LazyListState()
         withApp(singboxSettingsScrollState = singboxScroll) {
             clickDock("Настройки")
             clickText("Sing-box")
             openSingboxAdd("Добавить ссылки вручную")
-            val shareLinks = onNode(hasSetTextAction() and hasText("Ссылки серверов"))
+            val shareLinks = onNodeWithTag("singbox_manual_input")
             shareLinks.performTextReplacement("not a supported link")
-            clickText("Разобрать ссылки")
-            val invalidLinkError = onNodeWithText("Не найдены поддерживаемые серверы.")
+            clickText("Сохранить")
+            val invalidLinkError = onNodeWithText("Поддерживаемые профили не найдены")
             invalidLinkError.assertIsDisplayed()
+            assertTrue(DesktopSubscriptionStore().load().isEmpty())
 
             shareLinks.performTextReplacement("trojan://p@trojan.example:443#Trojan")
-            clickText("Разобрать ссылки")
-            val importedProfile = onNodeWithText("Trojan")
-            importedProfile.assertIsDisplayed()
-            clickText("Выбрать")
-            onNodeWithText("Сохранить выбранный профиль").assertIsEnabled().assertIsDisplayed()
-            clickText("Сохранить выбранный профиль")
+            clickText("Сохранить")
             settle()
+            val group = DesktopSubscriptionStore().load().single()
+            assertTrue(group.local)
+            val profile = group.profiles.single()
+            assertEquals("Trojan", profile.name)
+            assertTrue("trojan.example" in profile.profileJson)
+            scrollToTarget(
+                singboxScroll, DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG,
+                onNodeWithTag("singbox-group-toggle-${group.id}"),
+            ).performClick()
+            settle()
+            scrollToTarget(
+                singboxScroll, DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG,
+                onNodeWithTag(DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + group.id + ":" + profile.id),
+            ).performClick()
+            settle()
+            assertEquals("sb-${profile.id}", DesktopPreferencesStore().load().singboxSelectionId)
         }
 
         val savedPreferences = DesktopPreferencesStore().load()
         assertTrue(savedPreferences.singboxSelectionId.orEmpty().startsWith("sb-"))
         assertTrue(savedPreferences.singboxSelectionId.orEmpty().length > "sb-".length)
         assertTrue("trojan.example" !in savedPreferences.singboxSelectionId.orEmpty())
-        val savedProfile = checkNotNull(DesktopSingboxProfileStore().load())
-        assertTrue("trojan.example" in savedProfile.sourceJson)
-        assertEquals(savedProfile.desktopSelectionId(), savedPreferences.singboxSelectionId)
+        val savedGroup = DesktopSubscriptionStore().load().single()
+        val savedProfile = savedGroup.profiles.single()
+        assertEquals("sb-${savedProfile.id}", savedPreferences.singboxSelectionId)
 
         val reopenedScroll = LazyListState()
         withApp(singboxSettingsScrollState = reopenedScroll) {
             clickDock("Настройки")
             clickText("Sing-box")
-            onNodeWithTag("singbox_advanced_settings_button").performClick()
-            onNodeWithTag("singbox_advanced_more_button").performClick()
-            onNodeWithText("Локальный профиль").performClick()
-            val savedSelection = onNodeWithText("Выбор сохранён")
-            savedSelection.assertIsDisplayed().assertIsNotEnabled()
-            val menu = onNodeWithTag("desktop-singbox-profile-actions")
-            menu.performClick()
-            onNodeWithText("Экспортировать JSON-профиль").assertIsEnabled().assertIsDisplayed()
+            scrollToTarget(
+                reopenedScroll, DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG,
+                onNodeWithTag("singbox-group-toggle-${savedGroup.id}"),
+            ).performClick()
+            settle()
+            scrollToTarget(
+                reopenedScroll, DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG,
+                onNodeWithTag(DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + savedGroup.id + ":" + savedProfile.id),
+            ).assertIsSelected()
         }
     }
 

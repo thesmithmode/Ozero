@@ -79,7 +79,7 @@ internal abstract class OzeroDesktopAppNavigationTestFixture {
     }
 
     protected fun ComposeUiTest.backControl(): SemanticsNodeInteraction {
-        val tags = listOf("singbox_advanced_back", "singbox_back_button", "byedpi_back", "fptn_back")
+        val tags = listOf("singbox_advanced_back", "singbox_back_button", "byedpi_back", "fptn_back", "urnetwork_back")
         val tag = tags.firstOrNull { onAllNodesWithTag(it).fetchSemanticsNodes().isNotEmpty() }
         return if (tag != null) onNodeWithTag(tag) else onNode(hasContentDescription("Назад"))
     }
@@ -91,6 +91,7 @@ internal abstract class OzeroDesktopAppNavigationTestFixture {
 
     protected fun ComposeUiTest.openSingboxAdd(label: String) {
         onNodeWithTag("singbox_add_button").assertIsEnabled().performClick()
+        settle()
         onNodeWithText(label).assertIsEnabled().performClick()
         settle()
     }

@@ -47,7 +47,10 @@ class RoutingFeedbackTest {
                 assertFalse(translated == message)
             }
         }
-        val keys = listOf("load", "change", "empty", "json", "version", "domains", "suffix", "domain", "cidr", "keyword", "regex", "process", "path")
+        val keys = listOf(
+            "load", "change", "empty", "json", "version", "domains", "suffix", "domain", "cidr",
+            "keyword", "regex", "process", "path",
+        )
             .map { "routing_feedback_$it" } + listOf("routing_direct_unavailable", "routing_region_save_failed")
         for (language in DesktopStrings.SUPPORTED_TAGS.filter(String::isNotEmpty)) {
             for (key in keys) assertTrue(DesktopStrings.getExact(key, language).isNotBlank())

@@ -206,14 +206,15 @@ class DesktopSingboxShareLinkImporterTest {
 
     @Test
     fun `reports secure profile imports and unsupported server count`() {
-        val supported = vlessLink("edge.example", "Primary")
-        val unsupported = vlessLink("other.example", "Other")
+        val supported = vlessLink("edge.example", "Imported")
+        val unsupported = vlessLink("other.example", "Unsupported")
             .replace("sni=other.example", "sni=other.example&type=splithttp")
 
         val result = DesktopSingboxShareLinkImporter.parse("$supported\n$unsupported")
 
         assertEquals(1, result.profiles.size)
         assertEquals(1, result.skippedUnsupportedCount)
+        assertEquals("Imported", result.profiles.single().name)
     }
 
     private fun vmessLink(alias: String, value: String): String {

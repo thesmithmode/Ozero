@@ -83,6 +83,7 @@ internal class MainSetupNavigationContentTest : MainAppContentFixture() {
             val backup = "Экспорт / Импорт"
             val title = "Что бэкапить?"
             val back = onNodeWithContentDescription("Назад")
+            scrollToTarget(state.settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithText(backup))
             click(backup)
             click("Экспортировать настройки")
             onNodeWithText(title).assertExists()
@@ -90,6 +91,7 @@ internal class MainSetupNavigationContentTest : MainAppContentFixture() {
             click(back)
             assertEquals(DesktopTab.Settings, state.selectedTab)
             assertNull(state.settingsDestination)
+            scrollToTarget(state.settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, onNodeWithText(backup))
             click(backup)
             onNodeWithText(title).assertDoesNotExist()
             assertTrue(fileRequests.isEmpty())

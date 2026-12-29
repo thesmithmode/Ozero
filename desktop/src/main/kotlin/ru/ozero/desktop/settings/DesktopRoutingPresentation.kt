@@ -56,7 +56,9 @@ internal fun routingCheckMessage(
     val priority = result.group?.let { matched -> config?.groups?.indexOfFirst { it.id == matched.id } }
     val detail = if (priority != null && priority >= 0) {
         "\n" + text("check_priority").replace("{priority}", (priority + 1).toString())
-    } else ""
+    } else {
+        ""
+    }
     return head + detail + missing.orEmpty()
 }
 

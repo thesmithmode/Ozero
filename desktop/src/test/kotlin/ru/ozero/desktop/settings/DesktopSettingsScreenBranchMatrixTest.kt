@@ -13,8 +13,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -26,6 +24,8 @@ import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
@@ -124,10 +124,13 @@ class DesktopSettingsScreenBranchMatrixTest {
     }
 
     @Test
-    fun `sing-box screen covers subscription diagnostics busy modes and saved profile states`() = runComposeUiTest {
+    fun `sing-box screen covers subscription diagnostics busy modes and saved profile states`(
+        @TempDir dir: Path,
+    ) = runComposeUiTest {
         val mainProfileJson = profileJson(listOf("main-1.example", "main-2.example"))
         val mainProfile = SingboxDesktopProfile.parse(mainProfileJson)
-        val groups = diagnosticSubscriptions(mainProfileJson)
+        var groups by mutableStateOf(diagnosticSubscriptions(mainProfileJson))
+        val store = DesktopSubscriptionStore(dir.resolve("subscriptions.json"))
 
         val events = mutableListOf<String>()
         var selectedProfileId by mutableStateOf<String?>(null)
@@ -172,6 +175,10 @@ class DesktopSettingsScreenBranchMatrixTest {
                             onRefreshAllSubscriptions = { events += "refresh-all" },
                             onAllowInsecureTlsRetry = { events += "insecure:${it.id}" },
                             onDisableInsecureTls = { events += "secure:$it" },
+                            onImportManualLinks = { name, links ->
+                                groups = groups + importDesktopManualSingboxGroup(store, emptyList(), name, links)
+                                true
+                            },
                         ),
                         onImport = { events += "import" },
                         onSaveSelection = { events += "save" },
@@ -201,7 +208,7 @@ class DesktopSettingsScreenBranchMatrixTest {
 
         verifySingboxTlsAndDiagnostics(events)
 
-        verifySingboxShareLinkImport()
+        verifySingboxShareLinkImport(store)
     }
 
     private fun ComposeUiTest.verifySingboxSavedProfile(save: () -> Unit) {
@@ -295,22 +302,28 @@ class DesktopSettingsScreenBranchMatrixTest {
         }
     }
 
-    private fun ComposeUiTest.verifySingboxShareLinkImport() {
+    private fun ComposeUiTest.verifySingboxShareLinkImport(store: DesktopSubscriptionStore) {
         onNodeWithTag("singbox_add_button").performClick()
         onNodeWithText("Добавить ссылки вручную").performClick()
-        onNode(hasSetTextAction() and hasText("Ссылки серверов"))
+        onNodeWithTag("singbox_manual_input")
             .performTextReplacement(
                 "vless://00000000-0000-4000-8000-000000000000@edge.example:443?" +
                     "encryption=none&security=tls&sni=edge.example#Imported\n" +
                     "vless://00000000-0000-4000-8000-000000000000@other.example:443?" +
                     "encryption=none&security=tls&sni=other.example&type=splithttp#Unsupported",
             )
-        onNodeWithText("Разобрать ссылки").performClick()
-        onNodeWithText(
-            "Пропущено серверов, не поддерживаемых desktop-версией " +
-                "sing-box: 1.",
-        ).assertExists()
-        onNodeWithText("Imported").assertExists()
+        onNodeWithTag("singbox_manual_save").performClick()
+        waitForIdle()
+        val imported = store.load().single { group -> group.profiles.any { it.name == "Imported" } }
+        assertTrue(imported.local)
+        assertEquals(1, imported.serverCount)
+        assertEquals(1, imported.profiles.size)
+        assertTrue("edge.example" in imported.profiles.single().profileJson)
+        assertTrue(
+            store.load().flatMap { it.profiles }.none {
+                it.name == "Unsupported" || "other.example" in it.profileJson
+            },
+        )
     }
 
     @Test

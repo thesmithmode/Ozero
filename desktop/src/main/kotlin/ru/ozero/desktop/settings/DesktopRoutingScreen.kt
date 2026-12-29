@@ -37,7 +37,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.ZoneId
-import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.engines.singbox.PROBE_HOSTS
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
 import ru.ozero.desktop.vpn.routing.RoutingCheckResult
@@ -141,53 +140,59 @@ internal fun DesktopRoutingScreen(
         ),
         presets = desktopRoutingPresets(state, editor, regionLanguageTag),
         groups = RoutingPolicyGroupOptions(
-                    engines = availableEngineIds.filterNot(::removedDesktopEngine),
-                    directAllowed = state.directAllowed,
-                    languageTag = regionLanguageTag,
-                    labels = RoutingPolicyGroupLabels(
-                        heading = desktopString("routing_groups_heading"),
-                        add = desktopString("routing_groups_add"),
-                        priority = { DesktopStrings.get("routing_groups_priority", regionLanguageTag, it) },
-                        summary = { item ->
-                            val group = item.group
-                            when {
-                                !state.directAllowed && group.action.kind == RoutingGroupActionKind.DIRECT &&
-                                    (editing?.original?.id != group.id ||
-                                        editingError != DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE) ->
-                                    routingFeedbackText(DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE, regionLanguageTag)
-                                item.showDetails -> routingGroupSummary(group, regionLanguageTag)
-                                else -> ""
-                            }
-                        },
-                        action = { routingActionLabel(it, regionLanguageTag) },
-                        editorTitle = desktopString("routing_group_editor_title"),
-                        name = desktopString("routing_group_name"),
-                        actionTitle = desktopString("routing_group_action"),
-                        edit = desktopString("routing_group_edit"),
-                        remove = desktopString("domain_list_delete"),
-                    ),
-                    canEnable = { !it.sources.isEmpty() &&
-                        (state.directAllowed || it.action.kind != RoutingGroupActionKind.DIRECT) },
-                    groupTag = { DesktopRoutingScreenTags.GROUP + it },
-                    switchTag = { DesktopRoutingScreenTags.GROUP_SWITCH + it },
-                    addTag = DesktopRoutingScreenTags.ADD_GROUP,
-                    editorTags = RoutingGroupEditorTags(DesktopRoutingScreenTags.EDITOR,
-                        DesktopRoutingScreenTags.CATALOG_SEARCH, DesktopRoutingScreenTags.CATALOG_ENTRY),
-                    transports = warpTransports,
-                    errorText = { routingFeedbackText(it, regionLanguageTag) },
+            engines = availableEngineIds.filterNot(::removedDesktopEngine),
+            directAllowed = state.directAllowed,
+            languageTag = regionLanguageTag,
+            labels = RoutingPolicyGroupLabels(
+                heading = desktopString("routing_groups_heading"),
+                add = desktopString("routing_groups_add"),
+                priority = { DesktopStrings.get("routing_groups_priority", regionLanguageTag, it) },
+                summary = { item ->
+                    val group = item.group
+                    when {
+                        !state.directAllowed &&
+                            group.action.kind == RoutingGroupActionKind.DIRECT &&
+                            (editing?.original?.id != group.id ||
+                                editingError != DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE) ->
+                            routingFeedbackText(
+                                DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE, regionLanguageTag,
+                            )
+                        item.showDetails -> routingGroupSummary(group, regionLanguageTag)
+                        else -> ""
+                    }
+                },
+                action = { routingActionLabel(it, regionLanguageTag) },
+                editorTitle = desktopString("routing_group_editor_title"),
+                name = desktopString("routing_group_name"),
+                actionTitle = desktopString("routing_group_action"),
+                edit = desktopString("routing_group_edit"),
+                remove = desktopString("domain_list_delete"),
+            ),
+            canEnable = {
+                !it.sources.isEmpty() && (state.directAllowed || it.action.kind != RoutingGroupActionKind.DIRECT)
+            },
+            groupTag = { DesktopRoutingScreenTags.GROUP + it },
+            switchTag = { DesktopRoutingScreenTags.GROUP_SWITCH + it },
+            addTag = DesktopRoutingScreenTags.ADD_GROUP,
+            editorTags = RoutingGroupEditorTags(
+                DesktopRoutingScreenTags.EDITOR,
+                DesktopRoutingScreenTags.CATALOG_SEARCH, DesktopRoutingScreenTags.CATALOG_ENTRY,
+            ),
+            transports = warpTransports,
+            errorText = { routingFeedbackText(it, regionLanguageTag) },
         ),
         actions = RoutingPolicyGroupActions(
-                onToggle = { group, value -> state.setEnabled(group.id, value) },
-                onMove = { group, delta -> state.move(group.id, delta) },
-                onRemove = { group ->
-                    state.remove(group.id)
-                    state.config.groups.none { it.id == group.id }
-                },
-                onSave = { draft, isCreating ->
-                    val error = saveDraft(state, draft, isCreating, regionLanguageTag)
-                    editor.fail(error)
-                    if (error == null) editor.cancel()
-                },
+            onToggle = { group, value -> state.setEnabled(group.id, value) },
+            onMove = { group, delta -> state.move(group.id, delta) },
+            onRemove = { group ->
+                state.remove(group.id)
+                state.config.groups.none { it.id == group.id }
+            },
+            onSave = { draft, isCreating ->
+                val error = saveDraft(state, draft, isCreating, regionLanguageTag)
+                editor.fail(error)
+                if (error == null) editor.cancel()
+            },
         ),
         slots = RoutingPolicyScreenSlots(
             header = {
@@ -202,7 +207,8 @@ internal fun DesktopRoutingScreen(
             footer = {
                 DesktopSplitTunnelModeSelector(selectedMode, onModeChange)
                 if (state.config.dnsProvider == ru.ozero.shared.routingui.DnsProvider.ENGINE &&
-                    dnsPresetId != null && onOpenDns != null
+                    dnsPresetId != null &&
+                    onOpenDns != null
                 ) {
                     ru.ozero.desktop.DesktopDnsSettingsEntry(dnsPresetId, onOpenDns)
                 }
@@ -237,9 +243,12 @@ private fun desktopRoutingPresets(
     ),
     onApply = { russia ->
         val saved = if (russia) state.applyRussiaPreset() else state.applyFullTunnelPreset()
-        if (saved) { editor.cancel(); null } else routingFeedbackText(
-            state.error ?: DesktopRoutingEditorState.INVALID_CHANGE, language,
-        )
+        if (saved) {
+            editor.cancel()
+            null
+        } else {
+            routingFeedbackText(state.error ?: DesktopRoutingEditorState.INVALID_CHANGE, language)
+        }
     },
 )
 
@@ -359,7 +368,9 @@ private fun RoutingScreenHeader(
         }
     }
     state.error?.takeUnless { it == editingError || it == importError }
-        ?.let { Text(routingFeedbackText(it, LocalDesktopLanguageTag.current), color = MaterialTheme.colorScheme.error) }
+        ?.let {
+            Text(routingFeedbackText(it, LocalDesktopLanguageTag.current), color = MaterialTheme.colorScheme.error)
+        }
 }
 
 @OptIn(ExperimentalFoundationApi::class)

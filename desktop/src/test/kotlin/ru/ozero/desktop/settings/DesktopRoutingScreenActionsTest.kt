@@ -85,24 +85,24 @@ class DesktopRoutingScreenActionsTest {
     ) {
         setContent {
             CompositionLocalProvider(LocalDesktopLanguageTag provides language) {
-            OzeroDesktopTheme {
-                Box(Modifier.size(1000.dp, 700.dp)) {
-                    DesktopRoutingScreen(
-                        state = state,
-                        availableEngineIds = listOf("warp", "masque"),
-                        ruleSets = ruleSets,
-                        checker = checker,
-                        runningProcesses = {
-                            check(!javax.swing.SwingUtilities.isEventDispatchThread())
-                            processes
-                        },
-                        selectedMode = DesktopSplitTunnelMode.ALL,
-                        onModeChange = { modes += it },
-                        onExport = { exported += it },
-                        zone = ZoneOffset.ofHours(1),
-                    )
+                OzeroDesktopTheme {
+                    Box(Modifier.size(1000.dp, 700.dp)) {
+                        DesktopRoutingScreen(
+                            state = state,
+                            availableEngineIds = listOf("warp", "masque"),
+                            ruleSets = ruleSets,
+                            checker = checker,
+                            runningProcesses = {
+                                check(!javax.swing.SwingUtilities.isEventDispatchThread())
+                                processes
+                            },
+                            selectedMode = DesktopSplitTunnelMode.ALL,
+                            onModeChange = { modes += it },
+                            onExport = { exported += it },
+                            zone = ZoneOffset.ofHours(1),
+                        )
+                    }
                 }
-            }
             }
         }
         waitForIdle()
