@@ -61,6 +61,18 @@ def route(address):
         finish("route")
 
 
+def check_dns_domains(domains, link, host):
+    if not any(row.split() == link.split() + ["~."] for row in domains):
+        finish("dns")
+    for row in domains:
+        if row.startswith(link):
+            continue
+        for name in row.partition(":")[2].split():
+            suffix = name.lstrip("~").lower().rstrip(".")
+            if not suffix or host == suffix or host.endswith("." + suffix):
+                finish("unavailable")
+
+
 def check_dns(index, host):
     ipaddress.IPv4Address(resolver)
     # Root-owned nft rules are not visible to this unprivileged verifier.
@@ -82,15 +94,7 @@ def check_dns(index, host):
     if servers != link.split() + [resolver]:
         finish("dns")
     domains = query("/usr/bin/resolvectl", "domain").splitlines()
-    if not any(row.split() == link.split() + ["~."] for row in domains):
-        finish("dns")
-    for row in domains:
-        if row.startswith(link):
-            continue
-        for name in row.partition(":")[2].split():
-            suffix = name.lstrip("~").lower().rstrip(".")
-            if not suffix or host == suffix or host.endswith("." + suffix):
-                finish("unavailable")
+    check_dns_domains(domains, link, host)
     route(resolver)
     # Preserve the exact resolver configuration and normalized link-domain view;
     # systemd may reorder link rows without changing their meaning.
@@ -155,20 +159,9 @@ def scoped_dns_a(host, target=None):
     return parse_scoped_dns_a(response, transaction, question)
 
 
-def static_snapshot(owner):
-    if not static_proof:
-        return None
-    value = static_proof.removeprefix("--static-proof=").split(":")
-    if (len(value) != 3 or value[0] != owner[1].removeprefix("Ozero sing-box ") or
-            not value[1].isdigit() or int(value[1]) != owner[0] or not re.fullmatch(r"[a-f0-9]{64}", value[2])):
-        return None
-    files = [pathlib.Path(path).read_text(encoding="ascii", errors="replace").splitlines()
-             for path in ("/etc/resolv.conf", "/etc/nsswitch.conf", "/etc/hosts")]
-    encoded = json.dumps(files, separators=(",", ":"), sort_keys=True).encode("utf-8")
-    if hashlib.sha256(encoded).hexdigest() != value[2]:
-        return None
+def static_servers(lines):
     servers = []
-    for line in files[0]:
+    for line in lines:
         fields = line.partition("#")[0].partition(";")[0].split()
         if fields and fields[0] == "nameserver":
             if len(fields) != 2:
@@ -181,6 +174,21 @@ def static_snapshot(owner):
     if not servers or len(servers) > 3 or len(set(servers)) != len(servers):
         return None
     return servers
+
+
+def static_snapshot(owner):
+    if not static_proof:
+        return None
+    value = static_proof.removeprefix("--static-proof=").split(":")
+    if (len(value) != 3 or value[0] != owner[1].removeprefix("Ozero sing-box ") or
+            not value[1].isdigit() or int(value[1]) != owner[0] or not re.fullmatch(r"[a-f0-9]{64}", value[2])):
+        return None
+    files = [pathlib.Path(path).read_text(encoding="ascii", errors="replace").splitlines()
+             for path in ("/etc/resolv.conf", "/etc/nsswitch.conf", "/etc/hosts")]
+    encoded = json.dumps(files, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    if hashlib.sha256(encoded).hexdigest() != value[2]:
+        return None
+    return static_servers(files[0])
 
 
 def trace(payload):
@@ -225,6 +233,61 @@ def request(host, address, context):
                 return metadata(body, host) if len(body) <= 16384 else None
 
 
+def resolve_host(host, owner, system_dns_verified):
+    static_verified = False
+    servers = None
+    if system_dns_verified:
+        results = socket.getaddrinfo(host + ".", 443, socket.AF_INET, socket.SOCK_STREAM)
+        addresses = [entry[4][0] for entry in results]
+    else:
+        try:
+            servers = static_snapshot(owner)
+            if servers:
+                answers = [scoped_dns_a(host, server) for server in servers]
+                network = ipaddress.ip_network(fake_range)
+                static_verified = all(answer and all(ipaddress.ip_address(ip) in network for ip in answer)
+                                      for answer in answers)
+        except (OSError, ValueError):
+            static_verified = False
+        addresses = answers[0] if static_verified else scoped_dns_a(host)
+    return addresses, static_verified, servers
+
+
+def request_result(host, address, context):
+    try:
+        info = request(host, address, context)
+    except PermissionError:
+        finish("unavailable", reason="checker")
+    except ssl.SSLError:
+        return None, False, "tls"
+    except (ConnectionError, TimeoutError) as failure:
+        return None, True, "timeout" if isinstance(failure, TimeoutError) else "network"
+    except OSError as failure:
+        if failure.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ECONNRESET, errno.ECONNREFUSED):
+            return None, True, "network"
+        return None, False, "checker"
+    except (http.client.HTTPException, ValueError, TypeError, KeyError):
+        return None, False, "http"
+    return info, False, None
+
+
+def finish_verified(info, address, host, owner, system_dns_verified, static_verified, servers):
+    route(address)
+    if identity() != owner:
+        finish("route")
+    if system_dns_verified:
+        if check_dns(owner[0], host) == system_dns_verified and identity() == owner:
+            finish("ok", **info)
+        finish("egress")
+    if static_verified:
+        try:
+            if static_snapshot(owner) == servers:
+                finish("nft-ok", **info)
+        except (OSError, ValueError):
+            pass
+    finish("egress")  # protected traffic proven; system resolver still unverified
+
+
 def probe():
     # Reject the entire request before any DNS or HTTPS if Kotlin and this
     # independently maintained endpoint allowlist ever disagree.
@@ -242,22 +305,8 @@ def probe():
     reasons = set()
     for host in probe_hosts:
         system_dns_verified = check_dns(owner[0], host)
-        static_verified = False
         try:
-            if system_dns_verified:
-                results = socket.getaddrinfo(host + ".", 443, socket.AF_INET, socket.SOCK_STREAM)
-                addresses = [entry[4][0] for entry in results]
-            else:
-                try:
-                    servers = static_snapshot(owner)
-                    if servers:
-                        answers = [scoped_dns_a(host, server) for server in servers]
-                        network = ipaddress.ip_network(fake_range)
-                        static_verified = all(answer and all(ipaddress.ip_address(ip) in network for ip in answer)
-                                              for answer in answers)
-                except (OSError, ValueError):
-                    static_verified = False
-                addresses = answers[0] if static_verified else scoped_dns_a(host)
+            addresses, static_verified, servers = resolve_host(host, owner, system_dns_verified)
         except PermissionError:
             finish("unavailable", reason="checker")
         except (OSError, ValueError):
@@ -271,42 +320,13 @@ def probe():
         if identity() != owner:
             finish("route")
         request_attempts += 1
-        try:
-            info = request(host, addresses[0], context)
-        except PermissionError:
-            finish("unavailable", reason="checker")
-        except ssl.SSLError:
-            reasons.add("tls")
-            continue
-        except (ConnectionError, TimeoutError) as failure:
-            network_failures += 1
-            reasons.add("timeout" if isinstance(failure, TimeoutError) else "network")
-            continue
-        except OSError as failure:
-            if failure.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ECONNRESET, errno.ECONNREFUSED):
-                network_failures += 1
-                reasons.add("network")
-            else:
-                reasons.add("checker")
-            continue
-        except (http.client.HTTPException, ValueError, TypeError, KeyError):
-            reasons.add("http")
+        info, network_failed, reason = request_result(host, addresses[0], context)
+        if reason:
+            network_failures += network_failed
+            reasons.add(reason)
             continue
         if info:
-            route(addresses[0])
-            if identity() != owner:
-                finish("route")
-            if system_dns_verified:
-                if check_dns(owner[0], host) == system_dns_verified and identity() == owner:
-                    finish("ok", **info)
-                finish("egress")
-            if static_verified:
-                try:
-                    if static_snapshot(owner) == servers:
-                        finish("nft-ok", **info)
-                except (OSError, ValueError):
-                    pass
-            finish("egress")  # protected traffic proven; system resolver still unverified
+            finish_verified(info, addresses[0], host, owner, system_dns_verified, static_verified, servers)
         reasons.add("http")
     # DNS skips, TLS/HTTP errors, and duplicate names are inconclusive: do not
     # turn them into evidence that every independent HTTPS endpoint is unreachable.
