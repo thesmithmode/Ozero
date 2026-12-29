@@ -76,8 +76,12 @@ class DesktopWarpConnectionExitHandlingTest {
             val snapshot = connection.snapshot()
             assertEquals(DesktopWarpConnection.State.FAILED, snapshot.state)
             assertEquals(DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending, attempt)
-            val task = DesktopWarpConnection::class.java.getDeclaredField("trafficTask").apply { isAccessible = true }
-            assertNull(task.get(connection))
+            val monitorField = DesktopWarpConnection::class.java.getDeclaredField("trafficMonitor")
+                .apply { isAccessible = true }
+            val monitor = monitorField.get(connection)
+            val task = DesktopWarpTrafficMonitor::class.java.getDeclaredField("trafficTask")
+                .apply { isAccessible = true }
+            assertNull(task.get(monitor))
             assertEquals(failure, snapshot.diagnosticFailure)
             assertFalse(snapshot.operationPending)
             assertFalse(snapshot.peerHandshakeConfirmed)
@@ -300,13 +304,13 @@ class DesktopWarpConnectionExitHandlingTest {
         DesktopWarpProfile.parse(
             """
             [Interface]
-            PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+            PrivateKey = ${java.util.Base64.getEncoder().encodeToString(ByteArray(32) { 1 })}
             Address = 10.64.0.2/32, fd00::2/128
             DNS = 1.1.1.1
             MTU = 1280
 
             [Peer]
-            PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+            PublicKey = ${java.util.Base64.getEncoder().encodeToString(ByteArray(32) { 2 })}
             AllowedIPs = 0.0.0.0/0, ::/0
             Endpoint = 198.51.100.1:2408
             PersistentKeepalive = 25

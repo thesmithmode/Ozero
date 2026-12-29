@@ -19,7 +19,6 @@ import java.util.concurrent.CompletionStage
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -110,6 +109,10 @@ class DesktopWarpConnection internal constructor(
     private val platformStarter = DesktopWarpPlatformStarter(
         linuxWarpSessionProviderFactory, windowsWarpSessionStarter, windowsStartupStageReporter, upstreamResolver,
     )
+    private val startupSelector = DesktopWarpStartupSelector(
+        platformStarter, startupOutcomeProvider, startupOutcomeDecorator, egressStartupOutcomeProvider,
+        standaloneConsentObserver,
+    )
     private val executor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "ozero-desktop-warp").apply { isDaemon = true }
     }
@@ -145,11 +148,6 @@ class DesktopWarpConnection internal constructor(
     private var routedSocksFullFallback = false
     private var exitCleanup: CompletableFuture<Unit>? = null
     private var closeTask: Future<Boolean>? = null
-    private var trafficTask: ScheduledFuture<*>? = null
-
-    @Volatile
-    private var trafficSample: DesktopWarpTrafficSample? = null
-
     @Volatile
     private var peerHandshakeConfirmed = false
 
@@ -165,6 +163,14 @@ class DesktopWarpConnection internal constructor(
 
     private var physicalNetworkChanged = false
     private var egressOnlySession = false
+
+    private val trafficMonitor = DesktopWarpTrafficMonitor(
+        lock, trafficSampler, trafficExecutor,
+        isCurrent = { sampleGeneration ->
+            generation == sampleGeneration && state.isActive() && operation == null
+        },
+        publish = { publishSnapshot() },
+    )
 
     data class VersionedSnapshot(val version: Long, val snapshot: Snapshot)
 
@@ -183,8 +189,8 @@ class DesktopWarpConnection internal constructor(
             errorMessage = errorMessage,
             activeProfileName = activeProfileName,
             peerHandshakeConfirmed = peerHandshakeConfirmed,
-            receivedBytes = trafficSample?.receivedBytes,
-            sentBytes = trafficSample?.sentBytes,
+            receivedBytes = trafficMonitor.sample?.receivedBytes,
+            sentBytes = trafficMonitor.sample?.sentBytes,
             diagnosticFailure = diagnosticFailure,
             sessionPresent = hasSessionResources(),
         )
@@ -432,7 +438,7 @@ class DesktopWarpConnection internal constructor(
             executor.execute {
                 var result: StartupAttemptResult = StartupAttemptResult.FailedCleanupComplete
                 try {
-                    val startupOutcome = startOutcome(
+                    val startupOutcome = startupSelector.start(
                         profile, bypassLan, egressOnly, consentHandover, ipv6Enabled, policyGroupId,
                         handoverIdentity, cancellation,
                     )
@@ -502,40 +508,6 @@ class DesktopWarpConnection internal constructor(
                 previous
             }
         }
-    }
-
-    private fun startOutcome(
-        profile: DesktopWarpProfile,
-        bypassLan: Boolean,
-        egressOnly: Boolean,
-        consentHandover: Boolean,
-        ipv6Enabled: Boolean,
-        policyGroupId: String?,
-        handoverIdentity: LinuxRouteHandoverIdentity?,
-        cancellation: AtomicBoolean,
-    ): StartupOutcome = if (egressOnly) {
-        egressStartupOutcomeProvider?.invoke(profile, consentHandover)
-            ?: platformStarter.start(
-                profile,
-                bypassLan = false,
-                egressOnly = true,
-                consentHandover = consentHandover,
-                ipv6Enabled = ipv6Enabled,
-                policyGroupId = policyGroupId,
-                handoverIdentity = handoverIdentity,
-                cancellation = cancellation,
-            )
-    } else {
-        standaloneConsentObserver?.invoke(consentHandover)
-        val outcome = startupOutcomeProvider?.invoke(profile, bypassLan)
-            ?: platformStarter.start(
-                profile,
-                bypassLan,
-                consentHandover = consentHandover,
-                ipv6Enabled = ipv6Enabled,
-                cancellation = cancellation,
-            )
-        startupOutcomeDecorator?.invoke(profile, bypassLan, outcome) ?: outcome
     }
 
     private fun cancelPublication(
@@ -620,7 +592,7 @@ class DesktopWarpConnection internal constructor(
         }
         state = State.ACTIVE_UNVERIFIED
         observeStartupExit(sessionGeneration, outcome)
-        if (state.isActive()) outcome.interfaceName?.let(::startTrafficSampling)
+        if (state.isActive()) outcome.interfaceName?.let { trafficMonitor.start(it, generation) }
         if (!state.isActive() || (egressOnly && activeEgressTarget == null)) {
             StartupAttemptResult.FailedCleanupLeasePending
         } else {
@@ -742,35 +714,7 @@ class DesktopWarpConnection internal constructor(
             }
             executor.submit<Boolean> {
                 synchronized(lock) { beginDisconnect() }
-                try {
-                    awaitExitCleanup()
-                    closePendingRoutedSocksStartup()
-                    routedSocksServer?.close()
-                    val current = session
-                    if (current != null) current.close()
-                    synchronized(lock) {
-                        session = null
-                        routedSocksServer = null
-                        routedSocksAllowed = false
-                    }
-                    clearTrafficSample()
-                    peerHandshakeConfirmed = false
-                    activeEgressTarget = null
-                    activeProfileName = null
-                    state = State.STOPPED
-                    errorMessage = null
-                    true
-                } catch (failure: Throwable) {
-                    state = State.FAILED
-                    errorMessage = safeWarpStopError()
-                    diagnosticFailure = failure
-                    false
-                } finally {
-                    synchronized(lock) {
-                        operation = null
-                        publishSnapshot()
-                    }
-                }
+                stopSession()
             }.also { closeTask = it }
         }
         cancellation?.let(cancelLinuxStart)
@@ -809,8 +753,8 @@ class DesktopWarpConnection internal constructor(
         stopAndClose()
     }
 
-    private fun stopSession() {
-        try {
+    private fun stopSession(): Boolean {
+        return try {
             awaitExitCleanup()
             closePendingRoutedSocksStartup()
             routedSocksServer?.close()
@@ -827,10 +771,12 @@ class DesktopWarpConnection internal constructor(
             activeProfileName = null
             state = State.STOPPED
             errorMessage = null
+            true
         } catch (failure: Throwable) {
             state = State.FAILED
             errorMessage = safeWarpStopError()
             diagnosticFailure = failure
+            false
         } finally {
             synchronized(lock) {
                 operation = null
@@ -894,44 +840,11 @@ class DesktopWarpConnection internal constructor(
 
     private fun State.isActive(): Boolean = this == State.ACTIVE_UNVERIFIED || this == State.VERIFIED
 
-    private fun startTrafficSampling(interfaceName: String) {
-        synchronized(lock) {
-            trafficTask?.cancel(true)
-            trafficSample = null
-            val samplingGeneration = generation
-            trafficTask = trafficExecutor.scheduleAtFixedRate(
-                {
-                    val sample = trafficSampler.sample(interfaceName)
-                    if (sample != null) {
-                        synchronized(lock) {
-                            val samplingSessionIsActive =
-                                generation == samplingGeneration && state.isActive() && operation == null
-                            if (samplingSessionIsActive && sample != trafficSample) {
-                                trafficSample = sample
-                                publishSnapshot()
-                            }
-                        }
-                    }
-                },
-                0,
-                TRAFFIC_SAMPLE_INTERVAL_SECONDS,
-                TimeUnit.SECONDS,
-            )
-        }
-    }
-
-    private fun clearTrafficSample() {
-        synchronized(lock) {
-            trafficTask?.cancel(true)
-            trafficTask = null
-            trafficSample = null
-        }
-    }
+    private fun clearTrafficSample() = trafficMonitor.clear()
 
     private companion object {
         const val STOP_WAIT_SECONDS = 5L
         private const val STOP_TIMEOUT_SECONDS = 20L
-        const val TRAFFIC_SAMPLE_INTERVAL_SECONDS = 1L
     }
 }
 
