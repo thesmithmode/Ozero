@@ -137,6 +137,8 @@ class DesktopSettingsScreenBranchMatrixTest {
         var savedProfileId by mutableStateOf<String?>(null)
         var busyGroupId by mutableStateOf<String?>(ALL_SUBSCRIPTIONS_REFRESH_ID)
         var advanced by mutableStateOf(false)
+        var preferencesError by mutableStateOf<String?>(null)
+        var subscriptionError by mutableStateOf<String?>(null)
         setContent {
             Box(Modifier.size(900.dp, 2000.dp)) {
                 OzeroDesktopTheme {
@@ -151,14 +153,14 @@ class DesktopSettingsScreenBranchMatrixTest {
                             profileId = "main-profile",
                             savedProfileId = savedProfileId,
                             importError = "Import diagnostic",
-                            preferencesError = "Preferences diagnostic",
+                            preferencesError = preferencesError,
                         ),
                         connectionSnapshot = stoppedSingboxConnection(),
                         subscriptionState = SingboxSubscriptionState(
                             subscriptions = groups,
                             subscriptionStoreAvailable = true,
                             refreshingSubscriptionId = busyGroupId,
-                            subscriptionError = "Global subscription diagnostic",
+                            subscriptionError = subscriptionError,
                         ),
                         selection = SingboxSubscriptionSelection(
                             selectedSubscriptionProfileId = selectedProfileId,
@@ -198,7 +200,7 @@ class DesktopSettingsScreenBranchMatrixTest {
         verifySingboxSelectedChain()
         verifySingboxSavedProfile { savedProfileId = "main-profile" }
 
-        verifySingboxTlsAndDiagnostics(events)
+        verifySingboxTlsAndDiagnostics(events, { preferencesError = it }, { subscriptionError = it })
 
         verifySingboxShareLinkImport(store)
     }
@@ -251,7 +253,11 @@ class DesktopSettingsScreenBranchMatrixTest {
         verifySubscriptionErrorMessages(groups.filter { it.lastRefreshErrorCode != null })
     }
 
-    private fun ComposeUiTest.verifySingboxTlsAndDiagnostics(events: List<String>) {
+    private fun ComposeUiTest.verifySingboxTlsAndDiagnostics(
+        events: List<String>,
+        setPreferencesError: (String?) -> Unit,
+        setSubscriptionError: (String?) -> Unit,
+    ) {
         onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG)
             .performScrollToKey("subscription:source-tls_certificate")
         onNodeWithTag("singbox-group-menu-source-tls_certificate").performClick()
@@ -264,13 +270,17 @@ class DesktopSettingsScreenBranchMatrixTest {
         onNodeWithText("Отмена").performClick()
         openSingboxAdvancedMenu()
         onNodeWithText("Локальный профиль").performClick()
+        runOnIdle { setPreferencesError("Preferences diagnostic") }
         singboxText("Import diagnostic").assertExists()
         singboxText("Preferences diagnostic").assertExists()
+        runOnIdle { setPreferencesError(null) }
         onNodeWithText("Отмена").performClick()
         onNodeWithTag("singbox_advanced_back").performClick()
         openSingboxAdvancedMenu()
         onNodeWithText("Состояние").performClick()
+        runOnIdle { setSubscriptionError("Global subscription diagnostic") }
         singboxText("Global subscription diagnostic").assertExists()
+        runOnIdle { setSubscriptionError(null) }
         onNodeWithText("Отмена").performClick()
         onNodeWithTag("singbox_advanced_back").performClick()
     }
