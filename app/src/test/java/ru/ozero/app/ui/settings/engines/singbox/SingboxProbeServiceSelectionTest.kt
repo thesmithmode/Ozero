@@ -21,6 +21,29 @@ import kotlin.test.assertTrue
 class SingboxProbeServiceSelectionTest : SingboxProbeServiceTestFixture() {
 
     @Test
+    fun `failed pinned server is not replaced by a reachable candidate`() = runTest {
+        val dao = FakeProxyProfileDao()
+        val pinned = makeProfile(42L, "pinned.example", 443)
+        val candidate = makeProfile(7L, "candidate.example", 443)
+        val prefs = MutableStateFlow<Preferences>(
+            mutablePreferencesOf(
+                selectedProfileKey to pinned.id,
+                SINGBOX_PINNED_PROFILE_KEY to pinned.id,
+                beanKey to pinned.beanBlob,
+            ),
+        )
+
+        SingboxProbeService(dao, flowDataStore(prefs), FakeProfileProbe(mapOf("candidate.example:443" to 24)))
+            .probeAndAutoSelect(listOf(pinned, candidate))
+
+        assertEquals(SingboxProbeService.LATENCY_FAILED, dao.latencies[pinned.id])
+        assertEquals(24, dao.latencies[candidate.id])
+        assertEquals(pinned.id, prefs.value[selectedProfileKey])
+        assertEquals(pinned.id, prefs.value[SINGBOX_PINNED_PROFILE_KEY])
+        assertTrue(prefs.value[beanKey]!!.contentEquals(pinned.beanBlob))
+    }
+
+    @Test
     fun `probe result never replaces a missing pinned server`() = runTest {
         val prefsFlow = MutableStateFlow<Preferences>(
             mutablePreferencesOf(selectedProfileKey to 42L, SINGBOX_PINNED_PROFILE_KEY to 42L),
