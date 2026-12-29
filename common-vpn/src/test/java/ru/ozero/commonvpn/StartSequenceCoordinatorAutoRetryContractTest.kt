@@ -8,8 +8,8 @@ class StartSequenceCoordinatorAutoRetryContractTest {
 
     private val source by lazy {
         val moduleRoot = File(System.getProperty("user.dir") ?: ".")
-        val f = File(moduleRoot, "src/main/java/ru/ozero/commonvpn/StartSequenceCoordinator.kt")
-        assertTrue(f.exists(), "StartSequenceCoordinator.kt not found: $f")
+        val f = File(moduleRoot, "src/main/java/ru/ozero/commonvpn/StartChainRuntime.kt")
+        assertTrue(f.exists(), "StartChainRuntime.kt not found: $f")
         f.readText()
     }
 

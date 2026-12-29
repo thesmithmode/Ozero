@@ -10,7 +10,7 @@ class StartSequenceFailureReasonContractTest {
     fun `startChain reports ChainResult failure reason instead of data class toString`() {
         val source = File(
             System.getProperty("user.dir") ?: ".",
-            "src/main/java/ru/ozero/commonvpn/StartSequenceCoordinator.kt",
+            "src/main/java/ru/ozero/commonvpn/StartChainRuntime.kt",
         ).readText()
         assertTrue(source.contains("suspend fun startChain("))
         val body = source.substringAfter("suspend fun startChain(")

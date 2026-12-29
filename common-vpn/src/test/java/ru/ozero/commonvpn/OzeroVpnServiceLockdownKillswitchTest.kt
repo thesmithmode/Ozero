@@ -20,6 +20,11 @@ class OzeroVpnServiceLockdownKillswitchTest {
         f.readText()
     }
 
+    private val chainSource by lazy {
+        val moduleRoot = File(System.getProperty("user.dir") ?: ".")
+        File(moduleRoot, "src/main/java/ru/ozero/commonvpn/StartChainRuntime.kt").readText()
+    }
+
     private val helperSource by lazy {
         val moduleRoot = File(System.getProperty("user.dir") ?: ".")
         val f = File(moduleRoot, "src/main/java/ru/ozero/commonvpn/TunBuilderHelper.kt")
@@ -53,13 +58,13 @@ class OzeroVpnServiceLockdownKillswitchTest {
     }
 
     private val establishTunAndChainBody by lazy {
-        require("suspend fun establishTunAndChain(" in startSequenceSource) {
+        require("suspend fun establishTunAndChain(" in chainSource) {
             "anchor 'suspend fun establishTunAndChain' исчез — обнови sentinel"
         }
-        require("suspend fun startChain" in startSequenceSource) {
+        require("suspend fun startChain" in chainSource) {
             "anchor 'suspend fun startChain' исчез — обнови sentinel"
         }
-        startSequenceSource.substringAfter("suspend fun establishTunAndChain(")
+        chainSource.substringAfter("suspend fun establishTunAndChain(")
             .substringBefore("suspend fun startChain")
     }
 
