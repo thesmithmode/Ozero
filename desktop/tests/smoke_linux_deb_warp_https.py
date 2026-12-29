@@ -38,6 +38,14 @@ def is_tls(stream):
     return isinstance(stream, ssl.SSLSocket) or getattr(stream, "is_tls", False) is True
 
 
+def half_close(destination):
+    try:
+        destination.shutdown(socket.SHUT_WR)
+    except OSError as failure:
+        if failure.errno not in (errno.ENOTCONN, errno.ECONNRESET, errno.EPIPE):
+            raise
+
+
 def bridge(left, right):
     deadline = time.monotonic() + 25
     remaining = 256 * 1024
@@ -59,11 +67,7 @@ def bridge(left, right):
                     return
                 readers.remove(source)
                 destination = right if source is left else left
-                try:
-                    destination.shutdown(socket.SHUT_WR)
-                except OSError as failure:
-                    if failure.errno not in (errno.ENOTCONN, errno.ECONNRESET, errno.EPIPE):
-                        raise
+                half_close(destination)
                 continue
             remaining -= len(data)
             require(remaining >= 0, "HTTPS relay exceeded the transfer limit")

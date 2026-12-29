@@ -904,24 +904,27 @@ class SharedScreenOwnership(unittest.TestCase):
             (DESKTOP + 'settings/DesktopAutoModeSettingsScreen.kt', 'DesktopAutoModeSettingsScreen', 'SharedAutoModeScreen', ()),
         ]:
             with self.subTest(function=function):
-                source = read(path)
-                require_root_renderer(source, function, renderer, allowed)
-                code = body(source, function)
-                start, _ = body_span(source, function)
-                match = re.search(r'(?<![\w.@])' + re.escape(renderer) + r'\s*(?=[({])', code)
-                self.assertIsNotNone(match, f'{function}: renderer not found')
-                position = start + match.start()
-                end = position + len(renderer)
-                for replacement in (
-                    'LocalContractRenderer',
-                    '/* ' + renderer + '() */ LocalContractRenderer',
-                    'if (false) { ' + renderer + '() }; LocalContractRenderer',
-                    renderer + '(); LocalContractRenderer',
-                ):
-                    with self.subTest(mutation=replacement):
-                        changed = source[:position] + replacement + source[end:]
-                        with self.assertRaises(AssertionError):
-                            require_root_renderer(changed, function, renderer, allowed)
+                self.require_adapter_renderer(path, function, renderer, allowed)
+
+    def require_adapter_renderer(self, path, function, renderer, allowed):
+        source = read(path)
+        require_root_renderer(source, function, renderer, allowed)
+        code = body(source, function)
+        start, _ = body_span(source, function)
+        match = re.search(r'(?<![\w.@])' + re.escape(renderer) + r'\s*(?=[({])', code)
+        self.assertIsNotNone(match, f'{function}: renderer not found')
+        position = start + match.start()
+        end = position + len(renderer)
+        for replacement in (
+            'LocalContractRenderer',
+            '/* ' + renderer + '() */ LocalContractRenderer',
+            'if (false) { ' + renderer + '() }; LocalContractRenderer',
+            renderer + '(); LocalContractRenderer',
+        ):
+            with self.subTest(mutation=replacement):
+                changed = source[:position] + replacement + source[end:]
+                with self.assertRaises(AssertionError):
+                    require_root_renderer(changed, function, renderer, allowed)
 
     def test_stats_ownership_rejects_slots_and_platform_layout(self):
         def check_signature(source):

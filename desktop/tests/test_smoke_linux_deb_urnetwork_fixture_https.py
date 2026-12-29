@@ -211,25 +211,28 @@ class UrnetworkFixtureHttpsTest(unittest.TestCase):
         for wrapped in ("none", "relay", "egress"):
             for tls_first in (False, True):
                 with self.subTest(wrapped=wrapped, tls_first=tls_first):
-                    tls = mock.Mock(spec=smoke["https"].ssl.SSLSocket)
-                    tls.pending.return_value = 0
-                    plain = mock.Mock()
-                    tls_side = tls
-                    if wrapped == "relay":
-                        tls_side = smoke["ObservedRelayStream"](tls, "client", lambda _: None)
-                    elif wrapped == "egress":
-                        tls_side = smoke["observe_egress"](tls, "channel")
-                    left, right = (tls_side, plain) if tls_first else (plain, tls_side)
-                    for source, other in ((left, right), (right, left)):
-                        tls.reset_mock()
-                        plain.reset_mock()
-                        tls.pending.return_value = 0
-                        (tls if source is tls_side else plain).recv.return_value = b""
-                        with mock.patch.object(smoke["select"], "select", return_value=([source], [], [])):
-                            smoke["https"].bridge(left, right)
-                        tls.shutdown.assert_not_called()
-                        plain.shutdown.assert_not_called()
-                        (plain if other is plain else tls).recv.assert_not_called()
+                    self.assert_tls_relay_stops_on_first_eof(wrapped, tls_first)
+
+    def assert_tls_relay_stops_on_first_eof(self, wrapped, tls_first):
+        tls = mock.Mock(spec=smoke["https"].ssl.SSLSocket)
+        tls.pending.return_value = 0
+        plain = mock.Mock()
+        tls_side = tls
+        if wrapped == "relay":
+            tls_side = smoke["ObservedRelayStream"](tls, "client", lambda _: None)
+        elif wrapped == "egress":
+            tls_side = smoke["observe_egress"](tls, "channel")
+        left, right = (tls_side, plain) if tls_first else (plain, tls_side)
+        for source, other in ((left, right), (right, left)):
+            tls.reset_mock()
+            plain.reset_mock()
+            tls.pending.return_value = 0
+            (tls if source is tls_side else plain).recv.return_value = b""
+            with mock.patch.object(smoke["select"], "select", return_value=([source], [], [])):
+                smoke["https"].bridge(left, right)
+            tls.shutdown.assert_not_called()
+            plain.shutdown.assert_not_called()
+            (plain if other is plain else tls).recv.assert_not_called()
 
     def test_cleanup_diagnostics_report_process_state_without_error_details(self):
         events = []
