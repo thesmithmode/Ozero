@@ -221,6 +221,18 @@ def is_sha256(value) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
 
+def verify_installed_execution_files(directory: Path, completed: dict, missing: list[str]) -> None:
+    for scenario in INSTALLED_LINUX_SCENARIOS:
+        target = directory / (scenario + ".exec")
+        try:
+            if (target.is_symlink() or not target.is_file() or
+                    not 0 < target.stat().st_size <= MAX_INSTALLED_EXEC_BYTES or
+                    hashlib.sha256(target.read_bytes()).hexdigest() != completed[scenario]):
+                raise ValueError("Invalid installed workload bytes")
+        except (OSError, ValueError):
+            missing.append("JaCoCo installed Linux: verified execution digest mismatch: " + scenario)
+
+
 def verify_installed_execution_receipt(root: Path, origin: tuple[str, str] | None, missing: list[str]) -> None:
     directory = root / "coverage-desktop" / INSTALLED_EXEC_DIR
     try:
@@ -245,15 +257,34 @@ def verify_installed_execution_receipt(root: Path, origin: tuple[str, str] | Non
         missing.append("JaCoCo installed Linux: verified workload completion receipt is incomplete")
         return
 
-    for scenario in INSTALLED_LINUX_SCENARIOS:
-        target = directory / (scenario + ".exec")
-        try:
-            if (target.is_symlink() or not target.is_file() or
-                    not 0 < target.stat().st_size <= MAX_INSTALLED_EXEC_BYTES or
-                    hashlib.sha256(target.read_bytes()).hexdigest() != completed[scenario]):
-                raise ValueError("Invalid installed workload bytes")
-        except (OSError, ValueError):
-            missing.append("JaCoCo installed Linux: verified execution digest mismatch: " + scenario)
+    verify_installed_execution_files(directory, completed, missing)
+
+
+def collect_windows_reports(root: Path, missing: list[str]) -> None:
+    for shard in WINDOWS_SHARDS:
+        candidates = sorted((root / "coverage-desktop").glob(f"**/build/jacoco/windows/{shard}/test.exec"))
+        if len(candidates) != 1 or not candidates[0].is_file() or not candidates[0].stat().st_size:
+            missing.append(f"Windows Desktop {shard}: expected one nonempty test.exec")
+            continue
+        marker = candidates[0].with_name("completed.txt")
+        if not marker.is_file() or marker.read_bytes().strip() != shard.encode("ascii"):
+            missing.append(f"Windows Desktop {shard}: missing or mismatched completion marker")
+
+
+def collect_native_reports(root: Path, reports: list[tuple[str, Path]], missing: list[str]) -> None:
+    native_root = root / "coverage-native"
+    for source in NATIVE_TARGETS:
+        stem = Path(source).stem
+        candidates = sorted(native_root.rglob(f"{stem}.gcov.json.gz"))
+        if len(candidates) != 1:
+            missing.append(f"Native target {source}: expected one gcov JSON, found {len(candidates)}")
+        else:
+            reports.append(("native", candidates[0]))
+    for group in FPTN_ROOTS:
+        candidates = sorted((root / f"coverage-{group}").rglob("*.gcov.json.gz"))
+        if not candidates:
+            missing.append(f"{group}: missing gcov JSON")
+        reports.extend((group, report) for report in candidates)
 
 
 def collect_reports(root: Path) -> tuple[list[tuple[str, Path]], list[str]]:
@@ -281,14 +312,7 @@ def collect_reports(root: Path) -> tuple[list[tuple[str, Path]], list[str]]:
     else:
         reports.append(("desktop", candidates[0]))
 
-    for shard in WINDOWS_SHARDS:
-        candidates = sorted((root / "coverage-desktop").glob(f"**/build/jacoco/windows/{shard}/test.exec"))
-        if len(candidates) != 1 or not candidates[0].is_file() or not candidates[0].stat().st_size:
-            missing.append(f"Windows Desktop {shard}: expected one nonempty test.exec")
-            continue
-        marker = candidates[0].with_name("completed.txt")
-        if not marker.is_file() or marker.read_bytes().strip() != shard.encode("ascii"):
-            missing.append(f"Windows Desktop {shard}: missing or mismatched completion marker")
+    collect_windows_reports(root, missing)
 
     python_report = root / "coverage-python" / "coverage.xml"
     if python_report.is_file():
@@ -308,19 +332,7 @@ def collect_reports(root: Path) -> tuple[list[tuple[str, Path]], list[str]]:
     else:
         missing.append("PowerShell powershell.json missing for " + ", ".join(POWERSHELL_TARGETS))
 
-    native_root = root / "coverage-native"
-    for source in NATIVE_TARGETS:
-        stem = Path(source).stem
-        candidates = sorted(native_root.rglob(f"{stem}.gcov.json.gz"))
-        if len(candidates) != 1:
-            missing.append(f"Native target {source}: expected one gcov JSON, found {len(candidates)}")
-        else:
-            reports.append(("native", candidates[0]))
-    for group in FPTN_ROOTS:
-        candidates = sorted((root / f"coverage-{group}").rglob("*.gcov.json.gz"))
-        if not candidates:
-            missing.append(f"{group}: missing gcov JSON")
-        reports.extend((group, report) for report in candidates)
+    collect_native_reports(root, reports, missing)
     return reports, missing
 
 
@@ -464,6 +476,18 @@ def verified_desktop_test_serializers(root: Path, names: set[str]) -> dict[str, 
     return verified
 
 
+def filter_production_ids(label: str, names: set[str], ids: dict, fixtures: dict,
+                          root: Path | None) -> None:
+    if is_desktop_unit_execution(label):
+        for name, test_id in fixtures.items():
+            if name not in names and test_id in ids.get(name, set()):
+                ids[name].remove(test_id)
+    if label == "GFVPN" and root is not None:
+        for name, instrumented in verified_gfvpn_shadows(root, ids).items():
+            ids[name].remove(instrumented)
+            print(f"JaCoCo GFVPN: verified Robolectric shadow {name} {instrumented}")
+
+
 def production_hits(
     cli: Path, inputs: list[tuple[str, Path | None, set[str]]], missing: list[str],
     *, root: Path | None = None, raw: dict[str, set[str]] | None = None,
@@ -481,14 +505,7 @@ def production_hits(
                 raw.setdefault(name, set()).update(ids[name])
         # Keep raw hits for the merged-exec completeness check, but never attribute
         # a verified desktop unit-test fixture to Android production coverage.
-        if is_desktop_unit_execution(label):
-            for name, test_id in fixtures.items():
-                if name not in names and test_id in ids.get(name, set()):
-                    ids[name].remove(test_id)
-        if label == "GFVPN" and root is not None:
-            for name, instrumented in verified_gfvpn_shadows(root, ids).items():
-                ids[name].remove(instrumented)
-                print(f"JaCoCo GFVPN: verified Robolectric shadow {name} {instrumented}")
+        filter_production_ids(label, names, ids, fixtures, root)
         if not any(ids.get(name) for name in names):
             missing.append(f"JaCoCo {label}: no production hits")
         for name in (measured if measured is not None else names).intersection(ids):
@@ -579,6 +596,28 @@ def merge_jacoco_variants(
     return set(result.stdout.splitlines()).intersection(variants)
 
 
+def select_production_class(name: str, candidates: list[Path], ids: set[str],
+                            incompatible: set[str], variants: dict) -> Path:
+    selected = candidates[0]
+    if ids:
+        matching = {}
+        for path in candidates:
+            class_id = jacoco_id(path)
+            if class_id in ids:
+                matching.setdefault(class_id, path)
+            if matching.keys() == ids:
+                break
+        if len(ids) != 1 or matching.keys() != ids:
+            incompatible.add(name)
+        if matching:
+            selected = next(iter(matching.values()))
+        if len(ids) == 2 and matching.keys() == ids:
+            first, second = matching.values()
+            if "coverage-android" in first.parts and "coverage-desktop" in second.parts:
+                variants[name] = (first, second)
+    return selected
+
+
 def stage_production_classes(
     root: Path,
     names: set[str],
@@ -601,24 +640,7 @@ def stage_production_classes(
         if not candidates:
             missing.append(f"Production class file missing for JaCoCo class {name}")
             continue
-        selected = candidates[0]
-        ids = hits.get(name, set())
-        if ids:
-            matching = {}
-            for path in candidates:
-                class_id = jacoco_id(path)
-                if class_id in ids:
-                    matching.setdefault(class_id, path)
-                if matching.keys() == ids:
-                    break
-            if len(ids) != 1 or matching.keys() != ids:
-                incompatible.add(name)
-            if matching:
-                selected = next(iter(matching.values()))
-            if len(ids) == 2 and matching.keys() == ids:
-                first, second = matching.values()
-                if "coverage-android" in first.parts and "coverage-desktop" in second.parts:
-                    variants[name] = (first, second)
+        selected = select_production_class(name, candidates, hits.get(name, set()), incompatible, variants)
         target = destination / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(selected, target)
@@ -675,6 +697,14 @@ def jacoco_source_owners(reports: list[tuple[str, Path]], sources: dict[str, Pat
     return owners
 
 
+def routing_sources_in_report(report: Path) -> set[str]:
+    return {
+        (package.get("name", "") + "/" + source.attrib["name"]).lstrip("/")
+        for package in ET.parse(report).getroot().findall(".//package")
+        for source in package.findall("sourcefile") if source.find("line") is not None
+    }
+
+
 def verify_shared_routing_sources(reports: list[tuple[str, Path]], sources: dict[str, Path], missing: list[str]) -> None:
     expected = {key for key, path in sources.items()
                 if "shared-routing-ui" in path.parts and "commonMain" in path.parts and has_executable_body(path)}
@@ -683,10 +713,7 @@ def verify_shared_routing_sources(reports: list[tuple[str, Path]], sources: dict
         for group, report in reports:
             if group != platform:
                 continue
-            for package in ET.parse(report).getroot().findall(".//package"):
-                for source in package.findall("sourcefile"):
-                    if source.find("line") is not None:
-                        present.add((package.get("name", "") + "/" + source.attrib["name"]).lstrip("/"))
+            present.update(routing_sources_in_report(report))
         absent = sorted(expected - present)
         if absent:
             missing.append(f"JaCoCo {platform}: missing shared routing UI sources: {absent[:10]}")
@@ -811,6 +838,47 @@ def verify_production_sources(sources: dict[str, Path], report: Path, missing: l
             missing.append(f"JaCoCo missing executable production source: {sources[key]}")
 
 
+def collect_variant_methods(report: Path, index: int, duplicates: dict, sources: dict,
+                            owners: dict | None, inventories: dict, shared_variants: set,
+                            missing: list[str]) -> None:
+    for cls in ET.parse(report).getroot().findall(".//class"):
+        name = cls.attrib["name"]
+        source = class_source(name, cls.get("sourcefilename", ""), sources, owners)
+        if source is None:
+            continue
+        relative = Path(name + ".class")
+        if is_shared_ui(source):
+            shared_variants.add(relative)
+        if relative not in duplicates:
+            missing.append(f"JaCoCo variant class has unexpected internal name: {name}")
+            continue
+        inventories.setdefault(relative, {})[index] = {(key, total) for key, (_, total) in method_metrics(cls)}
+
+
+def compare_variant_pair(relative: Path, paths: list[Path], variants: dict, shared_variants: set,
+                         first: int, second: int, missing: list[str]) -> None:
+    platforms = [{part for part in path.parts if part in {"coverage-android", "coverage-desktop"}}
+                 for path in (paths[first], paths[second])]
+    if relative in shared_variants and platforms in (
+        [{"coverage-android"}, {"coverage-desktop"}],
+        [{"coverage-desktop"}, {"coverage-android"}],
+    ):
+        return
+    mismatch = variants.get(first, set()) ^ variants.get(second, set())
+    if mismatch:
+        detail = min(map(str, mismatch))
+        missing.append(f"JaCoCo inconsistent production methods across variants: {detail}")
+
+
+def compare_variant_methods(duplicates: dict, inventories: dict, shared_variants: set,
+                            missing: list[str]) -> None:
+    for relative, variants in inventories.items():
+        paths = duplicates[relative]
+        for first in range(len(paths)):
+            for second in range(first + 1, len(paths)):
+                compare_variant_pair(relative, paths, variants, shared_variants, first, second, missing)
+
+
 def verify_variant_methods(
     duplicates: dict[Path, list[Path]], sources: dict[str, Path], cli: Path,
     execution: Path, work: Path, missing: list[str], owners: dict[str, Path] | None = None,
@@ -828,48 +896,15 @@ def verify_variant_methods(
         if report is None:
             missing.append(f"JaCoCo variant {index} method inventory unavailable")
             continue
-        for cls in ET.parse(report).getroot().findall(".//class"):
-            name = cls.attrib["name"]
-            source = class_source(name, cls.get("sourcefilename", ""), sources, owners)
-            if source is None:
-                continue
-            relative = Path(name + ".class")
-            if is_shared_ui(source):
-                shared_variants.add(relative)
-            if relative not in duplicates:
-                missing.append(f"JaCoCo variant class has unexpected internal name: {name}")
-                continue
-            inventories.setdefault(relative, {})[index] = {(key, total) for key, (_, total) in method_metrics(cls)}
-    for relative, variants in inventories.items():
-        paths = duplicates[relative]
-        for first in range(len(paths)):
-            for second in range(first + 1, len(paths)):
-                platforms = [{part for part in path.parts if part in {"coverage-android", "coverage-desktop"}}
-                             for path in (paths[first], paths[second])]
-                if relative in shared_variants and platforms in (
-                    [{"coverage-android"}, {"coverage-desktop"}],
-                    [{"coverage-desktop"}, {"coverage-android"}],
-                ):
-                    continue
-                mismatch = variants.get(first, set()) ^ variants.get(second, set())
-                if mismatch:
-                    detail = min(map(str, mismatch))
-                    missing.append(f"JaCoCo inconsistent production methods across variants: {detail}")
+        collect_variant_methods(report, index, duplicates, sources, owners, inventories, shared_variants, missing)
+    compare_variant_methods(duplicates, inventories, shared_variants, missing)
 
 
 def is_shared_ui(source: Path) -> bool:
     return bool({"shared-ui", "shared-routing-ui"}.intersection(source.parts))
 
 
-def additional_production_classes(
-    root: Path, sources: dict[str, Path], known: set[str], cli: Path,
-    execution: Path, work: Path, missing: list[str], owners: dict[str, Path] | None = None,
-) -> set[str]:
-    # XML filters can hide authored bytecode (including Kotlin interface bodies).
-    # Let JaCoCo itself filter synthetic bridges. Inspect each class name once,
-    # irrespective of whether any of its probes ran. Staging later validates IDs
-    # across all platform variants before the single merged report is generated.
-    directory = work / "unreported"
+def stage_unreported_classes(root: Path, known: set[str], directory: Path) -> dict:
     first = {}
     duplicates = {}
     for base in class_roots(root):
@@ -884,6 +919,19 @@ def additional_production_classes(
             if not target.exists():
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(path, target)
+    return duplicates
+
+
+def additional_production_classes(
+    root: Path, sources: dict[str, Path], known: set[str], cli: Path,
+    execution: Path, work: Path, missing: list[str], owners: dict[str, Path] | None = None,
+) -> set[str]:
+    # XML filters can hide authored bytecode (including Kotlin interface bodies).
+    # Let JaCoCo itself filter synthetic bridges. Inspect each class name once,
+    # irrespective of whether any of its probes ran. Staging later validates IDs
+    # across all platform variants before the single merged report is generated.
+    directory = work / "unreported"
+    duplicates = stage_unreported_classes(root, known, directory)
     verify_variant_methods(duplicates, sources, cli, execution, work, missing, owners)
     if not directory.exists():
         return set()
