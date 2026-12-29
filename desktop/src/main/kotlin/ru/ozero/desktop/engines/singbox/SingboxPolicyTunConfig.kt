@@ -3,9 +3,7 @@ package ru.ozero.desktop.engines.singbox
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
-import java.security.MessageDigest
 import ru.ozero.desktop.vpn.core.SocksCredentials
-import ru.ozero.desktop.vpn.routing.isMarkedStandaloneByeDpi
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingEngineOutbound
@@ -785,16 +783,7 @@ private fun buildRoutingConfig(
         // Real tunnel DNS can return addresses for domain-based policy rules too.
         .put("reverse_mapping", true)
     configureIpv4Dns(dns, effectiveIpv6Enabled)
-    val rules = JSONArray()
-    // Protocol matchers need sniffed metadata even when a bridge carries the traffic.
-    val needsSniff = (0 until routeRules.length()).any { hasProtocolMatcher(routeRules.getJSONObject(it)) }
-    if (!usedBridge || needsSniff) rules.put(JSONObject().put("action", "sniff"))
-    rules.put(JSONObject().put("protocol", JSONArray().put("dns")).put("action", "hijack-dns"))
-    rules.put(JSONObject().put("port", JSONArray().put(53)).put("action", "hijack-dns"))
-    for (index in 0 until routeRules.length()) rules.put(routeRules.getJSONObject(index))
-    require(rules.length() <= MAX_LINUX_POLICY_RULES) {
-        "Routing groups expand beyond the Linux policy router rule limit"
-    }
+    val rules = buildPolicyRouteRules(routeRules, usedBridge)
     val direct = JSONObject().put("type", "direct").put("tag", "direct")
     // Dial-side lookups must use the protected default. Explicit Direct DNS is
     // selected only by DNS rules, where the question and rule order are known.
@@ -812,22 +801,6 @@ private fun buildRoutingConfig(
         .put("outbounds", outbounds.put(direct).put(JSONObject().put("type", "block").put("tag", "block")))
         .put("route", route)
         .toString()
-}
-
-private fun requirePolicyTargetUpstreams(target: DesktopPolicyTunOutboundTarget) {
-    if (target.engineId == "byedpi") {
-        require(
-            !target.isBridge &&
-                target.upstreamHosts.isEmpty() &&
-                isMarkedStandaloneByeDpi(target.engineId, target.linuxByeDpiLeaseId)
-        ) {
-            "Standalone ByeDPI policy target requires its exact marked Linux process lease."
-        }
-    } else {
-        require(target.upstreamHosts.isNotEmpty()) {
-            "Each live desktop engine must declare upstream bypass endpoints."
-        }
-    }
 }
 
 private fun policyTunInbounds(ipv6Enabled: Boolean): JSONArray = JSONArray().put(
@@ -889,80 +862,7 @@ private fun validateOutboundReferences(tags: Map<String, JSONObject>) {
     }
 }
 
-private fun targetOutbounds(
-    targets: List<DesktopPolicyTunOutboundTarget>,
-    tagsByEngineId: Map<String, String>,
-): JSONArray {
-    val outbounds = JSONArray()
-    var bridgeIndex = 0
-    targets.forEach { target ->
-        val outbound = target.outboundJson().put("tag", tagsByEngineId.getValue(target.engineId))
-        require(outbound.optString("type") == if (target.isBridge) "bridge" else "socks") {
-            "The selected engine target has an incompatible sing-box outbound type."
-        }
-        if (target.isBridge) {
-            outbound.put("iproute2_table_index", SingboxPolicyTunConfig.BRIDGE_TABLE_INDEX_BASE + bridgeIndex)
-            outbound.put("iproute2_rule_index", SingboxPolicyTunConfig.BRIDGE_RULE_INDEX_BASE + bridgeIndex * 2)
-            bridgeIndex++
-        }
-        outbounds.put(outbound)
-    }
-    return outbounds
-}
-
-private fun normalizeTargets(
-    activeTarget: DesktopPolicyTunOutboundTarget,
-    availableTargets: List<DesktopPolicyTunOutboundTarget>,
-): List<DesktopPolicyTunOutboundTarget> {
-    require(availableTargets.size in 1..16) { "Policy TUN supports one to sixteen live engine targets." }
-    require(availableTargets.count { it.engineId == activeTarget.engineId } == 1) {
-        "The active policy engine must be included among live targets."
-    }
-    require(
-        availableTargets.map(DesktopPolicyTunOutboundTarget::engineId).distinct().size == availableTargets.size
-    ) {
-        "Live policy engine identifiers must be unique."
-    }
-    val targets = listOf(activeTarget) + availableTargets.filterNot { it.engineId == activeTarget.engineId }
-    val bridges = targets.filter(DesktopPolicyTunOutboundTarget::isBridge)
-    val grouped = bridges.filter { it.policyGroupId != null }
-    require(targets.none { ru.ozero.enginescore.settings.LegacyEngineMigration.isRemoved(it.engineId) }) {
-        "A retired engine cannot be used as a policy target."
-    }
-    require(targets.none { !it.isBridge && it.policyGroupId != null }) {
-        "Only native Bridge targets may carry policy group ownership."
-    }
-    if (grouped.isEmpty()) {
-        require(bridges.count { it.parentHelperLeaseId != null } <= 1) {
-            "Linux policy TUN supports one helper-owned egress target at a time."
-        }
-        require(!isLinuxHost() || bridges.size <= 1) {
-            "Linux supports one helper-owned bridge egress target at a time."
-        }
-    } else {
-        require(
-            isLinuxHost() &&
-                grouped.size == bridges.size &&
-                grouped.size <= RoutePlan.SINGBOX_BRIDGE_TABLE_INDEX_COUNT &&
-                grouped.map { it.policyGroupId }.distinct().size == 1 &&
-                grouped.all { it.parentHelperLeaseId != null } &&
-                grouped.map { it.parentHelperLeaseId }.distinct().size == grouped.size &&
-                grouped.map { it.interfaceName }.distinct().size == grouped.size &&
-                targets.none { !it.isBridge && it.policyGroupId == null && it.parentHelperLeaseId != null }
-        ) {
-            "Linux native egress targets must belong to the same bounded policy group."
-        }
-    }
-    return targets
-}
-
-private fun targetTag(engineId: String): String {
-    val digest = MessageDigest.getInstance("SHA-256").digest(engineId.toByteArray(Charsets.UTF_8))
-    return "ozero-engine-" + digest.take(12).joinToString("") { "%02x".format(it) }
-}
-
 private fun isWindowsHost(): Boolean = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
-private fun isLinuxHost(): Boolean = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
 
 private fun hasDirectRoute(value: Any?, depth: Int = 0): Boolean = when {
     depth >= 32 && (value is JSONObject || value is JSONArray) -> true
@@ -994,99 +894,3 @@ private fun hasDirectDns(value: Any?, depth: Int = 0): Boolean = when {
 private fun usesDirect(policy: DesktopRoutingPolicy): Boolean =
     policy.defaultAction == DesktopRoutingAction.DIRECT ||
         policy.rules.any { it.enabled && it.action == DesktopRoutingAction.DIRECT }
-
-private fun hasProtocolMatcher(rule: JSONObject): Boolean {
-    if (rule.has("protocol")) return true
-    val children = rule.optJSONArray("rules") ?: return false
-    return (0 until children.length()).any { index ->
-        children.optJSONObject(index)?.let(::hasProtocolMatcher) == true
-    }
-}
-
-private fun policyRuleNeedsIpResolution(rule: JSONObject): Boolean {
-    if (rule.has("ip_cidr") || rule.has("ip_is_private")) return true
-    val tags = when (val value = rule.opt("rule_set")) {
-        is String -> listOf(value)
-        is JSONArray -> (0 until value.length()).map { value.opt(it) as? String }
-        else -> if (rule.has("rule_set")) return true else emptyList()
-    }
-    if (tags.any { it == null || (!it.startsWith("rs-geosite-") && !it.startsWith("rs-karing-geosite-")) }) {
-        return true
-    }
-    val children = rule.optJSONArray("rules") ?: return false
-    return (0 until children.length()).any { index ->
-        children.optJSONObject(index)?.let(::policyRuleNeedsIpResolution) == true
-    }
-}
-
-private const val MAX_LINUX_POLICY_RULES = 1_024
-
-private fun validatePolicyResolveRules(rules: JSONArray, realDnsTag: String, byeDpiTag: String?) {
-    require(rules.length() <= MAX_LINUX_POLICY_RULES) {
-        "Routing groups expand beyond the Linux policy router rule limit"
-    }
-    var globallyResolved = false
-    var seenRoute = false
-    val first = rules.optJSONObject(0)
-    val routingStart = if (first?.optString("action") == "sniff" && first.length() == 1) 3 else 2
-    for (index in 0 until rules.length()) {
-        val rule = rules.optJSONObject(index)
-            ?: throw IllegalArgumentException("sing-box route rules must be objects.")
-        if (index < routingStart) continue // The exact DNS interception prefix is checked separately.
-        when (rule.optString("action")) {
-            "resolve" -> {
-                val global =
-                    !globallyResolved && !seenRoute && rule.keys().asSequence().toSet() == setOf("action", "server")
-                val scoped =
-                    !globallyResolved &&
-                        isMatchingByeDpiResolve(rule, rules.optJSONObject(index + 1), realDnsTag, byeDpiTag)
-                require(rule.optString("server") == realDnsTag && (global || scoped)) {
-                    "Policy route resolution must use the protected DNS resolver before routing."
-                }
-                if (global) globallyResolved = true
-            }
-            "route" -> {
-                require(globallyResolved || !policyRuleNeedsIpResolution(rule)) {
-                    "IP policy routes require protected DNS resolution."
-                }
-                if (byeDpiTag != null && rule.optString("outbound") == byeDpiTag && !globallyResolved) {
-                    require(isMatchingByeDpiResolve(rules.optJSONObject(index - 1), rule, realDnsTag, byeDpiTag)) {
-                        "Marked ByeDPI requires numeric destination resolution before its route."
-                    }
-                }
-                seenRoute = true
-            }
-            else -> throw IllegalArgumentException("Policy route action is invalid.")
-        }
-    }
-}
-
-private fun isMatchingByeDpiResolve(
-    resolve: JSONObject?, route: JSONObject?, dnsTag: String, byeDpiTag: String?,
-): Boolean = byeDpiTag != null &&
-    resolve != null &&
-    route != null &&
-    route.optString("action") == "route" &&
-    route.optString("outbound") == byeDpiTag &&
-    resolve.similar(numericDestinationResolveRule(route, dnsTag))
-
-private fun requirePolicyDnsHijack(rules: JSONArray?) {
-    require(rules != null) { "Policy DNS interception rules are required." }
-    val first = rules.optJSONObject(0)
-    val offset = if (first?.optString("action") == "sniff" && first.length() == 1) 1 else 0
-    val protocol = rules.optJSONObject(offset)
-    val port = rules.optJSONObject(offset + 1)
-    val protocols = protocol?.optJSONArray("protocol")
-    val ports = port?.optJSONArray("port")
-    require(
-        protocol?.length() == 2 &&
-            protocol.optString("action") == "hijack-dns" &&
-            protocols?.length() == 1 &&
-            protocols.optString(0) == "dns" &&
-            port?.length() == 2 &&
-            port.optString("action") == "hijack-dns" &&
-            ports?.length() == 1 &&
-            (ports.opt(0) as? Number)?.toString()?.toBigDecimalOrNull()?.compareTo(java.math.BigDecimal.valueOf(53)) ==
-            0,
-    ) { "Policy DNS interception must precede all routing rules." }
-}

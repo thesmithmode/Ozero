@@ -1,11 +1,6 @@
 package ru.ozero.app.ui.settings.engines.singbox
 
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import android.content.ServiceConnection
-import android.os.ParcelFileDescriptor
-import android.os.IBinder
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.byteArrayPreferencesKey
@@ -15,7 +10,6 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -29,15 +23,11 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.LogSanitizer
 import ru.ozero.enginescore.PersistentLoggers
-import ru.ozero.enginescore.VpnSocketProtectorHolder
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.SettingsRepository
-import ru.ozero.enginesingbox.ISingboxEngineProcess
-import ru.ozero.enginesingbox.ISingboxProtector
 import ru.ozero.enginesingbox.RoutedProbeCancellation
 import ru.ozero.enginesingbox.RoutedProbeResult
 import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
@@ -59,7 +49,6 @@ import java.net.ServerSocket
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
@@ -568,6 +557,7 @@ internal class SingboxServiceProfileProbe(
     private val context: Context,
 ) : SingboxProfileProbe, SingboxBatchProfileProbe {
     private val mutex = Mutex()
+    private val processBinding = SingboxProbeProcessBinding(context)
 
     override suspend fun probeLatencyMs(
         bean: AbstractBean,
@@ -620,7 +610,7 @@ internal class SingboxServiceProfileProbe(
                 splitReason = ProbeBatchSplitReason.CONFIG_SIZE,
             )
         }
-        val binding = bindProcess()
+        val binding = processBinding.bind()
             ?: return ProbeBatchAttempt(failedOutcomes(targets))
         return runProbeRuntime(
             targets,
@@ -657,7 +647,7 @@ internal class SingboxServiceProfileProbe(
         ports: List<Int>,
         settings: SingboxProfileProbeSettings,
         config: String,
-        binding: Binding,
+        binding: SingboxProbeProcessBinding.Binding,
         onTargetStarted: (Long) -> Unit,
         onTargetCompleted: suspend (Long, SingboxProbeOutcome) -> Unit,
     ): ProbeBatchAttempt {
@@ -702,7 +692,7 @@ internal class SingboxServiceProfileProbe(
     }
 
     private suspend fun startProbeRuntime(
-        binding: Binding,
+        binding: SingboxProbeProcessBinding.Binding,
         ownerId: Long,
         config: String,
         protector: ProfileProbeProtector,
@@ -724,9 +714,9 @@ internal class SingboxServiceProfileProbe(
         }
     }
 
-    private suspend fun isProbeRuntimeReady(binding: Binding): Boolean {
+    private suspend fun isProbeRuntimeReady(binding: SingboxProbeProcessBinding.Binding): Boolean {
         coroutineContext.ensureActive()
-        if (!waitWhileProcessAlive(binding, PROBE_START_DELAY_MS) || binding.processDied.get()) return false
+        if (!processBinding.waitWhileProcessAlive(binding, PROBE_START_DELAY_MS) || binding.processDied.get()) return false
         val running = try {
             binding.process.runtimeRunning()
         } catch (error: CancellationException) {
@@ -742,7 +732,7 @@ internal class SingboxServiceProfileProbe(
         targets: List<SingboxProfileProbeTarget>,
         ports: List<Int>,
         settings: SingboxProfileProbeSettings,
-        binding: Binding,
+        binding: SingboxProbeProcessBinding.Binding,
         onTargetStarted: (Long) -> Unit,
         onTargetCompleted: suspend (Long, SingboxProbeOutcome) -> Unit,
     ): Map<Long, SingboxProbeOutcome> {
@@ -774,7 +764,11 @@ internal class SingboxServiceProfileProbe(
         }
     }
 
-    private suspend fun cleanupProbeRuntime(binding: Binding, ownerId: Long, shouldStop: Boolean): Boolean {
+    private suspend fun cleanupProbeRuntime(
+        binding: SingboxProbeProcessBinding.Binding,
+        ownerId: Long,
+        shouldStop: Boolean,
+    ): Boolean {
         val stopped = !shouldStop ||
             withContext(NonCancellable) {
                 runCatching { binding.process.stopAndWait(ownerId, REMOTE_STOP_TIMEOUT_MS) }.onFailure {
@@ -843,105 +837,6 @@ internal class SingboxServiceProfileProbe(
         outcome: SingboxProbeOutcome,
     ): Map<Long, SingboxProbeOutcome> = targets.associate { it.profileId to outcome }
 
-    private fun bindProcess(): Binding? {
-        val latch = CountDownLatch(1)
-        var process: ISingboxEngineProcess? = null
-        var binder: IBinder? = null
-        val processDied = AtomicBoolean(false)
-        val processDeath = CompletableDeferred<Unit>()
-        val probeCancellation = RoutedProbeCancellation()
-        val markProcessDied = { operation: String ->
-            if (processDied.compareAndSet(false, true)) {
-                logProbeStateFailure(operation, "binder_death")
-            }
-            processDeath.complete(Unit)
-            probeCancellation.cancel()
-        }
-        val connection = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName, service: IBinder) {
-                process = ISingboxEngineProcess.Stub.asInterface(service)
-                binder = service
-                latch.countDown()
-            }
-
-            override fun onNullBinding(name: ComponentName) {
-                latch.countDown()
-            }
-
-            override fun onServiceDisconnected(name: ComponentName) {
-                process = null
-                markProcessDied("onServiceDisconnected")
-                latch.countDown()
-            }
-
-            override fun onBindingDied(name: ComponentName?) {
-                process = null
-                markProcessDied("onBindingDied")
-                latch.countDown()
-            }
-        }
-        val component = ComponentName(context, "ru.ozero.singboxprocess.SingboxProbeEngineService")
-        val intent = Intent().apply { this.component = component }
-        val bound = runCatching {
-            context.bindService(intent, connection, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)
-        }.getOrElse {
-            logProbeFailure("bindService", it)
-            return null
-        }
-        if (!bound) {
-            logProbeStateFailure("bindService", "bind_rejected")
-            unbindProbeService(connection, "bindRejected")
-            return null
-        }
-        if (!latch.await(BIND_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
-            logProbeStateFailure("bindService", "bind_timeout")
-            unbindProbeService(connection, "bindTimeout")
-            return null
-        }
-        val connectedProcess = process ?: run {
-            logProbeStateFailure("bindService", "process_null")
-            unbindProbeService(connection, "processNull")
-            return null
-        }
-        val connectedBinder = binder ?: run {
-            logProbeStateFailure("bindService", "binder_null")
-            unbindProbeService(connection, "binderNull")
-            return null
-        }
-        val recipient = IBinder.DeathRecipient { markProcessDied("deathRecipient") }
-        if (runCatching { connectedBinder.linkToDeath(recipient, 0) }.onFailure {
-                logProbeFailure("linkToDeath", it)
-            }.isFailure
-        ) {
-            markProcessDied("linkToDeath")
-        }
-        return Binding(
-            connectedProcess,
-            connection,
-            connectedBinder,
-            recipient,
-            processDied,
-            processDeath,
-            probeCancellation,
-        )
-    }
-
-    private fun unbindProbeService(connection: ServiceConnection, operation: String) {
-        runCatching { context.unbindService(connection) }.onFailure {
-            logProbeFailure("unbindService.$operation", it)
-        }
-    }
-
-    private suspend fun waitWhileProcessAlive(binding: Binding, delayMs: Long): Boolean {
-        if (binding.processDied.get()) return false
-        if (delayMs <= 0L) return !binding.processDied.get()
-        val died = withTimeoutOrNull(delayMs) {
-            binding.processDeath.await()
-            true
-        } ?: false
-        return !died
-    }
-
     private fun allocateProbePorts(count: Int): List<Int> {
         val sockets = List(count) { ServerSocket(0, 1, InetAddress.getLoopbackAddress()) }
         return try {
@@ -957,16 +852,6 @@ internal class SingboxServiceProfileProbe(
         return TimeUnit.NANOSECONDS.toMillis(remainingNanos).coerceAtLeast(1L)
     }
 
-    private data class Binding(
-        val process: ISingboxEngineProcess,
-        val connection: ServiceConnection,
-        val binder: IBinder,
-        val deathRecipient: IBinder.DeathRecipient,
-        val processDied: AtomicBoolean,
-        val processDeath: CompletableDeferred<Unit>,
-        val probeCancellation: RoutedProbeCancellation,
-    )
-
     private enum class ProbeRuntimeStart {
         STARTED,
         BUSY,
@@ -977,7 +862,6 @@ internal class SingboxServiceProfileProbe(
     private companion object {
         const val PROBE_START_DELAY_MS = 150L
         const val REMOTE_STOP_TIMEOUT_MS = 3_000L
-        const val BIND_TIMEOUT_MS = 5_000L
         const val SINGLE_PROFILE_ID = 0L
         const val MAX_PROBE_CONFIG_BYTES = 256 * 1024
         const val MAX_RUNTIME_START_SPLITS = 12
@@ -1005,41 +889,9 @@ internal fun RoutedProbeResult.Reason.profileProbeFailure(timedOut: Boolean = fa
     return SingboxProbeOutcome.Failure(status, confirmedNetworkFailure)
 }
 
-internal class ProfileProbeProtector : ISingboxProtector.Stub() {
-    private val modeLogged = AtomicBoolean(false)
-    private val failureLogged = AtomicBoolean(false)
-    val failed: Boolean get() = failureLogged.get()
-
-    override fun protect(socket: ParcelFileDescriptor): Boolean = socket.use {
-        val result = when (VpnSocketProtectorHolder.protectIfBound(it.fd)) {
-            null -> {
-                logModeOnce("no Ozero VPN, protection not required")
-                true
-            }
-            true -> {
-                logModeOnce("active VPN protector")
-                true
-            }
-            false -> {
-                logModeOnce("active VPN protector")
-                if (failureLogged.compareAndSet(false, true)) {
-                    PersistentLoggers.warn("SingboxProbeService", "active VPN protect failed")
-                }
-                false
-            }
-        }
-        result
-    }
-
-    private fun logModeOnce(mode: String) {
-        if (modeLogged.compareAndSet(false, true)) {
-            PersistentLoggers.info("SingboxProbeService", "profile probe protector: $mode")
-        }
-    }
-}
 private data class RejectedProfile(val protocol: String, val schema: String, val reason: String)
 
-private fun logProbeFailure(operation: String, failure: Throwable, profileId: Long? = null) {
+internal fun logProbeFailure(operation: String, failure: Throwable, profileId: Long? = null) {
     PersistentLoggers.warn(
         "SingboxProbeService",
         "operation=$operation stableCategory=probe exceptionClass=${failure::class.java.simpleName} " +
@@ -1048,7 +900,7 @@ private fun logProbeFailure(operation: String, failure: Throwable, profileId: Lo
     )
 }
 
-private fun logProbeStateFailure(operation: String, stableCategory: String) {
+internal fun logProbeStateFailure(operation: String, stableCategory: String) {
     PersistentLoggers.warn(
         "SingboxProbeService",
         "operation=$operation stableCategory=$stableCategory exceptionClass=none " +
