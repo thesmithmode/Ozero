@@ -82,54 +82,13 @@ internal fun desktopWarpProfile(
     val canManageProfiles = !sharedPolicy && !registrationInProgress && noSession
     val infoLinkEnvironment = LocalWarpInfoLinkEnvironment.current
     val dialogs = remember { WarpProfileDialogs() }
-    val editFailed = desktopString("desktop_warp_edit_failed")
-
-    val editor = dialogs.editDraft?.let { draft ->
-        WarpEditorState(
-            title = desktopString("warp_edit_title"),
-            saveLabel = desktopString("warp_edit_save"),
-            doHLabel = null,
-            presentation = desktopWarpEditorPresentation(),
-            draft = draft,
-            errorMessage = if (profiles.none { it == dialogs.editTarget }) {
-                desktopString("desktop_warp_profile_changed")
-            } else {
-                dialogs.editError
-            },
-            saveEnabled = canManageProfiles && draft.name.isNotBlank() && profiles.any { it == dialogs.editTarget },
-            onDraftChange = { dialogs.editDraft = it },
-            onSave = {
-                if (actions.onEdit(draft)) {
-                    dialogs.editDraft = null
-                    dialogs.editError = null
-                } else {
-                    dialogs.editError = editFailed
-                }
-            },
-            onCancel = { dialogs.editDraft = null },
-        )
-    }
+    val editor = desktopWarpEditor(dialogs, profiles, canManageProfiles, actions)
 
     val errors = listOfNotNull(connectionSnapshot.errorMessage, importError)
         .filterNot { it == SHARED_POLICY_ENGINE_MESSAGE }.distinct()
     return WarpProfileState(
         modifier = modifier,
-        labels = WarpProfileScreenLabels(
-            title = desktopString("warp_settings_title"),
-            back = desktopString("settings_back"),
-            info = desktopString("warp_info_button"),
-            empty = desktopString("warp_no_config"),
-            generate = desktopString("warp_generate"),
-            importFile = desktopString("warp_import_file"),
-            registering = desktopString("warp_registering"),
-            cancel = desktopString("warp_cancel_generation"),
-            editLabel = desktopString("warp_edit_title"),
-            cooldown = if (cooldownRemainingMs > 0L) {
-                desktopString("warp_next_generation_in_fmt", formatWarpCooldown(cooldownRemainingMs))
-            } else {
-                null
-            },
-        ),
+        labels = desktopWarpProfileLabels(cooldownRemainingMs),
         profiles = profiles.map { slot ->
             WarpProfilePresentation(slot.id, slot.name, slot.profile.config.peerEndpoint, slot.id == selectedSlot?.id)
         },
@@ -167,6 +126,59 @@ internal fun desktopWarpProfile(
         onLinkClick = { url -> runCatching { infoLinkEnvironment.openLink(URI(url)) } },
     )
 }
+
+@Composable
+private fun desktopWarpEditor(
+    dialogs: WarpProfileDialogs,
+    profiles: List<DesktopWarpProfileSlot>,
+    canManageProfiles: Boolean,
+    actions: WarpProfileActions,
+): WarpEditorState? {
+    val editFailed = desktopString("desktop_warp_edit_failed")
+    return dialogs.editDraft?.let { draft ->
+        WarpEditorState(
+            title = desktopString("warp_edit_title"),
+            saveLabel = desktopString("warp_edit_save"),
+            doHLabel = null,
+            presentation = desktopWarpEditorPresentation(),
+            draft = draft,
+            errorMessage = if (profiles.none { it == dialogs.editTarget }) {
+                desktopString("desktop_warp_profile_changed")
+            } else {
+                dialogs.editError
+            },
+            saveEnabled = canManageProfiles && draft.name.isNotBlank() && profiles.any { it == dialogs.editTarget },
+            onDraftChange = { dialogs.editDraft = it },
+            onSave = {
+                if (actions.onEdit(draft)) {
+                    dialogs.editDraft = null
+                    dialogs.editError = null
+                } else {
+                    dialogs.editError = editFailed
+                }
+            },
+            onCancel = { dialogs.editDraft = null },
+        )
+    }
+}
+
+@Composable
+private fun desktopWarpProfileLabels(cooldownRemainingMs: Long) = WarpProfileScreenLabels(
+    title = desktopString("warp_settings_title"),
+    back = desktopString("settings_back"),
+    info = desktopString("warp_info_button"),
+    empty = desktopString("warp_no_config"),
+    generate = desktopString("warp_generate"),
+    importFile = desktopString("warp_import_file"),
+    registering = desktopString("warp_registering"),
+    cancel = desktopString("warp_cancel_generation"),
+    editLabel = desktopString("warp_edit_title"),
+    cooldown = if (cooldownRemainingMs > 0L) {
+        desktopString("warp_next_generation_in_fmt", formatWarpCooldown(cooldownRemainingMs))
+    } else {
+        null
+    },
+)
 
 @Composable
 private fun desktopWarpEditorPresentation() = WarpEditorPresentation(

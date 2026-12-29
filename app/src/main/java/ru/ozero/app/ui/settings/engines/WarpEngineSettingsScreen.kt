@@ -34,18 +34,7 @@ internal fun androidWarpProfile(
 
     val editor = state.editDraft?.let { draft ->
         BackHandler { viewModel.onEditCancel() }
-        val resolvedError = state.errorMessageRes?.let { stringResource(it) } ?: state.errorMessage
-        WarpEditorState(
-            title = stringResource(R.string.warp_edit_title),
-            saveLabel = stringResource(R.string.warp_edit_save),
-            doHLabel = stringResource(R.string.warp_doh_section_label),
-            presentation = androidWarpEditorPresentation(),
-            draft = draft,
-            errorMessage = resolvedError,
-            onDraftChange = viewModel::onEditDraftChange,
-            onSave = viewModel::onSaveEdit,
-            onCancel = viewModel::onEditCancel,
-        )
+        androidWarpEditor(draft, state.errorMessageRes?.let { stringResource(it) } ?: state.errorMessage, viewModel)
     }
 
     val context = LocalContext.current
@@ -74,22 +63,7 @@ internal fun androidWarpProfile(
         }
     }
     return WarpProfileState(
-        labels = WarpProfileScreenLabels(
-            title = stringResource(R.string.warp_settings_title),
-            back = stringResource(R.string.settings_back),
-            info = stringResource(R.string.warp_info_button),
-            empty = stringResource(R.string.warp_no_config),
-            generate = stringResource(R.string.warp_generate),
-            importFile = stringResource(R.string.warp_import_file),
-            registering = stringResource(R.string.warp_registering),
-            cancel = stringResource(R.string.warp_cancel_generation),
-            editLabel = stringResource(R.string.warp_edit_title),
-            cooldown = if (cooldownRemainingMs > 0) {
-                stringResource(R.string.warp_next_generation_in_fmt, formatCooldown(cooldownRemainingMs))
-            } else {
-                null
-            },
-        ),
+        labels = androidWarpProfileLabels(cooldownRemainingMs),
         profiles = state.slots.map { slot ->
             WarpProfilePresentation(
                 id = slot.id, name = slot.name, endpoint = slot.config.peerEndpoint,
@@ -126,6 +100,41 @@ internal fun androidWarpProfile(
         },
     )
 }
+
+@Composable
+private fun androidWarpEditor(
+    draft: ru.ozero.enginewarp.WarpEditDraft,
+    error: String?,
+    viewModel: WarpEngineSettingsViewModel,
+) = WarpEditorState(
+    title = stringResource(R.string.warp_edit_title),
+    saveLabel = stringResource(R.string.warp_edit_save),
+    doHLabel = stringResource(R.string.warp_doh_section_label),
+    presentation = androidWarpEditorPresentation(),
+    draft = draft,
+    errorMessage = error,
+    onDraftChange = viewModel::onEditDraftChange,
+    onSave = viewModel::onSaveEdit,
+    onCancel = viewModel::onEditCancel,
+)
+
+@Composable
+private fun androidWarpProfileLabels(cooldownRemainingMs: Long) = WarpProfileScreenLabels(
+    title = stringResource(R.string.warp_settings_title),
+    back = stringResource(R.string.settings_back),
+    info = stringResource(R.string.warp_info_button),
+    empty = stringResource(R.string.warp_no_config),
+    generate = stringResource(R.string.warp_generate),
+    importFile = stringResource(R.string.warp_import_file),
+    registering = stringResource(R.string.warp_registering),
+    cancel = stringResource(R.string.warp_cancel_generation),
+    editLabel = stringResource(R.string.warp_edit_title),
+    cooldown = if (cooldownRemainingMs > 0) {
+        stringResource(R.string.warp_next_generation_in_fmt, formatCooldown(cooldownRemainingMs))
+    } else {
+        null
+    },
+)
 
 private suspend fun warpImportDisplayName(resolver: ContentResolver, uri: Uri): String =
     runInterruptible(Dispatchers.IO) {

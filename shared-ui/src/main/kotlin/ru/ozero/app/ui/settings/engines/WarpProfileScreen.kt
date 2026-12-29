@@ -114,19 +114,7 @@ internal fun WarpProfileScreen(state: WarpProfileState, header: WarpTransportSta
         WarpInfoDialog(state.info, { infoDialogVisible = false }, state.onLinkClick)
     }
     with(state) {
-        var importOverlayVisible by remember { mutableStateOf(false) }
-        LaunchedEffect(importSuccessCount) {
-            if (importSuccessCount > 0) {
-                importOverlayVisible = true
-                delay(900L)
-                importOverlayVisible = false
-            }
-        }
-        val importSuccessAlpha by animateFloatAsState(
-            targetValue = if (importOverlayVisible) 1f else 0f,
-            animationSpec = tween(durationMillis = 600),
-            label = "importOverlay",
-        )
+        val importSuccessAlpha = warpImportSuccessAlpha(importSuccessCount)
         Scaffold(
             modifier = modifier.testTag("warp_settings"),
             topBar = { WarpHeader(labels.title, labels.back, labels.info, onBack) { infoDialogVisible = true } },
@@ -137,31 +125,7 @@ internal fun WarpProfileScreen(state: WarpProfileState, header: WarpTransportSta
                     WarpScreenContent(
                         hasProfiles = profiles.isNotEmpty(),
                         modifier = Modifier.fillMaxSize(),
-                        empty = {
-                            Column(
-                                scrollModifier.verticalScroll(emptyScrollState ?: rememberScrollState()).padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                WarpEmptyCard(labels.empty, error) {
-                                    labels.cooldown?.let {
-                                        Text(
-                                            it, style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    if (registering) {
-                                        WarpScreenProgress(
-                                            labels, progressText, progressCurrent, progressTotal, onCancelGenerate,
-                                        )
-                                    } else {
-                                        WarpEmptyActions(
-                                            labels.generate, labels.importFile, onGenerate, onImport,
-                                            canGenerate, canManage,
-                                        )
-                                    }
-                                }
-                            }
-                        },
+                        empty = { WarpEmptyProfileContent(state) },
                         profiles = {
                             WarpProfileListContent(
                                 profiles = profiles,
@@ -191,19 +155,7 @@ internal fun WarpProfileScreen(state: WarpProfileState, header: WarpTransportSta
                         },
                     )
                     if (importSuccessAlpha > 0f) {
-                        Surface(
-                            modifier = Modifier.align(Alignment.Center).alpha(importSuccessAlpha).size(120.dp)
-                                .testTag("warp_import_success"),
-                            shape = RectangleShape,
-                            color = Color.Transparent,
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Filled.Check, null, Modifier.size(96.dp),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
+                        WarpImportSuccess(importSuccessAlpha, Modifier.align(Alignment.Center))
                     }
                     provingProgress?.let { progress ->
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -216,6 +168,59 @@ internal fun WarpProfileScreen(state: WarpProfileState, header: WarpTransportSta
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun warpImportSuccessAlpha(importSuccessCount: Int): Float {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(importSuccessCount) {
+        if (importSuccessCount > 0) {
+            visible = true
+            delay(900L)
+            visible = false
+        }
+    }
+    val alpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(durationMillis = 600),
+        label = "importOverlay",
+    )
+    return alpha
+}
+
+@Composable
+private fun WarpEmptyProfileContent(state: WarpProfileState) = with(state) {
+    Column(
+        scrollModifier.verticalScroll(emptyScrollState ?: rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        WarpEmptyCard(labels.empty, error) {
+            labels.cooldown?.let {
+                Text(
+                    it, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (registering) {
+                WarpScreenProgress(labels, progressText, progressCurrent, progressTotal, onCancelGenerate)
+            } else {
+                WarpEmptyActions(labels.generate, labels.importFile, onGenerate, onImport, canGenerate, canManage)
+            }
+        }
+    }
+}
+
+@Composable
+private fun WarpImportSuccess(alpha: Float, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.alpha(alpha).size(120.dp).testTag("warp_import_success"),
+        shape = RectangleShape,
+        color = Color.Transparent,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.Check, null, Modifier.size(96.dp), tint = MaterialTheme.colorScheme.primary)
         }
     }
 }
