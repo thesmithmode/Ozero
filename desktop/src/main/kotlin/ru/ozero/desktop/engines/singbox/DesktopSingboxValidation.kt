@@ -3,8 +3,6 @@ package ru.ozero.desktop.engines.singbox
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-internal class ValidationStageIOException(val stage: String) : IOException()
-
 internal fun throwIfInterrupted() {
     if (Thread.currentThread().isInterrupted) throw InterruptedException("sing-box startup interrupted")
 }

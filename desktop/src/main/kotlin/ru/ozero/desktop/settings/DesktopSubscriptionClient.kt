@@ -52,12 +52,14 @@ class DesktopSubscriptionClient(
             // The caller runs on IO. Cancellation must close the socket even during a blocking body read.
             val active = AtomicReference<Call?>()
             continuation.invokeOnCancellation { active.get()?.cancel() }
-            continuation.resumeWith(runCatching {
-                fetchCandidatePool(group, now, retainCached = true) { call ->
-                    active.set(call)
-                    if (!continuation.isActive) call.cancel()
-                }
-            })
+            continuation.resumeWith(
+                runCatching {
+                    fetchCandidatePool(group, now, retainCached = true) { call ->
+                        active.set(call)
+                        if (!continuation.isActive) call.cancel()
+                    }
+                },
+            )
         }
 
     private fun fetchCandidatePool(

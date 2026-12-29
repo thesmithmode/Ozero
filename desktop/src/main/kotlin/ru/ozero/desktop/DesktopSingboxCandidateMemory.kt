@@ -17,6 +17,7 @@ internal class DesktopSingboxCandidateMemory(
         clock, DesktopSubscriptionStore.MAX_GROUPS * DesktopSubscriptionStore.MAX_PROFILES_PER_GROUP,
     )
     private val generation = AtomicLong()
+
     @Volatile private var recorded: Network? = null
 
     private data class Network(val identity: Any, val generation: Long)
@@ -52,7 +53,8 @@ internal class DesktopSingboxCandidateMemory(
             val after = runInterruptible(Dispatchers.IO) {
                 if (run(results::putAll) && initial != null) snapshot() else null
             }
-            if (after == null || after != initial || after.generation != generation.get() || !current()) return
+            if (after == null || after != initial) return
+            if (after.generation != generation.get() || !current()) return
             for ((group, profile) in targets) {
                 val probe = probes[profile.id] ?: continue
                 val result = results[profile.id] ?: continue

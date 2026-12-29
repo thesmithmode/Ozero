@@ -13,7 +13,8 @@ import ru.ozero.singboxfmt.normalizeSingboxUtlsFingerprint
 import ru.ozero.singboxfmt.filterSingboxAutomaticProfilesByGroup
 
 internal typealias DesktopSingboxCandidate = Pair<String, DesktopSubscriptionProfile>
-internal typealias DesktopSingboxCandidateOrder = (List<DesktopSingboxCandidate>, Boolean) -> List<DesktopSingboxCandidate>
+internal typealias DesktopSingboxCandidateOrder =
+    (List<DesktopSingboxCandidate>, Boolean) -> List<DesktopSingboxCandidate>
 
 internal data class DesktopSingboxAutomaticPlan(
     val profile: SingboxDesktopProfile,
@@ -43,10 +44,12 @@ internal class DesktopSingboxAutomaticCatalog {
         excludedCountriesByGroup: Map<String, Set<String>> = emptyMap(),
         order: DesktopSingboxCandidateOrder? = null,
     ): Result<DesktopSingboxAutomaticPlan> {
-        if (order != null) return runCatching {
-            createDesktopSingboxAutomaticPlan(
-                groups, wrapperIds, ipv6Enabled, groupId, excludedCountries, excludedCountriesByGroup, order,
-            )
+        if (order != null) {
+            return runCatching {
+                createDesktopSingboxAutomaticPlan(
+                    groups, wrapperIds, ipv6Enabled, groupId, excludedCountries, excludedCountriesByGroup, order,
+                )
+            }
         }
         snapshot?.takeIf {
             it.groups === groups &&

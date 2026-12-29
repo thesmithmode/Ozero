@@ -36,7 +36,9 @@ private fun DesktopAppState.canChangeChainMember(
     val present = subscriptionGroups.any { group -> group.profiles.any { it.id == id } }
     if (missingSnapshot == null) {
         if (!present) return false
-    } else if (add || present || ids != missingSnapshot) return false
+    } else if (add || present || ids != missingSnapshot) {
+        return false
+    }
     if (add == (id in ids)) return false
     return !add || (selectedSubscriptionProfileId != null && id != selectedSubscriptionProfileId)
 }

@@ -18,7 +18,6 @@ import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
-import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
 data class DesktopSubscriptionProfile(
@@ -124,7 +123,8 @@ class DesktopSubscriptionStore internal constructor(
         }
         if (root.keys().asSequence().toSet() !in setOf(
                 setOf("version", "groups"), setOf("version", "groups", "presetKeys"),
-            ) || requiredInt(root, "version") != VERSION
+            ) ||
+            requiredInt(root, "version") != VERSION
         ) {
             throw IOException("Desktop subscription store format is not supported")
         }
@@ -141,23 +141,6 @@ class DesktopSubscriptionStore internal constructor(
         } catch (failure: IllegalArgumentException) {
             throw IOException("Desktop subscription store contains invalid entries", failure)
         }
-    }
-
-    private fun decodePresetKeys(root: JSONObject): Set<String> {
-        if (!root.has("presetKeys")) return emptySet()
-        val array = root.optJSONArray("presetKeys") ?: throw IOException("Invalid preset markers")
-        if (array.length() > 1024) throw IOException("Too many preset markers")
-        return buildSet {
-            for (index in 0 until array.length()) {
-                if (!add(decodePresetKey(array.opt(index)))) throw IOException("Invalid preset marker")
-            }
-        }
-    }
-
-    private fun decodePresetKey(value: Any?): String {
-        val key = value as? String ?: throw IOException("Invalid preset marker")
-        if (!key.matches(Regex("[0-9a-f]{64}"))) throw IOException("Invalid preset marker")
-        return key
     }
 
     @Throws(IOException::class)
@@ -343,78 +326,6 @@ class DesktopSubscriptionStore internal constructor(
             throw IOException("Desktop subscription entry is invalid")
         }
         return group
-    }
-
-    private fun validateGroups(groups: List<DesktopSubscriptionGroup>) {
-        require(groups.size <= MAX_GROUPS) { "Too many desktop subscriptions" }
-        // Preserve the specific per-entry diagnostic before aggregate order admission,
-        // while validating each profile only once (not both in decode and here).
-        groups.forEach(::validateGroup)
-        require(groups.map(DesktopSubscriptionGroup::id).distinct().size == groups.size) {
-            "Subscription IDs must be unique"
-        }
-        require(groups.map(DesktopSubscriptionGroup::userOrder).sorted() == groups.indices.toList()) {
-            "Subscription order must be contiguous"
-        }
-    }
-
-    private fun validateGroup(group: DesktopSubscriptionGroup) {
-        require(ID.matches(group.id)) { "Subscription ID is invalid" }
-        require(group.name.isNotBlank() && group.name.length <= MAX_NAME_LENGTH) { "Subscription name is invalid" }
-        require(group.local || group.url.length <= MAX_URL_LENGTH && isSupportedSubscriptionUrl(group.url)) {
-            "Subscription URL must be a valid HTTP or HTTPS URL"
-        }
-        require(!group.local || !group.autoUpdate && !group.allowInsecureTls) { "Local catalogue cannot refresh" }
-        require(group.autoUpdateDelayMinutes in MIN_UPDATE_MINUTES..MAX_UPDATE_MINUTES) {
-            "Subscription update interval is invalid"
-        }
-        require(group.lastUpdated >= 0 && group.lastAttemptAt >= 0 && group.userOrder >= 0) {
-            "Subscription timestamps or order are invalid"
-        }
-        require(group.lastRefreshErrorCode == null || group.lastRefreshErrorCode in ERROR_CODES) {
-            "Subscription refresh error code is invalid"
-        }
-        require(group.serverCount >= 0 && group.bytesUsed >= 0 && group.bytesRemaining >= 0 && group.expiryDate >= 0) {
-            "Subscription metadata is invalid"
-        }
-        require(group.profiles.size <= MAX_PROFILES_PER_GROUP) { "Too many profiles in subscription" }
-        require(group.unavailableChainNames.size <= MAX_SINGBOX_CHAIN_PROFILES)
-        group.unavailableChainNames.forEach { (id, name) ->
-            require(HEX_256.matches(id) && name.isNotBlank() && name.length <= MAX_PROFILE_NAME_LENGTH)
-        }
-        require(group.profiles.map(DesktopSubscriptionProfile::id).distinct().size == group.profiles.size) {
-            "Subscription profile IDs must be unique"
-        }
-        group.profiles.forEach { profile -> validateProfile(group, profile) }
-    }
-
-    private fun validateProfile(group: DesktopSubscriptionGroup, profile: DesktopSubscriptionProfile) {
-        require(HEX_256.matches(profile.id)) { "Subscription profile ID is invalid" }
-        require(profile.id == profileId(group.id, profile.profileJson)) {
-            "Subscription profile ID does not match its data"
-        }
-        require(profile.name.isNotBlank() && profile.name.length <= MAX_PROFILE_NAME_LENGTH) {
-            "Subscription profile name is invalid"
-        }
-        require(profile.profileJson.toByteArray(Charsets.UTF_8).size <= MAX_PROFILE_BYTES) {
-            "Subscription profile exceeds the size limit"
-        }
-        val parsed = SingboxDesktopProfile.parse(profile.profileJson)
-        require(group.local || !parsed.manualOnly) { "Remote subscriptions cannot contain manual profiles" }
-    }
-
-    private fun createPrivateTempFile(parent: Path): Path = try {
-        Files.createTempFile(parent, ".ozero-subscriptions-", ".tmp", PRIVATE_FILE_ATTRIBUTES)
-    } catch (_: UnsupportedOperationException) {
-        Files.createTempFile(parent, ".ozero-subscriptions-", ".tmp")
-    }
-
-    private fun setPrivateDirectoryPermissions(path: Path) {
-        try {
-            Files.setPosixFilePermissions(path, PRIVATE_DIRECTORY)
-        } catch (_: UnsupportedOperationException) {
-            // Windows inherits the current user's ACL on this per-user directory.
-        }
     }
 
     companion object {

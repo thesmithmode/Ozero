@@ -42,7 +42,9 @@ internal fun DesktopAppState.startSingboxServerProbe(groupId: String? = null) {
     singboxProbeJob = coroutineScope.launch(start = CoroutineStart.LAZY) {
         try {
             singboxCandidateMemory.scan(targets, ipv6Enabled, current = {
-                generation == singboxProbeGeneration && autoHistory.isCurrent(configuration) && subscriptionGroups === groups &&
+                generation == singboxProbeGeneration &&
+                    autoHistory.isCurrent(configuration) &&
+                    subscriptionGroups === groups &&
                     userPreferences.ipv6Enabled == ipv6Enabled
             }) { record ->
                 singboxServerProbe.run(targets.map { it.second }, ipv6Enabled, timeout) { results ->
