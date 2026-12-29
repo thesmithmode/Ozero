@@ -8,9 +8,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
-import androidx.compose.ui.test.performScrollTo
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.settings.DESKTOP_SPLIT_TUNNEL_SCROLL_TAG
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -28,7 +28,11 @@ internal class MainIsolatedSettingsTest : MainOrchestrationFixture() {
             onNodeWithTag(DesktopSettingsNavTestTags.SCROLL_CONTAINER).performScrollToIndex(4)
             onNodeWithText("DNS для TUN").assertDoesNotExist()
             click(onNodeWithText("Раздельное туннелирование"))
-            onNodeWithText("DNS для TUN").performScrollTo()
+            scrollToTarget(
+                renderedState.splitTunnelScrollState,
+                DESKTOP_SPLIT_TUNNEL_SCROLL_TAG,
+                onNodeWithText("DNS для TUN"),
+            )
             click(onNodeWithText("DNS для TUN"))
             fun selectGoogle() {
                 onNodeWithText("DNS-сервер").performClick()
