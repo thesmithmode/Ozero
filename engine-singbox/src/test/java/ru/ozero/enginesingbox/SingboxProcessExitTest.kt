@@ -139,6 +139,24 @@ class SingboxProcessExitTest {
     }
 
     @Test
+    fun `process exit diagnostics omit unlabelled paths and network addresses`() {
+        val current = historyEntry(pid)
+        every { current.description } returns "failure /data/user/0/private/config node.example 192.0.2.7"
+        every { current.traceInputStream } returns
+            "trace /sdcard/private/key 2001:db8::1 edge.example".byteInputStream()
+        every { manager.getHistoricalProcessExitReasons(packageName, 0, 64) } returns listOf(current)
+        SingboxRuntimeCheckpointStore.record(File(directory.root, "singbox"), "file /tmp/user.conf", pid = pid)
+
+        val message = diagnostic()
+        assertTrue("reason=${ApplicationExitInfo.REASON_CRASH}" in message)
+        assertTrue("status=17" in message)
+        listOf(
+            "/data/user/0/private/config", "node.example", "192.0.2.7", "/sdcard/private/key",
+            "2001:db8::1", "edge.example", "/tmp/user.conf",
+        ).forEach { assertFalse(it in message) }
+    }
+
+    @Test
     fun `missing and unreadable traces retain the exit status`() {
         val current = historyEntry(pid)
         every { current.description } returns null

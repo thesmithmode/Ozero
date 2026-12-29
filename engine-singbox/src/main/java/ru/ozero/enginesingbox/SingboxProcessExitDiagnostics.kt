@@ -24,6 +24,7 @@ internal fun logSingboxProcessExitInfo(context: Context, engineScope: CoroutineS
             if (attempt < EXIT_INFO_ATTEMPTS - 1) delay(EXIT_INFO_RETRY_MS)
         }
         val checkpoints = SingboxRuntimeCheckpointStore.read(File(context.filesDir, "singbox"), processId)
+            .map(::sanitizeExitDetail)
         val resolvedExit = exit
         if (resolvedExit == null) {
             PersistentLoggers.warn(
@@ -40,12 +41,16 @@ internal fun logSingboxProcessExitInfo(context: Context, engineScope: CoroutineS
             "engine process exit pid=$processId reason=${resolvedExit.reason} status=${resolvedExit.status} " +
                 "importance=${resolvedExit.importance} pss=${resolvedExit.pss} rss=${resolvedExit.rss} " +
                 "timestamp=${resolvedExit.timestamp} " +
-                "description=${LogSanitizer.sanitize(resolvedExit.description.orEmpty())} " +
-                "trace=${LogSanitizer.sanitize(trace)} checkpoints=${checkpoints.joinToString(" || ")}",
+                "description=${sanitizeExitDetail(resolvedExit.description.orEmpty())} " +
+                "trace=${sanitizeExitDetail(trace)} checkpoints=${checkpoints.joinToString(" || ")}",
         )
     }
 }
 
+private fun sanitizeExitDetail(value: String): String =
+    LogSanitizer.sanitize(value).replace(EXIT_LOCATION_TOKEN, "<redacted-location>")
+
+private val EXIT_LOCATION_TOKEN = Regex("""\S*[./\\:]\S*""")
 private const val TAG = "SingboxEngine"
 private const val EXIT_INFO_ATTEMPTS = 8
 private const val EXIT_INFO_RETRY_MS = 250L

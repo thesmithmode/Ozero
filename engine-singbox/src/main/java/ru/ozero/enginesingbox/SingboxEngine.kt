@@ -19,7 +19,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -709,26 +708,11 @@ class SingboxEngine @Inject constructor(
         }
     }
 
-    override fun stats(): Flow<EngineStats> = flow {
-        while (true) {
-            val p = proxy
-            if (p != null) {
-                val s = runCatching { p.stats }
-                    .onFailure { logIpcFailure("stats.getStats", it) }
-                    .getOrNull()
-                if (s?.available == true) {
-                    emit(
-                        EngineStats(
-                            bytesIn = s.rxTotal,
-                            bytesOut = s.txTotal,
-                            activeConnections = s.activeConnections,
-                        ),
-                    )
-                }
-            }
-            delay(STATS_POLL_MS)
-        }
-    }
+    override fun stats(): Flow<EngineStats> = singboxRuntimeStats(
+        process = { proxy },
+        onFailure = { logIpcFailure("stats.getStats", it) },
+        pollIntervalMs = STATS_POLL_MS,
+    )
 
     override suspend fun tunSpec(): TunSpec = TunSpec(
         sessionName = "Sing-box",
@@ -1012,21 +996,6 @@ private fun Throwable.safeFailureReason(): String {
     val exceptionClass = safeExceptionClass()
     val sanitizedMessage = LogSanitizer.sanitize(message.orEmpty()).take(256)
     return if (sanitizedMessage.isBlank()) exceptionClass else "$exceptionClass: $sanitizedMessage"
-}
-
-private fun RoutedProbeResult.Reason.probeFailureMessage(): String = when (this) {
-    RoutedProbeResult.Reason.DNS -> "sing-box outbound DNS failed"
-    RoutedProbeResult.Reason.CONNECT -> "sing-box outbound connect failed"
-    RoutedProbeResult.Reason.TLS_CERTIFICATE -> "sing-box TLS certificate verification failed"
-    RoutedProbeResult.Reason.TLS_HANDSHAKE -> "sing-box TLS handshake failed"
-    RoutedProbeResult.Reason.TLS -> "sing-box outbound TLS failed"
-    RoutedProbeResult.Reason.REMOTE_CLOSED -> "sing-box outbound closed by remote"
-    RoutedProbeResult.Reason.TIMEOUT -> "sing-box outbound timed out"
-    RoutedProbeResult.Reason.SOCKS_REPLY -> "sing-box SOCKS proxy rejected outbound"
-    RoutedProbeResult.Reason.UNEXPECTED_RESPONSE ->
-        "sing-box connectivity endpoint returned unexpected response"
-    RoutedProbeResult.Reason.IO -> "sing-box outbound I/O failed"
-    RoutedProbeResult.Reason.SOCKS_NOT_READY -> "sing-box SOCKS5 listener is not ready"
 }
 
 private const val TAG = "SingboxEngine"
