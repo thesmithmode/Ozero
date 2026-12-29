@@ -353,6 +353,9 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
                     settle()
                     click(onNodeWithContentDescription("Назад"))
                 }
+                awaitState {
+                    onAllNodesWithContentDescription("Отключить VPN").fetchSemanticsNodes().size == 1
+                }
                 click(onNodeWithContentDescription("Отключить VPN"))
                 assertNull(runtime.currentPolicySession)
                 awaitState { runtime.snapshot().state == DesktopVpnController.State.STOPPED }
