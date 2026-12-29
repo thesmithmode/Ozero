@@ -184,6 +184,49 @@ class SingboxInsecureRetrySecurityTest {
         coVerify(exactly = 0) { rawUpdater.refresh(match { it.id == second.id }, true) }
     }
 
+    @Test
+    fun `duplicate TLS results require only one consent and start only one retry`() = runTest {
+        val group = group(7L)
+        val state = MutableStateFlow(SingboxSettingsUiState())
+        val retries = mutableListOf<Long>()
+        val retry = InsecureSubscriptionRetry(this, state) { retries.add(it) }
+        val generation = retry.beginSecureRefresh(group.id)
+
+        repeat(2) {
+            retry.updateInsecureRefreshEligibility(group, SubscriptionRefreshErrorCode.TLS_CERTIFICATE, generation)
+        }
+        assertEquals(group.id, state.value.pendingInsecureRefreshGroupId)
+        retry.confirm(true)
+        retry.confirm(true)
+        advanceUntilIdle()
+
+        assertEquals(listOf(group.id), retries)
+        assertNull(state.value.pendingInsecureRefreshGroupId)
+    }
+
+    @Test
+    fun `confirmation cannot authorize a group absent from the consent queue`() = runTest {
+        val group = group(8L)
+        val other = group(9L)
+        val state = MutableStateFlow(SingboxSettingsUiState())
+        val retries = mutableListOf<Long>()
+        val retry = InsecureSubscriptionRetry(this, state) { retries.add(it) }
+        val generation = retry.beginSecureRefresh(group.id)
+        retry.updateInsecureRefreshEligibility(group, SubscriptionRefreshErrorCode.TLS_CERTIFICATE, generation)
+
+        state.value = state.value.copy(pendingInsecureRefreshGroupId = other.id)
+        retry.confirm(true)
+        advanceUntilIdle()
+        assertEquals(emptyList(), retries)
+
+        state.value = state.value.copy(pendingInsecureRefreshGroupId = group.id)
+        retry.confirm(false)
+        retry.confirm(true)
+        advanceUntilIdle()
+        assertEquals(emptyList(), retries)
+        assertNull(state.value.pendingInsecureRefreshGroupId)
+    }
+
     private fun viewModel(
         groupsFlow: MutableStateFlow<List<SubscriptionGroup>>,
         rawUpdater: RawUpdater,
