@@ -20,6 +20,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import ru.ozero.enginescore.PersistentLogger
 import ru.ozero.enginescore.PersistentLoggers
@@ -332,46 +333,49 @@ class SingboxProbeBinderTest {
         assertCleanup(true)
     }
 
-    @Test
-    fun processBindingDeathWakesPendingWaitAndRejectsFutureWaits() = runTest {
-        val processBinding = SingboxProbeProcessBinding(context)
-        val binding = checkNotNull(processBinding.bind())
-        try {
-            assertTrue(processBinding.waitWhileProcessAlive(binding, 0L))
-            val waiting = async(start = CoroutineStart.UNDISPATCHED) {
-                processBinding.waitWhileProcessAlive(binding, 3_000L)
-            }
-            assertFalse(waiting.isCompleted)
-            recipient.captured.binderDied()
-            assertFalse(waiting.await())
-            assertFalse(processBinding.waitWhileProcessAlive(binding, 0L))
-        } finally {
-            binder.unlinkToDeath(recipient.captured, 0)
-            context.unbindService(connection.captured)
-        }
-    }
-
-    @Test
-    fun deathWakesReadinessWaitAndRejectsFutureChecksOnTheSameBinding() = runTest {
-        val methods = runtimeProbe.javaClass.declaredMethods
-        val processBinding = SingboxProbeProcessBinding(context)
-        val binding = checkNotNull(processBinding.bind())
-        try {
-            assertTrue(processBinding.waitWhileProcessAlive(binding, 0L))
-            val ready = methods.single { it.name == "isProbeRuntimeReady" }.apply { isAccessible = true }
-            val readiness = async(start = CoroutineStart.UNDISPATCHED) {
-                suspendCoroutineUninterceptedOrReturn<Boolean> { continuation ->
-                    ready.invoke(runtimeProbe, binding, continuation)
+    @Nested
+    inner class ProcessDeathWaitTests {
+        @Test
+        fun processBindingDeathWakesPendingWaitAndRejectsFutureWaits() = runTest {
+            val processBinding = SingboxProbeProcessBinding(context)
+            val binding = checkNotNull(processBinding.bind())
+            try {
+                assertTrue(processBinding.waitWhileProcessAlive(binding, 0L))
+                val waiting = async(start = CoroutineStart.UNDISPATCHED) {
+                    processBinding.waitWhileProcessAlive(binding, 3_000L)
                 }
+                assertFalse(waiting.isCompleted)
+                recipient.captured.binderDied()
+                assertFalse(waiting.await())
+                assertFalse(processBinding.waitWhileProcessAlive(binding, 0L))
+            } finally {
+                binder.unlinkToDeath(recipient.captured, 0)
+                context.unbindService(connection.captured)
             }
-            assertFalse(readiness.isCompleted)
-            recipient.captured.binderDied()
-            assertFalse(readiness.await())
-            assertFalse(processBinding.waitWhileProcessAlive(binding, 0L))
-            verify(exactly = 0) { process.runtimeRunning() }
-        } finally {
-            binder.unlinkToDeath(recipient.captured, 0)
-            context.unbindService(connection.captured)
+        }
+
+        @Test
+        fun deathWakesReadinessWaitAndRejectsFutureChecksOnTheSameBinding() = runTest {
+            val methods = runtimeProbe.javaClass.declaredMethods
+            val processBinding = SingboxProbeProcessBinding(context)
+            val binding = checkNotNull(processBinding.bind())
+            try {
+                assertTrue(processBinding.waitWhileProcessAlive(binding, 0L))
+                val ready = methods.single { it.name == "isProbeRuntimeReady" }.apply { isAccessible = true }
+                val readiness = async(start = CoroutineStart.UNDISPATCHED) {
+                    suspendCoroutineUninterceptedOrReturn<Boolean> { continuation ->
+                        ready.invoke(runtimeProbe, binding, continuation)
+                    }
+                }
+                assertFalse(readiness.isCompleted)
+                recipient.captured.binderDied()
+                assertFalse(readiness.await())
+                assertFalse(processBinding.waitWhileProcessAlive(binding, 0L))
+                verify(exactly = 0) { process.runtimeRunning() }
+            } finally {
+                binder.unlinkToDeath(recipient.captured, 0)
+                context.unbindService(connection.captured)
+            }
         }
     }
 
