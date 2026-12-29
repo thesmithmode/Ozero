@@ -197,6 +197,9 @@ class WindowsServiceSmokeChecks:
                         "package:warp-installed-cleanup-attempt-1-failed",
                         *(f"package:direct-failed-{category}" for category in (
                             "validation-launch-io", "validation-launch-pipe", "validation-launch-access-denied",
+                            "validation-launch-pipe-access-denied", "validation-launch-pipe-invalid-handle",
+                            "validation-launch-pipe-memory", "validation-launch-pipe-invalid-parameter",
+                            "validation-launch-pipe-resources", "validation-launch-pipe-other",
                             "validation-launch-file-missing", "validation-launch-path-missing",
                             "validation-launch-invalid-executable", "validation-launch-elevation-required",
                             "validation-launch-win32-other", "validation-launch-other-io",
@@ -204,6 +207,7 @@ class WindowsServiceSmokeChecks:
                             "validation-stdin-close-io", "validation-wait-io",
                         )),
                         "package:direct-failed-validation-launch-io-private-secret",
+                        "package:direct-failed-validation-launch-pipe-invalid-parameter-private-secret",
                         "package:failed type=IllegalStateException",
                         r"C:\\Users" r"\\runner\\secret.txt",
                         "https://private.example/profile?token=secret",
@@ -241,6 +245,9 @@ class WindowsServiceSmokeChecks:
         self.assertIn("package:warp-rollback-route-query-launch-failed-unknown", summary)
         for category in (
             "validation-launch-io", "validation-launch-pipe", "validation-launch-access-denied",
+            "validation-launch-pipe-access-denied", "validation-launch-pipe-invalid-handle",
+            "validation-launch-pipe-memory", "validation-launch-pipe-invalid-parameter",
+            "validation-launch-pipe-resources", "validation-launch-pipe-other",
             "validation-launch-file-missing",
             "validation-launch-path-missing", "validation-launch-invalid-executable",
             "validation-launch-elevation-required", "validation-launch-win32-other", "validation-launch-other-io",

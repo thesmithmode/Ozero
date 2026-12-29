@@ -155,9 +155,7 @@ internal object InstalledWindowsDirectSmoke {
 
     private fun stageForMessage(message: String?): String? {
         if (message == null) return null
-        return fixedStages[message] ?: validationWin32Category(message) ?: when {
-            message.matches(Regex("Could not launch config validation \\(IOException; createpipe=[0-9]{1,10}\\)\\.")) ->
-                "validation-launch-pipe"
+        return fixedStages[message] ?: validationWin32Category(message) ?: validationPipeCategory(message) ?: when {
             message.matches(Regex("sing-box config rejected \\(exit -?[0-9]+\\)\\.")) -> "config-rejected"
             message.matches(Regex("sing-box exited during startup \\(exit -?[0-9]+\\)\\.")) -> "process-exit"
             message.matches(Regex("Could not validate config \\([A-Za-z0-9_]+\\)\\.")) -> "validation-error"
@@ -166,6 +164,19 @@ internal object InstalledWindowsDirectSmoke {
             message.matches(Regex("Could not start sing-box \\(IOException; win32=[0-9]{1,5}\\)\\.")) ->
                 "process-start-error"
             else -> null
+        }
+    }
+
+    private fun validationPipeCategory(message: String): String? {
+        val match = Regex("Could not launch config validation \\(IOException; createpipe=([0-9]{1,10})\\)\\.")
+            .matchEntire(message) ?: return null
+        return when (match.groupValues[1]) {
+            "5" -> "validation-launch-pipe-access-denied"
+            "6" -> "validation-launch-pipe-invalid-handle"
+            "8" -> "validation-launch-pipe-memory"
+            "87" -> "validation-launch-pipe-invalid-parameter"
+            "1450" -> "validation-launch-pipe-resources"
+            else -> "validation-launch-pipe-other"
         }
     }
 
