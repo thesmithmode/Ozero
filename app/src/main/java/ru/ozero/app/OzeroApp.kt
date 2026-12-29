@@ -99,7 +99,7 @@ class OzeroApp : Application(), Configuration.Provider {
         runCatching { runtimeConfigRestartCoordinator.start(appScope) }
             .onFailure { BootFileLogger.warn(TAG, "runtimeConfigRestartCoordinator.start failed", it) }
         appScope.launch {
-            runCatching { groupSeeder.seedPresets(bundledSingboxGroups(this@OzeroApp)) }
+            runCatching { groupSeeder.seedPresetsAutomatically(bundledSingboxGroups(this@OzeroApp)) }
                 .onFailure { BootFileLogger.warn(TAG, "groupSeeder.seedPresets failed", it) }
             runCatching { SubscriptionUpdateWorker.schedule(WorkManager.getInstance(this@OzeroApp)) }
                 .onFailure { BootFileLogger.warn(TAG, "SubscriptionUpdateWorker.schedule failed", it) }

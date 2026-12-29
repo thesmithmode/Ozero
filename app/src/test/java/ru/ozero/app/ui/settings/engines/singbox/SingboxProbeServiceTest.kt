@@ -3,18 +3,82 @@ package ru.ozero.app.ui.settings.engines.singbox
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import ru.ozero.enginesingbox.RoutedProbeResult
+import ru.ozero.enginesingbox.SingboxCandidateMemory
+import ru.ozero.enginesingbox.SingboxNetworkSnapshot
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.VpnSocketProtector
 import ru.ozero.enginescore.VpnSocketProtectorHolder
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class SingboxProbeServiceTest : SingboxProbeServiceTestFixture() {
+
+    @Test
+    fun `successful individual probe contributes to auto candidates`() = runTest {
+        val dao = FakeProxyProfileDao()
+        val first = makeProfile(1, "first.example", 443)
+        val second = makeProfile(2, "second.example", 443)
+        val memory = SingboxCandidateMemory { SingboxNetworkSnapshot("wifi", 1) }
+        val prefs = MutableStateFlow<Preferences>(mutablePreferencesOf())
+        val service = SingboxProbeService(
+            dao,
+            flowDataStore(prefs),
+            FakeProfileProbe(mapOf("second.example:443" to 10)),
+            candidateMemory = memory,
+        )
+
+        service.probeAndAutoSelect(listOf(first, second), updateManualSelection = false)
+
+        assertEquals(listOf(second), memory.prioritize(listOf(first, second), 1, false))
+    }
+
+    @Test
+    fun `failed individual probe does not contribute to auto candidates`() = runTest {
+        val dao = FakeProxyProfileDao()
+        val first = makeProfile(1, "first.example", 443)
+        val second = makeProfile(2, "second.example", 443)
+        val memory = SingboxCandidateMemory { SingboxNetworkSnapshot("wifi", 1) }
+        val prefs = MutableStateFlow<Preferences>(mutablePreferencesOf())
+        val service = SingboxProbeService(
+            dao,
+            flowDataStore(prefs),
+            FakeProfileProbe(emptyMap()),
+            candidateMemory = memory,
+        )
+
+        service.probeAndAutoSelect(listOf(second), updateManualSelection = false)
+
+        assertEquals(listOf(first), memory.prioritize(listOf(first, second), 1, false))
+    }
+
+    @Test
+    fun `cancelled individual probe does not contribute to auto candidates`() = runTest {
+        val dao = FakeProxyProfileDao()
+        val first = makeProfile(1, "first.example", 443)
+        val second = makeProfile(2, "second.example", 443)
+        val memory = SingboxCandidateMemory { SingboxNetworkSnapshot("wifi", 1) }
+        val prefs = MutableStateFlow<Preferences>(mutablePreferencesOf())
+        val probe = object : SingboxProfileProbe {
+            override suspend fun probeLatencyMs(
+                bean: ru.ozero.singboxfmt.AbstractBean,
+                settings: SingboxProfileProbeSettings,
+            ): Int = throw CancellationException("cancelled")
+        }
+        val service = SingboxProbeService(dao, flowDataStore(prefs), probe, candidateMemory = memory)
+
+        assertFailsWith<CancellationException> {
+            service.probeAndAutoSelect(listOf(second), updateManualSelection = false)
+        }
+
+        assertEquals(listOf(first), memory.prioritize(listOf(first, second), 1, false))
+    }
 
     @Test
     fun `profile probe uses one bounded endpoint fallback pass`() {

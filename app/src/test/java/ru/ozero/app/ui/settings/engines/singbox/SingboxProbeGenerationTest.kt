@@ -35,6 +35,7 @@ import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
 import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.SubscriptionGroup
+import ru.ozero.singboxsubscription.GroupSeeder
 import ru.ozero.singboxsubscription.RawUpdater
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -59,13 +60,14 @@ class SingboxProbeGenerationTest {
         Dispatchers.setMain(dispatcher)
         every { groups.getAllFlow() } returns flowOf(listOf(group))
         every { profiles.getAllLimitedFlow(any()) } returns flowOf(emptyList())
-        every { chain.getAllFlow() } returns flowOf(emptyList())
+        every { chain.getEditorStepsFlow() } returns flowOf(emptyList())
         coEvery { groups.getById(group.id) } returns group
         coEvery { profiles.getByGroupIdLimited(group.id, any()) } returns emptyList()
         coEvery { groups.getAll() } returns listOf(group)
         coEvery { profiles.getByGroupId(group.id) } returns listOf(row)
         coEvery { profiles.getAutoCandidatesByGroupId(group.id, any()) } returns listOf(row)
-        vm = SingboxEngineSettingsViewModel(mockk(), store, groups, profiles, chain, updater, mockk(), probe)
+        val seeder = GroupSeeder(groups)
+        vm = SingboxEngineSettingsViewModel(mockk(), store, groups, profiles, chain, updater, seeder, probe)
         vm.viewModelScope.launch { vm.state.collect() }
     }
 

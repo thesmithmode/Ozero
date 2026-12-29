@@ -40,6 +40,8 @@ import ru.ozero.singboxroom.dao.SubscriptionGroupDao
 import ru.ozero.singboxroom.entity.ProxyChainStep
 import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.SubscriptionGroup
+import ru.ozero.singboxsubscription.GroupSeeder
+import ru.ozero.singboxsubscription.PresetSeedHistory
 import ru.ozero.singboxsubscription.RawUpdater
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -50,6 +52,7 @@ class SingboxSettingsRecoveryPathsTest {
     private val dispatcher = StandardTestDispatcher()
     private val group = SubscriptionGroup(id = 3, name = "test", subscriptionUrl = "https://example.test")
     private val groups = mockk<SubscriptionGroupDao>(relaxUnitFun = true)
+    private val history = mockk<PresetSeedHistory>()
     private val profiles = mockk<ProxyProfileDao>()
     private val chain = mockk<ProxyChainDao>(relaxUnitFun = true)
     private val updater = mockk<RawUpdater>()
@@ -67,10 +70,12 @@ class SingboxSettingsRecoveryPathsTest {
         Dispatchers.setMain(dispatcher)
         every { groups.getAllFlow() } returns flowOf(listOf(group))
         every { profiles.getAllLimitedFlow(any()) } returns flowOf(emptyList())
-        every { chain.getAllFlow() } returns flowOf(emptyList())
+        every { chain.getEditorStepsFlow() } returns flowOf(emptyList())
         coEvery { groups.getById(group.id) } returns group
         coEvery { profiles.getByGroupIdLimited(group.id, any()) } returns emptyList()
-        vm = SingboxEngineSettingsViewModel(mockk(), store, groups, profiles, chain, updater, mockk(), probe)
+        every { history.keyFor(group.subscriptionUrl) } returns null
+        val seeder = GroupSeeder(groups, history)
+        vm = SingboxEngineSettingsViewModel(mockk(), store, groups, profiles, chain, updater, seeder, probe)
         vm.viewModelScope.launch { vm.state.collect() }
     }
 
@@ -101,6 +106,24 @@ class SingboxSettingsRecoveryPathsTest {
         vm.onSetExcludedCountries(group.id, setOf("FR", "IT"))
         advanceUntilIdle()
         assertEquals(setOf("FR", "IT"), store.data.value[key])
+    }
+
+    @Test
+    fun failedPresetRecordingLeavesGroupAndSelectionIntact() = runTest(dispatcher) {
+        val builtin = group.copy(isBuiltin = true)
+        coEvery { groups.getById(group.id) } returns builtin
+        every { history.keyFor(group.subscriptionUrl) } returns "preset"
+        coEvery { history.keys() } returns emptySet()
+        coEvery { history.remember("preset") } throws java.io.IOException()
+        store.edit { it[SingboxProbeService.SELECTED_PROFILE_KEY] = 4L }
+        coEvery { profiles.getIdsByGroupId(group.id) } returns listOf(4L)
+        coEvery { chain.getAll() } returns emptyList()
+        vm.onDeleteGroup(builtin)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { history.remember("preset") }
+        coVerify(exactly = 0) { groups.delete(any()) }
+        coVerify(exactly = 0) { chain.replace(any()) }
+        assertEquals(4L, store.data.value[SingboxProbeService.SELECTED_PROFILE_KEY])
     }
 
     @Test

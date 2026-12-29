@@ -184,6 +184,7 @@ private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
     state.pinnedProfile?.let { profiles[it.id] = it }
     val chainPresentation = singboxChainPresentation(
         state.allProfiles, { it.id }, state.selectedProfileId, state.chainProfileIds,
+        blockingMissingIds = state.unavailableChainNames.keys,
     ).withEligibleAndroidAdditions()
     return SingboxMainState(
         groups = singboxMainGroups(state),
@@ -197,7 +198,7 @@ private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
         },
         chain = chainPresentation.chain.mapIndexed { index, item ->
             SingboxMainChainEntry(
-                item.id.toString(), requireNotNull(item.profile).name,
+                item.id.toString(), item.profile?.name ?: state.unavailableChainNames.getValue(item.id),
                 stringResource(R.string.singbox_chain_step, index + 1),
                 enabled = chainPresentation.canReorder,
                 removeEnabled = true,
@@ -205,7 +206,8 @@ private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
             )
         },
         chainAddable = chainPresentation.addable.map { SingboxMainChainEntry(it.id.toString(), it.name) },
-        showChain = state.allProfiles.isNotEmpty(), pinging = state.isPinging.isNotEmpty(),
+        showChain = state.allProfiles.isNotEmpty() || chainPresentation.chain.isNotEmpty(),
+        pinging = state.isPinging.isNotEmpty(),
         refreshing = state.isRefreshing.isNotEmpty(),
         canRefreshAll = state.groups.any(SubscriptionGroup::hasRefreshSource),
         showAddMenu = state.showAddMenu, showAddGroup = state.showAddGroupDialog,

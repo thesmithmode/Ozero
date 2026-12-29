@@ -32,7 +32,8 @@ interface SubscriptionGroupDao {
     @Query(
         """
         SELECT * FROM subscription_groups
-        ORDER BY EXISTS (SELECT 1 FROM proxy_profiles WHERE groupId = subscription_groups.id), userOrder, id
+        ORDER BY EXISTS (SELECT 1 FROM proxy_profiles WHERE groupId = subscription_groups.id
+                         AND protocolType != $UNAVAILABLE_CHAIN_PROTOCOL), userOrder, id
         """,
     )
     suspend fun getAllForRefresh(): List<SubscriptionGroup>

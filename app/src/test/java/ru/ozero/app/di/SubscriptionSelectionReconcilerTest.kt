@@ -40,7 +40,7 @@ class SubscriptionSelectionReconcilerTest {
                 it[SingboxProbeService.BEAN_KEY] = bean
             }
 
-            SingboxModule.provideGroupSeeder(groups, data).seedPresets(emptyList())
+            SingboxModule.provideGroupSeeder(groups, data, mockk()).seedPresets(emptyList())
 
             val prefs = data.data.first()
             assertEquals(selected?.takeUnless { it == 42L }, prefs[SingboxProbeService.SELECTED_PROFILE_KEY])

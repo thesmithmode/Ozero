@@ -18,6 +18,8 @@ import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import kotlinx.coroutines.flow.map
+import ru.ozero.singboxroom.dao.ChainEditorStep
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
@@ -100,6 +102,7 @@ class SingboxEngineSettingsAutoSelectTest {
         override suspend fun getByGroupIdLimited(groupId: Long, limit: Int): List<ProxyProfile> = emptyList()
         override suspend fun getAutoCandidatesByGroupId(groupId: Long, limit: Int): List<ProxyProfile> =
             emptyList()
+        override suspend fun getChainMembersForRefresh(groupId: Long) = emptyList<ProxyProfile>()
         override suspend fun getById(id: Long): ProxyProfile? = null
         override fun getByIdFlow(id: Long): Flow<ProxyProfile?> = MutableStateFlow(null)
         override suspend fun insert(profile: ProxyProfile): Long = profile.id
@@ -128,10 +131,12 @@ class SingboxEngineSettingsAutoSelectTest {
 
         override fun getAllFlow(): Flow<List<ProxyChainStep>> = chainStepsFlow
         override suspend fun getAll(): List<ProxyChainStep> = chainStepsFlow.value
-        override suspend fun clear() {
+        override fun getEditorStepsFlow() = chainStepsFlow.map { steps -> steps.map { ChainEditorStep(it.profileId, null) } }
+        override suspend fun deleteUnusedReferences() = Unit
+        override suspend fun deleteSteps() {
             chainStepsFlow.value = emptyList()
         }
-        override suspend fun deleteByProfileIds(profileIds: Set<Long>) {
+        override suspend fun deleteStepsByProfileIds(profileIds: Set<Long>) {
             chainStepsFlow.value = chainStepsFlow.value.filterNot { it.profileId in profileIds }
         }
         override suspend fun insertAll(steps: List<ProxyChainStep>) {

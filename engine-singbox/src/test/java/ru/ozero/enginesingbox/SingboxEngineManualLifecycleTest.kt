@@ -69,7 +69,10 @@ class SingboxEngineManualLifecycleTest : SingboxEngineSelectionFixture() {
 
         assertEquals(StartResult.Failure("manual profile startup failed"), engine.start(config(), Upstream.None))
         assertFalse(engine.isStoppedForRetry())
-        assertEquals(StartResult.Failure("previous sing-box runtime has not stopped"), engine.start(config(), Upstream.None))
+        assertEquals(
+            StartResult.Failure("previous sing-box runtime has not stopped"),
+            engine.start(config(), Upstream.None),
+        )
         coVerify(exactly = 1) { session.start(any()) }
 
         engine.stop()

@@ -40,16 +40,16 @@ sealed interface RoutedProbeResult {
     data class Success(val latencyMs: Long) : RoutedProbeResult
     data class Failure(val reason: Reason, val safeDetail: String? = null) : RoutedProbeResult
 
-    enum class Reason {
+    enum class Reason(val confirmedNetworkFailure: Boolean = false) {
         DNS,
         CONNECT,
-        TLS_CERTIFICATE,
-        TLS_HANDSHAKE,
-        TLS,
-        REMOTE_CLOSED,
-        TIMEOUT,
+        TLS_CERTIFICATE(true),
+        TLS_HANDSHAKE(true),
+        TLS(true),
+        REMOTE_CLOSED(true),
+        TIMEOUT(true),
         SOCKS_REPLY,
-        UNEXPECTED_RESPONSE,
+        UNEXPECTED_RESPONSE(true),
         IO,
         SOCKS_NOT_READY,
     }

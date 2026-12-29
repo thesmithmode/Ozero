@@ -27,12 +27,14 @@ class SingboxEngineBuildManualConfigSentinelTest {
 
     @Test
     fun `should manual config use one fresh storage snapshot`() {
-        val content = engineFile().readText()
-        val block = content.substringAfter("override suspend fun buildManualConfigAwaitingStorage")
+        val engine = engineFile()
+        val content = File(engine.parentFile, "SingboxProfileStore.kt").readText()
+        val block = engine.readText().substringAfter("override suspend fun buildManualConfigAwaitingStorage")
             .substringBefore("override fun buildProxyConfig")
 
-        assertTrue(block.contains("loadStorageSnapshot()"))
-        assertTrue(content.contains("private data class SingboxStorageSnapshot"))
+        assertTrue(block.contains("profileStore.loadStorageSnapshot(settings?.ipv6Enabled ?: false)"))
+        assertTrue(block.contains("snapshot.buildManualConfig(settings)"))
+        assertTrue(content.contains("internal data class SingboxStorageSnapshot"))
         assertTrue(content.contains("profileDao.getById(it)"))
         assertTrue(content.contains("selectedProfileId == SELECTED_AUTO"))
         val manualBranch = content.substringAfter("val profiles = if (selectedProfileId == SELECTED_AUTO)")

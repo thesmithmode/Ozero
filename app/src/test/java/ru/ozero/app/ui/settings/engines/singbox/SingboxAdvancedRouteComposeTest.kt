@@ -67,7 +67,7 @@ class SingboxAdvancedRouteComposeTest {
     private fun render() {
         every { groups.getAllFlow() } returns groupFlow
         every { profiles.getAllLimitedFlow(any()) } returns flowOf(emptyList())
-        every { chain.getAllFlow() } returns flowOf(emptyList())
+        every { chain.getEditorStepsFlow() } returns flowOf(emptyList())
         model = SingboxEngineSettingsViewModel(
             rule.activity.application, store, groups, profiles, chain, updater, seeder, mockk(),
         )

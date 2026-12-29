@@ -29,6 +29,7 @@ class FakeProxyProfileDao : ProxyProfileDao {
             }
         }
 
+    override suspend fun getChainMembersForRefresh(groupId: Long) = emptyList<ProxyProfile>()
     override suspend fun getById(id: Long): ProxyProfile? =
         profiles.firstOrNull { it.id == id }
 

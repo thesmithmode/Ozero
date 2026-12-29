@@ -112,6 +112,7 @@ abstract class SingboxProbeServiceTestFixture {
         override suspend fun insertAll(profiles: List<ProxyProfile>) = Unit
         override suspend fun insertAllIgnoringConflicts(profiles: List<ProxyProfile>): List<Long> =
             profiles.map { it.id.takeIf { id -> id != 0L } ?: 1L }
+        override suspend fun getChainMembersForRefresh(groupId: Long) = emptyList<ProxyProfile>()
         override suspend fun getById(id: Long): ProxyProfile? = knownProfiles[id]
         override fun getByIdFlow(id: Long): Flow<ProxyProfile?> = MutableStateFlow(null)
         override fun getAllFlow(): Flow<List<ProxyProfile>> = MutableStateFlow(emptyList())

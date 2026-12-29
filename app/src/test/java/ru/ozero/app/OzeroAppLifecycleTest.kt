@@ -83,7 +83,7 @@ class OzeroAppLifecycleTest {
         every { app.urnetworkRelayCoordinator.start() } throws IllegalStateException()
         every { app.urnetworkContractStatusObserver.start() } throws IllegalStateException()
         every { app.runtimeConfigRestartCoordinator.start(any()) } throws IllegalStateException()
-        coEvery { app.groupSeeder.seedPresets(any()) } throws IllegalStateException()
+        coEvery { app.groupSeeder.seedPresetsAutomatically(any()) } throws IllegalStateException()
 
         app.onCreate()
         runCurrent()

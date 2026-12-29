@@ -39,7 +39,9 @@ import ru.ozero.enginescore.settings.SettingsRepository
 import ru.ozero.enginesingbox.ISingboxEngineProcess
 import ru.ozero.enginesingbox.ISingboxProtector
 import ru.ozero.enginesingbox.RoutedProbeCancellation
+import ru.ozero.enginesingbox.RoutedProbeResult
 import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
+import ru.ozero.enginesingbox.SingboxCandidateMemory
 import ru.ozero.enginesingbox.SingboxHttp204RoutedProbe
 import ru.ozero.enginesingbox.SingboxPrefs
 import ru.ozero.enginesingbox.logAndroidRoutedProbe
@@ -49,6 +51,7 @@ import ru.ozero.singboxconfig.PersistedProtocol
 import ru.ozero.singboxconfig.RecoveryResult
 import ru.ozero.singboxfmt.AbstractBean
 import ru.ozero.singboxfmt.ManualProfileBean
+import ru.ozero.singboxfmt.SingboxCandidateHistory
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.entity.ProxyProfile
 import java.net.InetAddress
@@ -70,6 +73,7 @@ class SingboxProbeService internal constructor(
     private val profileProbe: SingboxProfileProbe,
     private val settingsRepository: SettingsRepository? = null,
     private val probeDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val candidateMemory: SingboxCandidateMemory? = null,
 ) {
 
     @Inject
@@ -78,11 +82,13 @@ class SingboxProbeService internal constructor(
         @SingboxPrefs dataStore: DataStore<Preferences>,
         @ApplicationContext context: Context,
         settingsRepository: SettingsRepository,
+        candidateMemory: SingboxCandidateMemory,
     ) : this(
         profileDao = profileDao,
         dataStore = dataStore,
         profileProbe = SingboxServiceProfileProbe(context),
         settingsRepository = settingsRepository,
+        candidateMemory = candidateMemory,
     )
 
     suspend fun probeAndAutoSelect(
@@ -222,37 +228,77 @@ class SingboxProbeService internal constructor(
     ) {
         val batchProbe = profileProbe as? SingboxBatchProfileProbe
         indexedCandidates.chunked(MAX_PROBE_RUNTIME_TARGETS).forEach { batch ->
-            val batchResults = if (batchProbe != null) {
-                probeBatch(
-                    batch,
-                    settings,
-                    batchProbe,
-                    onProfileTestingChanged,
-                    onProfileCompleted,
-                    results,
-                    pending,
-                )
+            val session = candidateMemory?.begin(settings.ipv6Enabled)
+            val probes = if (session != null) {
+                batch.associate { it.profile.id to candidateMemory?.startProbe(session, it.profile) }
             } else {
-                probeLegacyBatch(
-                    batch,
-                    settings,
-                    onProfileTestingChanged,
-                    onProfileCompleted,
-                    results,
-                    pending,
-                )
+                emptyMap()
             }
-            batch.forEach candidateLoop@{ candidate ->
-                val profileId = candidate.profile.id
-                val outcome = batchResults.outcomes[profileId]
-                    ?: SingboxProbeOutcome.Failure(PROBE_ERROR_FAILED)
-                if (profileId in batchResults.persistedProfileIds) return@candidateLoop
-                val saved = persistProbeOutcome(candidate, outcome, results)
-                if (saved) pending.remove(profileId)
-                onProfileTestingChanged(profileId, false)
-                onProfileCompleted(profileId)
+            try {
+                val batchResults = if (batchProbe != null) {
+                    probeBatch(
+                        batch,
+                        settings,
+                        batchProbe,
+                        onProfileTestingChanged,
+                        onProfileCompleted,
+                        results,
+                        pending,
+                    )
+                } else {
+                    probeLegacyBatch(
+                        batch,
+                        settings,
+                        onProfileTestingChanged,
+                        onProfileCompleted,
+                        results,
+                        pending,
+                    )
+                }
+                batch.forEach candidateLoop@{ candidate ->
+                    val profileId = candidate.profile.id
+                    val outcome = batchResults.outcomes[profileId]
+                        ?: SingboxProbeOutcome.Failure(PROBE_ERROR_FAILED)
+                    if (profileId in batchResults.persistedProfileIds) return@candidateLoop
+                    val saved = persistProbeOutcome(candidate, outcome, results)
+                    if (saved) pending.remove(profileId)
+                    onProfileTestingChanged(profileId, false)
+                    onProfileCompleted(profileId)
+                }
+                recordConfirmedProbes(probes, batchResults.historyOutcomes, settings.ipv6Enabled)
+            } finally {
+                if (session != null) candidateMemory?.cancel(session)
             }
         }
+    }
+
+    private suspend fun recordConfirmedProbes(
+        probes: Map<Long, SingboxCandidateHistory.Probe?>,
+        outcomes: Map<Long, SingboxProbeOutcome>,
+        initialIpv6: Boolean,
+    ) {
+        val memory = candidateMemory ?: return
+        val confirmed = probes.mapNotNull { (profileId, probe) ->
+            if (probe == null) return@mapNotNull null
+            val outcome = outcomes[profileId]
+            val record = when {
+                outcome is SingboxProbeOutcome.Success -> memory::success
+                outcome is SingboxProbeOutcome.Failure && outcome.confirmedNetworkFailure -> memory::failure
+                else -> return@mapNotNull null
+            }
+            try {
+                val current = profileDao.getById(profileId)
+                val ipv6 = settingsRepository?.settings?.first()?.ipv6Enabled ?: initialIpv6
+                val commit: () -> Unit = { record(probe, ipv6, current) }
+                commit
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            }
+        }
+        coroutineContext.ensureActive()
+        confirmed.forEach { it() }
     }
 
     private suspend fun persistProbeOutcome(
@@ -344,7 +390,7 @@ class SingboxProbeService internal constructor(
                     }
                 },
             )
-            ProbeBatchResults(outcomes + observedOutcomes, persistedProfiles)
+            ProbeBatchResults(outcomes + observedOutcomes, persistedProfiles, historyOutcomes = outcomes)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -356,6 +402,7 @@ class SingboxProbeService internal constructor(
                     candidate.profile.id to outcome
                 },
                 persistedProfileIds = persistedProfiles,
+                historyOutcomes = emptyMap(),
             )
         }
     }
@@ -422,6 +469,7 @@ class SingboxProbeService internal constructor(
     private data class ProbeBatchResults(
         val outcomes: Map<Long, SingboxProbeOutcome>,
         val persistedProfileIds: Set<Long>,
+        val historyOutcomes: Map<Long, SingboxProbeOutcome> = outcomes,
     )
 
     private data class IndexedProbeCandidate(
@@ -479,7 +527,7 @@ internal data class SingboxProfileProbeTarget(
 internal sealed interface SingboxProbeOutcome {
     data class Success(val latencyMs: Int) : SingboxProbeOutcome
 
-    data class Failure(val error: String) : SingboxProbeOutcome
+    data class Failure(val error: String, val confirmedNetworkFailure: Boolean = false) : SingboxProbeOutcome
 
     data object SkippedActiveRuntime : SingboxProbeOutcome
 }
@@ -605,7 +653,8 @@ private class SingboxServiceProfileProbe(
         val ownerId = UUID.randomUUID().mostSignificantBits
         val localProtector = ProfileProbeProtector()
         var shouldStop = false
-        return try {
+        val cleaned: Boolean
+        val attempt = try {
             when (startProbeRuntime(binding, ownerId, config, localProtector)) {
                 ProbeRuntimeStart.STARTED -> {
                     shouldStop = true
@@ -633,8 +682,12 @@ private class SingboxServiceProfileProbe(
                 )
             }
         } finally {
-            cleanupProbeRuntime(binding, ownerId, shouldStop)
+            cleaned = cleanupProbeRuntime(binding, ownerId, shouldStop)
         }
+        if (!cleaned || localProtector.failed || binding.processDied.get()) {
+            return ProbeBatchAttempt(failedOutcomes(targets, processDied = binding.processDied.get()))
+        }
+        return attempt
     }
 
     private suspend fun startProbeRuntime(
@@ -710,20 +763,20 @@ private class SingboxServiceProfileProbe(
         }
     }
 
-    private suspend fun cleanupProbeRuntime(binding: Binding, ownerId: Long, shouldStop: Boolean) {
-        if (shouldStop) {
+    private suspend fun cleanupProbeRuntime(binding: Binding, ownerId: Long, shouldStop: Boolean): Boolean {
+        val stopped = !shouldStop ||
             withContext(NonCancellable) {
                 runCatching { binding.process.stopAndWait(ownerId, REMOTE_STOP_TIMEOUT_MS) }.onFailure {
                     logProbeFailure("stopAndWait", it)
-                }
+                }.getOrDefault(false)
             }
-        }
-        runCatching { binding.binder.unlinkToDeath(binding.deathRecipient, 0) }.onFailure {
+        val unlinked = runCatching { binding.binder.unlinkToDeath(binding.deathRecipient, 0) }.onFailure {
             logProbeFailure("unlinkToDeath", it)
-        }
-        runCatching { context.unbindService(binding.connection) }.onFailure {
+        }.getOrDefault(false)
+        val unbound = runCatching { context.unbindService(binding.connection) }.onFailure {
             logProbeFailure("unbindService", it)
-        }
+        }.isSuccess
+        return stopped && unlinked && unbound
     }
 
     private suspend fun probeRouted(
@@ -753,10 +806,8 @@ private class SingboxServiceProfileProbe(
             is ru.ozero.enginesingbox.RoutedProbeResult.Failure -> {
                 if (processDied.get()) {
                     SingboxProbeOutcome.Failure(SingboxProbeService.PROBE_ERROR_PROCESS_DIED)
-                } else if (remainingTimeoutMs(deadlineNanos) == null) {
-                    SingboxProbeOutcome.Failure(SingboxProbeService.PROBE_ERROR_TIMEOUT)
                 } else {
-                    SingboxProbeOutcome.Failure(result.reason.profileProbeStatus())
+                    result.reason.profileProbeFailure(timedOut = remainingTimeoutMs(deadlineNanos) == null)
                 }
             }
         }
@@ -938,9 +989,15 @@ internal fun ru.ozero.enginesingbox.RoutedProbeResult.Reason.profileProbeStatus(
     -> SingboxProbeService.PROBE_ERROR_FAILED
 }
 
+internal fun RoutedProbeResult.Reason.profileProbeFailure(timedOut: Boolean = false): SingboxProbeOutcome.Failure {
+    val status = if (timedOut) SingboxProbeService.PROBE_ERROR_TIMEOUT else profileProbeStatus()
+    return SingboxProbeOutcome.Failure(status, confirmedNetworkFailure)
+}
+
 internal class ProfileProbeProtector : ISingboxProtector.Stub() {
     private val modeLogged = AtomicBoolean(false)
     private val failureLogged = AtomicBoolean(false)
+    val failed: Boolean get() = failureLogged.get()
 
     override fun protect(socket: ParcelFileDescriptor): Boolean = socket.use {
         val result = when (VpnSocketProtectorHolder.protectIfBound(it.fd)) {

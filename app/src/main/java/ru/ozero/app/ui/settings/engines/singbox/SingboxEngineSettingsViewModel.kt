@@ -54,6 +54,7 @@ import ru.ozero.singboxsubscription.GroupSeeder
 import ru.ozero.singboxsubscription.RawUpdater
 import ru.ozero.singboxsubscription.isSupportedSubscriptionUrl
 import ru.ozero.singboxsubscription.parser.RawShareLinksParser
+import ru.ozero.singboxsubscription.parser.Base64BundleParser
 import javax.inject.Inject
 
 enum class SortOrder {
@@ -77,6 +78,7 @@ data class SingboxSettingsUiState(
     val pinnedProfile: ProxyProfile? = null,
     val excludedCountriesByGroup: Map<Long, Set<String>> = emptyMap(),
     val chainProfileIds: List<Long> = emptyList(),
+    val unavailableChainNames: Map<Long, String> = emptyMap(),
     val isRefreshing: Set<Long> = emptySet(),
     val isPinging: Set<Long> = emptySet(),
     val testingProfileIds: Set<Long> = emptySet(),
@@ -148,7 +150,7 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     val state: StateFlow<SingboxSettingsUiState> = combine(
         groupDao.getAllFlow(),
         profileDao.getAllLimitedFlow(MAX_VISIBLE_PROFILES),
-        proxyChainDao.getAllFlow(),
+        proxyChainDao.getEditorStepsFlow(),
         preferencesWithPin,
         _uiState,
     ) { groups, profiles, chainSteps, (prefs, pinnedProfile), ui ->
@@ -202,6 +204,9 @@ class SingboxEngineSettingsViewModel @Inject constructor(
             },
             isAutoSelectMode = prefs[SingboxProbeService.SELECTED_PROFILE_KEY] == -1L,
             chainProfileIds = chainSteps.map { it.profileId },
+            unavailableChainNames = chainSteps.mapNotNull { step ->
+                step.unavailableName?.let { step.profileId to it }
+            }.toMap(),
             groupProfiles = sortedProfiles,
             sortOrder = sort,
             dnsPresetId = dnsPresetId,
@@ -465,23 +470,32 @@ class SingboxEngineSettingsViewModel @Inject constructor(
 
     fun onDeleteGroup(group: SubscriptionGroup) {
         viewModelScope.launch {
-            val profileIds = profileDao.getIdsByGroupId(group.id).toSet()
-            dataStore.edit { prefs ->
-                if (prefs[SINGBOX_AUTO_GROUP_KEY] == group.id) prefs.remove(SINGBOX_AUTO_GROUP_KEY)
-                prefs.remove(singboxExcludedCountriesKey(group.id))
-                val selectedProfileId = prefs[SingboxProbeService.SELECTED_PROFILE_KEY]
-                if (selectedProfileId != null && selectedProfileId in profileIds) {
-                    if (prefs[SINGBOX_PINNED_PROFILE_KEY] != selectedProfileId) {
-                        prefs.remove(SingboxProbeService.SELECTED_PROFILE_KEY)
-                    }
-                    prefs.remove(SingboxProbeService.BEAN_KEY)
-                }
+            try {
+                groupSeeder.deleteGroup(group) { clearGroupReferences(group.id) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                PersistentLoggers.warn(TAG, "Group deletion failed: ${error.javaClass.simpleName}")
             }
-            proxyChainDao.replace(
-                proxyChainDao.getAll().map { it.profileId }.filterNot { it in profileIds },
-            )
-            groupDao.delete(group)
         }
+    }
+
+    private suspend fun clearGroupReferences(groupId: Long) {
+        val profileIds = profileDao.getIdsByGroupId(groupId).toSet()
+        dataStore.edit { prefs ->
+            if (prefs[SINGBOX_AUTO_GROUP_KEY] == groupId) prefs.remove(SINGBOX_AUTO_GROUP_KEY)
+            prefs.remove(singboxExcludedCountriesKey(groupId))
+            val selectedProfileId = prefs[SingboxProbeService.SELECTED_PROFILE_KEY]
+            if (selectedProfileId != null && selectedProfileId in profileIds) {
+                if (prefs[SINGBOX_PINNED_PROFILE_KEY] != selectedProfileId) {
+                    prefs.remove(SingboxProbeService.SELECTED_PROFILE_KEY)
+                }
+                prefs.remove(SingboxProbeService.BEAN_KEY)
+            }
+        }
+        proxyChainDao.replace(
+            proxyChainDao.getAll().map { it.profileId }.filterNot { it in profileIds },
+        )
     }
 
     fun onAllowInsecureSubscriptionTls(group: SubscriptionGroup, enabled: Boolean) {
@@ -553,7 +567,7 @@ class SingboxEngineSettingsViewModel @Inject constructor(
 
     // Large lists from either the clipboard or a document are decoded off the UI thread.
     private suspend fun prepareLocalProfiles(text: String): List<ProxyProfile>? = withContext(Dispatchers.Default) {
-        val parsed = RawShareLinksParser.parse(text)
+        val parsed = RawShareLinksParser.parse(text).ifEmpty { Base64BundleParser.parse(text) }
         if (parsed.isEmpty()) return@withContext null
         parsed.asSequence()
             .filter { ConfigBuilder.supportDecision(it) is BeanSupportDecision.Supported }

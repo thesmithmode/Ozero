@@ -1,13 +1,52 @@
 package ru.ozero.enginesingbox
 
 import androidx.datastore.preferences.core.mutablePreferencesOf
+import io.mockk.mockk
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
+import ru.ozero.enginescore.EngineConfig
+import ru.ozero.singboxroom.dao.ProxyProfileDao
+import ru.ozero.singboxroom.entity.ProxyProfile
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SingboxPinIdentityTest : SingboxEngineSelectionFixture() {
+    @Test
+    fun `a missing pin blocks cached startup until its endpoint returns with the chain intact`() = runTest {
+        val pinned = makeProfile(42L, 1L, "server.example", 443)
+        val wrapper = makeProfile(43L, 1L, "wrapper.example", 443)
+        val prefs = mutablePreferencesOf(
+            selectedProfileKey to pinned.id,
+            beanKey to pinned.beanBlob,
+            SINGBOX_PINNED_PROFILE_KEY to pinned.id,
+            SINGBOX_PIN_IDENTITY_KEY to assertNotNull(pinned.singboxPinIdentity()),
+        )
+        val rows = mutableMapOf(wrapper.id to wrapper)
+        val dao = object : ProxyProfileDao by fakeProfileDao(emptyMap()) {
+            override suspend fun getById(id: Long): ProxyProfile? = rows[id]
+        }
+        val engine = SingboxEngine(
+            context = mockk(relaxed = true),
+            dataStore = fakeDataStore(prefs),
+            profileDao = dao,
+            proxyChainDao = fakeProxyChainDao(listOf(wrapper.id)),
+        )
+
+        assertNull(engine.buildManualConfigAwaitingStorage(null))
+        val restored = makeProfile(pinned.id, pinned.groupId, "SERVER.example", 443)
+        rows[pinned.id] = restored
+        val config = assertIs<EngineConfig.Singbox>(engine.buildManualConfigAwaitingStorage(null))
+        assertEquals(pinned.id, config.profileId)
+        assertContentEquals(restored.beanBlob, config.beanBlob)
+        assertEquals(listOf(wrapper.id), config.chainProfileIds)
+        assertContentEquals(wrapper.beanBlob, config.chainBeanBlobs.single())
+    }
+
     @Test
     fun `legacy pins require an existing row with the pinned id`() {
         val profile = makeProfile(42L, 1L, "server.example", 443)

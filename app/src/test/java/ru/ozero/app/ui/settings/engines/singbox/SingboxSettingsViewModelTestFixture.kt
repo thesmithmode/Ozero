@@ -20,6 +20,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
+import ru.ozero.singboxroom.dao.ChainEditorStep
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
@@ -165,6 +166,10 @@ abstract class SingboxSettingsViewModelTestFixture {
                     groupsFlow.value = groupsFlow.value.filterNot { it.id == group.id }
                 }
             }
+            val deletion = GroupSeeder(groupDao)
+            coEvery { groupSeeder.deleteGroup(any(), any()) } coAnswers {
+                deletion.deleteGroup(firstArg(), secondArg())
+            }
             profileDao = RecordingProxyProfileDao(profilesFlow)
             chainDao = RecordingProxyChainDao(chainFlow)
             rawUpdater = mockk(relaxed = true)
@@ -234,6 +239,7 @@ abstract class SingboxSettingsViewModelTestFixture {
         override suspend fun getAutoCandidatesByGroupId(groupId: Long, limit: Int): List<ProxyProfile> =
             flow.value.filter { it.groupId == groupId }.sortedByAutoPriority().take(limit)
 
+        override suspend fun getChainMembersForRefresh(groupId: Long) = emptyList<ProxyProfile>()
         override suspend fun getById(id: Long): ProxyProfile? = flow.value.find { it.id == id }
 
         override fun getByIdFlow(id: Long): Flow<ProxyProfile?> =
@@ -339,11 +345,13 @@ abstract class SingboxSettingsViewModelTestFixture {
 
         override suspend fun getAll(): List<ProxyChainStep> = flow.value
 
-        override suspend fun clear() {
+        override fun getEditorStepsFlow() = flow.map { steps -> steps.map { ChainEditorStep(it.profileId, null) } }
+        override suspend fun deleteUnusedReferences() = Unit
+        override suspend fun deleteSteps() {
             flow.value = emptyList()
         }
 
-        override suspend fun deleteByProfileIds(profileIds: Set<Long>) {
+        override suspend fun deleteStepsByProfileIds(profileIds: Set<Long>) {
             flow.value = flow.value.filterNot { it.profileId in profileIds }
         }
 

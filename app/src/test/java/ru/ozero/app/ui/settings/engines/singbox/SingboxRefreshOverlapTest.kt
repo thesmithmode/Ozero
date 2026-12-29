@@ -67,7 +67,7 @@ class SingboxRefreshOverlapTest {
         every { profiles.getAllLimitedFlow(any()) } returns flowOf(emptyList())
         every { profiles.getByGroupIdLimitedFlow(any(), any()) } returns flowOf(emptyList(), emptyList())
         coEvery { profiles.getByGroupIdLimited(any(), any()) } returns emptyList()
-        every { chain.getAllFlow() } returns flowOf(emptyList())
+        every { chain.getEditorStepsFlow() } returns flowOf(emptyList())
         val prefs = preferencesOf(
             stringSetPreferencesKey("singbox_dns_servers") to emptySet(),
             intPreferencesKey("singbox_sort_order") to Int.MAX_VALUE,

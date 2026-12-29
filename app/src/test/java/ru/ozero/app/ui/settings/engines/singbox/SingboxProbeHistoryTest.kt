@@ -1,0 +1,60 @@
+package ru.ozero.app.ui.settings.engines.singbox
+
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.mutablePreferencesOf
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Test
+import ru.ozero.enginesingbox.RoutedProbeResult
+import ru.ozero.enginesingbox.SingboxCandidateMemory
+import ru.ozero.enginesingbox.SingboxNetworkSnapshot
+import ru.ozero.singboxfmt.AbstractBean
+import kotlin.test.assertEquals
+
+class SingboxProbeHistoryTest : SingboxProbeServiceTestFixture() {
+    @Test
+    fun `only final routed failure releases the fiftieth auto slot`() = runTest {
+        val dao = FakeProxyProfileDao()
+        val profiles = (1L..51L).map { makeProfile(it, "node$it.example", 443) }
+        val memory = SingboxCandidateMemory { SingboxNetworkSnapshot("wifi", 1) }
+        val prefs = MutableStateFlow<Preferences>(mutablePreferencesOf())
+        val probe = BatchProbe()
+        val service = SingboxProbeService(dao, flowDataStore(prefs), probe, candidateMemory = memory)
+        suspend fun checkLast() {
+            service.probeAndAutoSelect(listOf(profiles.last()), updateManualSelection = false)
+        }
+        checkLast()
+        assertEquals(profiles.last(), memory.prioritize(profiles, 50, false).first())
+        probe.observed = RoutedProbeResult.Reason.REMOTE_CLOSED.profileProbeFailure()
+        probe.finalResult = SingboxProbeOutcome.Failure(SingboxProbeService.PROBE_ERROR_PROCESS_DIED)
+        checkLast()
+        assertEquals(profiles.last(), memory.prioritize(profiles, 50, false).first())
+        probe.finalResult = RoutedProbeResult.Reason.SOCKS_NOT_READY.profileProbeFailure()
+        checkLast()
+        assertEquals(profiles.last(), memory.prioritize(profiles, 50, false).first())
+        probe.finalResult = probe.observed
+        checkLast()
+        assertEquals(profiles.take(50), memory.prioritize(profiles, 50, false))
+        assertEquals(profiles.take(50), memory.prioritize(profiles, 51, false))
+    }
+
+    private class BatchProbe : SingboxProfileProbe, SingboxBatchProfileProbe {
+        var observed: SingboxProbeOutcome = SingboxProbeOutcome.Success(10)
+        var finalResult = observed
+
+        override suspend fun probeLatencyMs(bean: AbstractBean, settings: SingboxProfileProbeSettings): Int =
+            error("expected batch probe")
+
+        override suspend fun probeBatch(
+            targets: List<SingboxProfileProbeTarget>,
+            settings: SingboxProfileProbeSettings,
+            onTargetStarted: (Long) -> Unit,
+            onTargetCompleted: suspend (Long, SingboxProbeOutcome) -> Unit,
+        ): Map<Long, SingboxProbeOutcome> {
+            val id = targets.single().profileId
+            onTargetStarted(id)
+            onTargetCompleted(id, observed)
+            return mapOf(id to finalResult)
+        }
+    }
+}

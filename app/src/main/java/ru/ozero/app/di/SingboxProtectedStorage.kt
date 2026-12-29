@@ -65,6 +65,8 @@ internal class ProtectedProxyProfileDao(
         raw.replaceForGroupAndReturnRemovedIds(groupId, profiles.map(codec::seal))
 
     override suspend fun getById(id: Long): ProxyProfile? = raw.getById(id)?.let(codec::open)
+    override suspend fun getChainMembersForRefresh(groupId: Long): List<ProxyProfile> =
+        codec.open(raw.getChainMembersForRefresh(groupId))
     override fun getByIdFlow(id: Long): Flow<ProxyProfile?> = raw.getByIdFlow(id).map { it?.let(codec::open) }
     override fun getAllFlow(): Flow<List<ProxyProfile>> = raw.getAllFlow().map(codec::open)
     override fun getAllLimitedFlow(limit: Int): Flow<List<ProxyProfile>> =

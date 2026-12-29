@@ -751,7 +751,11 @@ private class StartChainRuntime(
         val pairUnavailable = byedpi?.capabilities?.providesLocalSocksWithoutUpstream != true ||
             singbox?.capabilities?.supportsUpstreamSocks != true
         val incompatibleRouting = (activeConfig as? EngineConfig.Singbox)?.routingConfigJson != null
-        if (pairUnavailable || incompatibleRouting) {
+        val incompatibleChain = (activeConfig as? EngineConfig.Singbox)?.let {
+            it.autoSelectBeanBlobs.isEmpty() &&
+                (it.chainBeanBlobs.isNotEmpty() || it.chainProfileIds.isNotEmpty() || it.missingChainProfileIds.isNotEmpty())
+        } == true
+        if (pairUnavailable || incompatibleRouting || incompatibleChain) {
             reportEngineFailure(activeEngineId, "chain unavailable", notifyFailure)
             return null
         }

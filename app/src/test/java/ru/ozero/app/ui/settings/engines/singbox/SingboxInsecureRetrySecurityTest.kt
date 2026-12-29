@@ -25,7 +25,6 @@ import org.junit.jupiter.api.Test
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
-import ru.ozero.singboxroom.entity.ProxyChainStep
 import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 import ru.ozero.singboxsubscription.GroupSeeder
@@ -200,7 +199,7 @@ class SingboxInsecureRetrySecurityTest {
         coEvery { profileDao.getByGroupIdLimited(any(), any()) } returns emptyList()
 
         val chainDao = mockk<ProxyChainDao>()
-        every { chainDao.getAllFlow() } returns MutableStateFlow<List<ProxyChainStep>>(emptyList())
+        every { chainDao.getEditorStepsFlow() } returns MutableStateFlow(emptyList())
 
         val prefsFlow = MutableStateFlow<Preferences>(mutablePreferencesOf())
         val dataStore = object : DataStore<Preferences> {

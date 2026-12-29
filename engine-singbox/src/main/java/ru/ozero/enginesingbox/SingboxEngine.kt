@@ -10,8 +10,6 @@ import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.byteArrayPreferencesKey
-import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -23,7 +21,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -46,23 +43,10 @@ import ru.ozero.enginescore.TunSpec
 import ru.ozero.enginescore.Upstream
 import ru.ozero.enginescore.VpnSocketProtectorHolder
 import ru.ozero.enginescore.settings.SettingsModel
-import ru.ozero.singboxconfig.BeanSupportDecision
-import ru.ozero.singboxconfig.BeanSupportError
 import ru.ozero.singboxconfig.ConfigBuilder
-import ru.ozero.singboxconfig.PersistedProfileRecovery
-import ru.ozero.singboxconfig.RecoveryResult
-import ru.ozero.singboxconfig.RecoveryFailureCategory
-import ru.ozero.singboxconfig.PersistedProtocol
-import ru.ozero.singboxfmt.AbstractBean
 import ru.ozero.singboxfmt.ManualProfileBean
-import ru.ozero.singboxfmt.KryoSerializer
-import ru.ozero.singboxfmt.StandardV2RayBean
-import ru.ozero.singboxfmt.VLESSBean
-import ru.ozero.singboxfmt.filterSingboxAutomaticProfilesByGroup
-import ru.ozero.singboxfmt.protocolLabel
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
-import ru.ozero.singboxroom.entity.ProxyProfile
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -70,88 +54,30 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
-internal enum class BuildConfigFailureCategory {
-    DESERIALIZATION,
-    CANONICALIZATION,
-    UNSUPPORTED_PROFILE,
-    NO_SUPPORTED_AUTO_PROFILE,
-    GENERATION,
-    DECODE_FAILED,
-    MIGRATION_AMBIGUOUS,
-    PROTOCOL_MISMATCH,
-    INVALID_REQUIRED_FIELDS,
-    CONFIG_GENERATION_FAILED,
-    LIBBOX_CONFIG_REJECTED,
-}
-
-internal sealed interface BuildConfigResult {
-    data class Success(
-        val json: String,
-        val inputFailures: List<ProfileInputFailure> = emptyList(),
-    ) : BuildConfigResult
-
-    data class Failure(
-        val category: BuildConfigFailureCategory,
-        val reason: BeanSupportError? = null,
-        val inputFailures: List<ProfileInputFailure> = emptyList(),
-        val exceptionClass: String? = null,
-    ) : BuildConfigResult {
-        fun stableReason(): String = reason?.let { "profile rejected: $it" } ?: "config failed: $category"
-    }
-}
-
-private fun RecoveryFailureCategory.toBuildConfigFailureCategory(): BuildConfigFailureCategory = when (this) {
-    RecoveryFailureCategory.DECODE_FAILED -> BuildConfigFailureCategory.DECODE_FAILED
-    RecoveryFailureCategory.MIGRATION_AMBIGUOUS -> BuildConfigFailureCategory.MIGRATION_AMBIGUOUS
-    RecoveryFailureCategory.PROTOCOL_MISMATCH -> BuildConfigFailureCategory.PROTOCOL_MISMATCH
-    RecoveryFailureCategory.INVALID_REQUIRED_FIELDS -> BuildConfigFailureCategory.INVALID_REQUIRED_FIELDS
-    RecoveryFailureCategory.UNSUPPORTED_PROFILE -> BuildConfigFailureCategory.UNSUPPORTED_PROFILE
-    RecoveryFailureCategory.CONFIG_GENERATION_FAILED -> BuildConfigFailureCategory.CONFIG_GENERATION_FAILED
-    RecoveryFailureCategory.LIBBOX_CONFIG_REJECTED -> BuildConfigFailureCategory.LIBBOX_CONFIG_REJECTED
-}
-
-internal enum class ProfileInputStage {
-    MISSING_PROFILE,
-    SIZE,
-    DESERIALIZATION,
-    CANONICALIZATION,
-    VALIDATION,
-}
-
-internal data class ProfileInputFailure(
-    val index: Int,
-    val stage: ProfileInputStage,
-    val profileId: Long? = null,
-    val reason: BeanSupportError? = null,
-    val exceptionClass: String? = null,
-)
-
-private data class DecodedProfiles(
-    val beans: List<AbstractBean>,
-    val failures: List<ProfileInputFailure>,
-)
-
-private data class SingboxStorageSnapshot(
-    val selectedProfileId: Long?,
-    val savedBlob: ByteArray?,
-    val dnsServers: List<String>,
-    val profilesById: Map<Long, ProxyProfile>,
-    val autoProfiles: List<ProxyProfile>,
-    val chainProfileIds: List<Long>,
-)
-
 @Suppress("TooManyFunctions", "LargeClass")
 class SingboxEngine @Inject constructor(
     @ApplicationContext private val context: Context,
-    @SingboxPrefs private val dataStore: DataStore<Preferences>,
-    private val profileDao: ProxyProfileDao,
-    private val proxyChainDao: ProxyChainDao,
+    @SingboxPrefs dataStore: DataStore<Preferences>,
+    profileDao: ProxyProfileDao,
+    proxyChainDao: ProxyChainDao,
     private val routingAdapter: SingboxRoutingAdapter? = null,
     private val endpointBinary: File? = null,
     private val onProcessDied: () -> Unit = {},
+    candidateMemory: SingboxCandidateMemory?,
 ) : EnginePlugin, TunFdAcceptor {
 
+    constructor(
+        context: Context,
+        dataStore: DataStore<Preferences>,
+        profileDao: ProxyProfileDao,
+        proxyChainDao: ProxyChainDao,
+        routingAdapter: SingboxRoutingAdapter? = null,
+        endpointBinary: File? = null,
+        onProcessDied: () -> Unit = {},
+    ) : this(context, dataStore, profileDao, proxyChainDao, routingAdapter, endpointBinary, onProcessDied, null)
+
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val profileStore = SingboxProfileStore(dataStore, profileDao, proxyChainDao, candidateMemory)
 
     @Volatile private var manualSession: ManualProfileSession? = null
     internal var manualSessionFactory: (ManualProfileBean, EngineConfig.Singbox) -> ManualProfileSession =
@@ -443,107 +369,6 @@ class SingboxEngine @Inject constructor(
         return StartResult.Success(socksPort = if (config.localSocksBridge) port else 0)
     }
 
-    private fun buildPendingConfig(config: EngineConfig.Singbox, probeSocksPort: Int): BuildConfigResult {
-        if (config.autoSelectBeanBlobs.isNotEmpty()) {
-            val decoded = decodeProfiles(
-                config.autoSelectBeanBlobs,
-                config.autoSelectProfileIds,
-                "auto-select",
-                enforceSizeLimit = true,
-            )
-            if (decoded.beans.isEmpty()) {
-                return BuildConfigResult.Failure(
-                    BuildConfigFailureCategory.NO_SUPPORTED_AUTO_PROFILE,
-                    inputFailures = decoded.failures,
-                )
-            }
-            return runCatching {
-                ConfigBuilder.buildSingboxAutoConfig(
-                    decoded.beans.take(MAX_AUTO_SELECT_OUTBOUNDS),
-                    probeSocksPort,
-                    config.dnsServers,
-                    config.ipv6Enabled,
-                )
-            }
-                .fold(
-                    onSuccess = { BuildConfigResult.Success(it, decoded.failures) },
-                    onFailure = {
-                        BuildConfigResult.Failure(
-                            BuildConfigFailureCategory.GENERATION,
-                            inputFailures = decoded.failures,
-                            exceptionClass = it.safeExceptionClass(),
-                        )
-                    },
-                )
-        }
-        val recovery = PersistedProfileRecovery.recover(config.beanBlob, config.protocolType)
-        val bean = when (recovery) {
-            is RecoveryResult.Success -> recovery.bean
-            is RecoveryResult.Failure -> {
-                return BuildConfigResult.Failure(
-                    recovery.category.toBuildConfigFailureCategory(),
-                    recovery.supportError,
-                )
-            }
-        }
-        val wrappers = decodeProfiles(
-            config.chainBeanBlobs,
-            config.chainProfileIds,
-            "chain",
-            enforceSizeLimit = false,
-            missingProfileIds = config.missingChainProfileIds,
-        )
-        if (wrappers.failures.isNotEmpty()) {
-            return BuildConfigResult.Failure(
-                BuildConfigFailureCategory.UNSUPPORTED_PROFILE,
-                inputFailures = wrappers.failures,
-            )
-        }
-        val canonicalBean = runCatching { ConfigBuilder.canonicalBean(bean) }
-            .getOrElse {
-                return BuildConfigResult.Failure(
-                    BuildConfigFailureCategory.CANONICALIZATION,
-                    exceptionClass = it.safeExceptionClass(),
-                )
-            }
-        val decision = ConfigBuilder.supportDecisionCanonical(canonicalBean)
-        if (decision is BeanSupportDecision.Unsupported) {
-            logRejectedProfile(null, canonicalBean.value, decision, "selected")
-            return BuildConfigResult.Failure(BuildConfigFailureCategory.UNSUPPORTED_PROFILE, decision.error)
-        }
-        logCanonicalProfileSummary(config.profileId, canonicalBean.value)
-        return runCatching {
-            ConfigBuilder.buildSingboxConfigFromCanonical(
-                canonicalBean,
-                probeSocksPort,
-                config.dnsServers,
-                config.ipv6Enabled
-            )
-        }
-            .mapCatching {
-                if (wrappers.beans.isNotEmpty()) {
-                    ConfigBuilder.buildProfileChainConfigFromCanonical(
-                        canonicalBean,
-                        wrappers.beans,
-                        probeSocksPort,
-                        config.dnsServers,
-                        config.ipv6Enabled
-                    )
-                } else {
-                    it
-                }
-            }
-            .fold(
-                onSuccess = { BuildConfigResult.Success(it) },
-                onFailure = {
-                    BuildConfigResult.Failure(
-                        BuildConfigFailureCategory.GENERATION,
-                        exceptionClass = it.safeExceptionClass(),
-                    )
-                },
-            )
-    }
-
     private suspend fun startChainMode(config: EngineConfig.Singbox, upstream: Upstream.Socks5): StartResult {
         val configUpstream = ConfigBuilder.Upstream(upstream.host, upstream.port)
         return startProxyMode(config, configUpstream)
@@ -565,90 +390,9 @@ class SingboxEngine @Inject constructor(
         pendingConfig = null
         val port = allocateChainPort()
         val proxyAutoSelect = config.autoSelectBeanBlobs.isNotEmpty()
-        val rawJson = if (proxyAutoSelect) {
-            val decoded = decodeProfiles(
-                config.autoSelectBeanBlobs,
-                config.autoSelectProfileIds,
-                "chain auto-select",
-                enforceSizeLimit = true,
-            )
-            if (decoded.beans.isEmpty()) return StartResult.Failure("chain auto-select rejected")
-            runCatching {
-                ConfigBuilder.buildAutoChainConfig(
-                    decoded.beans.take(MAX_AUTO_SELECT_OUTBOUNDS),
-                    port,
-                    upstream,
-                    config.dnsServers,
-                    config.ipv6Enabled,
-                )
-            }
-                .getOrElse {
-                    logConfigException("chain auto generation", it)
-                    return StartResult.Failure("chain auto generation failed")
-                }
-        } else if (config.wireGuardConfig != null) {
-            val wgConfig = requireNotNull(config.wireGuardConfig)
-            runCatching {
-                ConfigBuilder.buildWireGuardChainConfig(
-                    wgConfig,
-                    port,
-                    upstream,
-                    config.dnsServers,
-                    config.ipv6Enabled,
-                )
-            }
-                .getOrElse {
-                    logConfigException("chain wireguard generation", it)
-                    return StartResult.Failure("chain wireguard generation failed")
-                }
-        } else {
-            val recovery = PersistedProfileRecovery.recover(config.beanBlob, config.protocolType)
-            val bean = when (recovery) {
-                is RecoveryResult.Success -> recovery.bean
-                is RecoveryResult.Failure -> {
-                    return StartResult.Failure(
-                        recovery.supportError?.let { "chain selected profile rejected: $it" }
-                            ?: "chain recovery failed: ${recovery.category}",
-                    )
-                }
-            }
-            val canonicalBean = runCatching { ConfigBuilder.canonicalBean(bean) }
-                .getOrElse {
-                    logConfigException("chain canonicalization", it)
-                    return StartResult.Failure("chain canonicalization failed")
-                }
-            val decision = ConfigBuilder.supportDecisionCanonical(canonicalBean)
-            if (decision is BeanSupportDecision.Unsupported) {
-                logRejectedProfile(null, canonicalBean.value, decision, "chain selected")
-                return StartResult.Failure("chain selected profile rejected: ${decision.error}")
-            } else {
-                logCanonicalProfileSummary(config.profileId, canonicalBean.value)
-                val wrappers = decodeProxyWrappers(config, upstream)
-                if (wrappers.failures.isNotEmpty()) return StartResult.Failure("chain wrapper rejected")
-                runCatching {
-                    if (wrappers.beans.isNotEmpty()) {
-                        ConfigBuilder.buildProfileChainProxyConfigFromCanonical(
-                            canonicalBean,
-                            wrappers.beans,
-                            port,
-                            config.dnsServers,
-                            config.ipv6Enabled,
-                        )
-                    } else {
-                        ConfigBuilder.buildChainConfigFromCanonical(
-                            canonicalBean,
-                            port,
-                            upstream,
-                            config.dnsServers,
-                            config.ipv6Enabled,
-                        )
-                    }
-                }
-                    .getOrElse {
-                        logConfigException("chain generation", it)
-                        return StartResult.Failure("chain generation failed")
-                    }
-            }
+        val rawJson = when (val result = buildProxyRuntimeConfig(config, port, upstream)) {
+            is ProxyConfigResult.Success -> result.json
+            is ProxyConfigResult.Failure -> return StartResult.Failure(result.reason)
         }
         val json = routingAdapter.applyPolicy(rawJson, config, proxyMode = true)
             ?: return StartResult.Failure("routing policy unavailable")
@@ -715,23 +459,6 @@ class SingboxEngine @Inject constructor(
                 "startProxyMode failed exceptionClass=${it::class.java.simpleName} stableCategory=aidl",
             )
             StartResult.Failure("AIDL failed")
-        }
-    }
-
-    private fun decodeProxyWrappers(
-        config: EngineConfig.Singbox,
-        upstream: ConfigBuilder.Upstream?,
-    ): DecodedProfiles {
-        return if (upstream == null) {
-            decodeProfiles(
-                config.chainBeanBlobs,
-                config.chainProfileIds,
-                "chain",
-                enforceSizeLimit = false,
-                missingProfileIds = config.missingChainProfileIds,
-            )
-        } else {
-            DecodedProfiles(emptyList(), emptyList())
         }
     }
 
@@ -831,10 +558,16 @@ class SingboxEngine @Inject constructor(
     }
 
     private fun stopRuntimeAfterFailedReadiness(p: ISingboxEngineProcess, ownerId: Long = runtimeOwnerId) {
-        runCatching {
+        val stopped = runCatching {
             val stopped = p.stopAndWait(ownerId, REMOTE_STOP_TIMEOUT_MS)
             if (!stopped) PersistentLoggers.warn(TAG, "stop after routed probe failure timed out")
-        }.onFailure { logConfigException("stop after routed probe failure", it) }
+            stopped
+        }.onFailure { logConfigException("stop after routed probe failure", it) }.getOrDefault(false)
+        if (!stopped && manualSession != null) {
+            runtimeOwnerId = ownerId
+            unconfirmedStopProxy = p
+            retryStopConfirmed = false
+        }
     }
 
     private fun newRuntimeOwnerId(): Long = UUID.randomUUID().mostSignificantBits
@@ -853,7 +586,7 @@ class SingboxEngine @Inject constructor(
         activeAutoSelect = false
         activeTunAutoSelect = false
         activeSocksPort = 0
-        val p = proxy ?: unconfirmedStopProxy
+        val p = unconfirmedStopProxy ?: proxy
         if (p != null) {
             val stopped = runCatching {
                 val stopped = p.stopAndWait(runtimeOwnerId, REMOTE_STOP_TIMEOUT_MS)
@@ -1027,306 +760,20 @@ class SingboxEngine @Inject constructor(
     }
 
     override fun buildManualConfig(settings: SettingsModel?): EngineConfig? = runBlocking(Dispatchers.IO) {
-        loadStorageSnapshot()?.let { buildManualConfigFromSnapshot(settings, it) }
-    }
-
-    private fun buildManualConfigFromSnapshot(
-        settings: SettingsModel?,
-        snapshot: SingboxStorageSnapshot,
-    ): EngineConfig? {
-        val ipv6Enabled = settings?.ipv6Enabled ?: false
-        runtimeIpv6Enabled = ipv6Enabled
-        if (snapshot.selectedProfileId == SELECTED_AUTO) {
-            val profiles = snapshot.autoProfiles
-            if (profiles.isEmpty()) return null
-            return EngineConfig.Singbox(
-                beanBlob = ByteArray(0),
-                protocolType = PROTOCOL_AUTO_SELECT,
-                profileId = SELECTED_AUTO,
-                autoSelectBeanBlobs = profiles.map { it.beanBlob },
-                autoSelectProfileIds = profiles.map { it.id },
-                dnsServers = snapshot.dnsServers,
-                ipv6Enabled = ipv6Enabled,
-                routingConfigJson = settings?.routingConfigJson,
-            )
-        }
-        val selectedProfile = snapshot.selectedProfileId
-            ?.takeIf { it != SELECTED_AUTO }
-            ?.let(snapshot.profilesById::get)
-        val selectedBlob = selectedProfile?.beanBlob
-        val savedRecovery = snapshot.savedBlob
-            ?.takeIf { selectedBlob == null && snapshot.selectedProfileId == null }
-            ?.let(::recoverPersistedProfileWithoutProtocol)
-        if (savedRecovery?.bean is ManualProfileBean) return null
-        val blob = selectedBlob ?: savedRecovery?.let { KryoSerializer.serialize(it.bean) } ?: return null
-        val type = selectedProfile?.protocolType ?: savedRecovery?.let { protocolTypeOf(it.bean) }
-            ?: run {
-                PersistentLoggers.warn(
-                    TAG,
-                    "singbox manual config rejected profileId=${snapshot.selectedProfileId ?: "unknown"} category=DESERIALIZATION",
-                )
-                return null
-            }
-        if (isManualProtocol(type)) {
-            if (settings == null ||
-                settings.manualEngine != EngineId.SINGBOX ||
-                settings.singboxUseByeDpiUpstream
-            ) {
-                return null
-            }
-            if (selectedProfile == null ||
-                snapshot.chainProfileIds.isNotEmpty() ||
-                settings.routingConfigJson != null
-            ) {
-                return null
-            }
-        }
-        val chainProfileIds = snapshot.chainProfileIds.filter { it != snapshot.selectedProfileId }
-        val chainProfiles = chainProfileIds.map { id ->
-            id to snapshot.profilesById[id]
-        }
-        return EngineConfig.Singbox(
-            beanBlob = blob,
-            protocolType = type,
-            profileId = snapshot.selectedProfileId,
-            chainBeanBlobs = chainProfiles.map { (_, profile) -> profile?.beanBlob ?: ByteArray(0) },
-            chainProfileIds = chainProfileIds,
-            missingChainProfileIds = chainProfiles
-                .filter { (_, profile) -> profile == null }
-                .map { it.first }
-                .toSet(),
-            dnsServers = snapshot.dnsServers,
-            ipv6Enabled = ipv6Enabled,
-            routingConfigJson = settings?.routingConfigJson,
-        )
+        buildManualConfigAwaitingStorage(settings)
     }
 
     override suspend fun buildManualConfigAwaitingStorage(settings: SettingsModel?): EngineConfig? {
-        return loadStorageSnapshot()?.let { buildManualConfigFromSnapshot(settings, it) }
+        val snapshot = profileStore.loadStorageSnapshot(settings?.ipv6Enabled ?: false) ?: return null
+        runtimeIpv6Enabled = settings?.ipv6Enabled ?: false
+        return snapshot.buildManualConfig(settings)
     }
-
-    private suspend fun loadStorageSnapshot(): SingboxStorageSnapshot? {
-        for (attempt in 0 until STORAGE_SNAPSHOT_MAX_ATTEMPTS) {
-            val initialPrefs = dataStore.data.first()
-            val selectedProfileId = initialPrefs[SELECTED_PROFILE_KEY]
-            val initialChainIds = if (selectedProfileId == SELECTED_AUTO) {
-                emptyList()
-            } else {
-                proxyChainDao.getAll().map { it.profileId }
-            }
-            val requestedIds = buildSet {
-                selectedProfileId?.takeIf { it != SELECTED_AUTO }?.let(::add)
-                addAll(initialChainIds)
-            }
-            val profiles = if (selectedProfileId == SELECTED_AUTO) {
-                loadAutomaticCandidates(initialPrefs)
-            } else {
-                requestedIds.mapNotNull { profileDao.getById(it) }
-            }
-            val finalChainIds = if (selectedProfileId == SELECTED_AUTO) {
-                emptyList()
-            } else {
-                proxyChainDao.getAll().map { it.profileId }
-            }
-            val finalPrefs = dataStore.data.first()
-            val confirmedProfiles = if (selectedProfileId == SELECTED_AUTO) {
-                loadAutomaticCandidates(initialPrefs)
-            } else {
-                requestedIds.mapNotNull { profileDao.getById(it) }
-            }
-            val changedDuringRead =
-                initialPrefs != finalPrefs ||
-                    initialChainIds != finalChainIds ||
-                    !profiles.sameRuntimeInputs(confirmedProfiles)
-            if (changedDuringRead && attempt < STORAGE_SNAPSHOT_MAX_ATTEMPTS - 1) {
-                continue
-            }
-            if (changedDuringRead) {
-                PersistentLoggers.warn(
-                    TAG,
-                    "operation=loadStorageSnapshot stableCategory=convergence attempts=$STORAGE_SNAPSHOT_MAX_ATTEMPTS",
-                )
-                return null
-            }
-            val pinned = initialPrefs[SINGBOX_PINNED_PROFILE_KEY]
-            if (pinned != null && pinned == selectedProfileId) {
-                // Room can commit a refresh before its DataStore reconciliation has run.
-                if (!initialPrefs.matchesSingboxPin(profiles.firstOrNull { it.id == pinned })) return null
-            }
-            val migratedProfiles = profiles.map { profile -> migrateProfileBlob(profile) }
-            return SingboxStorageSnapshot(
-                selectedProfileId = selectedProfileId,
-                savedBlob = initialPrefs[BEAN_KEY],
-                dnsServers = initialPrefs[SINGBOX_DNS_SERVERS_KEY]?.toList()?.ifEmpty { null }
-                    ?: EngineConfig.Singbox.DEFAULT_DNS_SERVERS,
-                profilesById = migratedProfiles.associateBy { it.id },
-                autoProfiles = if (selectedProfileId == SELECTED_AUTO) {
-                    autoSelectProfileWindow(migratedProfiles)
-                } else {
-                    emptyList()
-                },
-                chainProfileIds = initialChainIds,
-            )
-        }
-        return null
-    }
-
-    private suspend fun loadAutomaticCandidates(prefs: Preferences): List<ProxyProfile> {
-        val group = prefs[SINGBOX_AUTO_GROUP_KEY]
-        val hasExclusions = prefs.asMap().any { (key, value) ->
-            key.name.startsWith("singbox_auto_excluded_countries_") && value is Set<*> && value.isNotEmpty()
-        }
-        if (group == null && !hasExclusions) return profileDao.getAutoCandidatesFlow(MAX_AUTO_PROFILE_SCAN).first()
-        val profiles = if (group == null) {
-            profileDao.getAllFlow().first()
-        } else {
-            profileDao.getByGroupIdFlow(group).first()
-        }
-        val exclusions = profiles.map(ProxyProfile::groupId).distinct().associateWith {
-            prefs[singboxExcludedCountriesKey(it)].orEmpty()
-        }
-        return filterSingboxAutomaticProfilesByGroup(
-            profiles.filterNot { isManualProtocol(it.protocolType) },
-            group, exclusions, MAX_AUTO_PROFILE_SCAN, ProxyProfile::groupId, ProxyProfile::name,
-        )
-    }
-
-    private fun List<ProxyProfile>.sameRuntimeInputs(other: List<ProxyProfile>): Boolean =
-        size == other.size &&
-            zip(other).all { (left, right) ->
-                left.id == right.id &&
-                    left.protocolType == right.protocolType &&
-                    left.beanBlob.contentEquals(right.beanBlob)
-            }
 
     override fun buildProxyConfig(settings: SettingsModel?): EngineConfig? =
         buildManualConfig(settings)?.let { it as? EngineConfig.Singbox }?.copy(proxyMode = true)
 
     override suspend fun buildProxyConfigAwaitingStorage(settings: SettingsModel?): EngineConfig? =
         buildManualConfigAwaitingStorage(settings)?.let { it as? EngineConfig.Singbox }?.copy(proxyMode = true)
-
-    private fun decodeProfiles(
-        blobs: List<ByteArray>,
-        profileIds: List<Long>,
-        source: String,
-        enforceSizeLimit: Boolean,
-        missingProfileIds: Set<Long> = emptySet(),
-    ): DecodedProfiles {
-        val beans = mutableListOf<AbstractBean>()
-        val failures = mutableListOf<ProfileInputFailure>()
-        profileIds.forEachIndexed { index, profileId ->
-            if (profileId in missingProfileIds && index >= blobs.size) {
-                failures += ProfileInputFailure(index, ProfileInputStage.MISSING_PROFILE, profileId)
-            }
-        }
-        blobs.forEachIndexed { index, blob ->
-            val profileId = profileIds.getOrNull(index)
-            if (profileId in missingProfileIds) {
-                failures += ProfileInputFailure(index, ProfileInputStage.MISSING_PROFILE, profileId)
-                return@forEachIndexed
-            }
-            if (enforceSizeLimit && blob.size > MAX_AUTO_SELECT_BLOB_BYTES) {
-                failures += ProfileInputFailure(index, ProfileInputStage.SIZE, profileId)
-                return@forEachIndexed
-            }
-            val bean = runCatching { KryoSerializer.deserialize<AbstractBean>(blob) }
-                .getOrElse {
-                    failures += ProfileInputFailure(
-                        index,
-                        ProfileInputStage.DESERIALIZATION,
-                        profileId,
-                        exceptionClass = it.safeExceptionClass(),
-                    )
-                    return@forEachIndexed
-                }
-            if (bean is ManualProfileBean) {
-                failures += ProfileInputFailure(index, ProfileInputStage.VALIDATION, profileId)
-                return@forEachIndexed
-            }
-            val canonical = runCatching { ConfigBuilder.canonicalBean(bean) }
-                .getOrElse {
-                    failures += ProfileInputFailure(
-                        index,
-                        ProfileInputStage.CANONICALIZATION,
-                        profileId,
-                        exceptionClass = it.safeExceptionClass(),
-                    )
-                    return@forEachIndexed
-                }
-            when (val decision = ConfigBuilder.supportDecisionCanonical(canonical)) {
-                BeanSupportDecision.Supported -> {
-                    logCanonicalProfileSummary(profileId, canonical.value)
-                    beans += canonical.value
-                }
-                is BeanSupportDecision.Unsupported -> {
-                    logRejectedProfile(profileId, canonical.value, decision, source)
-                    failures += ProfileInputFailure(index, ProfileInputStage.VALIDATION, profileId, decision.error)
-                }
-            }
-        }
-        failures.forEach {
-            PersistentLoggers.warn(
-                TAG,
-                "singbox input rejected source=$source index=${it.index} " +
-                    "profileId=${it.profileId ?: "unknown"} stage=${it.stage} " +
-                    "reason=${it.reason ?: "none"} exceptionClass=${it.exceptionClass ?: "none"}",
-            )
-        }
-        return DecodedProfiles(beans, failures)
-    }
-
-    private fun autoSelectProfileWindow(profiles: List<ProxyProfile>): List<ProxyProfile> {
-        val selected = ArrayList<ProxyProfile>(MAX_AUTO_SELECT_OUTBOUNDS)
-        val rejected = mutableMapOf<ProfileInputStage, Int>()
-        val automaticProfiles = profiles.filterNot { isManualProtocol(it.protocolType) }
-        for (profile in prioritizeSingboxAutoProfiles(automaticProfiles, MAX_AUTO_PROFILE_SCAN)) {
-            val rejectionStage = autoProfileRejectionStage(profile)
-            if (rejectionStage == null) {
-                selected += profile
-            } else {
-                rejected[rejectionStage] = rejected.getOrDefault(rejectionStage, 0) + 1
-            }
-            if (selected.size == MAX_AUTO_SELECT_OUTBOUNDS) break
-        }
-        if (rejected.isNotEmpty()) {
-            val rejectionSummary = rejected.toSortedMap().entries.joinToString { entry ->
-                "${entry.key}=${entry.value}"
-            }
-            PersistentLoggers.warn(
-                TAG,
-                "auto-select skipped profiles=$rejectionSummary",
-            )
-        }
-        return selected
-    }
-
-    private fun autoProfileRejectionStage(profile: ProxyProfile): ProfileInputStage? {
-        if (profile.beanBlob.size > MAX_AUTO_SELECT_BLOB_BYTES) return ProfileInputStage.SIZE
-        val bean = (PersistedProfileRecovery.recover(profile.beanBlob, profile.protocolType) as? RecoveryResult.Success)
-            ?.bean ?: return ProfileInputStage.DESERIALIZATION
-        if (bean is ManualProfileBean) return ProfileInputStage.VALIDATION
-        val canonical = runCatching { ConfigBuilder.canonicalBean(bean) }
-            .getOrElse { return ProfileInputStage.CANONICALIZATION }
-        return when (ConfigBuilder.supportDecisionCanonical(canonical)) {
-            BeanSupportDecision.Supported -> null
-            is BeanSupportDecision.Unsupported -> ProfileInputStage.VALIDATION
-        }
-    }
-
-    private suspend fun migrateProfileBlob(profile: ProxyProfile): ProxyProfile {
-        val recovered = PersistedProfileRecovery.recover(profile.beanBlob, profile.protocolType)
-            as? RecoveryResult.Success
-            ?: return profile
-        return profile.copy(beanBlob = KryoSerializer.serialize(recovered.bean))
-    }
-
-    private fun protocolTypeOf(bean: AbstractBean): Int? =
-        PersistedProtocol.entries.singleOrNull { it.matches(bean) }?.id
-
-    private fun recoverPersistedProfileWithoutProtocol(blob: ByteArray): RecoveryResult.Success? =
-        PersistedProtocol.entries
-            .mapNotNull { PersistedProfileRecovery.recover(blob, it) as? RecoveryResult.Success }
-            .singleOrNull()
 
     @Suppress("CognitiveComplexMethod")
     private fun bindOrFail(): StartResult.Failure? {
@@ -1585,15 +1032,10 @@ class SingboxEngine @Inject constructor(
         private const val ENGINE_STOP_TIMEOUT_MS = 4_000L
         private const val EXIT_INFO_ATTEMPTS = 8
         private const val EXIT_INFO_RETRY_MS = 250L
-        private const val STORAGE_SNAPSHOT_MAX_ATTEMPTS = 8
-        private const val MAX_AUTO_SELECT_OUTBOUNDS = 50
-        private const val MAX_AUTO_SELECT_BLOB_BYTES = 64 * 1024
-        private const val MAX_AUTO_PROFILE_SCAN = 2_000
+        internal const val MAX_AUTO_PROFILE_SCAN = 2_000
         private const val CHAIN_PORT_BASE = 49408
         private const val CHAIN_PORT_RANGE = 256
         private val chainPortCounter = java.util.concurrent.atomic.AtomicInteger(0)
-        private val BEAN_KEY = byteArrayPreferencesKey("singbox_vless_bean")
-        private val SELECTED_PROFILE_KEY = longPreferencesKey("singbox_selected_profile_id")
         val SINGBOX_DNS_SERVERS_KEY = stringSetPreferencesKey("singbox_dns_servers")
         const val SELECTED_AUTO = -1L
         const val PROTOCOL_AUTO_SELECT = -1
@@ -1604,21 +1046,13 @@ class SingboxEngine @Inject constructor(
     }
 }
 
-private fun Throwable.safeExceptionClass(): String = this::class.simpleName ?: "Throwable"
+internal fun Throwable.safeExceptionClass(): String = this::class.simpleName ?: "Throwable"
 
 private fun Throwable.safeFailureReason(): String {
     val exceptionClass = safeExceptionClass()
     val sanitizedMessage = LogSanitizer.sanitize(message.orEmpty()).take(256)
     return if (sanitizedMessage.isBlank()) exceptionClass else "$exceptionClass: $sanitizedMessage"
 }
-
-private fun List<ProfileInputFailure>.failureCounts(): String =
-    groupingBy { failure -> failure.reason?.name ?: failure.stage.name }
-        .eachCount()
-        .toSortedMap()
-        .entries
-        .joinToString(",") { (reason, count) -> "$reason:$count" }
-        .ifEmpty { "none" }
 
 private fun RoutedProbeResult.Reason.probeFailureMessage(): String = when (this) {
     RoutedProbeResult.Reason.DNS -> "sing-box outbound DNS failed"
@@ -1636,56 +1070,3 @@ private fun RoutedProbeResult.Reason.probeFailureMessage(): String = when (this)
 }
 
 private const val TAG = "SingboxEngine"
-
-private fun logRejectedProfile(
-    profileId: Long?,
-    bean: AbstractBean,
-    decision: BeanSupportDecision.Unsupported,
-    source: String,
-) {
-    val standard = bean as? ru.ozero.singboxfmt.StandardV2RayBean
-    PersistentLoggers.warn(
-        TAG,
-        "singbox profile rejected source=$source id=${profileId ?: "unknown"} " +
-            "protocol=${bean.protocolLabel()} transport=${standard?.type.orEmpty()} " +
-            "security=${standard?.security.orEmpty()} headerType=${standard?.headerType.orEmpty()} " +
-            "hasSni=${standard?.sni?.isNotBlank() == true} hasHost=${standard?.host?.isNotBlank() == true} " +
-            "reason=${decision.error}",
-    )
-}
-
-private fun logConfigException(stage: String, throwable: Throwable) {
-    PersistentLoggers.warn(
-        TAG,
-        "singbox config failure stage=$stage exceptionClass=${throwable.safeExceptionClass()}",
-    )
-}
-
-private fun logCanonicalProfileSummary(profileId: Long?, bean: AbstractBean) {
-    val standard = bean as? StandardV2RayBean ?: return
-    val publicKeyLength = standard.realityPublicKey.length
-    val shortIdLength = standard.realityShortId.length
-    val publicKeyValid = runCatching {
-        val padded = standard.realityPublicKey + "=".repeat((4 - publicKeyLength % 4) % 4)
-        java.util.Base64.getUrlDecoder().decode(padded).size == 32
-    }.getOrDefault(false)
-    val shortIdValid = shortIdLength <= 16 &&
-        shortIdLength % 2 == 0 &&
-        standard.realityShortId.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }
-    val serverIsIp = standard.serverAddress.trim('[', ']').let { address ->
-        ':' in address ||
-            address.split('.').let { parts ->
-                parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }
-            }
-    }
-    val flow = (bean as? VLESSBean)?.flow.orEmpty()
-    PersistentLoggers.info(
-        TAG,
-        "singbox profile summary profileId=${profileId ?: "unknown"} protocol=${bean.protocolLabel()} " +
-            "transport=${standard.type} security=${standard.security} flow=$flow serverIsIp=$serverIsIp " +
-            "hasSni=${standard.sni.isNotBlank()} hasHost=${standard.host.isNotBlank()} " +
-            "publicKeyLength=$publicKeyLength publicKeyValid=$publicKeyValid " +
-            "shortIdLength=$shortIdLength shortIdValid=$shortIdValid fingerprint=${standard.realityFingerprint} " +
-            "packetEncoding=${standard.packetEncoding} allowInsecure=${standard.allowInsecure}",
-    )
-}

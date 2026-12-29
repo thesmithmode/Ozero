@@ -36,6 +36,33 @@ import kotlin.test.assertTrue
 class SingboxEngineAutoSelectTest : SingboxEngineSelectionFixture() {
 
     @Test
+    fun `confirmed profile beyond the auto limit is included`() = kotlinx.coroutines.test.runTest {
+        val profiles = (1L..51L).map { makeProfile(it, 1L, "server-$it.example", 443) }
+        val memory = SingboxCandidateMemory { SingboxNetworkSnapshot("wifi", 1) }
+        val session = memory.begin(false)
+        val probe = requireNotNull(memory.startProbe(session, profiles.last()))
+        memory.success(probe, false, profiles.last())
+        memory.cancel(session)
+        val engine = SingboxEngine(
+            context = mockk(relaxed = true),
+            dataStore = fakeDataStore(mutablePreferencesOf(selectedProfileKey to SingboxEngine.SELECTED_AUTO)),
+            profileDao = fakeProfileDao(mapOf(1L to profiles)),
+            proxyChainDao = fakeProxyChainDao(),
+            candidateMemory = memory,
+        )
+
+        val config = assertIs<EngineConfig.Singbox>(engine.buildManualConfigAwaitingStorage(null))
+        assertEquals(51L, config.autoSelectProfileIds.first())
+        assertEquals(50, config.autoSelectProfileIds.size)
+
+        val retry = memory.begin(false)
+        memory.failure(requireNotNull(memory.startProbe(retry, profiles.last())), false, profiles.last())
+        memory.cancel(retry)
+        val next = assertIs<EngineConfig.Singbox>(engine.buildManualConfigAwaitingStorage(null))
+        assertEquals((1L..50L).toList(), next.autoSelectProfileIds)
+    }
+
+    @Test
     fun `automatic selection retries changing runtime inputs but accepts metadata edits`() =
         kotlinx.coroutines.test.runTest {
             val first = makeProfile(1L, 1L, "one.example", 443)
@@ -115,6 +142,22 @@ class SingboxEngineAutoSelectTest : SingboxEngineSelectionFixture() {
             val replacement = makeProfile(42L, 1L, "other.example.com", 443)
             val engine = buildEngine(prefs = prefs, profilesByGroup = mapOf(1L to listOf(replacement)))
             assertNull(engine.buildManualConfigAwaitingStorage(null))
+        }
+
+    @Test
+    fun `a pin blocks another selection and automatic selection even when preferences disagree`() =
+        kotlinx.coroutines.test.runTest {
+            val pinned = makeProfile(42L, 1L, "pinned.example", 443)
+            val other = makeProfile(43L, 1L, "other.example", 443)
+            for (selection in listOf(other.id, SingboxEngine.SELECTED_AUTO)) {
+                val prefs = mutablePreferencesOf(
+                    selectedProfileKey to selection,
+                    SINGBOX_PINNED_PROFILE_KEY to pinned.id,
+                    SINGBOX_PIN_IDENTITY_KEY to requireNotNull(pinned.singboxPinIdentity()),
+                )
+                val engine = buildEngine(prefs = prefs, profilesByGroup = mapOf(1L to listOf(pinned, other)))
+                assertNull(engine.buildManualConfigAwaitingStorage(null))
+            }
         }
 
     @Test
@@ -366,8 +409,10 @@ class SingboxEngineAutoSelectTest : SingboxEngineSelectionFixture() {
                 ProxyChainStep(profileId = wrapper.id, userOrder = 0),
                 ProxyChainStep(profileId = selected.id, userOrder = 1),
             )
-            override suspend fun clear() = Unit
-            override suspend fun deleteByProfileIds(profileIds: Set<Long>) = Unit
+            override fun getEditorStepsFlow(): Nothing = error("No editor")
+            override suspend fun deleteUnusedReferences() = Unit
+            override suspend fun deleteSteps() = Unit
+            override suspend fun deleteStepsByProfileIds(profileIds: Set<Long>) = Unit
             override suspend fun insertAll(steps: List<ProxyChainStep>) = Unit
             override suspend fun replace(profileIds: List<Long>) = Unit
         }
@@ -512,6 +557,7 @@ abstract class SingboxEngineSelectionFixture {
                 profilesByGroup[groupId]?.take(limit) ?: emptyList()
             override suspend fun getAutoCandidatesByGroupId(groupId: Long, limit: Int): List<ProxyProfile> =
                 profilesByGroup[groupId]?.sortedByAutoPriority()?.take(limit) ?: emptyList()
+            override suspend fun getChainMembersForRefresh(groupId: Long) = emptyList<ProxyProfile>()
             override suspend fun getById(id: Long): ProxyProfile? = allProfiles.find { it.id == id }
             override fun getByIdFlow(id: Long): Flow<ProxyProfile?> =
                 MutableStateFlow(allProfiles.find { it.id == id })
@@ -561,11 +607,13 @@ abstract class SingboxEngineSelectionFixture {
 
             override fun getAllFlow(): Flow<List<ProxyChainStep>> = flow
             override suspend fun getAll(): List<ProxyChainStep> = flow.value
-            override suspend fun clear() {
+            override fun getEditorStepsFlow(): Nothing = error("No editor")
+            override suspend fun deleteUnusedReferences() = Unit
+            override suspend fun deleteSteps() {
                 flow.value = emptyList()
             }
 
-            override suspend fun deleteByProfileIds(profileIds: Set<Long>) {
+            override suspend fun deleteStepsByProfileIds(profileIds: Set<Long>) {
                 flow.value = flow.value.filterNot { it.profileId in profileIds }
             }
 

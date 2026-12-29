@@ -143,13 +143,15 @@ class SingboxEngineWarmReadinessTest {
                 engine.setPrivateField("activeSocksPort", 0)
                 RoutedProbeResult.Success(1L)
             }
-            assertEquals("stale sing-box readiness", assertIs<EnginePlugin.ReadyResult.Timeout>(engine.awaitReady()).reason)
+            val replacedPort = assertIs<EnginePlugin.ReadyResult.Timeout>(engine.awaitReady())
+            assertEquals("stale sing-box readiness", replacedPort.reason)
             engine.setPrivateField("activeSocksPort", port)
             coEvery { session.probe(port, any()) } coAnswers {
                 engine.setPrivateField("manualSession", mockk<ManualProfileSession>())
                 RoutedProbeResult.Success(1L)
             }
-            assertEquals("stale sing-box readiness", assertIs<EnginePlugin.ReadyResult.Timeout>(engine.awaitReady()).reason)
+            val replacedSession = assertIs<EnginePlugin.ReadyResult.Timeout>(engine.awaitReady())
+            assertEquals("stale sing-box readiness", replacedSession.reason)
             coVerify(exactly = 3) { session.probe(port, any()) }
         }
     }
@@ -293,6 +295,7 @@ class SingboxEngineWarmReadinessTest {
             override suspend fun getByGroupIdLimited(groupId: Long, limit: Int): List<ProxyProfile> = emptyList()
             override suspend fun getAutoCandidatesByGroupId(groupId: Long, limit: Int): List<ProxyProfile> =
                 emptyList()
+            override suspend fun getChainMembersForRefresh(groupId: Long) = emptyList<ProxyProfile>()
             override suspend fun getById(id: Long): ProxyProfile? = null
             override fun getByIdFlow(id: Long): Flow<ProxyProfile?> = MutableStateFlow(null)
             override suspend fun insert(profile: ProxyProfile): Long = profile.id
@@ -326,8 +329,10 @@ class SingboxEngineWarmReadinessTest {
         object : ProxyChainDao {
             override fun getAllFlow(): Flow<List<ProxyChainStep>> = MutableStateFlow(emptyList())
             override suspend fun getAll(): List<ProxyChainStep> = emptyList()
-            override suspend fun clear() = Unit
-            override suspend fun deleteByProfileIds(profileIds: Set<Long>) = Unit
+            override fun getEditorStepsFlow(): Nothing = error("No editor")
+            override suspend fun deleteUnusedReferences() = Unit
+            override suspend fun deleteSteps() = Unit
+            override suspend fun deleteStepsByProfileIds(profileIds: Set<Long>) = Unit
             override suspend fun insertAll(steps: List<ProxyChainStep>) = Unit
             override suspend fun replace(profileIds: List<Long>) = Unit
         }

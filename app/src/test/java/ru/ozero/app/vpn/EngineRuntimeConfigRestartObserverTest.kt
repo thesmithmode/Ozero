@@ -1233,6 +1233,7 @@ class EngineRuntimeConfigRestartObserverTest {
             override suspend fun insertAll(profiles: List<ProxyProfile>) = Unit
             override suspend fun insertAllIgnoringConflicts(profiles: List<ProxyProfile>): List<Long> =
                 profiles.map { it.id.takeIf { id -> id != 0L } ?: 1L }
+            override suspend fun getChainMembersForRefresh(groupId: Long) = emptyList<ProxyProfile>()
             override suspend fun getById(id: Long): ProxyProfile? = lookupById(id)
             override fun getByIdFlow(id: Long): Flow<ProxyProfile?> = flow.map { lookupById(id) }
             override fun getAllFlow() = flow
@@ -1285,10 +1286,12 @@ class EngineRuntimeConfigRestartObserverTest {
         object : ProxyChainDao {
             override fun getAllFlow() = flow
             override suspend fun getAll(): List<ProxyChainStep> = flow.value
-            override suspend fun clear() {
+            override fun getEditorStepsFlow(): Nothing = error("No editor")
+            override suspend fun deleteUnusedReferences() = Unit
+            override suspend fun deleteSteps() {
                 flow.value = emptyList()
             }
-            override suspend fun deleteByProfileIds(profileIds: Set<Long>) {
+            override suspend fun deleteStepsByProfileIds(profileIds: Set<Long>) {
                 flow.value = flow.value.filterNot { it.profileId in profileIds }
             }
             override suspend fun insertAll(steps: List<ProxyChainStep>) {

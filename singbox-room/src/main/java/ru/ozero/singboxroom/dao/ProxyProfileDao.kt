@@ -10,6 +10,10 @@ import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 import ru.ozero.singboxroom.entity.ProxyProfile
 
+/** A chain reference whose subscription no longer contains the selected server. */
+const val UNAVAILABLE_CHAIN_PROTOCOL = -1
+private const val AVAILABLE = "protocolType != $UNAVAILABLE_CHAIN_PROTOCOL"
+
 @Dao
 @Suppress("TooManyFunctions")
 interface ProxyProfileDao {
@@ -22,42 +26,50 @@ interface ProxyProfileDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAllIgnoringConflicts(profiles: List<ProxyProfile>): List<Long>
 
-    @Query("SELECT * FROM proxy_profiles WHERE id = :id")
+    @Query(
+        """
+        SELECT * FROM proxy_profiles WHERE groupId = :groupId
+        AND id IN (SELECT profileId FROM proxy_chain_steps)
+        """,
+    )
+    suspend fun getChainMembersForRefresh(groupId: Long): List<ProxyProfile>
+
+    @Query("SELECT * FROM proxy_profiles WHERE id = :id AND $AVAILABLE")
     suspend fun getById(id: Long): ProxyProfile?
 
-    @Query("SELECT * FROM proxy_profiles WHERE id = :id")
+    @Query("SELECT * FROM proxy_profiles WHERE id = :id AND $AVAILABLE")
     fun getByIdFlow(id: Long): Flow<ProxyProfile?>
 
-    @Query("SELECT * FROM proxy_profiles ORDER BY groupId ASC, userOrder ASC, id ASC")
+    @Query("SELECT * FROM proxy_profiles WHERE $AVAILABLE ORDER BY groupId ASC, userOrder ASC, id ASC")
     fun getAllFlow(): Flow<List<ProxyProfile>>
 
-    @Query("SELECT * FROM proxy_profiles ORDER BY groupId ASC, userOrder ASC, id ASC LIMIT :limit")
+    @Query("SELECT * FROM proxy_profiles WHERE $AVAILABLE ORDER BY groupId ASC, userOrder ASC, id ASC LIMIT :limit")
     fun getAllLimitedFlow(limit: Int): Flow<List<ProxyProfile>>
 
     // Persisted protocol ids 7 and 8 are manual-only endpoints.
     @Query(
         """
-        SELECT * FROM proxy_profiles WHERE protocolType NOT IN (7, 8)
+        SELECT * FROM proxy_profiles WHERE $AVAILABLE AND protocolType NOT IN (7, 8)
         ORDER BY groupId ASC, userOrder ASC, id ASC LIMIT :limit
         """,
     )
     fun getAutoCandidatesFlow(limit: Int): Flow<List<ProxyProfile>>
 
-    @Query("SELECT * FROM proxy_profiles WHERE groupId = :groupId ORDER BY userOrder ASC, id ASC")
+    @Query("SELECT * FROM proxy_profiles WHERE groupId = :groupId AND $AVAILABLE ORDER BY userOrder ASC, id ASC")
     fun getByGroupIdFlow(groupId: Long): Flow<List<ProxyProfile>>
 
-    @Query("SELECT * FROM proxy_profiles WHERE groupId = :groupId ORDER BY userOrder ASC, id ASC LIMIT :limit")
+    @Query("SELECT * FROM proxy_profiles WHERE groupId = :groupId AND $AVAILABLE ORDER BY userOrder, id LIMIT :limit")
     fun getByGroupIdLimitedFlow(groupId: Long, limit: Int): Flow<List<ProxyProfile>>
 
-    @Query("SELECT * FROM proxy_profiles WHERE groupId = :groupId ORDER BY userOrder ASC, id ASC")
+    @Query("SELECT * FROM proxy_profiles WHERE groupId = :groupId AND $AVAILABLE ORDER BY userOrder ASC, id ASC")
     suspend fun getByGroupId(groupId: Long): List<ProxyProfile>
 
-    @Query("SELECT * FROM proxy_profiles WHERE groupId = :groupId ORDER BY userOrder ASC, id ASC LIMIT :limit")
+    @Query("SELECT * FROM proxy_profiles WHERE groupId = :groupId AND $AVAILABLE ORDER BY userOrder, id LIMIT :limit")
     suspend fun getByGroupIdLimited(groupId: Long, limit: Int): List<ProxyProfile>
 
     @Query(
         """
-        SELECT * FROM proxy_profiles WHERE groupId = :groupId AND protocolType NOT IN (7, 8)
+        SELECT * FROM proxy_profiles WHERE groupId = :groupId AND $AVAILABLE AND protocolType NOT IN (7, 8)
         ORDER BY userOrder ASC, id ASC LIMIT :limit
         """,
     )
@@ -115,7 +127,7 @@ interface ProxyProfileDao {
         """
         UPDATE proxy_profiles
         SET latencyMs = :latency, probeError = :probeError, lastProbeAt = :lastProbeAt
-        WHERE id = :id
+        WHERE id = :id AND $AVAILABLE
         """,
     )
     suspend fun updateProbeResult(id: Long, latency: Int, probeError: String?, lastProbeAt: Long)
@@ -124,7 +136,7 @@ interface ProxyProfileDao {
         """
         UPDATE proxy_profiles
         SET latencyMs = :latency, probeError = :probeError, lastProbeAt = :lastProbeAt
-        WHERE id = :id AND protocolType = :protocolType AND beanBlob = :beanBlob
+        WHERE id = :id AND $AVAILABLE AND protocolType = :protocolType AND beanBlob = :beanBlob
         """,
     )
     suspend fun updateProbeResultIfCurrent(
@@ -136,7 +148,7 @@ interface ProxyProfileDao {
         lastProbeAt: Long,
     ): Int
 
-    @Query("SELECT COUNT(*) FROM proxy_profiles WHERE groupId = :groupId")
+    @Query("SELECT COUNT(*) FROM proxy_profiles WHERE groupId = :groupId AND $AVAILABLE")
     suspend fun countByGroupId(groupId: Long): Int
 
     @Update

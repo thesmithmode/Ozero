@@ -1,6 +1,8 @@
 package ru.ozero.app.di
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.os.SystemClock
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -24,7 +26,9 @@ import ru.ozero.app.vpn.routing.AndroidSingboxRoutingAdapter
 import ru.ozero.commonvpn.RuntimeFailureRouter
 import ru.ozero.commonvpn.TunnelController
 import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
+import ru.ozero.enginesingbox.SingboxCandidateMemory
 import ru.ozero.enginesingbox.SingboxEngine
+import ru.ozero.enginesingbox.SingboxNetworkSnapshot
 import ru.ozero.enginesingbox.SingboxPrefs
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.EnginePlugin
@@ -42,6 +46,15 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 object SingboxModule {
+
+    @Provides
+    @Singleton
+    fun provideSingboxCandidateMemory(@ApplicationContext context: Context): SingboxCandidateMemory {
+        val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return SingboxCandidateMemory(SystemClock::elapsedRealtimeNanos) { SingboxNetworkSnapshot(null, 0) }
+        val tracker = SingboxPhysicalNetworkTracker(connectivity)
+        return SingboxCandidateMemory(SystemClock::elapsedRealtimeNanos, tracker::snapshot)
+    }
 
     @Provides
     @Singleton
@@ -98,7 +111,11 @@ object SingboxModule {
     fun provideGroupSeeder(
         groupDao: SubscriptionGroupDao,
         @SingboxPrefs dataStore: DataStore<Preferences>,
-    ): GroupSeeder = GroupSeeder(groupDao) { deletedProfileIds ->
+        @ApplicationContext context: Context,
+    ): GroupSeeder = GroupSeeder(
+        groupDao,
+        SingboxPresetSeedHistory(dataStore) { bundledSingboxGroups(context).map { it.url } },
+    ) { deletedProfileIds ->
         dataStore.edit { prefs ->
             val selectedProfileId = prefs[SingboxProbeService.SELECTED_PROFILE_KEY]
             if (selectedProfileId != null && selectedProfileId in deletedProfileIds) {
@@ -140,6 +157,7 @@ object SingboxModule {
         proxyChainDao: ProxyChainDao,
         runtimeFailureRouter: RuntimeFailureRouter,
         routingAdapter: AndroidSingboxRoutingAdapter,
+        candidateMemory: SingboxCandidateMemory,
     ): EnginePlugin = SingboxEngine(
         context = context,
         dataStore = dataStore,
@@ -148,6 +166,7 @@ object SingboxModule {
         routingAdapter = routingAdapter,
         endpointBinary = File(context.applicationInfo.nativeLibraryDir, "libozero_endpoint.so"),
         onProcessDied = { runtimeFailureRouter.handleEngineFailure(EngineId.SINGBOX, "binder-died") },
+        candidateMemory = candidateMemory,
     )
 
     @Provides

@@ -12,6 +12,15 @@ import kotlin.test.assertTrue
 
 class RoutedProbeResultMatrixTest {
     @Test
+    fun onlyConfirmedRoutedFailuresCanSuppressAnAutoCandidate() {
+        val confirmed = setOf(
+            Reason.TLS_CERTIFICATE, Reason.TLS_HANDSHAKE, Reason.TLS,
+            Reason.REMOTE_CLOSED, Reason.TIMEOUT, Reason.UNEXPECTED_RESPONSE,
+        )
+        assertEquals(confirmed, Reason.entries.filter { it.confirmedNetworkFailure }.toSet())
+    }
+
+    @Test
     fun cancellationDuringRegistrationClosesSocketBeforeOperationCanRun() {
         val cancellation = RoutedProbeCancellation()
         val socket = object : Socket() {

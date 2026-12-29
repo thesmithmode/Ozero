@@ -82,6 +82,22 @@ abstract class SingboxProfilesComposeFixture {
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SingboxProfilesComposeTest : SingboxProfilesComposeFixture() {
     @Test
+    fun `only the saved unavailable step stays removable when the catalogue is empty`() {
+        render(
+            state.value.copy(
+                chainProfileIds = listOf(99L, 2L),
+                unavailableChainNames = mapOf(2L to "Berlin"),
+            ),
+        )
+        compose.onNodeWithText("Berlin").assertIsDisplayed()
+        compose.onNodeWithTag("singbox_chain_add").assertIsNotEnabled()
+        val remove = compose.onAllNodesWithContentDescription(app.getString(R.string.singbox_chain_remove))
+        remove.assertCountEquals(1)
+        remove[0].performClick()
+        verify(exactly = 1) { model.onChainProfileRemove(2L) }
+    }
+
+    @Test
     fun `chain excludes active and missing entries and offers only unused profiles`() {
         val active = profile(1, "Active")
         val first = profile(2, "First")

@@ -220,7 +220,7 @@ class RawUpdater(
             database.withTransaction {
                 val current = groupDao.getById(groupId)
                 if (current?.refreshGeneration == refreshGeneration) {
-                    profileDao.replaceForGroup(
+                    profileDao.replaceSubscriptionProfiles(
                         groupId,
                         profilesWithStableIds,
                     )
@@ -242,7 +242,7 @@ class RawUpdater(
             if (groupDao.getById(groupId)?.refreshGeneration != refreshGeneration) {
                 false
             } else {
-                profileDao.replaceForGroup(
+                profileDao.replaceSubscriptionProfiles(
                     groupId,
                     profilesWithStableIds,
                 )

@@ -118,20 +118,20 @@ class SingboxEngineProbeTest {
 
     @Test
     fun `auto select diagnostics preserve profile id and exact rejection`() {
-        val engine = buildEngine()
         val invalid = VLESSBean().apply {
             serverAddress = "invalid.example"
             serverPort = 0
             uuid = "00000000-0000-0000-0000-000000000001"
         }
 
-        val result = engine.buildPendingConfigForTest(
+        val result = buildPendingConfig(
             EngineConfig.Singbox(
                 beanBlob = ByteArray(0),
                 protocolType = SingboxEngine.PROTOCOL_AUTO_SELECT,
                 autoSelectBeanBlobs = listOf(KryoSerializer.serialize(invalid)),
                 autoSelectProfileIds = listOf(42L),
             ),
+            probeSocksPort = 39000,
         )
 
         val failure = assertIs<BuildConfigResult.Failure>(result).inputFailures.single()
@@ -142,15 +142,14 @@ class SingboxEngineProbeTest {
 
     @Test
     fun `valid auto candidate remains while rejected candidate is diagnosed`() {
-        val engine = buildEngine()
-
-        val result = engine.buildPendingConfigForTest(
+        val result = buildPendingConfig(
             EngineConfig.Singbox(
                 beanBlob = ByteArray(0),
                 protocolType = SingboxEngine.PROTOCOL_AUTO_SELECT,
                 autoSelectBeanBlobs = listOf(byteArrayOf(1), makeVlessBlob()),
                 autoSelectProfileIds = listOf(10L, 11L),
             ),
+            probeSocksPort = 39000,
         )
 
         val success = assertIs<BuildConfigResult.Success>(result)
@@ -161,14 +160,13 @@ class SingboxEngineProbeTest {
 
     @Test
     fun `missing declared chain profile is retained as typed failure`() {
-        val engine = buildEngine()
         val config = EngineConfig.Singbox(
             beanBlob = makeVlessBlob("selected.example"),
             protocolType = SingboxEngine.PROTOCOL_VLESS,
             chainProfileIds = listOf(99L),
             missingChainProfileIds = setOf(99L),
         )
-        val result = assertIs<BuildConfigResult.Failure>(engine.buildPendingConfigForTest(config))
+        val result = assertIs<BuildConfigResult.Failure>(buildPendingConfig(config, 39000))
 
         assertEquals(listOf(99L), config.chainProfileIds)
         assertEquals(99L, result.inputFailures.single().profileId)
@@ -178,14 +176,13 @@ class SingboxEngineProbeTest {
     @Test
     fun `declared chain longer than auto limit is not silently truncated`() {
         val wrapperIds = (2L..52L).toList()
-        val engine = buildEngine()
         val config = EngineConfig.Singbox(
             beanBlob = makeVlessBlob("selected.example"),
             protocolType = SingboxEngine.PROTOCOL_VLESS,
             chainProfileIds = wrapperIds,
             missingChainProfileIds = wrapperIds.toSet(),
         )
-        val result = assertIs<BuildConfigResult.Failure>(engine.buildPendingConfigForTest(config))
+        val result = assertIs<BuildConfigResult.Failure>(buildPendingConfig(config, 39000))
 
         assertEquals(wrapperIds, config.chainProfileIds)
         assertEquals(wrapperIds.size, result.inputFailures.size)
@@ -950,12 +947,19 @@ class SingboxEngineProbeTest {
             "src/main/java/ru/ozero/enginesingbox/SingboxEngine.kt",
         ).readText()
 
-        val pendingBlock = source.substringAfter("private fun buildPendingConfig")
-            .substringBefore("private suspend fun startProxyMode")
+        val configs = File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/enginesingbox/SingboxRuntimeConfig.kt",
+        ).readText()
+        assertTrue(source.contains("buildPendingConfig(config, probePort)"))
+        assertTrue(configs.contains("internal fun buildPendingConfig"))
         val chainBlock = source.substringAfter("private suspend fun startProxyMode")
             .substringBefore("bindOrFail()?.let")
 
-        assertFalse(pendingBlock.contains("build fallback auto config"))
+        assertTrue(chainBlock.contains("buildProxyRuntimeConfig(config, port, upstream)"))
+        assertFalse(source.contains("build fallback auto config"))
+        assertFalse(configs.contains("build fallback auto config"))
+        assertFalse(configs.contains("chain fallback auto config"))
         assertFalse(chainBlock.contains("chain fallback auto config"))
     }
 
@@ -1122,16 +1126,6 @@ class SingboxEngineProbeTest {
             proxyChainDao = fakeProxyChainDao(chainProfileIds),
         )
 
-    private fun SingboxEngine.buildPendingConfigForTest(config: EngineConfig.Singbox): BuildConfigResult {
-        val method = javaClass.getDeclaredMethod(
-            "buildPendingConfig",
-            EngineConfig.Singbox::class.java,
-            Int::class.java,
-        )
-        method.isAccessible = true
-        return method.invoke(this, config, 39000) as BuildConfigResult
-    }
-
     private fun unboundContext(): Context =
         object : ContextWrapper(
             mockk<Context>(relaxed = true) {
@@ -1177,6 +1171,7 @@ class SingboxEngineProbeTest {
             override suspend fun getByGroupIdLimited(groupId: Long, limit: Int): List<ProxyProfile> = emptyList()
             override suspend fun getAutoCandidatesByGroupId(groupId: Long, limit: Int): List<ProxyProfile> =
                 emptyList()
+            override suspend fun getChainMembersForRefresh(groupId: Long) = emptyList<ProxyProfile>()
             override suspend fun getById(id: Long): ProxyProfile? = null
             override fun getByIdFlow(id: Long): Flow<ProxyProfile?> = MutableStateFlow(null)
             override suspend fun insert(profile: ProxyProfile): Long = profile.id
@@ -1213,8 +1208,10 @@ class SingboxEngineProbeTest {
             }
             override fun getAllFlow(): Flow<List<ProxyChainStep>> = MutableStateFlow(steps)
             override suspend fun getAll(): List<ProxyChainStep> = steps
-            override suspend fun clear() = Unit
-            override suspend fun deleteByProfileIds(profileIds: Set<Long>) = Unit
+            override fun getEditorStepsFlow(): Nothing = error("No editor")
+            override suspend fun deleteUnusedReferences() = Unit
+            override suspend fun deleteSteps() = Unit
+            override suspend fun deleteStepsByProfileIds(profileIds: Set<Long>) = Unit
             override suspend fun insertAll(steps: List<ProxyChainStep>) = Unit
             override suspend fun replace(profileIds: List<Long>) = Unit
         }

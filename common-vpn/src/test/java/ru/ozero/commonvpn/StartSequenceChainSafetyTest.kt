@@ -1,6 +1,7 @@
 package ru.ozero.commonvpn
 
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -86,6 +87,32 @@ class StartSequenceChainSafetyTest : StartSequenceFixture() {
         assertTrue(upstream.startedConfigs.isEmpty())
         assertTrue(fixture.stopRequested.get())
         verify(exactly = 1) { fixture.engineWatchdog.handleEngineFailure(EngineId.SINGBOX, "chain unavailable") }
+    }
+
+    @Test
+    fun `explicit pair rejects internal chains before either engine starts in both traffic modes`() = runTest {
+        for (mode in listOf(TrafficMode.TUN, TrafficMode.PROXY)) {
+            for (missing in listOf(false, true)) {
+                val upstream = FakeEnginePlugin(EngineId.BYEDPI, capabilities = standaloneProxyCapabilities())
+                val singbox = mockk<EnginePlugin>(relaxed = true)
+                every { singbox.id } returns EngineId.SINGBOX
+                every { singbox.capabilities } returns standaloneProxyCapabilities().copy(supportsUpstreamSocks = true)
+                coEvery { singbox.buildProxyConfigAwaitingStorage(any()) } returns EngineConfig.Singbox(
+                    beanBlob = byteArrayOf(1), protocolType = 1, proxyMode = true,
+                    chainBeanBlobs = if (missing) emptyList() else listOf(byteArrayOf(2)),
+                    chainProfileIds = listOf(2L),
+                    missingChainProfileIds = if (missing) setOf(2L) else emptySet(),
+                )
+                val fixture = startFixture(upstream, singbox, settings = pairSettings().copy(trafficMode = mode))
+
+                fixture.coordinator.run()
+
+                assertTrue(upstream.startedConfigs.isEmpty())
+                coVerify(exactly = 0) { singbox.start(any(), any()) }
+                assertTrue(fixture.stopRequested.get())
+                verify(exactly = 1) { fixture.engineWatchdog.handleEngineFailure(EngineId.SINGBOX, "chain unavailable") }
+            }
+        }
     }
 
     @Test
