@@ -104,7 +104,10 @@ internal class DesktopHandoverSelectionChangeTest : MainDesktopActionFixture() {
         takeoverRouteSnapshot = { setOf(route) }
         karingHandover = KaringHandover(
             linuxPreflight = { route }, snapshot = { setOf(route) },
-            send = { commands += it; true }, windows = { false }, pause = {},
+            send = {
+                commands += it
+                true
+            }, windows = { false }, pause = {},
         )
         autoConnectDesktopEngine()
     }

@@ -175,7 +175,10 @@ class DesktopSettingsScreenBranchMatrixTest {
                                 true
                             },
                         ),
-                        onImport = { events += "import"; true },
+                        onImport = {
+                            events += "import"
+                            true
+                        },
                         onSaveSelection = { events += "save" },
                     )
                 }

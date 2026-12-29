@@ -58,7 +58,7 @@ internal class SubscriptionEditorParityTest : MainSubscriptionRefreshFixture() {
                         onAddSubscription = desktop.addSubscription,
                         onClearAddSubscriptionError = { desktop.addSubscriptionError = null },
                     ),
-                    onImport = {}, onSaveSelection = {},
+                    onImport = { false }, onSaveSelection = {},
                 )
             }
         }

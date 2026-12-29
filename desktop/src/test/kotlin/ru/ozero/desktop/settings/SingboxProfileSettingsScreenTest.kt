@@ -1599,7 +1599,10 @@ private fun ComposeUiTest.render(
                         automaticUnavailable = model.automaticUnavailable,
                     ),
                     onSelectImportedProfile = { events += "imported:${it.socksPort}" },
-                    onImport = { events += "import"; true },
+                    onImport = {
+                        events += "import"
+                        true
+                    },
                     onSaveSelection = { events += "save" },
                 )
             }

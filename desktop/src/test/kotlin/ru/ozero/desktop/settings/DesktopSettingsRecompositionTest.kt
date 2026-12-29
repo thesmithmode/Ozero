@@ -89,7 +89,10 @@ class DesktopSettingsRecompositionTest {
                         disconnecting = disconnecting,
                         errorMessage = null,
                     ),
-                    onImport = { calls += "import"; true },
+                    onImport = {
+                        calls += "import"
+                        true
+                    },
                     onSaveSelection = { calls += "save" },
                 )
             }
