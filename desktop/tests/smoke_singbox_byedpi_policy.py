@@ -214,6 +214,37 @@ class DomainEchoSocks(socketserver.BaseRequestHandler):
             connection.sendall(payload)
 
 
+def verify_policy(classifier, proxy, policy_port, other):
+    deadline = time.monotonic() + 10
+    last_error = None
+    while True:
+        if classifier.poll() is not None or proxy.poll() is not None or time.monotonic() >= deadline:
+            raise RuntimeError("Marked native policy did not become ready") from last_error
+        try:
+            verify_tcp(policy_port, NAMES[0])
+            break
+        except (RuntimeError, OSError) as failure:
+            last_error = failure
+            time.sleep(.2)
+    verify_tcp(policy_port, OTHER)
+    expect_blocked(policy_port, BLOCKED)
+    if other.observed != [OTHER]:
+        raise RuntimeError("Scoped resolution/block rule unexpectedly touched the unrelated SOCKS target")
+    for name in NAMES:
+        verify_tcp(policy_port, name)
+        verify_udp(policy_port, name)
+    output_gate(4, "-A", allow_marked=False)
+    try:
+        expect_blocked(policy_port, NAMES[0])
+        verify_tcp(policy_port, OTHER)
+        verify_tcp(policy_port, NAMES[1])
+    finally:
+        output_gate(4, "-D", allow_marked=False)
+    verify_tcp(policy_port, NAMES[0])
+    assert_unmarked_blocked()
+    print("OZERO_MARKED_BYEDPI_POLICY_IPV4_IPV6_TCP_UDP_OK", flush=True)
+
+
 def run_policy(byedpi, singbox):
     peer = subprocess.Popen(["ip", "netns", "exec", PEER_NAMESPACE, sys.executable, "-u", "-c", PEER_SCRIPT,
                              str(PORT), *PEERS], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -254,36 +285,7 @@ def run_policy(byedpi, singbox):
             run([singbox, "check", "-c", str(settings)])
             classifier = subprocess.Popen([singbox, "run", "-c", str(settings)], stdout=log, stderr=subprocess.STDOUT)
             try:
-                deadline = time.monotonic() + 10
-                last_error = None
-                while True:
-                    if classifier.poll() is not None or proxy.poll() is not None or time.monotonic() >= deadline:
-                        raise RuntimeError("Marked native policy did not become ready") from last_error
-                    try:
-                        verify_tcp(policy_port, NAMES[0])
-                        break
-                    except (RuntimeError, OSError) as failure:
-                        last_error = failure
-                        time.sleep(.2)
-                verify_tcp(policy_port, OTHER)
-                expect_blocked(policy_port, BLOCKED)
-                if other.observed != [OTHER]:
-                    raise RuntimeError("Scoped resolution/block rule unexpectedly touched the unrelated SOCKS target")
-                for name in NAMES:
-                    verify_tcp(policy_port, name)
-                    verify_udp(policy_port, name)
-                # Temporarily revoke the marked IPv4 exception; IPv6 and the other
-                # local SOCKS proxy must remain usable without broad DNS resolution.
-                output_gate(4, "-A", allow_marked=False)
-                try:
-                    expect_blocked(policy_port, NAMES[0])
-                    verify_tcp(policy_port, OTHER)
-                    verify_tcp(policy_port, NAMES[1])
-                finally:
-                    output_gate(4, "-D", allow_marked=False)
-                verify_tcp(policy_port, NAMES[0])
-                assert_unmarked_blocked()
-                print("OZERO_MARKED_BYEDPI_POLICY_IPV4_IPV6_TCP_UDP_OK", flush=True)
+                verify_policy(classifier, proxy, policy_port, other)
             except BaseException:
                 log.seek(0)
                 print(log.read().decode(errors="replace")[-4000:], file=sys.stderr)
@@ -582,6 +584,68 @@ def visible_scope_hierarchy(staging):
         yield
 
 
+def finish_scoped_child(child, unit, invocation, scope_inode, log):
+    directory = Path("/sys/fs/cgroup/system.slice") / unit
+    if invocation is not None and directory.exists():
+        metadata = scope_metadata(unit)
+        if (metadata.get("InvocationID") == invocation and
+                metadata.get("ControlGroup") == "/system.slice/" + unit and
+                directory.stat().st_ino == scope_inode):
+            run(["systemctl", "stop", unit])
+    if directory.exists() and (directory / "cgroup.procs").read_text().strip():
+        raise RuntimeError("The disposable scope still owns live processes")
+    tail = child.stdout.read(65_536)
+    if tail:
+        log.write(tail)
+
+
+def retire_scoped_child(child, pidfd, unit, invocation, scope_inode, log):
+    try:
+        if pidfd is not None:
+            try:
+                signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            finally:
+                os.close(pidfd)
+    finally:
+        try:
+            if child.poll() is None:
+                stop_process(child)
+            else:
+                child.wait()
+        finally:
+            finish_scoped_child(child, unit, invocation, scope_inode, log)
+
+
+def verify_scoped_candidate(child, pidfd, port):
+    plain_probe(False, mark=438, port=PORT)
+    plain_probe(False, mark=ATTEMPT_SCOPE_MARK, port=PORT)
+    child.stdin.write(b"go\n")
+    child.stdin.flush()
+    child.stdin.close()
+    deadline = time.monotonic() + 10
+    while True:
+        if child.poll() is not None or time.monotonic() >= deadline:
+            raise RuntimeError("Scoped marked candidate did not become ready")
+        try:
+            verify_tcp(port, PEERS[0])
+            break
+        except (OSError, RuntimeError):
+            time.sleep(.2)
+    for address in PEERS:
+        verify_tcp(port, address)
+        verify_udp(port, address, direct_ciadpi=True)
+    print("OZERO_ATTEMPT_GATE_SCOPED_IPV4_IPV6_TCP_UDP_OK", flush=True)
+    signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+    if child.wait(timeout=8) != -signal.SIGKILL:
+        raise RuntimeError("Expected exact scoped candidate to die by SIGKILL")
+    print("OZERO_ATTEMPT_GATE_SCOPED_CHILD_EXIT_OK", flush=True)
+    time.sleep(.2)
+    plain_probe(False, mark=438, port=PORT)
+    print("OZERO_ATTEMPT_GATE_SCOPED_TRAFFIC_AND_EXIT_BLOCK_OK", flush=True)
+
+
 def run_owned_scope_gate(byedpi, log):
     # Reuse the already-isolated peer and route setup. systemd, not an
     # arbitrary write into its cgroup hierarchy, owns the transient scope.
@@ -614,35 +678,7 @@ def run_owned_scope_gate(byedpi, log):
         pidfd = os.pidfd_open(pid)
         scope = (scope_path, scope_inode)
         gate = install_packet_gate(owner, *scope)
-        # Same UID/root, exact endpoint AND port, correct original mark on a
-        # socket OUTSIDE the exclusive cgroup. The final tag alone is also denied.
-        plain_probe(False, mark=438, port=PORT)
-        plain_probe(False, mark=ATTEMPT_SCOPE_MARK, port=PORT)
-        child.stdin.write(b"go\n")
-        child.stdin.flush()
-        child.stdin.close()
-        deadline = time.monotonic() + 10
-        while True:
-            if child.poll() is not None or time.monotonic() >= deadline:
-                raise RuntimeError("Scoped marked candidate did not become ready")
-            try:
-                verify_tcp(port, PEERS[0])
-                break
-            except (OSError, RuntimeError):
-                time.sleep(.2)
-        for address in PEERS:
-            verify_tcp(port, address)
-            verify_udp(port, address, direct_ciadpi=True)
-        print("OZERO_ATTEMPT_GATE_SCOPED_IPV4_IPV6_TCP_UDP_OK", flush=True)
-        signal.pidfd_send_signal(pidfd, signal.SIGKILL)
-        if child.wait(timeout=8) != -signal.SIGKILL:
-            raise RuntimeError("Expected exact scoped candidate to die by SIGKILL")
-        print("OZERO_ATTEMPT_GATE_SCOPED_CHILD_EXIT_OK", flush=True)
-        time.sleep(.2)
-        # Losing the scoped native process leaves the independent default
-        # deny in place. An unrelated marked socket cannot inherit its permission.
-        plain_probe(False, mark=438, port=PORT)
-        print("OZERO_ATTEMPT_GATE_SCOPED_TRAFFIC_AND_EXIT_BLOCK_OK", flush=True)
+        verify_scoped_candidate(child, pidfd, port)
         remove_packet_gate(owner, gate, scope)
         gate = None
         plain_probe(True)
@@ -657,38 +693,55 @@ def run_owned_scope_gate(byedpi, log):
                 if not child.stdin.closed:
                     cleanup.callback(child.stdin.close)
 
-                def retire_child():
-                    try:
-                        if pidfd is not None:
-                            try:
-                                signal.pidfd_send_signal(pidfd, signal.SIGKILL)
-                            except ProcessLookupError:
-                                pass
-                            finally:
-                                os.close(pidfd)
-                    finally:
-                        try:
-                            if child.poll() is None:
-                                stop_process(child)
-                            else:
-                                child.wait()
-                        finally:
-                            # Stop only the exact verified invocation if it
-                            # still exists; the process group is already reaped.
-                            directory = Path("/sys/fs/cgroup/system.slice") / unit
-                            if invocation is not None and directory.exists():
-                                metadata = scope_metadata(unit)
-                                if (metadata.get("InvocationID") == invocation and
-                                        metadata.get("ControlGroup") == "/system.slice/" + unit and
-                                        directory.stat().st_ino == scope_inode):
-                                    run(["systemctl", "stop", unit])
-                            if directory.exists() and (directory / "cgroup.procs").read_text().strip():
-                                raise RuntimeError("The disposable scope still owns live processes")
-                            tail = child.stdout.read(65_536)
-                            if tail:
-                                log.write(tail)
+                cleanup.callback(retire_scoped_child, child, pidfd, unit, invocation, scope_inode, log)
 
-                cleanup.callback(retire_child)
+
+def prepare_attempt_routes(rpf_paths):
+    for family in (4, 6):
+        output_gate(family, "-D")
+        mark_rule(family, "del")
+        run(["ip", f"-{family}", "rule", "add", "pref", "10001", "fwmark", MARK, "lookup", "main"])
+    for path in rpf_paths:
+        path.write_text("1\n", encoding="ascii")
+    install_decoy_counter()
+    plain_probe(True)
+    plain_probe(True, namespace=FORWARD_NAMESPACE)
+
+
+def verify_existing_stream_blocked(existing):
+    time.sleep(.2)
+    before = decoy_packets()
+    try:
+        existing.sendall(PAYLOAD)
+        if existing.recv(len(PAYLOAD)):
+            raise RuntimeError("An established unmarked stream crossed the attempt gate")
+    except OSError:
+        pass
+    if decoy_packets() != before:
+        raise RuntimeError("An established unmarked packet reached the independent decoy")
+
+
+def candidate_bypass_rules(command):
+    for family, address in zip((4, 6), PEERS):
+        prefix = str(ipaddress.ip_network(address, strict=True))
+        run(["ip", f"-{family}", "rule", command, "pref", "10000", "to", prefix, "lookup", "main"])
+        if command == "del":
+            plain_probe(False)
+
+
+def verify_attempt_gate_blocks_decoys():
+    plain_probe(False)
+    plain_probe(False, namespace=FORWARD_NAMESPACE)
+    plain_probe(False, mark=439)
+    plain_probe(False, mark=438 | 0x10000)
+
+
+def verify_attempt_gate_removed(src_marks, original_src_marks):
+    plain_probe(True)
+    plain_probe(True, namespace=FORWARD_NAMESPACE)
+    if [path.read_text(encoding="ascii") for path in src_marks] != original_src_marks:
+        raise RuntimeError("Attempt gate modified source-mark reverse validation")
+    print("OZERO_ATTEMPT_PACKET_GATE_MARKED_BOOTSTRAP_AND_ROUTED_FORWARDING_OK", flush=True)
 
 
 def run_attempt_packet_gate(byedpi, staging):
@@ -712,17 +765,7 @@ def run_attempt_packet_gate(byedpi, staging):
         )
         if not select.select([peer.stdout], [], [], 10)[0] or peer.stdout.readline().strip() != "ready":
             raise RuntimeError("Isolated attempt peer did not become ready")
-        for family in (4, 6):
-            # Remove the previous smoke's firewall gate so it cannot mask a
-            # failure in this independent nft experiment.
-            output_gate(family, "-D")
-            mark_rule(family, "del")
-            run(["ip", f"-{family}", "rule", "add", "pref", "10001", "fwmark", MARK, "lookup", "main"])
-        for path in rpf_paths:
-            path.write_text("1\n", encoding="ascii")
-        install_decoy_counter()
-        plain_probe(True)
-        plain_probe(True, namespace=FORWARD_NAMESPACE)
+        prepare_attempt_routes(rpf_paths)
         # The gate also blocks pre-existing unmarked TCP streams.
         with socket.create_connection((PEERS[0], DECOY_PORT), timeout=2) as existing:
             existing.settimeout(1)
@@ -730,41 +773,21 @@ def run_attempt_packet_gate(byedpi, staging):
             if read_exact(existing, len(PAYLOAD)) != PAYLOAD:
                 raise RuntimeError("Existing decoy stream is not reachable before lockdown")
             gate = install_packet_gate(owner)
-            # Let the local, pre-gate delayed ACK settle before measuring new
-            # packets; no marked native traffic uses this decoy port.
-            time.sleep(.2)
-            before = decoy_packets()
-            try:
-                existing.sendall(PAYLOAD)
-                if existing.recv(len(PAYLOAD)):
-                    raise RuntimeError("An established unmarked stream crossed the attempt gate")
-            except OSError:
-                pass
-            if decoy_packets() != before:
-                raise RuntimeError("An established unmarked packet reached the independent decoy")
-        plain_probe(False)
-        plain_probe(False, namespace=FORWARD_NAMESPACE)
-        plain_probe(False, mark=439)
-        plain_probe(False, mark=438 | 0x10000)
+            verify_existing_stream_blocked(existing)
+        verify_attempt_gate_blocks_decoys()
         candidate = marked_candidate(byedpi, log)
         if any(path.read_text(encoding="ascii").strip() != "1" for path in rpf_paths):
             raise RuntimeError("Marked bootstrap changed strict reverse-path validation")
         # Candidate-owned endpoint bypass rules must not bypass the packet
         # gate for ordinary processes. Simulate their cleanup across failure.
-        for family, address in zip((4, 6), PEERS):
-            prefix = str(ipaddress.ip_network(address, strict=True))
-            run(["ip", f"-{family}", "rule", "add", "pref", "10000", "to", prefix, "lookup", "main"])
+        candidate_bypass_rules("add")
         plain_probe(False)
         # An actual child-process loss, followed by candidate-only cleanup.
         candidate.kill()
         if candidate.wait(timeout=3) != -signal.SIGKILL:
             raise RuntimeError("Expected the first marked candidate to exit by SIGKILL")
         candidate = None
-        for family, address in zip((4, 6), PEERS):
-            prefix = str(ipaddress.ip_network(address, strict=True))
-            run(["ip", f"-{family}", "rule", "del", "pref", "10000", "to", prefix, "lookup", "main"])
-            # Verify protection also during a partially cleaned candidate.
-            plain_probe(False)
+        candidate_bypass_rules("del")
         plain_probe(False, namespace=FORWARD_NAMESPACE)
         for path in rpf_paths:
             path.write_text("2\n", encoding="ascii")
@@ -778,11 +801,7 @@ def run_attempt_packet_gate(byedpi, staging):
         candidate = None
         remove_packet_gate(owner, gate)
         gate = None
-        plain_probe(True)
-        plain_probe(True, namespace=FORWARD_NAMESPACE)
-        if [path.read_text(encoding="ascii") for path in src_marks] != original_src_marks:
-            raise RuntimeError("Attempt gate modified source-mark reverse validation")
-        print("OZERO_ATTEMPT_PACKET_GATE_MARKED_BOOTSTRAP_AND_ROUTED_FORWARDING_OK", flush=True)
+        verify_attempt_gate_removed(src_marks, original_src_marks)
         with visible_scope_hierarchy(staging):
             run_owned_scope_gate(byedpi, log)
     except BaseException:
@@ -802,6 +821,37 @@ def run_attempt_packet_gate(byedpi, staging):
                 cleanup.callback(remove_packet_gate, owner, gate)
             if candidate is not None:
                 cleanup.callback(stop_process, candidate)
+
+
+def run_mount_session(byedpi, singbox):
+    command = ["unshare", "--mount", "--propagation", "private", sys.executable, __file__, "--mount-stage",
+               "--byedpi", byedpi, "--singbox", singbox]
+    process = subprocess.Popen(command, start_new_session=True)
+    pidfd = None
+    try:
+        pidfd = os.pidfd_open(process.pid)
+        # Observe without reaping, so cleanup cannot race reuse of the leader's PID.
+        if not select.select([pidfd], [], [], 180)[0]:
+            raise subprocess.TimeoutExpired(command, 180)
+        result = os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+        if result.si_code != os.CLD_EXITED or result.si_status != 0:
+            raise RuntimeError(f"Disposable policy smoke failed: {result.si_code}/{result.si_status}")
+        process.wait()
+    except BaseException:
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        time.sleep(.5)
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait(timeout=3)
+        raise
+    finally:
+        if pidfd is not None:
+            os.close(pidfd)
 
 
 def main():
@@ -834,35 +884,7 @@ def main():
         for name in namespaces:
             run(["ip", "netns", "add", name])
             created.append(name)
-        command = ["unshare", "--mount", "--propagation", "private", sys.executable, __file__, "--mount-stage",
-                   "--byedpi", byedpi, "--singbox", singbox]
-        process = subprocess.Popen(command, start_new_session=True)
-        pidfd = None
-        try:
-            pidfd = os.pidfd_open(process.pid)
-            # Observe the exact session leader WITHOUT reaping it, so a
-            # failure cannot leave children behind or race reuse of its PID.
-            if not select.select([pidfd], [], [], 180)[0]:
-                raise subprocess.TimeoutExpired(command, 180)
-            result = os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
-            if result.si_code != os.CLD_EXITED or result.si_status != 0:
-                raise RuntimeError(f"Disposable policy smoke failed: {result.si_code}/{result.si_status}")
-            process.wait()
-        except BaseException:
-            try:
-                os.killpg(process.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            time.sleep(.5)
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            process.wait(timeout=3)
-            raise
-        finally:
-            if pidfd is not None:
-                os.close(pidfd)
+        run_mount_session(byedpi, singbox)
     finally:
         for name in reversed(created):
             run(["ip", "netns", "del", name])
