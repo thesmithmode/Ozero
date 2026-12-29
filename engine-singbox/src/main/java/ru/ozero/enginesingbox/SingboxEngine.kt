@@ -4,8 +4,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
-import android.app.ActivityManager
-import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import androidx.datastore.core.DataStore
@@ -802,7 +800,7 @@ class SingboxEngine @Inject constructor(
                             lifecycleGeneration.incrementAndGet()
                             clearRuntimeState()
                             releaseDisconnectedSession()
-                            logProcessExitInfo(connectedProcessId)
+                            logSingboxProcessExitInfo(context, engineScope, connectedProcessId)
                             engineProcessId = -1
                             val ref = serviceConn
                             serviceConn = null
@@ -844,7 +842,7 @@ class SingboxEngine @Inject constructor(
                         lifecycleGeneration.incrementAndGet()
                         clearRuntimeState()
                         releaseDisconnectedSession()
-                        logProcessExitInfo(engineProcessId)
+                        logSingboxProcessExitInfo(context, engineScope, engineProcessId)
                         engineProcessId = -1
                         unlinkDeath()
                         val ref = serviceConn
@@ -866,7 +864,7 @@ class SingboxEngine @Inject constructor(
                         lifecycleGeneration.incrementAndGet()
                         clearRuntimeState()
                         releaseDisconnectedSession()
-                        logProcessExitInfo(engineProcessId)
+                        logSingboxProcessExitInfo(context, engineScope, engineProcessId)
                         engineProcessId = -1
                         unlinkDeath()
                         val ref = serviceConn
@@ -957,42 +955,6 @@ class SingboxEngine @Inject constructor(
         deathRecipient = null
     }
 
-    private fun logProcessExitInfo(processId: Int) {
-        if (processId <= 0 || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        engineScope.launch {
-            val activityManager = context.getSystemService(ActivityManager::class.java) ?: return@launch
-            var exit: android.app.ApplicationExitInfo? = null
-            for (attempt in 0 until EXIT_INFO_ATTEMPTS) {
-                exit = runCatching {
-                    activityManager.getHistoricalProcessExitReasons(context.packageName, 0, 64)
-                        .firstOrNull { it.pid == processId }
-                }.getOrNull()
-                if (exit != null) break
-                if (attempt < EXIT_INFO_ATTEMPTS - 1) delay(EXIT_INFO_RETRY_MS)
-            }
-            val checkpoints = SingboxRuntimeCheckpointStore.read(java.io.File(context.filesDir, "singbox"), processId)
-            val resolvedExit = exit
-            if (resolvedExit == null) {
-                PersistentLoggers.warn(
-                    TAG,
-                    "engine process exit pid=$processId reason=unavailable checkpoints=${checkpoints.joinToString(" || ")}",
-                )
-                return@launch
-            }
-            val trace = runCatching {
-                resolvedExit.traceInputStream?.bufferedReader()?.use { it.readText().take(2_000) }.orEmpty()
-            }.getOrDefault("")
-            PersistentLoggers.warn(
-                TAG,
-                "engine process exit pid=$processId reason=${resolvedExit.reason} status=${resolvedExit.status} " +
-                    "importance=${resolvedExit.importance} pss=${resolvedExit.pss} rss=${resolvedExit.rss} " +
-                    "timestamp=${resolvedExit.timestamp} " +
-                    "description=${LogSanitizer.sanitize(resolvedExit.description.orEmpty())} " +
-                    "trace=${LogSanitizer.sanitize(trace)} checkpoints=${checkpoints.joinToString(" || ")}",
-            )
-        }
-    }
-
     private fun logIpcFailure(
         operation: String,
         failure: Throwable,
@@ -1030,8 +992,6 @@ class SingboxEngine @Inject constructor(
         private const val STATS_POLL_MS = 1_000L
         private const val REMOTE_STOP_TIMEOUT_MS = 3_000L
         private const val ENGINE_STOP_TIMEOUT_MS = 4_000L
-        private const val EXIT_INFO_ATTEMPTS = 8
-        private const val EXIT_INFO_RETRY_MS = 250L
         internal const val MAX_AUTO_PROFILE_SCAN = 2_000
         private const val CHAIN_PORT_BASE = 49408
         private const val CHAIN_PORT_RANGE = 256
