@@ -21,6 +21,7 @@ internal class DesktopHomeAttemptOwnershipTest : MainDesktopActionFixture() {
     fun `cancelling the home attempt does not cancel a different queued settings start`() {
         val replacement = CompletableFuture<Deferred<DesktopEngineStartOutcome>>()
         with(desktop) {
+            physicalNetwork = { listOf("fixture-network") }
             warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)
             userPreferences = userPreferences.copy(manualEngineId = "WARP")
             assertTrue(routingEditor.applyFullTunnelPreset())
