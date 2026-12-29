@@ -272,7 +272,6 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             assertTrue(onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty(), "Missing title: $title")
             if (destination == "gfVPN") {
                 onAllNodesWithText(title).assertCountEquals(1)
-                onNodeWithText("Выбрать сервер Cyberportal").assertIsDisplayed()
                 val empty = onNodeWithText("Добавьте ссылку на сервер или подписку.")
                 scrollTo(gfVpnScroll, empty)
                 empty.assertIsDisplayed()
@@ -280,6 +279,14 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                 settle()
                 scrollToStart(gfVpnScroll)
                 onNodeWithText("Встроенное стороннее ядро работает с правами приложения.").assertExists()
+                val catalog = onNodeWithTag("gfvpn-load-cyberportal-catalog")
+                scrollTo(gfVpnScroll, catalog)
+                catalog.assertIsDisplayed().assertIsEnabled().performClick()
+                settle()
+                onNodeWithText("При загрузке каталога Cyberportal увидит ваш IP", substring = true)
+                    .assertIsDisplayed()
+                onNodeWithTag("gfvpn-cyberportal-consent-cancel").performClick()
+                settle()
                 back()
             }
             if (destination == "DNS для TUN") {
