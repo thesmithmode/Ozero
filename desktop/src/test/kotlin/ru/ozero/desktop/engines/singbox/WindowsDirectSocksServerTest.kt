@@ -317,6 +317,16 @@ class WindowsDirectSocksServerTest {
     }
 
     @Test
+    fun `shutdown snapshots tolerate a resource disappearing after the size check`() {
+        val disappearing = object : AbstractCollection<AutoCloseable>() {
+            override val size: Int get() = 1
+            override fun iterator(): Iterator<AutoCloseable> = emptyList<AutoCloseable>().iterator()
+        }
+        assertTrue(snapshotForClose(disappearing).isEmpty())
+        assertEquals(listOf(1, 2), snapshotForClose(listOf(1, 2)))
+    }
+
+    @Test
     fun `close awaits a flow that returns while shutdown is in progress`() {
         val entered = CountDownLatch(1)
         val cancelled = CountDownLatch(1)

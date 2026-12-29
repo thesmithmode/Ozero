@@ -33,6 +33,10 @@ import ru.ozero.desktop.vpn.windows.service.WindowsDirectTransport
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerProtocol.DirectDestination
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerProtocol.DirectIdentity
 
+internal fun <T> snapshotForClose(values: Collection<T>): List<T> = buildList {
+    for (value in values) add(value)
+}
+
 /** Loopback-only classifier adapter. Actual outbound sockets and their guard belong to the service. */
 internal class WindowsDirectSocksServer(
     private val ownsPair: (Int, Long, Int, Long) -> Boolean = WindowsPolicySocksSocketOwnership::isOwnedPair,
@@ -548,7 +552,7 @@ internal class WindowsDirectSocksServer(
         var failed = false
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(closeTimeoutMillis)
         val remaining = { (deadline - System.nanoTime()).coerceAtLeast(0) }
-        val snapshot = resources.sortedBy {
+        val snapshot = snapshotForClose(resources).sortedBy {
             when (it) {
                 is ServerSocket, is Socket, is DatagramSocket -> 0
                 else -> 1
@@ -561,14 +565,14 @@ internal class WindowsDirectSocksServer(
                 if (result == null || nanos == 0L || !result.get(nanos, TimeUnit.NANOSECONDS)) failed = true
             }
             if (!workers.awaitTermination(remaining(), TimeUnit.NANOSECONDS)) failed = true
-            for (thread in threads.toList()) {
+            for (thread in snapshotForClose(threads)) {
                 if (thread == Thread.currentThread()) continue
                 val nanos = remaining()
                 if (nanos > 0) thread.join(TimeUnit.NANOSECONDS.toMillis(nanos).coerceAtLeast(1))
                 if (thread.isAlive) failed = true
             }
             // A worker may have registered a late flow after the initial snapshot.
-            for (result in resources.toList().map(::requestClose)) {
+            for (result in snapshotForClose(resources).map(::requestClose)) {
                 val nanos = remaining()
                 if (result == null || nanos == 0L || !result.get(nanos, TimeUnit.NANOSECONDS)) failed = true
             }
