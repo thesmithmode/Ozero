@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ru.ozero.desktop.engines.singbox.DesktopServerProbeResult
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 
 internal const val SINGBOX_PROBE_BUSY_MESSAGE =
@@ -47,21 +48,14 @@ internal fun DesktopAppState.startSingboxServerProbe(groupId: String? = null) {
                 singboxServerProbe.run(targets.map { it.second }, ipv6Enabled, timeout) { results ->
                     record(results)
                     SwingUtilities.invokeLater {
-                        if (generation == singboxProbeGeneration && userPreferences.ipv6Enabled == ipv6Enabled) {
-                            singboxProbeResults = singboxProbeResults + results
-                            singboxProbePendingIds = singboxProbePendingIds - results.keys
-                        }
+                        applySingboxProbeResults(generation, ipv6Enabled, results)
                     }
                 }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            if (singboxServerProbe.busy) {
-                singboxProbeErrorMessage.setResource("desktop_operation_singbox_stop_failed")
-            } else {
-                singboxProbeError = failure.message ?: "Не удалось проверить серверы sing-box."
-            }
+            reportSingboxProbeFailure(failure)
         }
     }
     singboxProbeJob?.invokeOnCompletion {
@@ -69,6 +63,25 @@ internal fun DesktopAppState.startSingboxServerProbe(groupId: String? = null) {
         SwingUtilities.invokeLater { finishSingboxProbe(generation, reservation) }
     }
     singboxProbeJob?.start()
+}
+
+private fun DesktopAppState.applySingboxProbeResults(
+    generation: Long,
+    ipv6Enabled: Boolean,
+    results: Map<String, DesktopServerProbeResult>,
+) {
+    if (generation == singboxProbeGeneration && userPreferences.ipv6Enabled == ipv6Enabled) {
+        singboxProbeResults = singboxProbeResults + results
+        singboxProbePendingIds = singboxProbePendingIds - results.keys
+    }
+}
+
+private fun DesktopAppState.reportSingboxProbeFailure(failure: Exception) {
+    if (singboxServerProbe.busy) {
+        singboxProbeErrorMessage.setResource("desktop_operation_singbox_stop_failed")
+    } else {
+        singboxProbeError = failure.message ?: "Не удалось проверить серверы sing-box."
+    }
 }
 
 private fun DesktopAppState.finishSingboxProbe(generation: Long, reservation: AutoCloseable) {

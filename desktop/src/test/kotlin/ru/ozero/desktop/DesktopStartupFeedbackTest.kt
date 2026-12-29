@@ -14,8 +14,10 @@ internal class DesktopStartupFeedbackTest : MainDesktopActionFixture() {
     fun `the log retains the probe stage without endpoint credentials or user paths`() {
         val reason = "Сбой проверки DNS"
         assertEquals("Не удалось подключиться: $reason", startupLogMessage(Result.Exhausted(reason), "fallback"))
-        val detail = "$reason /home/private/profile.json https://private.test/?token=secret"
+        val path = fixturePosixPath("profile.json")
+        val detail = "$reason $path https://private.test/?token=secret"
         val log = startupLogMessage(Result.Exhausted(detail), "fallback")
+        assertFalse(path in log)
         assertFalse("private" in log)
         assertFalse("secret" in log)
     }
@@ -63,7 +65,7 @@ internal class DesktopStartupFeedbackTest : MainDesktopActionFixture() {
 
     @Test
     fun `raw details never become startup feedback even when appended to a known reason`() {
-        val privateMessage = "Нет доступа в интернет. /home/private/profile.json https://private.test/?token=secret"
+        val privateMessage = "Нет доступа в интернет. ${fixturePosixPath("profile.json")} https://private.test/?token=secret"
         with(desktop) {
             userPreferences = userPreferences.copy(languageTag = "en")
             finishDesktopConnect(Result.Exhausted(privateMessage), null, "SINGBOX")

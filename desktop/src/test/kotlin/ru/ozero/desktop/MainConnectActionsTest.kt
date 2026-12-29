@@ -159,7 +159,7 @@ internal class MainConnectActionsTest : MainDesktopActionFixture() {
         desktop.switchSessionsByOwner["POLICY"] = DesktopEngineSwitch.Session(
             readState = { State.VERIFIED },
             cancelStart = { error("Session already started") },
-            stop = { throw IOException("offline cleanup failed /home/private/token.json?key=secret") },
+            stop = { throw IOException("offline cleanup failed ${fixturePosixPath("token.json")}?key=secret") },
         )
         connect(id)
         awaitUi { errorFor(id) != null }

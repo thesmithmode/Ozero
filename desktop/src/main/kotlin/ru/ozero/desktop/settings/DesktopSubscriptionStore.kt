@@ -385,44 +385,22 @@ class DesktopSubscriptionStore internal constructor(
         require(group.profiles.map(DesktopSubscriptionProfile::id).distinct().size == group.profiles.size) {
             "Subscription profile IDs must be unique"
         }
-        group.profiles.forEach { profile ->
-            require(HEX_256.matches(profile.id)) { "Subscription profile ID is invalid" }
-            require(profile.id == profileId(group.id, profile.profileJson)) {
-                "Subscription profile ID does not match its data"
-            }
-            require(profile.name.isNotBlank() && profile.name.length <= MAX_PROFILE_NAME_LENGTH) {
-                "Subscription profile name is invalid"
-            }
-            require(profile.profileJson.toByteArray(Charsets.UTF_8).size <= MAX_PROFILE_BYTES) {
-                "Subscription profile exceeds the size limit"
-            }
-            val parsed = SingboxDesktopProfile.parse(profile.profileJson)
-            require(group.local || !parsed.manualOnly) { "Remote subscriptions cannot contain manual profiles" }
+        group.profiles.forEach { profile -> validateProfile(group, profile) }
+    }
+
+    private fun validateProfile(group: DesktopSubscriptionGroup, profile: DesktopSubscriptionProfile) {
+        require(HEX_256.matches(profile.id)) { "Subscription profile ID is invalid" }
+        require(profile.id == profileId(group.id, profile.profileJson)) {
+            "Subscription profile ID does not match its data"
         }
-    }
-
-    private fun requiredBoolean(value: JSONObject, key: String): Boolean = value.opt(key) as? Boolean
-        ?: throw IOException("Desktop subscription boolean is invalid")
-
-    private fun requiredInt(value: JSONObject, key: String): Int = try {
-        requiredNumber(value, key).intValueExact()
-    } catch (_: ArithmeticException) {
-        throw IOException("Desktop subscription number is invalid")
-    }
-
-    private fun requiredLong(value: JSONObject, key: String): Long = try {
-        requiredNumber(value, key).longValueExact()
-    } catch (_: ArithmeticException) {
-        throw IOException("Desktop subscription number is invalid")
-    }
-
-    private fun requiredNumber(value: JSONObject, key: String): BigDecimal {
-        val number = value.opt(key) as? Number ?: throw IOException("Desktop subscription number is invalid")
-        return try {
-            BigDecimal(number.toString())
-        } catch (_: NumberFormatException) {
-            throw IOException("Desktop subscription number is invalid")
+        require(profile.name.isNotBlank() && profile.name.length <= MAX_PROFILE_NAME_LENGTH) {
+            "Subscription profile name is invalid"
         }
+        require(profile.profileJson.toByteArray(Charsets.UTF_8).size <= MAX_PROFILE_BYTES) {
+            "Subscription profile exceeds the size limit"
+        }
+        val parsed = SingboxDesktopProfile.parse(profile.profileJson)
+        require(group.local || !parsed.manualOnly) { "Remote subscriptions cannot contain manual profiles" }
     }
 
     private fun createPrivateTempFile(parent: Path): Path = try {
@@ -478,6 +456,30 @@ class DesktopSubscriptionStore internal constructor(
         )
 
         fun newGroupId(): String = UUID.randomUUID().toString().replace("-", "")
+    }
+}
+
+private fun requiredBoolean(value: JSONObject, key: String): Boolean = value.opt(key) as? Boolean
+    ?: throw IOException("Desktop subscription boolean is invalid")
+
+private fun requiredInt(value: JSONObject, key: String): Int = try {
+    requiredNumber(value, key).intValueExact()
+} catch (_: ArithmeticException) {
+    throw IOException("Desktop subscription number is invalid")
+}
+
+private fun requiredLong(value: JSONObject, key: String): Long = try {
+    requiredNumber(value, key).longValueExact()
+} catch (_: ArithmeticException) {
+    throw IOException("Desktop subscription number is invalid")
+}
+
+private fun requiredNumber(value: JSONObject, key: String): BigDecimal {
+    val number = value.opt(key) as? Number ?: throw IOException("Desktop subscription number is invalid")
+    return try {
+        BigDecimal(number.toString())
+    } catch (_: NumberFormatException) {
+        throw IOException("Desktop subscription number is invalid")
     }
 }
 

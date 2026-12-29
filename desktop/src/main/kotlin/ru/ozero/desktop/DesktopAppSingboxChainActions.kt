@@ -7,12 +7,7 @@ internal fun DesktopAppState.changeSingboxChainMember(id: String, add: Boolean, 
     if (desktopBackupRestoring || refreshingSubscriptionId != null || !subscriptionStoreAvailable) return
     if (singboxChoicesBlocked(includeLive = true)) return
     val ids = userPreferences.singboxChainProfileIds
-    val present = subscriptionGroups.any { group -> group.profiles.any { it.id == id } }
-    if (missingSnapshot == null) {
-        if (!present) return
-    } else if (add || present || ids != missingSnapshot) return
-    if (add == (id in ids)) return
-    if (add && (selectedSubscriptionProfileId == null || id == selectedSubscriptionProfileId)) return
+    if (!canChangeChainMember(id, add, ids, missingSnapshot)) return
     if (add && ids.size >= MAX_SINGBOX_CHAIN_PROFILES) {
         profileSaveErrorMessage.setResource("desktop_action_chain_limit", MAX_SINGBOX_CHAIN_PROFILES)
         return
@@ -33,6 +28,17 @@ internal fun DesktopAppState.changeSingboxChainMember(id: String, add: Boolean, 
         userPreferences.copy(singboxChainProfileIds = updated),
         "desktop_action_chain_save",
     )
+}
+
+private fun DesktopAppState.canChangeChainMember(
+    id: String, add: Boolean, ids: List<String>, missingSnapshot: List<String>?,
+): Boolean {
+    val present = subscriptionGroups.any { group -> group.profiles.any { it.id == id } }
+    if (missingSnapshot == null) {
+        if (!present) return false
+    } else if (add || present || ids != missingSnapshot) return false
+    if (add == (id in ids)) return false
+    return !add || (selectedSubscriptionProfileId != null && id != selectedSubscriptionProfileId)
 }
 
 /** A stale row cannot reorder during an operation or with missing profiles. */

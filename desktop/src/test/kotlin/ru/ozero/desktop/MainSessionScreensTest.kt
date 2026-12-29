@@ -71,12 +71,13 @@ internal class MainSessionScreensTest : MainAppContentFixture() {
 
     @Test
     fun `GFVPN prefers local errors and ignores failures from unrelated sessions`() {
+        val privatePath = fixturePosixPath()
         content(SettingsDestination.GfVpn, configure = {
             userPreferences = userPreferences.copy(languageTag = "ru")
             proxyConnectionSnapshot = proxyConnectionSnapshot.copy(
                 engineId = "opera",
                 state = State.FAILED,
-                errorMessage = "Proxy failure /home/private/secret",
+                errorMessage = "Proxy failure $privatePath/secret",
             )
         }) { state ->
             click(onNodeWithContentDescription("Дополнительные настройки gfVPN"))
@@ -85,7 +86,7 @@ internal class MainSessionScreensTest : MainAppContentFixture() {
             settle()
             scrollLazy("messages", DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG)
             onNodeWithText("Не удалось подключить gfVPN.").assertExists()
-            onNodeWithText("/home/private", substring = true).assertDoesNotExist()
+            onNodeWithText(privatePath, substring = true).assertDoesNotExist()
             runOnIdle {
                 state.gfVpnErrorMessage.setResource("desktop_engine_gfvpn_save")
                 state.gfVpnStatusMessage.setResource("desktop_engine_gfvpn_measuring")

@@ -8,7 +8,7 @@ import ru.ozero.desktop.settings.DesktopStrings
 class DesktopPreferenceMessagesTest {
     @Test
     fun `unknown registration failures disclose no system details`() {
-        val error = "Access denied: /home/alex/.config/autostart/ozero.desktop"
+        val error = "Access denied: ${fixturePosixPath(".config", "autostart", "ozero.desktop")}"
         for (operation in listOf("desktop_login_enable", "desktop_login_disable", "desktop_login_save")) {
             assertEquals(operation, loginMessageKey(error, operation))
             assertEquals(operation, loginMessageKey(null, operation))

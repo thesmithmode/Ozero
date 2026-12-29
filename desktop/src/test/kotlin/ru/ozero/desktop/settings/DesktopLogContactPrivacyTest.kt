@@ -10,6 +10,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import ru.ozero.desktop.fixturePosixPath
 
 class DesktopLogContactPrivacyTest {
     @TempDir
@@ -53,7 +54,7 @@ class DesktopLogContactPrivacyTest {
 
     @Test
     fun `connection diagnostics never show arbitrary Cyrillic details`() {
-        val message = "Ошибка пользователя Иван: /home/ivan/private и secret.example.invalid"
+        val message = "Ошибка пользователя: ${fixturePosixPath("sandbox")} и secret.example.invalid"
         assertEquals(
             "Не удалось выполнить операцию VPN. Подробности и причина ошибки доступны в журнале.",
             DesktopConnectionDiagnostics.sanitizeMessage(message, "fallback"),

@@ -57,38 +57,8 @@ class DesktopAppSubscriptionRemovalTest {
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
     fun `removing selected subscription clears saved profile and prevents stale reconnect`() {
-        val groupId = DesktopSubscriptionStore.newGroupId()
-        val profileJson = """
-            {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],
-             "outbounds":[{"type":"vless","server":"node.example","server_port":443,
-             "uuid":"00000000-0000-4000-8000-000000000000"}]}
-        """.trimIndent()
-        val profile = DesktopSubscriptionProfile(
-            id = DesktopSubscriptionStore.profileId(groupId, profileJson),
-            name = "Cached primary",
-            profileJson = profileJson,
-        )
-        DesktopSubscriptionStore().save(
-            listOf(
-                DesktopSubscriptionGroup(
-                    id = groupId,
-                    name = "Cached local source",
-                    url = "http://127.0.0.1:1/subscription",
-                    autoUpdate = false,
-                    lastUpdated = 1,
-                    serverCount = 1,
-                    profiles = listOf(profile),
-                ),
-            ),
-        )
+        val (groupId, profile) = saveSelectedSubscription()
         val preferencesStore = DesktopPreferencesStore()
-        preferencesStore.save(
-            DesktopUserPreferences(
-                lastEngineId = "singbox",
-                manualEngineId = "SINGBOX",
-                selectedServerId = "sb-${profile.id}",
-            ),
-        )
 
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
@@ -134,6 +104,42 @@ class DesktopAppSubscriptionRemovalTest {
                 }
             }
         }
+    }
+
+    private fun saveSelectedSubscription(): Pair<String, DesktopSubscriptionProfile> {
+        val groupId = DesktopSubscriptionStore.newGroupId()
+        val profileJson = """
+            {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],
+             "outbounds":[{"type":"vless","server":"node.example","server_port":443,
+             "uuid":"00000000-0000-4000-8000-000000000000"}]}
+        """.trimIndent()
+        val profile = DesktopSubscriptionProfile(
+            id = DesktopSubscriptionStore.profileId(groupId, profileJson),
+            name = "Cached primary",
+            profileJson = profileJson,
+        )
+        DesktopSubscriptionStore().save(
+            listOf(
+                DesktopSubscriptionGroup(
+                    id = groupId,
+                    name = "Cached local source",
+                    url = "http://127.0.0.1:1/subscription",
+                    autoUpdate = false,
+                    lastUpdated = 1,
+                    serverCount = 1,
+                    profiles = listOf(profile),
+                ),
+            ),
+        )
+        val preferencesStore = DesktopPreferencesStore()
+        preferencesStore.save(
+            DesktopUserPreferences(
+                lastEngineId = "singbox",
+                manualEngineId = "SINGBOX",
+                selectedServerId = "sb-${profile.id}",
+            ),
+        )
+        return groupId to profile
     }
 
     private fun ComposeUiTest.openSingboxSettings(settingsScroll: LazyListState) {

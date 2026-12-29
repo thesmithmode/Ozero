@@ -78,17 +78,18 @@ private fun DesktopAppState.retryDesktopSelection(
     homeFailureCleanupComplete = false
     return startDesktopSelection(priority, null, prompt, confirmedRoute, guard, operaGuard, control) { attempt ->
         control?.bind { autoConnectCoordinator.cancel(attempt) }
-    }.thenApply { result ->
-        when (result) {
-            is DesktopAutoConnectCoordinator.Result.Connected -> DesktopEngineStartOutcome.Started
-            is DesktopAutoConnectCoordinator.Result.Exhausted ->
-                DesktopEngineStartOutcome.Failed(result.cleanupComplete, result.lastFailure)
-            is DesktopAutoConnectCoordinator.Result.Blocked -> DesktopEngineStartOutcome.Failed(false, result.message)
-            DesktopAutoConnectCoordinator.Result.Cancelled -> DesktopEngineStartOutcome.Cancelled
-            DesktopAutoConnectCoordinator.Result.AlreadyRunning -> DesktopEngineStartOutcome.Rejected
-        }
-    }
+    }.thenApply(::handoverStartOutcome)
 }
+
+private fun handoverStartOutcome(result: DesktopAutoConnectCoordinator.Result): DesktopEngineStartOutcome =
+    when (result) {
+        is DesktopAutoConnectCoordinator.Result.Connected -> DesktopEngineStartOutcome.Started
+        is DesktopAutoConnectCoordinator.Result.Exhausted ->
+            DesktopEngineStartOutcome.Failed(result.cleanupComplete, result.lastFailure)
+        is DesktopAutoConnectCoordinator.Result.Blocked -> DesktopEngineStartOutcome.Failed(false, result.message)
+        DesktopAutoConnectCoordinator.Result.Cancelled -> DesktopEngineStartOutcome.Cancelled
+        DesktopAutoConnectCoordinator.Result.AlreadyRunning -> DesktopEngineStartOutcome.Rejected
+    }
 
 internal fun DesktopAppState.cancelHandoverOwnedAttempt(
     owner: DesktopEngineSwitch.Cancellation,

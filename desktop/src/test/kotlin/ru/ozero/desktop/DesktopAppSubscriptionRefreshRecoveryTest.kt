@@ -66,62 +66,11 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
         DesktopPreferencesStore().save(DesktopUserPreferences())
         val requests = AtomicInteger()
         val responseWritten = CountDownLatch(1)
-        val response = Base64.getEncoder().encodeToString(
-            (
-                "vless://00000000-0000-4000-8000-000000000000@fresh.example:443?" +
-                    "encryption=none&security=tls&sni=fresh.example#FreshPrimary"
-                ).toByteArray(),
-        )
-        val responseBytes = response.toByteArray()
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
-            createContext("/subscription") { exchange ->
-                requests.incrementAndGet()
-                try {
-                    exchange.sendResponseHeaders(200, responseBytes.size.toLong())
-                    exchange.responseBody.use { it.write(responseBytes) }
-                } finally {
-                    responseWritten.countDown()
-                    exchange.close()
-                }
-            }
-            start()
-        }
+        val server = startRefreshServer(requests, responseWritten)
 
         try {
-            val groupId = DesktopSubscriptionStore.newGroupId()
-            val cachedJson = """
-                {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],
-                 "outbounds":[{"type":"vless","server":"cached.example","server_port":443,
-                 "uuid":"00000000-0000-4000-8000-000000000000"}]}
-            """.trimIndent()
-            val cachedProfile = DesktopSubscriptionProfile(
-                id = DesktopSubscriptionStore.profileId(groupId, cachedJson),
-                name = "Cached primary",
-                profileJson = cachedJson,
-            )
-            DesktopSubscriptionStore().save(
-                listOf(
-                    DesktopSubscriptionGroup(
-                        id = groupId,
-                        name = "Local refresh source",
-                        url = "http://127.0.0.1:${server.address.port}/subscription",
-                        autoUpdate = false,
-                        lastUpdated = 1,
-                        lastAttemptAt = 2,
-                        lastRefreshErrorCode = "http",
-                        serverCount = 1,
-                        profiles = listOf(cachedProfile),
-                    ),
-                ),
-            )
+            val (groupId, cachedProfile) = saveCachedSubscription(server.address.port)
             val preferencesStore = DesktopPreferencesStore()
-            preferencesStore.save(
-                DesktopUserPreferences(
-                    lastEngineId = "singbox",
-                    manualEngineId = "SINGBOX",
-                    selectedServerId = "sb-${cachedProfile.id}",
-                ),
-            )
 
             DesktopAppTestFixture(home).use { fixture ->
                 runComposeUiTest {
@@ -175,6 +124,66 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
         } finally {
             server.stop(0)
         }
+    }
+
+    private fun startRefreshServer(requests: AtomicInteger, responseWritten: CountDownLatch): HttpServer {
+        val response = Base64.getEncoder().encodeToString(
+            (
+                "vless://00000000-0000-4000-8000-000000000000@fresh.example:443?" +
+                    "encryption=none&security=tls&sni=fresh.example#FreshPrimary"
+                ).toByteArray(),
+        )
+        val responseBytes = response.toByteArray()
+        return HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/subscription") { exchange ->
+                requests.incrementAndGet()
+                try {
+                    exchange.sendResponseHeaders(200, responseBytes.size.toLong())
+                    exchange.responseBody.use { it.write(responseBytes) }
+                } finally {
+                    responseWritten.countDown()
+                    exchange.close()
+                }
+            }
+            start()
+        }
+    }
+
+    private fun saveCachedSubscription(port: Int): Pair<String, DesktopSubscriptionProfile> {
+        val groupId = DesktopSubscriptionStore.newGroupId()
+        val cachedJson = """
+            {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],
+             "outbounds":[{"type":"vless","server":"cached.example","server_port":443,
+             "uuid":"00000000-0000-4000-8000-000000000000"}]}
+        """.trimIndent()
+        val cachedProfile = DesktopSubscriptionProfile(
+            id = DesktopSubscriptionStore.profileId(groupId, cachedJson),
+            name = "Cached primary",
+            profileJson = cachedJson,
+        )
+        DesktopSubscriptionStore().save(
+            listOf(
+                DesktopSubscriptionGroup(
+                    id = groupId,
+                    name = "Local refresh source",
+                    url = "http://127.0.0.1:$port/subscription",
+                    autoUpdate = false,
+                    lastUpdated = 1,
+                    lastAttemptAt = 2,
+                    lastRefreshErrorCode = "http",
+                    serverCount = 1,
+                    profiles = listOf(cachedProfile),
+                ),
+            ),
+        )
+        DesktopPreferencesStore().save(
+            DesktopUserPreferences(
+                lastEngineId = "singbox",
+                manualEngineId = "SINGBOX",
+                selectedServerId = "sb-${cachedProfile.id}",
+            ),
+        )
+        return groupId to cachedProfile
     }
 
     private fun ComposeUiTest.openSingboxSettings(settingsScroll: LazyListState) {
