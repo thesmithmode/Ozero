@@ -170,7 +170,7 @@ class SingboxSelectionComparisonScreenshotTest {
                             byeDpiChainAvailable = true,
                             onByeDpiChainChange = { chainEnabled.value = it },
                         ),
-                        onImport = {},
+                        onImport = { false },
                         onSaveSelection = {},
                     )
                 }

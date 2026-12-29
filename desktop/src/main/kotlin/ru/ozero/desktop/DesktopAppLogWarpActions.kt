@@ -457,14 +457,14 @@ internal val DesktopAppState.cancelWarpProfileGeneration: () -> Unit get() = {
     warpRegistrationJob?.cancel()
 }
 
-internal val DesktopAppState.importSingboxProfile: () -> Unit get() = { startSingboxProfileImport() }
+internal val DesktopAppState.importSingboxProfile: () -> Boolean get() = { startSingboxProfileImport() }
 
 internal fun DesktopAppState.startSingboxProfileImport(
     read: (File) -> SingboxDesktopProfile = { SingboxDesktopProfile.read(it.toPath()) },
-) {
-    if (singboxProfileImportJob?.isActive == true || singboxProfileChangeBlocked()) return
-    val file = ui.chooseSingboxProfileFile(userPreferences.languageTag) ?: return
-    if (singboxProfileImportJob?.isActive == true || singboxProfileChangeBlocked()) return
+): Boolean {
+    if (singboxProfileImportJob?.isActive == true || singboxProfileChangeBlocked()) return false
+    val file = ui.chooseSingboxProfileFile(userPreferences.languageTag) ?: return false
+    if (singboxProfileImportJob?.isActive == true || singboxProfileChangeBlocked()) return false
     val originalProfile = profile
     val originalSelection = userPreferences.singboxSelectionId
     val originalEngine = userPreferences.lastEngineId
@@ -490,4 +490,5 @@ internal fun DesktopAppState.startSingboxProfileImport(
             },
         )
     }
+    return true
 }

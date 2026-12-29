@@ -193,7 +193,7 @@ internal fun SingboxProfileSettingsScreen(
     subscriptionActions: SingboxSubscriptionActions = SingboxSubscriptionActions(),
     selection: SingboxSubscriptionSelection = SingboxSubscriptionSelection(),
     onSelectImportedProfile: (SingboxDesktopProfile) -> Unit = {},
-    onImport: () -> Unit,
+    onImport: () -> Boolean,
     onSaveSelection: () -> Unit,
     isCurrentImportedProfile: (SingboxDesktopProfile) -> Boolean = { true },
 ) {

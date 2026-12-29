@@ -56,7 +56,7 @@ class SingboxConnectedChoicesComposeTest {
                                 ids.value = ids.value.reversed()
                             },
                         ),
-                        onImport = {}, onSaveSelection = {},
+                        onImport = { false }, onSaveSelection = {},
                     )
                 }
             }

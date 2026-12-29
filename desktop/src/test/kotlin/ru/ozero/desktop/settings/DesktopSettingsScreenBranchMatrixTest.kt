@@ -175,7 +175,7 @@ class DesktopSettingsScreenBranchMatrixTest {
                                 true
                             },
                         ),
-                        onImport = { events += "import" },
+                        onImport = { events += "import"; true },
                         onSaveSelection = { events += "save" },
                     )
                 }
@@ -367,7 +367,7 @@ class DesktopSettingsScreenBranchMatrixTest {
                         actions = WarpProfileActions(
                             onGenerate = {},
                             onCancelGenerate = {},
-                            onImport = {},
+                            onImport = { false },
                             onSelect = {},
                             onEdit = { false },
                             onDelete = {},

@@ -236,7 +236,7 @@ class DesktopSettingsArchiveFlowTest {
                                         true
                                     },
                                 ),
-                                onImport = {}, onSaveSelection = {},
+                                onImport = { false }, onSaveSelection = {},
                             )
                         }
                     }

@@ -686,7 +686,7 @@ class SingboxSubscriptionPolicyScreenTest {
                     ),
                     importInputs = SingboxImportInputs(null, null, null, null, null),
                     connectionSnapshot = stopped,
-                    onImport = {},
+                    onImport = { false },
                     onSaveSelection = {},
                 )
             }
@@ -1585,7 +1585,7 @@ private fun ComposeUiTest.render(
                         automaticUnavailable = model.automaticUnavailable,
                     ),
                     onSelectImportedProfile = { events += "imported:${it.socksPort}" },
-                    onImport = { events += "import" },
+                    onImport = { events += "import"; true },
                     onSaveSelection = { events += "save" },
                 )
             }

@@ -42,7 +42,7 @@ class SingboxImportComparisonScreenshotTest {
                         ),
                         subscriptionState = SingboxSubscriptionState(),
                         selection = SingboxSubscriptionSelection(automaticSelected = true),
-                        onImport = {}, onSaveSelection = {},
+                        onImport = { false }, onSaveSelection = {},
                     )
                 }
             }
@@ -91,7 +91,7 @@ class SingboxImportComparisonScreenshotTest {
                         ),
                         subscriptionState = SingboxSubscriptionState(subscriptions = listOf(group)),
                         selection = SingboxSubscriptionSelection(automaticSelected = true),
-                        onImport = {}, onSaveSelection = {},
+                        onImport = { false }, onSaveSelection = {},
                     )
                 }
             }

@@ -47,7 +47,7 @@ class SingboxScreenOrderingTest {
                         ),
                         subscriptionState = SingboxSubscriptionState(subscriptions = listOf(group)),
                         selection = SingboxSubscriptionSelection(selectedSubscriptionProfileId = selected),
-                        onImport = { imports++ },
+                        onImport = { imports++; true },
                         onSaveSelection = {},
                     )
                 }

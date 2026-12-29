@@ -34,7 +34,7 @@ internal data class DesktopSingboxMainInputs(
 internal data class DesktopSingboxMainActions(
     val subscriptions: SingboxSubscriptionActions,
     val selectImported: (SingboxDesktopProfile) -> Unit,
-    val importFile: () -> Unit,
+    val importFile: () -> Boolean,
     val saveSelection: () -> Unit,
     val isCurrentImportedProfile: (SingboxDesktopProfile) -> Boolean,
 )
@@ -228,8 +228,7 @@ private fun desktopSingboxActions(
         confirmManual = { confirmDesktopManualLinks(access, dialogs, actions.subscriptions) },
         importFile = {
             if (access.canImport) {
-                actions.importFile()
-                dialogs.profileDialog = true
+                dialogs.profileDialog = actions.importFile()
             }
         },
         confirmInsecure = {},
