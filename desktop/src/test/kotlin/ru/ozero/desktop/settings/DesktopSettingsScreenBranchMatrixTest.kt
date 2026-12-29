@@ -273,12 +273,14 @@ class DesktopSettingsScreenBranchMatrixTest {
         runOnIdle { setPreferencesError("Preferences diagnostic") }
         singboxText("Import diagnostic").assertExists()
         singboxText("Preferences diagnostic").assertExists()
-        runOnIdle { setPreferencesError(null) }
+        runOnIdle {
+            setPreferencesError(null)
+            setSubscriptionError("Global subscription diagnostic")
+        }
         onNodeWithText("Отмена").performClick()
         onNodeWithTag("singbox_advanced_back").performClick()
         openSingboxAdvancedMenu()
         onNodeWithText("Состояние").performClick()
-        runOnIdle { setSubscriptionError("Global subscription diagnostic") }
         singboxText("Global subscription diagnostic").assertExists()
         runOnIdle { setSubscriptionError(null) }
         onNodeWithText("Отмена").performClick()
