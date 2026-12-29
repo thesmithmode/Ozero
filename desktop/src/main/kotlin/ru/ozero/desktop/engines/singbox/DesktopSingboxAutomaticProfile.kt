@@ -309,19 +309,23 @@ private fun validateAutomaticTransport(transport: JSONObject) {
     }
     require(transport.keys().asSequence().all { it in fields })
     for (key in transport.keys()) {
-        val value = transport.get(key)
-        when {
-            key == "max_early_data" -> require(value is Number && value.exactSingboxInt() >= 0)
-            // All three pinned HTTP transports call URLSetPath, which rejects a
-            // malformed percent escape even in the raw query or fragment.
-            key == "path" -> require(value is String && ConfigBuilder.supportsNativeHttpPath(value))
-            key == "headers" -> require(
-                value is JSONObject && value.keys().asSequence().all { it == "Host" && value.get(it) is String },
-            )
-            key == "host" && transport.optString("type") == "http" ->
-                require(value is JSONArray && (0 until value.length()).all { value.get(it) is String })
-            else -> require(value is String)
-        }
+        validateAutomaticTransportField(transport, key)
+    }
+}
+
+private fun validateAutomaticTransportField(transport: JSONObject, key: String) {
+    val value = transport.get(key)
+    when {
+        key == "max_early_data" -> require(value is Number && value.exactSingboxInt() >= 0)
+        // All three pinned HTTP transports call URLSetPath, which rejects a
+        // malformed percent escape even in the raw query or fragment.
+        key == "path" -> require(value is String && ConfigBuilder.supportsNativeHttpPath(value))
+        key == "headers" -> require(
+            value is JSONObject && value.keys().asSequence().all { it == "Host" && value.get(it) is String },
+        )
+        key == "host" && transport.optString("type") == "http" ->
+            require(value is JSONArray && (0 until value.length()).all { value.get(it) is String })
+        else -> require(value is String)
     }
 }
 

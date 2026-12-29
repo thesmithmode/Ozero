@@ -127,18 +127,7 @@ internal class DesktopSingboxAutomaticProfileTest {
     @Test
     fun `corrupt protocol entries do not poison an otherwise usable automatic pool`() {
         val group = autoSubscription("healthy.example", "cached.example")
-        val original = group.profiles[1]
-        fun altered(type: String, fields: Map<String, Any>): DesktopSubscriptionProfile {
-            val root = JSONObject(original.profileJson)
-            val outbound = root.getJSONArray("outbounds").getJSONObject(0)
-            outbound.keys().asSequence().toList().filterNot {
-                it in setOf("tag", "server", "server_port")
-            }.forEach(outbound::remove)
-            outbound.put("type", type)
-            fields.forEach { (key, value) -> outbound.put(key, value) }
-            return original.copy(profileJson = root.toString())
-        }
-        val healthy = group.profiles[0]
+        fun altered(type: String, fields: Map<String, Any>) = alteredProtocol(group.profiles[1], type, fields)
         val key256 = Base64.getEncoder().encodeToString(ByteArray(32))
         val valid = listOf(
             altered("vless", mapOf("uuid" to "named-id", "flow" to "xtls-rprx-vision", "packet_encoding" to "xudp")),
@@ -200,6 +189,30 @@ internal class DesktopSingboxAutomaticProfileTest {
                 mapOf("method" to "2022-blake3-aes-256-gcm", "password" to "AAAAAAAAAAAAAAAAAAAAAA=="),
             ),
         )
+        assertProtocolCandidates(group, valid, invalid)
+    }
+
+    private fun alteredProtocol(
+        original: DesktopSubscriptionProfile,
+        type: String,
+        fields: Map<String, Any>,
+    ): DesktopSubscriptionProfile {
+        val root = JSONObject(original.profileJson)
+        val outbound = root.getJSONArray("outbounds").getJSONObject(0)
+        outbound.keys().asSequence().toList().filterNot {
+            it in setOf("tag", "server", "server_port")
+        }.forEach(outbound::remove)
+        outbound.put("type", type)
+        fields.forEach { (key, value) -> outbound.put(key, value) }
+        return original.copy(profileJson = root.toString())
+    }
+
+    private fun assertProtocolCandidates(
+        group: DesktopSubscriptionGroup,
+        valid: List<DesktopSubscriptionProfile>,
+        invalid: List<DesktopSubscriptionProfile>,
+    ) {
+        val healthy = group.profiles[0]
         for (candidate in valid) {
             val catalog = listOf(group.copy(profiles = listOf(healthy, candidate)))
             assertEquals(2, createDesktopSingboxAutomaticPlan(catalog, emptyList(), false).candidateCount)
