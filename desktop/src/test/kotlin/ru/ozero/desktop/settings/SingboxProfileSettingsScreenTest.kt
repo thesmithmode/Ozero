@@ -835,7 +835,8 @@ class SingboxSubscriptionSettingsScreenTest {
         verifySubscriptionInitialState()
 
         addAction("Загрузить из файла").performClick()
-        closeLocalProfile()
+        onNodeWithText("Отмена").performClick()
+        onNodeWithTag("singbox_advanced_back").assertDoesNotExist()
         onNodeWithTag("singbox_refresh_all_button").performClick()
         refreshGroup("first").performClick()
         groupMenuAction("first", "Переместить вверх").assertIsNotEnabled()
@@ -1030,7 +1031,8 @@ class SingboxSubscriptionSettingsScreenTest {
         update(Model(savedProfileId = "gone", snapshot = stopped))
         singboxText("Ранее выбранный профиль sing-box недоступен.", substring = true).assertExists()
 
-        closeLocalProfile()
+        onNodeWithText("Отмена").performClick()
+        onNodeWithTag("singbox_advanced_back").assertDoesNotExist()
         val active = Model(
             snapshot = stopped.copy(state = DesktopVpnController.State.ACTIVE_UNVERIFIED),
             tunStatusKey = null,
@@ -1383,8 +1385,11 @@ class SingboxSubscriptionSettingsScreenTest {
         val url = prefix + "x".repeat(4096 - prefix.length)
         addAction("Добавить подписку").performClick()
         singboxNode(hasSetTextAction() and hasText("Название")).performTextReplacement(name + "extra")
-        onNodeWithTag("singbox_add_group_confirm").assertIsNotEnabled()
+        onNodeWithTag("singbox_add_group_confirm").assertIsEnabled().performClick()
+        onNodeWithText("Укажите URL подписки").assertExists()
+        assertTrue(events.isEmpty(), events.toString())
         singboxNode(hasSetTextAction() and hasText("URL подписки")).performTextReplacement(url + "extra")
+        onNodeWithText("Укажите URL подписки").assertDoesNotExist()
         update(initial.copy(refreshing = AUTO_SUBSCRIPTIONS_REFRESH_ID))
         onNodeWithTag("singbox_add_group_confirm").assertIsNotEnabled()
         singboxText("Название").assertIsNotEnabled()
@@ -1607,7 +1612,15 @@ private fun testSubscriptionActions(
         events.add("manual:$name:$links")
         !model().manualSaveFailure
     },
-    onAddSubscription = { name, url -> events.add("add:$name:$url") },
+    onAddSubscription = { name, url ->
+        if (url.isBlank()) {
+            update(model().copy(addSubscriptionError = "Укажите URL подписки"))
+            false
+        } else {
+            events.add("add:$name:$url")
+        }
+    },
+    onClearAddSubscriptionError = { update(model().copy(addSubscriptionError = null)) },
     onEditSubscription = { id, name, url -> events.add("edit:$id:$name:$url") },
     onRefreshSubscription = { events += "refresh:$it" },
     onRefreshAllSubscriptions = { events += "refreshAll" },
