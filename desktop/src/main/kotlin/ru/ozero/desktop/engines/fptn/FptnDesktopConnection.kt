@@ -217,9 +217,9 @@ class FptnDesktopConnection private constructor(
             return
         }
         val accepted = synchronized(lock) {
+            val unavailable = closed || disconnectQueued
             if (
-                closed ||
-                disconnectQueued ||
+                unavailable ||
                 operation != null ||
                 !isIdle()
             ) {
@@ -232,10 +232,12 @@ class FptnDesktopConnection private constructor(
                 errorMessage = null
                 diagnosticFailure = null
                 publishSnapshot()
-                executor.execute(ConnectAttempt(
-                    token, candidates, sni, bypassLan, routingMode, completion, policyGroupId,
-                    censorshipStrategy, automatic,
-                ))
+                executor.execute(
+                    ConnectAttempt(
+                        token, candidates, sni, bypassLan, routingMode, completion, policyGroupId,
+                        censorshipStrategy, automatic,
+                    ),
+                )
                 true
             }
         }
@@ -1244,7 +1246,11 @@ internal class FptnStartAttemptCompletion {
         } else if (result == FptnDesktopConnection.StartAttemptResult.CANCELLED) {
             cancelled()
         } else {
-            failed(cleanupLeaseRetained = result == FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED)
+            failed(
+                cleanupLeaseRetained =
+                    result ==
+                    FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED,
+            )
         }
     }
 
