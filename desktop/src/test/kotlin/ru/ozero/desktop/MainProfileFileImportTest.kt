@@ -68,6 +68,8 @@ internal class MainProfileFileImportTest : MainOrchestrationFixture() {
             fixture.singboxProfileFile = null
             closeSingboxDialog()
             openSingboxAdd("Загрузить из файла")
+            onNodeWithText("Сохранить выбранный профиль").assertDoesNotExist()
+            openSingboxMore("Локальный профиль")
             onNodeWithText("Сохранить выбранный профиль").assertExists()
             blockWrites(DesktopPaths.current.preferences()) {
                 click("Сохранить выбранный профиль")
