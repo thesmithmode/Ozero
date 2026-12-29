@@ -55,23 +55,10 @@ internal class AndroidSingboxBackup private constructor(
             require(pinned == null || pinned > 0 && pinned == selected)
             val chainIds = oldChainIds(root.getJSONArray("chain"))
             val protected = (chainIds + listOfNotNull(selected?.takeIf { it > 0 }, pinned)).toSet()
-            val idMap = mutableMapOf<Long, DesktopSubscriptionProfile>()
-            val seenIds = mutableSetOf<Long>()
-            val groupIds = mutableMapOf<String, String>()
-            var paused = false
-            val groups = (0 until groupsJson.length()).map { index ->
-                val source = groupsJson.getJSONObject(index)
-                val group = restoreGroup(source, index, protected, seenIds, idMap)
-                if (source.has("id")) {
-                    val oldId = source.get("id").toString()
-                    require(oldId.isNotBlank() && groupIds.put(oldId, group.id) == null)
-                }
-                if (source.getBoolean("autoUpdate") && source.getBoolean("whenConnected") && !group.local) {
-                    paused = true
-                }
-                group
-            }
-            DesktopSubscriptionStore().validateForBackup(groups)
+            val restored = restoreGroups(groupsJson, protected)
+            val groups = restored.groups
+            val idMap = restored.idMap
+            val groupIds = restored.groupIds
             val chain = chainIds.map { requireNotNull(idMap[it]) { "Missing Android Sing-box chain member" }.id }
             require(chain.distinct().size == chain.size) { "Duplicate Android Sing-box chain member" }
             val standalone = if (root.has("standalone")) {
@@ -100,8 +87,36 @@ internal class AndroidSingboxBackup private constructor(
             val byeDpi = if (root.has("byeDpiUpstream")) root.getBoolean("byeDpiUpstream") else false
             return AndroidSingboxBackup(
                 groups, standalone, active, selectionId, selected == -1L, chain,
-                autoGroup, pinnedProfile, excluded, byeDpi, paused, omitted,
+                autoGroup, pinnedProfile, excluded, byeDpi, restored.paused, omitted,
             )
+        }
+
+        private class RestoredGroups(
+            val groups: List<DesktopSubscriptionGroup>,
+            val idMap: Map<Long, DesktopSubscriptionProfile>,
+            val groupIds: Map<String, String>,
+            val paused: Boolean,
+        )
+
+        private fun restoreGroups(groupsJson: JSONArray, protected: Set<Long>): RestoredGroups {
+            val idMap = mutableMapOf<Long, DesktopSubscriptionProfile>()
+            val seenIds = mutableSetOf<Long>()
+            val groupIds = mutableMapOf<String, String>()
+            var paused = false
+            val groups = (0 until groupsJson.length()).map { index ->
+                val source = groupsJson.getJSONObject(index)
+                val group = restoreGroup(source, index, protected, seenIds, idMap)
+                if (source.has("id")) {
+                    val oldId = source.get("id").toString()
+                    require(oldId.isNotBlank() && groupIds.put(oldId, group.id) == null)
+                }
+                if (source.getBoolean("autoUpdate") && source.getBoolean("whenConnected") && !group.local) {
+                    paused = true
+                }
+                group
+            }
+            DesktopSubscriptionStore().validateForBackup(groups)
+            return RestoredGroups(groups, idMap, groupIds, paused)
         }
 
         private fun excludedCountries(root: JSONObject, groupIds: Map<String, String>): Map<String, Set<String>> {
