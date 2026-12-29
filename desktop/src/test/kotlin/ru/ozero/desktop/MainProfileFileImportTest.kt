@@ -1,7 +1,9 @@
 package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -108,13 +110,13 @@ internal class MainProfileFileImportTest : MainOrchestrationFixture() {
             onNodeWithText("Не удалось прочитать JSON-файл профиля.").assertExists()
             closeSingboxDialog()
             expandGroup(source)
-            profileAction(source, selected, "Выбран").assertIsNotEnabled()
+            profileAction(source, selected, "Выбран").assertIsSelected().assertIsEnabled()
             singboxText(selected.name).assertExists()
             invalid.writeText("")
             openSingboxAdd("Загрузить из файла")
             awaitMessage("The sing-box JSON profile is empty.")
             closeSingboxDialog()
-            profileAction(source, selected, "Выбран").assertIsNotEnabled()
+            profileAction(source, selected, "Выбран").assertIsSelected().assertIsEnabled()
             assertEquals(initial, prefs.load())
             invalid.writeText(selected.profileJson.replace("node0.example", "manual.example"))
             openSingboxAdd("Загрузить из файла")

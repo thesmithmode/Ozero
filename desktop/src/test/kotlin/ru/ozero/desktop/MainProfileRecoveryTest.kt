@@ -38,7 +38,7 @@ internal class MainProfileRecoveryTest : MainOrchestrationFixture() {
         val original = localWarpSlot("Original")
         store.save(listOf(original))
         val persisted = store.load().single().profile.render()
-        app(SettingsDestination.Warp) {
+        app(SettingsDestination.Warp) { state ->
             click(warpProfileAction("Original", edit = true))
             onNode(hasSetTextAction() and hasText("1280")).performTextReplacement("bad-mtu")
             settle()
@@ -49,7 +49,8 @@ internal class MainProfileRecoveryTest : MainOrchestrationFixture() {
             settle()
             blockWrites(DesktopPaths.current.warpProfiles()) {
                 click("Сохранить")
-                onNodeWithText("Не удалось безопасно сохранить профиль WARP.").assertExists()
+                onNodeWithText("Проверьте значения и сохранение профиля.").assertExists()
+                runOnIdle { assertEquals("Не удалось безопасно сохранить профиль WARP.", state.warpProfileError) }
             }
             assertEquals(persisted, store.load().single().profile.render())
             click("Сохранить")

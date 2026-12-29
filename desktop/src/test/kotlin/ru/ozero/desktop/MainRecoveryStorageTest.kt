@@ -2,7 +2,7 @@ package ru.ozero.desktop
 
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -72,7 +72,7 @@ internal class MainRecoveryStorageTest : MainOrchestrationFixture() {
             assertEquals(before, store.load())
             assertEquals(group, DesktopSubscriptionStore().load().single())
             click(profileAction(group, imported, "Выбрать"))
-            profileAction(group, imported, "Выбран").assertIsNotEnabled()
+            profileAction(group, imported, "Выбран").assertIsSelected()
             val selected = checkNotNull(store.load().singboxSelectionId)
             assertTrue(selected.matches(Regex("sb-[a-f0-9]{64}")))
             assertEquals("sb-${imported.id}", selected)
@@ -86,7 +86,7 @@ internal class MainRecoveryStorageTest : MainOrchestrationFixture() {
             assertTrue(address in imported.profileJson)
             assertEquals("sb-${imported.id}", store.load().singboxSelectionId)
             expandGroup(group)
-            profileAction(group, imported, "Выбран").assertIsNotEnabled()
+            profileAction(group, imported, "Выбран").assertIsSelected()
         }
     }
 

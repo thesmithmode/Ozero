@@ -3,8 +3,11 @@ package ru.ozero.desktop
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextReplacement
@@ -117,7 +120,7 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
         app(SettingsDestination.Singbox) {
             blockWrites(DesktopPaths.current.preferences()) {
                 click(onNodeWithTag("singbox_refresh_all_button"))
-                openSingboxMore("Состояние")
+                openSingboxMore("Локальный профиль")
                 awaitMessage("Обновите выбор sing-box: сервер из подписки изменился.")
                 closeSingboxDialog()
             }
@@ -196,7 +199,12 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
             val accept = "Доверять и повторить"
             openGroupDetails(group)
             click(onNodeWithText(review))
-            click("Отмена")
+            click(
+                onNode(
+                    hasText("Отмена") and
+                        hasAnyAncestor(isDialog() and hasAnyDescendant(hasText("Недействительный сертификат"))),
+                ),
+            )
             assertEquals(group, store.load().single())
             blockWrites(DesktopPaths.current.subscriptions()) {
                 click(onNodeWithText(review))

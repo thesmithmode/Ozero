@@ -127,9 +127,10 @@ internal class MainSubscriptionEditorContentTest : MainAppContentFixture() {
             assertEquals(chain, state.preferencesStore.load().singboxChainProfileIds)
             assertEquals("В цепочке может быть не более 8 узлов.", state.profileSaveError)
             click(profileAction(groups.first(), profiles[1], "Узел 1"))
-            openSingboxMore("Состояние")
+            click(onNodeWithTag("singbox_advanced_settings_button"))
+            onNodeWithTag("singbox_advanced_more_button").assertDoesNotExist()
             onNodeWithText("Достигнут лимит: 8 узлов.").assertDoesNotExist()
-            closeSingboxDialog()
+            click(onNodeWithTag("singbox_advanced_back"))
             click(profileAction(groups.last(), profiles.last(), "Добавить в цепочку"))
             assertEquals(chain.drop(1) + profiles.last().id, state.preferencesStore.load().singboxChainProfileIds)
         }

@@ -142,7 +142,7 @@ class DesktopProtectedProfileStorageTest {
     }
 
     @Test
-    fun `explicit save can replace an oversized legacy file`() {
+    fun `explicit recovery can replace an oversized legacy file`() {
         val localPath = directory.resolve("oversized-local.json")
         Files.write(localPath, ByteArray(2 * 1024 * 1024 + 1))
         val local = DesktopSingboxProfileStore(localPath, DesktopProtectedStoreCodec(null))
@@ -150,10 +150,13 @@ class DesktopProtectedProfileStorageTest {
         assertEquals(profile, local.load()?.sourceJson)
 
         val subscriptionPath = directory.resolve("oversized-subscriptions.json")
-        Files.write(subscriptionPath, ByteArray(DesktopSubscriptionStore.MAX_STORE_BYTES.toInt() + 1))
+        val oversized = ByteArray(DesktopSubscriptionStore.MAX_STORE_BYTES.toInt() + 1)
+        Files.write(subscriptionPath, oversized)
         val subscriptions = DesktopSubscriptionStore(subscriptionPath, DesktopProtectedStoreCodec(null))
         val group = DesktopSubscriptionGroup("sub", "Source", "https://example.org/")
-        subscriptions.save(listOf(group))
+        assertThrows(IOException::class.java) { subscriptions.save(listOf(group)) }
+        assertArrayEquals(oversized, Files.readAllBytes(subscriptionPath))
+        subscriptions.saveForRestore(listOf(group))
         assertEquals(listOf(group), subscriptions.load())
     }
 

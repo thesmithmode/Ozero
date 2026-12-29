@@ -16,6 +16,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.AUTO_SUBSCRIPTIONS_REFRESH_ID
 import ru.ozero.desktop.settings.dueDesktopSubscriptions
 
@@ -86,7 +87,15 @@ internal class MainSubscriptionRefreshActionsTest : MainSubscriptionRefreshFixtu
             refresh()
             val original = responseBody
             val hop = subscriptionStore.load().first().profiles.single()
-            selectSubscriptionProfile(other.profiles.first())
+            val primaryJson = hop.profileJson.replace("fresh.example", "primary.example")
+            val primary = other.profiles.first().copy(
+                id = DesktopSubscriptionStore.profileId(other.id, primaryJson),
+                profileJson = primaryJson,
+            )
+            val validOther = other.copy(profiles = listOf(primary))
+            subscriptionGroups = listOf(subscriptionGroups.first(), validOther)
+            subscriptionStore.save(subscriptionGroups)
+            selectSubscriptionProfile(primary)
             changeSingboxChainMember(hop.id, true)
             assertEquals(listOf(hop.id), preferencesStore.load().singboxChainProfileIds)
             val link = Base64.getDecoder().decode(original).decodeToString()

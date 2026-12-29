@@ -1,6 +1,5 @@
 package ru.ozero.desktop.settings
 
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -58,10 +57,8 @@ class DesktopSubscriptionDetailsLocalizationTest {
         )
         val editor = SubscriptionEditor()
         setContent {
-            CompositionLocalProvider(LocalDesktopLanguageTag provides language) {
-                OzeroDesktopTheme {
-                    SubscriptionDetails(group, true, editor, SingboxSubscriptionActions())
-                }
+            OzeroDesktopTheme(languageTag = language) {
+                SubscriptionDetails(group, true, editor, SingboxSubscriptionActions())
             }
         }
         DesktopStrings.SUPPORTED_TAGS.filter(String::isNotEmpty).forEach { tag ->

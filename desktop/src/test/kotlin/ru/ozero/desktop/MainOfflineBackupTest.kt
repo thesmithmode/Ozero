@@ -120,6 +120,7 @@ internal class MainOfflineBackupTest : MainOrchestrationFixture() {
         val replacement = cachedSource("New source")
         val store = DesktopSubscriptionStore()
         store.save(listOf(original))
+        val originalCatalog = Files.readAllBytes(DesktopPaths.current.subscriptions())
         DesktopPreferencesStore().save(
             DesktopUserPreferences(lastEngineId = "singbox", selectedServerId = "sb-" + original.profiles.first().id),
         )
@@ -129,6 +130,7 @@ internal class MainOfflineBackupTest : MainOrchestrationFixture() {
             confirmBackupExport()
             awaitMessage("Не удалось прочитать подписки, поэтому резервная копия не создана.")
             assertEquals("existing backup", Files.readString(exported))
+            Files.write(DesktopPaths.current.subscriptions(), originalCatalog)
             store.save(listOf(replacement))
             confirmBackupExport()
             awaitMessage("Зашифрованная резервная копия сохранена.")
