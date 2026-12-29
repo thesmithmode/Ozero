@@ -461,6 +461,170 @@ def _enter_private_network_namespace():
     )
 
 
+def _netns_ip(*arguments):
+    subprocess.run(["ip", *arguments], check=True)
+
+
+def _setup_mesh_routes():
+    ip = _netns_ip
+    ip("link", "set", "lo", "up")
+    ip("link", "add", "lan0", "type", "veth", "peer", "name", "lan1")
+    ip("link", "set", "lan0", "up")
+    ip("link", "set", "lan1", "up")
+    ip("tuntap", "add", "dev", "ozero-sbox", "mode", "tun")
+    ip("link", "set", "ozero-sbox", "up")
+    ip("link", "set", "ozero-sbox", "mtu", "1280")
+    ip("address", "add", "192.168.42.2/24", "dev", "lan0")
+    ip("route", "add", "default", "via", "192.168.42.1")
+    # The marked main lookup also contains this session's own helper TUN.
+    ip("route", "add", "default", "dev", "ozero-sbox", "metric", "100")
+    ip("route", "add", "192.168.43.0/24", "via", "192.168.42.1", "dev", "lan0")
+    ip("rule", "add", "pref", "5000", "lookup", "main", "suppress_prefixlength", "0")
+    ip("tuntap", "add", "dev", "tailscale0", "mode", "tun")
+    ip("link", "set", "tailscale0", "up")
+    ip("route", "add", "100.64.0.0/10", "dev", "tailscale0", "table", "52")
+    ip("-6", "route", "add", "fd7a:115c:a1e0::/48", "dev", "tailscale0", "table", "52")
+    ip("rule", "add", "pref", "5200", "not", "fwmark", "0x80000/0xff0000", "lookup", "52")
+    ip("rule", "add", "pref", "5210", "fwmark", "0x80000/0xff0000", "lookup", "main", "protocol", "boot")
+    ip("rule", "add", "pref", "5230", "fwmark", "0x80000/0xff0000", "lookup", "default")
+    ip("rule", "add", "pref", "5250", "fwmark", "0x80000/0xff0000", "unreachable")
+    ip("rule", "add", "pref", "5270", "lookup", "52")
+    ip("-6", "rule", "add", "pref", "5200", "not", "fwmark", "0x80000/0xff0000", "lookup", "52")
+    ip("-6", "rule", "add", "pref", "5210", "fwmark", "0x80000/0xff0000", "lookup", "main", "protocol", "boot")
+    ip("-6", "rule", "add", "pref", "5230", "fwmark", "0x80000/0xff0000", "lookup", "default")
+    ip("-6", "rule", "add", "pref", "5250", "fwmark", "0x80000/0xff0000", "unreachable")
+    ip("-6", "rule", "add", "pref", "5270", "lookup", "52")
+
+
+def _apply_mesh_guard():
+    plan = {"interfaceName": "ozero-sbox", "bridgeRouteTables": [],
+            "tunnelRoutes": ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"],
+            "bypassRoutes": [], "bypassLan": False, "dnsServers": [], "addresses": [], "mtu": 1280}
+    operations = helper.planned_route_operations(plan, early_capture=True)
+    early = [operation for operation in operations if operation["kind"].startswith("early_")]
+    for operation in operations:
+        if operation["kind"] == "guard_route":
+            helper.add_route_operation(operation, plan)
+    for operation in early:
+        if operation["kind"] != "early_capture":
+            helper.add_route_operation(operation, plan)
+    for operation in early:
+        if operation["kind"] == "early_capture":
+            helper.add_route_operation(operation, plan)
+    tunnel_link_index = socket.if_nametoindex("ozero-sbox")
+    for operation in operations:
+        if operation["kind"] == "tunnel_route":
+            helper.add_route_operation(operation, plan, link_index=tunnel_link_index)
+    for family in (4, 6):
+        _netns_ip("-" + str(family), "rule", "add", "pref", str(helper.MARK_PRIORITY),
+                  "fwmark", str(helper.FWMARK) + "/0xffffffff", "lookup", "main")
+        _netns_ip("-" + str(family), "rule", "add", "pref", str(helper.TUNNEL_PRIORITY),
+                  "lookup", str(helper.ROUTE_TABLE))
+    return operations
+
+
+def _serve_dns_peer(ready_write, start_read):
+    ip = _netns_ip
+    try:
+        os.unshare(os.CLONE_NEWNET)
+        os.write(ready_write, b"R")
+        if os.read(start_read, 1) != b"S":
+            os._exit(1)
+        ip("link", "set", "lo", "up")
+        ip("address", "add", "10.77.0.53/24", "dev", "dnspeer0")
+        ip("link", "set", "dnspeer0", "up")
+        ip("address", "add", "192.168.1.1/24", "dev", "uplinkpeer0")
+        ip("address", "add", "77.88.8.8/32", "dev", "uplinkpeer0")
+        ip("-6", "address", "add", "fd42:1::1/64", "dev", "uplinkpeer0", "nodad")
+        ip("link", "set", "uplinkpeer0", "up")
+        # Route redirected replies over the tunnel even with an uplink source.
+        ip("rule", "add", "from", "10.77.0.53/32", "table", "100")
+        ip("route", "add", "table", "100", "192.168.1.2/32", "via", "10.77.0.2", "dev", "dnspeer0", "onlink")
+        with open("/proc/sys/net/ipv4/conf/dnspeer0/rp_filter", "w") as setting:
+            setting.write("2")
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as tunnel, \
+             socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as uplink, \
+             socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as direct, \
+             socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as uplink6:
+            tunnel.bind(("10.77.0.53", 53))
+            uplink.bind(("192.168.1.1", 53))
+            direct.bind(("77.88.8.8", 53))
+            uplink6.bind(("fd42:1::1", 53))
+            os.write(ready_write, b"S")
+            while True:
+                for server in select.select([tunnel, uplink, direct, uplink6], [], [])[0]:
+                    payload, address = server.recvfrom(512)
+                    prefix = b"tunnel:" if server is tunnel else b"direct:" if server is direct else b"uplink:"
+                    server.sendto(prefix + payload, address)
+    except BaseException:
+        os._exit(1)
+
+
+def _dns_query(label, mark=0, destination="192.168.1.1"):
+    client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    client.settimeout(1.5)
+    try:
+        if mark:
+            client.setsockopt(socket.SOL_SOCKET, socket.SO_MARK, mark)
+        client.sendto(label, (destination, 53))
+        payload, source = client.recvfrom(512)
+        return payload.decode(), source[0]
+    except OSError as failure:
+        return None, type(failure).__name__
+    finally:
+        client.close()
+
+
+def _ipv6_dns_on_uplink():
+    with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as client:
+        client.settimeout(1.5)
+        try:
+            client.sendto(b"six", ("fd42:1::1", 53))
+            return client.recvfrom(512)[0].decode()
+        except OSError:
+            return None
+
+
+def _direct_dns_server():
+    # Only this fork reads the static resolver file. Never change host DNS.
+    with tempfile.NamedTemporaryFile() as resolver:
+        resolver.write(b"nameserver 192.168.1.1\n")
+        resolver.flush()
+        helper.RESOLV_CONF = resolver.name
+        direct = {"dns": {"servers": [
+            {"type": "fakeip", "tag": "fake"},
+            {"type": "udp", "tag": "engine", "server": "77.88.8.8",
+             "server_port": 53, "detour": "engine"},
+            {"type": "udp", "tag": "ozero-direct-dns", "server": "77.88.8.8", "server_port": 53},
+        ]}}
+        helper.materialize_policy_direct_mark(direct)
+        server = direct["dns"]["servers"][2]
+        if ((server["type"], server["server_port"], server["routing_mark"]) != ("udp", 53, helper.FWMARK)
+                or "routing_mark" in direct["dns"]["servers"][1]):
+            raise RuntimeError("Built-in Direct DNS transport changed")
+    return server
+
+
+def _check_dns_redirect(owner):
+    server = _direct_dns_server()
+    redirected = _dns_query(b"one")
+    marked = _dns_query(b"marked", helper.FWMARK)
+    direct_query = _dns_query(b"direct", server["routing_mark"], server["server"])
+    unmarked_direct = _dns_query(b"foreign", 0, "77.88.8.8")
+    other_mark = _dns_query(b"other-mark", helper.WARP_RELAY_FWMARK, "77.88.8.8")
+    ipv6_leaked = _ipv6_dns_on_uplink()
+    present = helper.nft_dns_redirect_present()
+    helper.remove_nft_dns_redirect(owner)
+    helper.remove_nft_dns_redirect(owner)
+    removed = not helper.nft_dns_redirect_present()
+    after = _dns_query(b"two")
+    ipv6_restored = _ipv6_dns_on_uplink()
+    return {"ok": True, "redirected": list(redirected), "marked": list(marked),
+            "direct": list(direct_query), "unmarked_direct": list(unmarked_direct),
+            "other_mark": list(other_mark), "present": present, "removed": removed,
+            "after": list(after), "ipv6_leaked": ipv6_leaked, "ipv6_restored": ipv6_restored}
+
+
 @unittest.skipUnless(_root_netns_available(), "needs root, os.unshare, nft and ip (run desktop/scripts/run-netns-e2e.sh)")
 class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
     """Real kernel check: queries to any resolver reach the tunnel resolver, and stop after cleanup."""
@@ -489,38 +653,7 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
 
     def test_suppressed_lan_and_tailscale_tun_are_admitted_only_without_an_exit_route(self):
         def body():
-            def ip(*arguments):
-                subprocess.run(["ip", *arguments], check=True)
-
-            ip("link", "set", "lo", "up")
-            ip("link", "add", "lan0", "type", "veth", "peer", "name", "lan1")
-            ip("link", "set", "lan0", "up")
-            ip("link", "set", "lan1", "up")
-            ip("tuntap", "add", "dev", "ozero-sbox", "mode", "tun")
-            ip("link", "set", "ozero-sbox", "up")
-            ip("link", "set", "ozero-sbox", "mtu", "1280")
-            ip("address", "add", "192.168.42.2/24", "dev", "lan0")
-            ip("route", "add", "default", "via", "192.168.42.1")
-            # A marked Tailscale rule may look up the main table that already
-            # contains this session's own helper TUN; the unmarked main check
-            # must still validate the exact current interface independently.
-            ip("route", "add", "default", "dev", "ozero-sbox", "metric", "100")
-            ip("route", "add", "192.168.43.0/24", "via", "192.168.42.1", "dev", "lan0")
-            ip("rule", "add", "pref", "5000", "lookup", "main", "suppress_prefixlength", "0")
-            ip("tuntap", "add", "dev", "tailscale0", "mode", "tun")
-            ip("link", "set", "tailscale0", "up")
-            ip("route", "add", "100.64.0.0/10", "dev", "tailscale0", "table", "52")
-            ip("-6", "route", "add", "fd7a:115c:a1e0::/48", "dev", "tailscale0", "table", "52")
-            ip("rule", "add", "pref", "5200", "not", "fwmark", "0x80000/0xff0000", "lookup", "52")
-            ip("rule", "add", "pref", "5210", "fwmark", "0x80000/0xff0000", "lookup", "main", "protocol", "boot")
-            ip("rule", "add", "pref", "5230", "fwmark", "0x80000/0xff0000", "lookup", "default")
-            ip("rule", "add", "pref", "5250", "fwmark", "0x80000/0xff0000", "unreachable")
-            ip("rule", "add", "pref", "5270", "lookup", "52")
-            ip("-6", "rule", "add", "pref", "5200", "not", "fwmark", "0x80000/0xff0000", "lookup", "52")
-            ip("-6", "rule", "add", "pref", "5210", "fwmark", "0x80000/0xff0000", "lookup", "main", "protocol", "boot")
-            ip("-6", "rule", "add", "pref", "5230", "fwmark", "0x80000/0xff0000", "lookup", "default")
-            ip("-6", "rule", "add", "pref", "5250", "fwmark", "0x80000/0xff0000", "unreachable")
-            ip("-6", "rule", "add", "pref", "5270", "lookup", "52")
+            _setup_mesh_routes()
             rules = {row["priority"]: row for row in helper.query_ip_json(["-4", "rule", "show"])}
             rules6 = {row["priority"]: row for row in helper.query_ip_json(["-6", "rule", "show"])}
             lan = helper.inactive_early_lookup(rules[5000], 4, allow_routed=True)
@@ -536,32 +669,10 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
             unsuppressed_main_conflict = helper.describe_conflicting_tunnel(unsuppressed_main_rule, 4)
             with mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
                 capture_required = helper.validate_route_network_state("ozero-sbox", early_capture=True)
-            plan = {"interfaceName": "ozero-sbox", "bridgeRouteTables": [],
-                    "tunnelRoutes": ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"],
-                    "bypassRoutes": [], "bypassLan": False, "dnsServers": [], "addresses": [], "mtu": 1280}
-            operations = helper.planned_route_operations(plan, early_capture=True)
-            early = [operation for operation in operations if operation["kind"].startswith("early_")]
-            for operation in operations:
-                if operation["kind"] == "guard_route":
-                    helper.add_route_operation(operation, plan)
-            for operation in early:
-                if operation["kind"] != "early_capture":
-                    helper.add_route_operation(operation, plan)
-            for operation in early:
-                if operation["kind"] == "early_capture":
-                    helper.add_route_operation(operation, plan)
-            tunnel_link_index = socket.if_nametoindex("ozero-sbox")
-            for operation in operations:
-                if operation["kind"] == "tunnel_route":
-                    helper.add_route_operation(operation, plan, link_index=tunnel_link_index)
-            for family in (4, 6):
-                ip("-" + str(family), "rule", "add", "pref", str(helper.MARK_PRIORITY),
-                   "fwmark", str(helper.FWMARK) + "/0xffffffff", "lookup", "main")
-                ip("-" + str(family), "rule", "add", "pref", str(helper.TUNNEL_PRIORITY),
-                   "lookup", str(helper.ROUTE_TABLE))
+            operations = _apply_mesh_guard()
             retained = sorted(helper.require_retained_guard_family(4, operations, None))
             retained6 = sorted(helper.require_retained_guard_family(6, operations, None))
-            ip("route", "add", "default", "dev", "tailscale0", "table", "52")
+            _netns_ip("route", "add", "default", "dev", "tailscale0", "table", "52")
             exit_conflict = helper.describe_conflicting_tunnel(rules[5270], 4)
             try:
                 helper.require_retained_guard_family(4, operations, None)
@@ -596,9 +707,7 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
 
     def test_lan_resolver_queries_are_redirected_to_the_tunnel_resolver_and_restored(self):
         def body():
-            def ip(*arguments):
-                subprocess.run(["ip", *arguments], check=True)
-
+            ip = _netns_ip
             ip("link", "set", "lo", "up")
             # The resolver lives across a veth link in a second isolated
             # namespace. A local address on lo would bypass the tunnel route.
@@ -617,67 +726,9 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
             if peer == 0:
                 os.close(ready_read)
                 os.close(start_write)
-                try:
-                    os.unshare(os.CLONE_NEWNET)
-                    os.write(ready_write, b"R")
-                    if os.read(start_read, 1) != b"S":
-                        os._exit(1)
-                    ip("link", "set", "lo", "up")
-                    ip("address", "add", "10.77.0.53/24", "dev", "dnspeer0")
-                    ip("link", "set", "dnspeer0", "up")
-                    ip("address", "add", "192.168.1.1/24", "dev", "uplinkpeer0")
-                    ip("address", "add", "77.88.8.8/32", "dev", "uplinkpeer0")
-                    ip("-6", "address", "add", "fd42:1::1/64", "dev", "uplinkpeer0", "nodad")
-                    ip("link", "set", "uplinkpeer0", "up")
-                    # The redirected socket may retain its original uplink
-                    # source address. Route tunnel replies back over the tunnel.
-                    ip("rule", "add", "from", "10.77.0.53/32", "table", "100")
-                    ip("route", "add", "table", "100", "192.168.1.2/32", "via", "10.77.0.2", "dev", "dnspeer0", "onlink")
-                    # Permit asymmetric source validation in this isolated
-                    # namespace regardless of the host's default sysctls.
-                    with open("/proc/sys/net/ipv4/conf/dnspeer0/rp_filter", "w") as setting:
-                        setting.write("2")
-                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as tunnel, \
-                         socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as uplink, \
-                         socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as direct, \
-                         socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as uplink6:
-                        tunnel.bind(("10.77.0.53", 53))
-                        uplink.bind(("192.168.1.1", 53))
-                        direct.bind(("77.88.8.8", 53))
-                        uplink6.bind(("fd42:1::1", 53))
-                        os.write(ready_write, b"S")
-                        while True:
-                            for server in select.select([tunnel, uplink, direct, uplink6], [], [])[0]:
-                                payload, address = server.recvfrom(512)
-                                prefix = b"tunnel:" if server is tunnel else b"direct:" if server is direct else b"uplink:"
-                                server.sendto(prefix + payload, address)
-                except BaseException:
-                    os._exit(1)
+                _serve_dns_peer(ready_write, start_read)
             os.close(ready_write)
             os.close(start_read)
-
-            def query(label, mark=0, destination="192.168.1.1"):
-                client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                client.settimeout(1.5)
-                try:
-                    if mark:
-                        client.setsockopt(socket.SOL_SOCKET, socket.SO_MARK, mark)
-                    client.sendto(label, (destination, 53))
-                    payload, source = client.recvfrom(512)
-                    return payload.decode(), source[0]
-                except OSError as failure:
-                    return None, type(failure).__name__
-                finally:
-                    client.close()
-
-            def ipv6_dns_on_uplink():
-                with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as client:
-                    client.settimeout(1.5)
-                    try:
-                        client.sendto(b"six", ("fd42:1::1", 53))
-                        return client.recvfrom(512)[0].decode()
-                    except OSError:
-                        return None
 
             try:
                 if os.read(ready_read, 1) != b"R":
@@ -690,38 +741,7 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
                 ip("route", "add", "77.88.8.8/32", "via", "192.168.1.1", "dev", "uplink0")
                 owner = NftDnsRedirectLifecycleTest.owner
                 helper.apply_nft_dns_redirect(["10.77.0.53"], tunnel_ipv6=False, owner=owner, interface_name="ozero42")
-                # Only this fork reads the static resolver file. Never change host DNS.
-                with tempfile.NamedTemporaryFile() as resolver:
-                    resolver.write(b"nameserver 192.168.1.1\n")
-                    resolver.flush()
-                    helper.RESOLV_CONF = resolver.name
-                    direct = {"dns": {"servers": [
-                        {"type": "fakeip", "tag": "fake"},
-                        {"type": "udp", "tag": "engine", "server": "77.88.8.8",
-                         "server_port": 53, "detour": "engine"},
-                        {"type": "udp", "tag": "ozero-direct-dns", "server": "77.88.8.8", "server_port": 53},
-                    ]}}
-                    helper.materialize_policy_direct_mark(direct)
-                    server = direct["dns"]["servers"][2]
-                    if ((server["type"], server["server_port"], server["routing_mark"]) != ("udp", 53, helper.FWMARK)
-                            or "routing_mark" in direct["dns"]["servers"][1]):
-                        raise RuntimeError("Built-in Direct DNS transport changed")
-                redirected = query(b"one")
-                marked = query(b"marked", helper.FWMARK)
-                direct_query = query(b"direct", server["routing_mark"], server["server"])
-                unmarked_direct = query(b"foreign", 0, "77.88.8.8")
-                other_mark = query(b"other-mark", helper.WARP_RELAY_FWMARK, "77.88.8.8")
-                ipv6_leaked = ipv6_dns_on_uplink()
-                present = helper.nft_dns_redirect_present()
-                helper.remove_nft_dns_redirect(owner)
-                helper.remove_nft_dns_redirect(owner)
-                removed = not helper.nft_dns_redirect_present()
-                after = query(b"two")
-                ipv6_restored = ipv6_dns_on_uplink()
-                return {"ok": True, "redirected": list(redirected), "marked": list(marked),
-                        "direct": list(direct_query), "unmarked_direct": list(unmarked_direct),
-                        "other_mark": list(other_mark), "present": present, "removed": removed,
-                        "after": list(after), "ipv6_leaked": ipv6_leaked, "ipv6_restored": ipv6_restored}
+                return _check_dns_redirect(owner)
             finally:
                 os.close(ready_read)
                 os.close(start_write)
