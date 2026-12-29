@@ -36,6 +36,7 @@ internal data class DesktopAppUiOverrides(
     val byeDpiStrategyScan: ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyScan =
         ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyScan(),
     val warpRuntimeSupport: DesktopWarpRuntimeSupport? = null,
+    val windowsServiceHelp: WindowsServiceHelpOverrides? = null,
     val chooseFptnTokenFile: (String?) -> File? = { DesktopFileDialogs(it).chooseFptnTokenFile() },
     val chooseLogExportFile: (String?) -> File? = { DesktopFileDialogs(it).chooseDesktopLogExportFile() },
     val copyText: (String) -> Unit = { text ->

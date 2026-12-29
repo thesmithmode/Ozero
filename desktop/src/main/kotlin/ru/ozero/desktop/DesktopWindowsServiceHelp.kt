@@ -41,6 +41,11 @@ internal val LocalWindowsNetworkServiceHelp = staticCompositionLocalOf<() -> Uni
 /** SCM is consulted only after the existing authenticated health check has failed. */
 internal enum class WindowsServiceProblem { MISSING, STOPPED, PAUSED, STARTING, UNREACHABLE, UNKNOWN }
 
+internal data class WindowsServiceHelpOverrides(
+    val isWindows: Boolean,
+    val inspect: () -> WindowsServiceProblem,
+)
+
 internal fun inspectWindowsServiceProblem(
     api: WindowsNetworkBrokerClient.Api = WindowsNetworkBrokerClient.Api(),
 ): WindowsServiceProblem {
@@ -119,13 +124,15 @@ internal fun WindowsNetworkServiceHelpHost(
     isWindows: Boolean = System.getProperty("os.name").startsWith("Windows", ignoreCase = true),
     autoNotify: Boolean = true,
     inspect: () -> WindowsServiceProblem = windowsServiceDiagnosticWorker::inspect,
+    overrides: WindowsServiceHelpOverrides? = null,
     content: @Composable () -> Unit,
 ) {
     var visible by remember { mutableStateOf(false) }
     var automaticallyShown by remember { mutableStateOf(false) }
     val unavailable = support.platform == DesktopWarpPlatform.WINDOWS_X64 &&
         DesktopWarpSupport.WINDOWS_SERVICE_UNAVAILABLE in support.missingRequirements
-    val shouldNotify = isWindows && autoNotify && unavailable
+    val helpIsWindows = overrides?.isWindows ?: isWindows
+    val shouldNotify = helpIsWindows && autoNotify && unavailable
     LaunchedEffect(shouldNotify) {
         if (shouldNotify && !automaticallyShown) {
             automaticallyShown = true
@@ -135,9 +142,9 @@ internal fun WindowsNetworkServiceHelpHost(
     CompositionLocalProvider(LocalWindowsNetworkServiceHelp provides { visible = true }) {
         content()
     }
-    if (isWindows && visible) {
+    if (helpIsWindows && visible) {
         val problem by produceState<WindowsServiceProblem?>(null, unavailable, support.state) {
-            value = if (unavailable) withContext(Dispatchers.IO) { inspect() } else null
+            value = if (unavailable) withContext(Dispatchers.IO) { (overrides?.inspect ?: inspect)() } else null
         }
         OzeroDesktopTheme(languageTag = languageTag) {
             WindowsNetworkServiceHelpDialog(

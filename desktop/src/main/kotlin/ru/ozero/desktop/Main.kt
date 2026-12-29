@@ -641,6 +641,7 @@ internal fun OzeroDesktopApp(
                 languageTag = ru.ozero.desktop.settings.DesktopStrings.resolveTag(state.userPreferences.languageTag),
                 onRetry = { state.warpProbeGeneration++ },
                 autoNotify = ui.warpRuntimeSupport == null && LocalDesktopWarpProbe.current.isSystemProbe,
+                overrides = ui.windowsServiceHelp,
             ) { state.DesktopSession() }
         }
     }, overlay = {

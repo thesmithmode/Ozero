@@ -164,6 +164,7 @@ internal class DesktopAppTestFixture(
         initialOnboarding: Boolean = false,
         policyProbe: DesktopPolicyProbe? = null,
         warpRuntimeSupport: DesktopWarpRuntimeSupport? = windowsWarpSupport(serviceAvailable = false),
+        windowsServiceHelp: WindowsServiceHelpOverrides? = null,
         useDefaultRoot: Boolean = false,
         viewport: Modifier = Modifier.size(460.dp, 800.dp),
     ) {
@@ -180,6 +181,7 @@ internal class DesktopAppTestFixture(
             chooseWarpProfileFile = { warpProfileFile },
             initialOnboarding = initialOnboarding,
             warpRuntimeSupport = warpRuntimeSupport,
+            windowsServiceHelp = windowsServiceHelp,
             splitTunnelScrollState = splitTunnelScrollState,
             operaSettingsScrollState = operaSettingsScrollState,
             warpSettingsScrollState = warpSettingsScrollState,

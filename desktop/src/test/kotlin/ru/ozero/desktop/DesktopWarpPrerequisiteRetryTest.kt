@@ -1,14 +1,13 @@
 package ru.ozero.desktop
 
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -33,7 +32,7 @@ internal class DesktopWarpPrerequisiteRetryTest : OzeroDesktopAppNavigationTestF
         val calls = AtomicInteger()
         val checkingAgain = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val probe = DesktopWarpProbe(DesktopWarpPlatform.WINDOWS_X64) {
+        val probe = DesktopWarpProbe(DesktopWarpPlatform.WINDOWS_X64, isSystemProbe = true) {
             check(!SwingUtilities.isEventDispatchThread())
             val attempt = calls.incrementAndGet()
             if (attempt == 2) {
@@ -47,35 +46,35 @@ internal class DesktopWarpPrerequisiteRetryTest : OzeroDesktopAppNavigationTestF
             runComposeUiTest {
                 mainClock.autoAdvance = false
                 try {
-                    val settingsScroll = LazyListState()
                     setContent {
                         CompositionLocalProvider(LocalDesktopWarpProbe provides probe) {
-                            fixture.Content(warpRuntimeSupport = null, settingsScrollState = settingsScroll)
+                            fixture.Content(
+                                warpRuntimeSupport = null,
+                                windowsServiceHelp = WindowsServiceHelpOverrides(
+                                    isWindows = true,
+                                    inspect = { WindowsServiceProblem.MISSING },
+                                ),
+                            )
                         }
                     }
-                    settle()
-                    clickDock("Настройки")
-                    scrollSettingsPageToTarget(settingsScroll, DesktopSettingsNavTestTags.WARP)
-                    onNodeWithTag(DesktopSettingsNavTestTags.WARP).performSemanticsAction(SemanticsActions.OnClick)
-                    settle()
                     waitUntil(timeoutMillis = 10_000) {
                         mainClock.advanceTimeByFrame()
                         onAllNodesWithText("Проверить снова").fetchSemanticsNodes().isNotEmpty()
                     }
-                    // Invoking the button semantics avoids an animated scroll waiting for a
-                    // manually frozen test clock; the retry itself is still held below.
-                    onNodeWithText("Проверить снова").performSemanticsAction(SemanticsActions.OnClick)
+                    onNodeWithText("Проверить снова").assertIsEnabled()
+                        .performSemanticsAction(SemanticsActions.OnClick)
                     settle()
                     assertTrue(checkingAgain.await(5, TimeUnit.SECONDS))
-                    onAllNodesWithText("Проверить снова").assertCountEquals(0)
-                    onAllNodesWithText("Проверяем доступность службы WARP…").assertCountEquals(1)
+                    onNodeWithText("Проверить снова").assertIsNotEnabled()
+                    onNodeWithText("Проверяем службу…").assertExists()
                     release.countDown()
                     waitUntil(timeoutMillis = 10_000) {
                         mainClock.advanceTimeByFrame()
-                        onAllNodesWithText("Проверяем доступность службы WARP…").fetchSemanticsNodes().isEmpty()
+                        onAllNodesWithText("Служба отвечает на проверку Ozero.").fetchSemanticsNodes().isNotEmpty()
                     }
-                    back()
-                    back()
+                    onNodeWithText("Проверить снова").assertIsEnabled()
+                    onNodeWithText("Закрыть").performSemanticsAction(SemanticsActions.OnClick)
+                    settle()
                     onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP").assertIsEnabled()
                     assertEquals("SINGBOX", DesktopPreferencesStore().load().manualEngineId)
                     assertEquals(2, calls.get())
