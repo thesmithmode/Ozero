@@ -14,8 +14,14 @@ class WindowsServiceSmokeChecks:
     def test_installed_warp_smoke_requires_unelevated_ui_and_starts_via_broker(self):
         smoke = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(encoding="utf-8")
         connection = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/engines/warp/DesktopWarpConnection.kt").read_text(encoding="utf-8")
+        starter = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/engines/warp/DesktopWarpPlatformStarter.kt").read_text(encoding="utf-8")
+        selector = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/engines/warp/DesktopWarpStartupSelector.kt").read_text(encoding="utf-8")
         self.assertIn("WindowsElevationStatus.UNELEVATED", smoke)
-        self.assertIn("WindowsNetworkBrokerClient.shared.startWarpSession", connection)
+        self.assertIn("DesktopWarpPlatformStarter(", connection)
+        self.assertIn("DesktopWarpStartupSelector(\n        platformStarter,", connection)
+        self.assertIn("startupSelector.start(", connection)
+        self.assertIn("platformStarter.start(", selector)
+        self.assertIn("WindowsNetworkBrokerClient.shared.startWarpSession", starter)
         self.assertIn("OZERO_WINDOWS_PACKAGE_SMOKE_OK", smoke)
         self.assertIn('"package:broker-health-check-started"', smoke)
         self.assertIn('"package:broker-health-verified"', smoke)
@@ -347,11 +353,16 @@ class WindowsServiceWarpSmokeChecks:
         self.assertIn("startupOutcomeDecorator = { _, _, outcome ->", smoke)
         connection = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/engines/warp/DesktopWarpConnection.kt").read_text(encoding="utf-8")
         normalized_connection = re.sub(r"\s+", "", connection)
+        selector = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/engines/warp/DesktopWarpStartupSelector.kt").read_text(encoding="utf-8")
+        normalized_selector = re.sub(r"\s+", "", selector)
         self.assertIn(
-            "valoutcome=startupOutcomeProvider?.invoke(profile,bypassLan)?:startPlatformSession(profile,bypassLan,consentHandover=consentHandover,ipv6Enabled=ipv6Enabled,cancellation=cancellation,)",
+            "startupSelector.start(profile,bypassLan,egressOnly,consentHandover,ipv6Enabled,policyGroupId,handoverIdentity,cancellation,)",
             normalized_connection,
         )
-        self.assertIn("startupOutcomeDecorator?.invoke(profile, bypassLan, outcome) ?: outcome", connection)
+        self.assertIn(
+            "valoutcome=startupOutcomeProvider?.invoke(profile,bypassLan)?:platformStarter.start(profile,bypassLan,consentHandover=consentHandover,ipv6Enabled=ipv6Enabled,cancellation=cancellation,)startupOutcomeDecorator?.invoke(profile,bypassLan,outcome)?:outcome",
+            normalized_selector,
+        )
         self.assertIn("pendingCleanup = outcome.session", smoke)
         self.assertIn("failureInjectedAfterLease = true", smoke)
         self.assertIn("check(routesBefore.isEmpty())", smoke)
