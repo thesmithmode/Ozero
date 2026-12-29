@@ -79,13 +79,12 @@ internal class LinuxHelperSessionBrokerClient(
     private val authorizationReady = CompletableFuture<Unit>()
     private val ready = CompletableFuture<Unit>()
     private val closed = AtomicBoolean(false)
-    private val unreadyTerminationStarted = AtomicBoolean(false)
-    private val shutdownSignalStarted = AtomicBoolean(false)
     private val failure = AtomicReference<Throwable?>()
     private val loggedFailures = ConcurrentHashMap.newKeySet<Throwable>()
 
     @Volatile
     private var process: Process? = null
+    private val processShutdown = LinuxHelperBrokerProcessShutdown({ process }, shutdownTimeoutMillis, ::recordFailure)
     private var launchAttempted = false
     private val launchFinished = CompletableFuture<Unit>()
 
@@ -440,7 +439,7 @@ internal class LinuxHelperSessionBrokerClient(
     private fun finishPendingStartCancellation(cancellation: PendingStartCancellation, timeoutMillis: Long) {
         cancellation.startupFailure?.let { startupFailure ->
             try {
-                terminateUnreadyBroker()
+                processShutdown.terminateUnready()
             } finally {
                 completeBrokerFailure(startupFailure, recordDiagnostic = false)
             }
@@ -523,7 +522,7 @@ internal class LinuxHelperSessionBrokerClient(
             }
             if (!closed.get()) {
                 failBroker(brokerFailure)
-                signalBrokerShutdown()
+                processShutdown.signal()
             }
             // A response can fail validation before flush returns. Closing the failed
             // helper's stdin must not replace the first protocol error with a write error.
@@ -600,7 +599,7 @@ internal class LinuxHelperSessionBrokerClient(
         process = launched
         launchFinished.complete(Unit)
         if (closed.get()) {
-            terminateUnreadyBroker()
+            processShutdown.terminateUnready()
             // No request can be written before ensureReady returns.
             throw LinuxHelperBrokerException(
                 "Linux helper session broker is closed",
@@ -608,7 +607,7 @@ internal class LinuxHelperSessionBrokerClient(
             )
         }
         if (failure.get() != null) {
-            terminateUnreadyBroker()
+            processShutdown.terminateUnready()
             checkAvailable()
         }
         return launched
@@ -641,7 +640,7 @@ internal class LinuxHelperSessionBrokerClient(
                 )
             }
             failBroker(noLeaseFailure)
-            terminateUnreadyBroker()
+            processShutdown.terminateUnready()
             throw noLeaseFailure
         }
         checkStartupCancellation(leaseState)
@@ -649,88 +648,6 @@ internal class LinuxHelperSessionBrokerClient(
 
     private fun checkStartupCancellation(leaseState: LeaseState?) {
         synchronized(stateLock) { leaseState?.cancellationFailure }?.let { throw it }
-    }
-
-    private fun terminateUnreadyBroker() {
-        val launched = process ?: return
-        if (!unreadyTerminationStarted.compareAndSet(false, true)) return
-        runCatching { launched.destroy() }
-        signalBrokerShutdown()
-        val interrupted = try {
-            if (launched.waitFor(STARTUP_TERMINATION_GRACE_MILLIS, TimeUnit.MILLISECONDS)) return
-            false
-        } catch (_: InterruptedException) {
-            true
-        }
-        try {
-            forceUnreadyBrokerExit(launched)
-        } finally {
-            if (interrupted) Thread.currentThread().interrupt()
-        }
-    }
-
-    private fun forceUnreadyBrokerExit(launched: Process) {
-        val exited = try {
-            launched.destroyForcibly()
-            launched.waitFor(STARTUP_TERMINATION_GRACE_MILLIS, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            false
-        } catch (_: RuntimeException) {
-            false
-        }
-        if (!exited) {
-            recordFailure(
-                "Linux helper authorization process exit could not be confirmed",
-                LinuxHelperBrokerException("Linux helper authorization process exit could not be confirmed"),
-            )
-        }
-    }
-
-    private fun signalBrokerShutdown() {
-        val launched = process ?: return
-        if (!shutdownSignalStarted.compareAndSet(false, true)) return
-        Thread(
-            {
-                if (closeBrokerInput(launched)) awaitSignaledBroker(launched)
-            },
-            "ozero-linux-helper-broker-failed-shutdown",
-        ).apply {
-            isDaemon = true
-            start()
-        }
-    }
-
-    private fun closeBrokerInput(launched: Process): Boolean {
-        return try {
-            // EOF lets the privileged helper clean up without killing its authorization agent.
-            // A blocked writer may hold the stream lock, so this runs on the signal thread.
-            launched.outputStream.close()
-            true
-        } catch (failure: Throwable) {
-            shutdownSignalStarted.set(false)
-            recordFailure("Linux helper could not be signaled", failure)
-            false
-        }
-    }
-
-    private fun awaitSignaledBroker(launched: Process) {
-        try {
-            if (!launched.waitFor(shutdownTimeoutMillis, TimeUnit.MILLISECONDS)) {
-                recordFailure(
-                    "Linux helper cleanup did not finish after closing broker input",
-                    LinuxHelperBrokerException("Linux helper cleanup is still running"),
-                )
-            }
-        } catch (interrupted: InterruptedException) {
-            Thread.currentThread().interrupt()
-            recordFailure(
-                "Linux helper cleanup was interrupted after closing broker input",
-                LinuxHelperBrokerException("Linux helper cleanup was interrupted", interrupted),
-            )
-        } catch (failure: Throwable) {
-            recordFailure("Linux helper cleanup could not be observed", failure)
-        }
     }
 
     private fun readResponses() {
@@ -762,7 +679,7 @@ internal class LinuxHelperSessionBrokerClient(
                 failBroker(brokerFailure)
                 // The failed client is discarded. A helper still reading stdin would otherwise
                 // keep its leases alive indefinitely, blocking the next connection.
-                if (readyReceived && launched.isAlive) signalBrokerShutdown()
+                if (readyReceived && launched.isAlive) processShutdown.signal()
             }
         }
     }
@@ -770,7 +687,7 @@ internal class LinuxHelperSessionBrokerClient(
     private fun handleEvent(frame: JSONObject) {
         when (frame.optString("event")) {
             "authorized" -> synchronized(stateLock) {
-                validateIdentityEvent(frame, "authorized", "authorization")
+                validateLinuxHelperIdentityEvent(frame, "authorized", "authorization", expectedUid)
                 if (authorizationReceived || readyReceived) {
                     throw LinuxHelperBrokerException("Linux helper returned invalid authorization metadata")
                 }
@@ -779,7 +696,7 @@ internal class LinuxHelperSessionBrokerClient(
             }
             "ready" -> synchronized(stateLock) {
                 checkAvailable()
-                validateIdentityEvent(frame, "ready", "readiness")
+                validateLinuxHelperIdentityEvent(frame, "ready", "readiness", expectedUid)
                 if (!authorizationReceived || readyReceived) {
                     throw LinuxHelperBrokerException("Linux helper returned invalid readiness metadata")
                 }
@@ -788,34 +705,10 @@ internal class LinuxHelperSessionBrokerClient(
             }
             "exit" -> {
                 if (!ready.isDone) throw LinuxHelperBrokerException("Linux helper sent an exit event before readiness")
-                if (!hasExactFields(frame, setOf("event", "leaseId", "exitCode"))) {
-                    throw LinuxHelperBrokerException("Linux helper returned invalid lease exit metadata")
-                }
-                val leaseId = frame.optString("leaseId")
-                val rawExitCode = frame.opt("exitCode")
-                if (!isLeaseId(leaseId) || rawExitCode !is Int || rawExitCode !in -255..255) {
-                    throw LinuxHelperBrokerException("Linux helper returned invalid lease exit metadata")
-                }
-                leases[leaseId]?.exitSignal?.complete(rawExitCode)
+                val (leaseId, exitCode) = parseLinuxHelperLeaseExit(frame)
+                leases[leaseId]?.exitSignal?.complete(exitCode)
             }
             else -> throw LinuxHelperBrokerException("Linux helper returned an unknown protocol event")
-        }
-    }
-
-    private fun validateIdentityEvent(frame: JSONObject, eventName: String, metadataName: String) {
-        val uid = frame.integer("uid")
-        val expectedEvent = hasExactFields(frame, setOf("event", "version", "uid")) &&
-            frame.opt("event") == eventName
-        if (!expectedEvent || frame.opt("version") != PROTOCOL_VERSION || uid == null) {
-            throw LinuxHelperBrokerException("Linux helper returned invalid $metadataName metadata")
-        }
-        val expected = try {
-            expectedUid()
-        } catch (uidFailure: Throwable) {
-            throw LinuxHelperBrokerException("Could not verify the Linux helper caller identity", uidFailure)
-        }
-        if (uid != expected) {
-            throw LinuxHelperBrokerException("Linux helper caller identity did not match the desktop user")
         }
     }
 
@@ -831,49 +724,10 @@ internal class LinuxHelperSessionBrokerClient(
             throw LinuxHelperBrokerException("Linux helper response has no status")
         }
         if (!ok) {
-            val keys = frame.keys().asSequence().toSet()
-            val legacy = keys == setOf("requestId", "ok", "error")
-            val structured = keys == setOf("requestId", "ok", "error", "error_code", "error_params")
-            if (!legacy && !structured) {
-                throw LinuxHelperBrokerException("Linux helper returned an invalid error response")
-            }
-            val rawError = frame.opt("error") as? String
-                ?: throw LinuxHelperBrokerException("Linux helper returned an invalid error response")
-            val error = rawError.take(MAX_ERROR_CHARS).replace('\n', ' ').replace('\r', ' ')
-            val code = if (structured) {
-                frame.opt("error_code") as? String
-                    ?: throw LinuxHelperBrokerException("Linux helper returned an invalid error response")
-            } else {
-                "HELPER_FAILED"
-            }
-            val params = if (structured) {
-                frame.optJSONObject("error_params")
-                    ?: throw LinuxHelperBrokerException("Linux helper returned invalid error parameters")
-            } else {
-                JSONObject()
-            }
-            if (code !in HELPER_ERROR_CODES || !hasSafeErrorParams(code, params)) {
-                throw LinuxHelperBrokerException("Linux helper returned an unsupported error code")
-            }
-            val dependency = LinuxHelperDependency.fromCode(code, params) ?: LinuxHelperDependency.fromResponse(error)
-            responseFuture.completeExceptionally(
-                LinuxHelperBrokerException(
-                    dependency?.installHint ?: linuxHelperFailureText(code, params),
-                    missingDependency = dependency,
-                    errorCode = code,
-                    conflictInterface = params.opt("interface") as? String,
-                    conflictOwner = params.opt("owner") as? String,
-                    handoverManager = params.opt("handoverManager") as? String,
-                    residualRule = if (code == "ROUTING_POLICY_UNVERIFIED") residualRoutingRule(params) else null,
-                ),
-            )
+            responseFuture.completeExceptionally(parseLinuxHelperErrorResponse(frame))
             return
         }
-        if (!hasExactFields(frame, setOf("requestId", "ok", "result"))) {
-            throw LinuxHelperBrokerException("Linux helper returned an invalid operation result")
-        }
-        val result = frame.optJSONObject("result")
-            ?: throw LinuxHelperBrokerException("Linux helper returned an invalid operation result")
+        val result = parseLinuxHelperSuccessResponse(frame)
         responseFuture.complete(Response(requestId, result))
     }
 
@@ -920,9 +774,6 @@ internal class LinuxHelperSessionBrokerClient(
         recordFailure("Linux helper lease cleanup failed during shutdown", failureCause)
     }
 
-    private fun hasExactFields(frame: JSONObject, expected: Set<String>): Boolean =
-        frame.keys().asSequence().toSet() == expected
-
     private fun checkAvailable() {
         failure.get()?.let { throw it }
         if (closed.get()) throw LinuxHelperBrokerException("Linux helper session broker is closed")
@@ -938,10 +789,10 @@ internal class LinuxHelperSessionBrokerClient(
         if (launching) awaitLaunchForShutdown()
         process?.let { launched ->
             if (readyReceived) {
-                signalBrokerShutdown()
+                processShutdown.signal()
             } else {
                 failBroker(LinuxHelperBrokerException("Linux helper session broker closed"), recordDiagnostic = false)
-                terminateUnreadyBroker()
+                processShutdown.terminateUnready()
             }
             awaitProcessShutdown(launched)
         }
@@ -1040,14 +891,11 @@ internal class LinuxHelperSessionBrokerClient(
     }
 
     private companion object {
-        const val PROTOCOL_VERSION = 1
         const val MAX_FRAME_BYTES = 1_048_576
-        const val MAX_ERROR_CHARS = 512
         val AUTH_AGENT_EXIT_CODES = 80..86
         const val PKEXEC_AUTHORIZATION_DENIED = 126
         const val PKEXEC_ERROR = 127
         const val EXIT_STATUS_WAIT_MILLIS = 250L
-        const val STARTUP_TERMINATION_GRACE_MILLIS = 250L
         const val MAX_REQUEST_WRITE_TIMEOUT_MILLIS = 5_000L
         const val CLEANUP_TIMEOUT_MILLIS = 120_000L
         const val MAX_DIAGNOSTIC_FRAME_BYTES = 8_192
@@ -1065,7 +913,7 @@ internal fun validateLinuxHelperInterfaceName(name: String) {
     require(LINUX_HELPER_INTERFACE.matches(name)) { "Invalid Linux interface name" }
 }
 
-private fun isLeaseId(value: String): Boolean =
+internal fun isLeaseId(value: String): Boolean =
     runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
 
 internal fun validateLinuxHelperLeaseId(leaseId: String) {
