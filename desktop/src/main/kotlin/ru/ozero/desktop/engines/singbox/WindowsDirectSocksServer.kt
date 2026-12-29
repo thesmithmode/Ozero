@@ -37,6 +37,29 @@ internal fun <T> snapshotForClose(values: Collection<T>): List<T> = buildList {
     for (value in values) add(value)
 }
 
+private fun awaitClosures(
+    attempts: List<CompletableFuture<Boolean>?>,
+    remaining: () -> Long,
+): Boolean {
+    var complete = true
+    for (result in attempts) {
+        val nanos = remaining()
+        if (result == null || nanos == 0L || !result.get(nanos, TimeUnit.NANOSECONDS)) complete = false
+    }
+    return complete
+}
+
+private fun awaitThreads(threads: Collection<Thread>, remaining: () -> Long): Boolean {
+    var complete = true
+    for (thread in snapshotForClose(threads)) {
+        if (thread == Thread.currentThread()) continue
+        val nanos = remaining()
+        if (nanos > 0) thread.join(TimeUnit.NANOSECONDS.toMillis(nanos).coerceAtLeast(1))
+        if (thread.isAlive) complete = false
+    }
+    return complete
+}
+
 /** Loopback-only classifier adapter. Actual outbound sockets and their guard belong to the service. */
 internal class WindowsDirectSocksServer(
     private val ownsPair: (Int, Long, Int, Long) -> Boolean = WindowsPolicySocksSocketOwnership::isOwnedPair,
@@ -560,22 +583,11 @@ internal class WindowsDirectSocksServer(
         }
         val attempts = snapshot.map(::requestClose)
         try {
-            for (result in attempts) {
-                val nanos = remaining()
-                if (result == null || nanos == 0L || !result.get(nanos, TimeUnit.NANOSECONDS)) failed = true
-            }
+            if (!awaitClosures(attempts, remaining)) failed = true
             if (!workers.awaitTermination(remaining(), TimeUnit.NANOSECONDS)) failed = true
-            for (thread in snapshotForClose(threads)) {
-                if (thread == Thread.currentThread()) continue
-                val nanos = remaining()
-                if (nanos > 0) thread.join(TimeUnit.NANOSECONDS.toMillis(nanos).coerceAtLeast(1))
-                if (thread.isAlive) failed = true
-            }
+            if (!awaitThreads(threads, remaining)) failed = true
             // A worker may have registered a late flow after the initial snapshot.
-            for (result in snapshotForClose(resources).map(::requestClose)) {
-                val nanos = remaining()
-                if (result == null || nanos == 0L || !result.get(nanos, TimeUnit.NANOSECONDS)) failed = true
-            }
+            if (!awaitClosures(snapshotForClose(resources).map(::requestClose), remaining)) failed = true
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             failed = true
@@ -584,13 +596,12 @@ internal class WindowsDirectSocksServer(
         } catch (_: java.util.concurrent.ExecutionException) {
             failed = true
         }
-        synchronized(lock) {
-            if (cleanupFailed) failed = true
-            if (resources.isNotEmpty()) failed = true
-            if (threads.isNotEmpty()) failed = true
-            if (closings.isNotEmpty()) failed = true
+        val incomplete = synchronized(lock) {
+            val pending = cleanupFailed || resources.isNotEmpty() || threads.isNotEmpty() || closings.isNotEmpty()
             cleanupFailed = false
+            pending
         }
+        if (incomplete) failed = true
         if (failed) throw IOException("Direct SOCKS cleanup is incomplete")
     }
 
