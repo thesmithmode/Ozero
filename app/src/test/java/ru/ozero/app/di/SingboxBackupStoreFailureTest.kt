@@ -91,4 +91,47 @@ class SingboxBackupStoreFailureTest : SingboxBackupStoreTestFixture() {
         assertEquals(restored.id, prefs.data.first()[SingboxProbeService.SELECTED_PROFILE_KEY])
         assertTrue(restored.beanBlob.contentEquals(prefs.data.first()[SingboxProbeService.BEAN_KEY]))
     }
+
+    @Test
+    fun contradictoryAutomaticPolicyAndDuplicateGroupsDoNotReplaceSavedData() = runBlocking {
+        val db = database()
+        val group = db.subscriptionGroupDao().insert(SubscriptionGroup(name = "Saved"))
+        val original = row(group, "Profile")
+        val id = db.proxyProfileDao().insert(original)
+        db.proxyChainDao().replace(listOf(id))
+        val prefs = Prefs()
+        prefs.edit {
+            it[SingboxProbeService.SELECTED_PROFILE_KEY] = id
+            it[SingboxProbeService.BEAN_KEY] = original.beanBlob
+        }
+        val store = SingboxBackupStore(db, prefs, context)
+        val valid = requireNotNull(store.export()).json
+        val edits: List<(JSONObject) -> Unit> = listOf(
+            { doc ->
+                val groups = doc.getJSONArray("groups")
+                val duplicate = JSONObject(groups.getJSONObject(0).toString()).put("profiles", JSONArray())
+                groups.put(duplicate)
+            },
+            { doc -> doc.put("autoExcludedCountries", JSONObject().put("unknown", JSONArray().put("DE"))) },
+            { doc -> doc.put("autoExcludedCountries", JSONObject().put((group + 1).toString(), JSONArray().put("DE"))) },
+            { doc -> doc.put("autoExcludedCountries", JSONObject().put(group.toString(), JSONArray().put("de"))) },
+            { doc -> doc.put("missingPinnedProfile", true) },
+            { doc ->
+                val profile = doc.getJSONArray("groups").getJSONObject(0)
+                    .getJSONArray("profiles").getJSONObject(0).getJSONObject("profile")
+                doc.remove("selected")
+                doc.put("standalone", profile).put("missingPinnedProfile", true)
+            },
+        )
+        for (edit in edits) {
+            val damaged = JSONObject(valid).also(edit)
+            val failure = runCatching { store.restore(BackupSingbox(damaged.toString())) }.exceptionOrNull()
+            assertTrue(failure is IllegalArgumentException)
+            assertEquals("Saved", db.subscriptionGroupDao().getById(group)?.name)
+            assertEquals("Profile", db.proxyProfileDao().getById(id)?.name)
+            assertEquals(listOf(id), db.proxyChainDao().getAll().map { it.profileId })
+            assertEquals(id, prefs.data.first()[SingboxProbeService.SELECTED_PROFILE_KEY])
+            assertTrue(original.beanBlob.contentEquals(prefs.data.first()[SingboxProbeService.BEAN_KEY]))
+        }
+    }
 }
