@@ -50,25 +50,30 @@ object RawShareLinksParser {
             .filter { it.isNotEmpty() }
         val result = mutableListOf<AbstractBean>()
         for (token in tokens) {
-            val modern = token.startsWith("hy2://") ||
-                token.startsWith("hysteria2://") ||
-                token.startsWith("tuic://") ||
-                token.startsWith("anytls://")
-            val bean = runCatching {
-                when {
-                    modern -> ModernProtocolParser.uri(token)
-                    token.startsWith("vless://") -> V2RayFmt.parseVLESS(token)
-                    token.startsWith("vmess://") -> V2RayFmt.parseVMess(token)
-                    token.startsWith("trojan://") -> V2RayFmt.parseTrojan(token)
-                    token.startsWith("ss://") -> V2RayFmt.parseShadowsocks(token)
-                    else -> null
-                }
-            }.getOrNull()?.takeIf { it.hasValidPort() && (it !is ModernTlsBean || it.hasSupportedModernOptions()) }
+            val modern = isModernShareLink(token)
+            val bean = parseShareLink(token, modern)
             if (modern && bean == null) onRejectedModern()
             if (bean != null) result.add(bean.canonicalBeanOrThrow())
         }
         return result
     }
+
+    private fun isModernShareLink(token: String): Boolean =
+        token.startsWith("hy2://") ||
+            token.startsWith("hysteria2://") ||
+            token.startsWith("tuic://") ||
+            token.startsWith("anytls://")
+
+    private fun parseShareLink(token: String, modern: Boolean): AbstractBean? = runCatching {
+        when {
+            modern -> ModernProtocolParser.uri(token)
+            token.startsWith("vless://") -> V2RayFmt.parseVLESS(token)
+            token.startsWith("vmess://") -> V2RayFmt.parseVMess(token)
+            token.startsWith("trojan://") -> V2RayFmt.parseTrojan(token)
+            token.startsWith("ss://") -> V2RayFmt.parseShadowsocks(token)
+            else -> null
+        }
+    }.getOrNull()?.takeIf { it.hasValidPort() && (it !is ModernTlsBean || it.hasSupportedModernOptions()) }
 
     private fun extractShareLinks(line: String): List<String> {
         val starts = SHARE_LINK_START.findAll(line)
