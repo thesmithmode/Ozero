@@ -260,52 +260,52 @@ private fun DesktopAppState.prepareUrnetworkEngine(
     cancellation: DesktopEngineSwitch.Cancellation?,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val worker = Thread.currentThread()
-    return if (cancellation?.isCancelled == true) {
-        CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
-    } else if (cancellation != null && !cancellation.onCancel { worker.interrupt() }) {
-        CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
-    } else {
-        var prepared = false
-        try {
-            val ipv6Enabled = userPreferences.ipv6Enabled
-            val target = urNetworkConnection.prepareEgressTarget(
-                ipv6Enabled = ipv6Enabled,
-            )
-            prepared = true
-            refreshUrNetworkSnapshot()
-            urNetworkConnection.reportOwnedExitOnEdt(target.exitSignal()) { profileError = it }
-            val policyTarget = PolicyTunTargetBridge.fromUrnetwork(
-                engineId = "urnetwork",
-                target = target,
-                owner = AutoCloseable {
-                    try {
-                        urNetworkConnection.disconnect()
-                    } finally {
-                        refreshUrNetworkSnapshot()
-                    }
-                },
-            )
-            startPreparedPolicyTarget(cancellation, policyTarget, consentHandover, ipv6Enabled)
-        } catch (failure: Throwable) {
-            val cleaned = if (prepared) {
-                urNetworkConnection.stopAndClose()
-            } else {
-                urNetworkConnection.startupCleanupComplete()
-            }
-            refreshUrNetworkSnapshot()
-            CompletableFuture.completedFuture(
-                if (cancellation?.isCancelled == true && cleaned) {
-                    DesktopEngineStartOutcome.Cancelled
-                } else {
-                    DesktopEngineStartOutcome.Failed(
-                        cleaned,
-                        failure.message ?: "Не удалось безопасно очистить URnetwork-сеанс.",
-                    )
-                },
-            )
-        } finally {
-            cancellation?.clearCancelCallback()
+    if (cancellation?.isCancelled == true) {
+        return CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
+    }
+    if (cancellation != null && !cancellation.onCancel { worker.interrupt() }) {
+        return CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
+    }
+    var prepared = false
+    return try {
+        val ipv6Enabled = userPreferences.ipv6Enabled
+        val target = urNetworkConnection.prepareEgressTarget(
+            ipv6Enabled = ipv6Enabled,
+        )
+        prepared = true
+        refreshUrNetworkSnapshot()
+        urNetworkConnection.reportOwnedExitOnEdt(target.exitSignal()) { profileError = it }
+        val policyTarget = PolicyTunTargetBridge.fromUrnetwork(
+            engineId = "urnetwork",
+            target = target,
+            owner = AutoCloseable {
+                try {
+                    urNetworkConnection.disconnect()
+                } finally {
+                    refreshUrNetworkSnapshot()
+                }
+            },
+        )
+        startPreparedPolicyTarget(cancellation, policyTarget, consentHandover, ipv6Enabled)
+    } catch (failure: Throwable) {
+        val cleaned = if (prepared) {
+            urNetworkConnection.stopAndClose()
+        } else {
+            urNetworkConnection.startupCleanupComplete()
         }
+        refreshUrNetworkSnapshot()
+        CompletableFuture.completedFuture(
+            if (cancellation?.isCancelled == true && cleaned) {
+                DesktopEngineStartOutcome.Cancelled
+            } else {
+                DesktopEngineStartOutcome.Failed(
+                    cleaned,
+                    failure.message ?: "Не удалось безопасно очистить URnetwork-сеанс.",
+                )
+            },
+        )
+    } finally {
+        cancellation?.clearCancelCallback()
     }
 }
 
