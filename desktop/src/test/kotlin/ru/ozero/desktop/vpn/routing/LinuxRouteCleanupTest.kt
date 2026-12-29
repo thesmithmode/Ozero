@@ -77,6 +77,19 @@ class LinuxRouteCleanupTest {
     }
 
     @Test
+    fun `successful rollback preserves invalid argument failure`() {
+        val startFailure = IllegalArgumentException("invalid route")
+        var attempts = 0
+
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            activateLinuxRouteLease(start = { throw startFailure }, stop = { attempts++ })
+        }
+
+        assertSame(startFailure, failure)
+        assertEquals(1, attempts)
+    }
+
+    @Test
     fun `authorization cancellation does not issue a second privileged stop`() {
         val startFailure = RouteConfigurationException(
             "Authorization cancelled",

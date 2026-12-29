@@ -353,19 +353,7 @@ internal fun activateLinuxRouteLease(start: () -> Unit, stop: () -> Unit): AutoC
         return lease
     } catch (failure: Throwable) {
         if (failure is RouteConfigurationException && failure.helperDidNotRun) throw failure
-        val wasInterrupted = Thread.interrupted()
-        var cleanupFailure: Throwable? = null
-        try {
-            try {
-                lease.close()
-            } catch (error: Throwable) {
-                cleanupFailure = error
-                if (error !== failure) failure.addSuppressed(error)
-            }
-        } finally {
-            if (wasInterrupted) Thread.currentThread().interrupt()
-        }
-        if (cleanupFailure != null) {
+        if (rollbackLinuxRouteLease(lease, failure) != null) {
             throw RouteConfigurationException(
                 "Linux route activation failed and cleanup is incomplete; retry is required",
                 failure,
@@ -378,6 +366,20 @@ internal fun activateLinuxRouteLease(start: () -> Unit, stop: () -> Unit): AutoC
             failure,
         )
     }
+}
+
+private fun rollbackLinuxRouteLease(lease: AutoCloseable, failure: Throwable): Throwable? {
+    val wasInterrupted = Thread.interrupted()
+    var cleanupFailure: Throwable? = null
+    try {
+        lease.close()
+    } catch (error: Throwable) {
+        cleanupFailure = error
+        if (error !== failure) failure.addSuppressed(error)
+    } finally {
+        if (wasInterrupted) Thread.currentThread().interrupt()
+    }
+    return cleanupFailure
 }
 
 internal fun pkexecDidNotRunCommand(exitCode: Int): Boolean = exitCode == PKEXEC_AUTHORIZATION_DENIED ||
