@@ -203,7 +203,7 @@ def recent_process_log(log_file, limit=4096):
     return " ".join(output.split())[-2048:] or "<empty>"
 
 
-def summarize_tcp_frame(frame, interface, packet_type):
+def tcp_network_header(frame):
     if len(frame) < 14:
         return None
     ether_type = struct.unpack("!H", frame[12:14])[0]
@@ -235,6 +235,14 @@ def summarize_tcp_frame(frame, interface, packet_type):
     else:
         return None
 
+    return family, source_bytes, destination_bytes, transport_offset
+
+
+def summarize_tcp_frame(frame, interface, packet_type):
+    network_header = tcp_network_header(frame)
+    if network_header is None:
+        return None
+    family, source_bytes, destination_bytes, transport_offset = network_header
     source_port, destination_port = struct.unpack("!HH", frame[transport_offset:transport_offset + 4])
     if DESTINATION_PORT not in (source_port, destination_port):
         return None
@@ -658,6 +666,10 @@ def assert_bridge_slots_unused(table_index, rule_index):
             )
             if not missing_table and (result.returncode != 0 or result.stdout.strip()):
                 raise RuntimeError(f"The {purpose} route table is already in use")
+    assert_bridge_rule_slots_unused(rule_index)
+
+
+def assert_bridge_rule_slots_unused(rule_index):
     allocated = set(range(rule_index, rule_index + 32))
     for family, label in (("-4", "ipv4"), ("-6", "ipv6")):
         result = run(["ip", "-j", family, "rule", "show"], check=False)
@@ -715,30 +727,34 @@ def remove_tunnel_capture_guard(owned, tun_name):
 def verify_tunnel_capture_guard_clean(tun_name):
     helper = NETWORK_HELPER
     for family, label in (("-4", "ipv4"), ("-6", "ipv6")):
-        rules_result = run(["ip", "-j", family, "rule", "show"], check=False)
-        try:
-            rules = json.loads(rules_result.stdout)
-        except (json.JSONDecodeError, RecursionError):
-            raise RuntimeError(f"The {label} tunnel-guard policy rules could not be verified") from None
-        if rules_result.returncode != 0 or not isinstance(rules, list):
-            raise RuntimeError(f"The {label} tunnel-guard policy rules could not be verified")
-        for rule in rules:
-            if not isinstance(rule, dict):
-                raise RuntimeError(f"The {label} tunnel-guard policy rules could not be verified")
-            priority = rule.get("priority", rule.get("pref"))
-            if isinstance(priority, str) and priority.isdecimal():
-                priority = int(priority)
-            table = rule.get("table", rule.get("lookup"))
-            if isinstance(table, str) and table.isdecimal():
-                table = int(table)
-            if priority == helper.TUNNEL_PRIORITY and table == helper.ROUTE_TABLE and rule.get("iif") == tun_name:
-                raise RuntimeError(f"The {label} tunnel-guard policy rule remains after cleanup")
-
+        verify_tunnel_guard_rules_clean(family, label, tun_name)
         routes_result = run(["ip", family, "route", "show", "table", str(helper.ROUTE_TABLE)], check=False)
         if is_missing_fib_table(routes_result, label):
             continue
         if routes_result.returncode != 0 or routes_result.stdout.strip():
             raise RuntimeError(f"The {label} tunnel-guard route table remains after cleanup")
+
+
+def verify_tunnel_guard_rules_clean(family, label, tun_name):
+    helper = NETWORK_HELPER
+    rules_result = run(["ip", "-j", family, "rule", "show"], check=False)
+    try:
+        rules = json.loads(rules_result.stdout)
+    except (json.JSONDecodeError, RecursionError):
+        raise RuntimeError(f"The {label} tunnel-guard policy rules could not be verified") from None
+    if rules_result.returncode != 0 or not isinstance(rules, list):
+        raise RuntimeError(f"The {label} tunnel-guard policy rules could not be verified")
+    for rule in rules:
+        if not isinstance(rule, dict):
+            raise RuntimeError(f"The {label} tunnel-guard policy rules could not be verified")
+        priority = rule.get("priority", rule.get("pref"))
+        if isinstance(priority, str) and priority.isdecimal():
+            priority = int(priority)
+        table = rule.get("table", rule.get("lookup"))
+        if isinstance(table, str) and table.isdecimal():
+            table = int(table)
+        if priority == helper.TUNNEL_PRIORITY and table == helper.ROUTE_TABLE and rule.get("iif") == tun_name:
+            raise RuntimeError(f"The {label} tunnel-guard policy rule remains after cleanup")
 
 
 def is_missing_fib_table(result, label):
@@ -781,6 +797,23 @@ def bridge_route_selects_egress(routes, destination, egress_interface):
         target = ipaddress.ip_address(destination)
     except ValueError:
         return False
+    candidates = bridge_route_candidates(routes, target)
+    if not candidates:
+        return False
+    longest_prefix = max(candidate[0] for candidate in candidates)
+    lowest_metric = min(candidate[1] for candidate in candidates if candidate[0] == longest_prefix)
+    selected = [
+        route
+        for prefix_length, metric, route in candidates
+        if prefix_length == longest_prefix and metric == lowest_metric
+    ]
+    return bool(selected) and all(
+        route_selects_interface(route, egress_interface)
+        for route in selected
+    )
+
+
+def bridge_route_candidates(routes, target):
     default_prefix = "0.0.0.0/0" if target.version == 4 else "::/0"
     candidates = []
     for route in routes:
@@ -799,22 +832,9 @@ def bridge_route_selects_egress(routes, destination, egress_interface):
         if isinstance(raw_metric, str) and raw_metric.isdecimal():
             raw_metric = int(raw_metric)
         if type(raw_metric) is not int or raw_metric < 0:
-            return False
+            return None
         candidates.append((network.prefixlen, raw_metric, route))
-
-    if not candidates:
-        return False
-    longest_prefix = max(candidate[0] for candidate in candidates)
-    lowest_metric = min(candidate[1] for candidate in candidates if candidate[0] == longest_prefix)
-    selected = [
-        route
-        for prefix_length, metric, route in candidates
-        if prefix_length == longest_prefix and metric == lowest_metric
-    ]
-    return bool(selected) and all(
-        route_selects_interface(route, egress_interface)
-        for route in selected
-    )
+    return candidates
 
 
 def route_selects_interface(route, egress_interface):
@@ -974,6 +994,29 @@ def verify_bridge_egress_route(
 
 
 def verify_bridge_slots_clean(table_index, rule_index, *, shutdown=None, process_log="", cleanup_status=None):
+    route_entries = bridge_cleanup_route_entries(table_index)
+    leaked_routes = [
+        entry for entry in route_entries if not entry.split("=", maxsplit=1)[1].startswith("<empty")
+    ]
+    rule_entries = bridge_cleanup_rule_entries(table_index, rule_index)
+    problems = []
+    if leaked_routes:
+        problems.append("route tables: " + "; ".join(route_entries))
+    if rule_entries:
+        problems.append("policy rules: " + "; ".join(rule_entries))
+    if problems:
+        context = []
+        if shutdown is not None:
+            context.append(f"shutdown={shutdown}")
+        if cleanup_status is not None:
+            context.append(f"helper_cleanup={cleanup_status}")
+        if process_log.strip():
+            context.append(f"sing-box log tail: {' '.join(process_log.split())[-4000:]}")
+        suffix = f"; {'; '.join(context)}" if context else ""
+        raise RuntimeError("sing-box Bridge cleanup left resources: " + " | ".join(problems) + suffix)
+
+
+def bridge_cleanup_route_entries(table_index):
     route_entries = []
     for family, label in (("-4", "ipv4"), ("-6", "ipv6")):
         result = run(["ip", family, "route", "show", "table", str(table_index)], check=False)
@@ -995,9 +1038,10 @@ def verify_bridge_slots_clean(table_index, rule_index, *, shutdown=None, process
         else:
             route_entries.append(f"{label}=<empty>")
 
-    leaked_routes = [
-        entry for entry in route_entries if not entry.split("=", maxsplit=1)[1].startswith("<empty")
-    ]
+    return route_entries
+
+
+def bridge_cleanup_rule_entries(table_index, rule_index):
     allocated = set(range(rule_index, rule_index + 32))
     rule_entries = []
     for family, label in (("-4", "ipv4"), ("-6", "ipv6")):
@@ -1029,21 +1073,7 @@ def verify_bridge_slots_clean(table_index, rule_index, *, shutdown=None, process
             if priority in allocated or target_table == table_index:
                 rule_entries.append(f"{label}={json.dumps(rule, sort_keys=True)}")
 
-    problems = []
-    if leaked_routes:
-        problems.append("route tables: " + "; ".join(route_entries))
-    if rule_entries:
-        problems.append("policy rules: " + "; ".join(rule_entries))
-    if problems:
-        context = []
-        if shutdown is not None:
-            context.append(f"shutdown={shutdown}")
-        if cleanup_status is not None:
-            context.append(f"helper_cleanup={cleanup_status}")
-        if process_log.strip():
-            context.append(f"sing-box log tail: {' '.join(process_log.split())[-4000:]}")
-        suffix = f"; {'; '.join(context)}" if context else ""
-        raise RuntimeError("sing-box Bridge cleanup left resources: " + " | ".join(problems) + suffix)
+    return rule_entries
 
 
 def install_test_routes(tun_name, owned_routes):
@@ -1114,6 +1144,17 @@ def setup_peer(namespace, host_interface, peer_interface, ownership):
     run(["ip", "-n", namespace, "-6", "route", "add", "fd42:4243::/126", "via", HOST_IPV6])
 
 
+def ipv6_address_lines(output, address):
+    matching = []
+    for line in output.splitlines():
+        fields = line.split()
+        for index, field in enumerate(fields[:-1]):
+            if field == "inet6" and fields[index + 1].partition("/")[0] == address:
+                matching.append(line)
+                break
+    return matching
+
+
 def wait_for_ipv6_address(interface, address, namespace=None, timeout=8):
     deadline = time.monotonic() + timeout
     last_output = ""
@@ -1125,13 +1166,7 @@ def wait_for_ipv6_address(interface, address, namespace=None, timeout=8):
         result = run(command, check=False)
         last_output = result.stdout.strip()
         if result.returncode == 0:
-            matching = []
-            for line in result.stdout.splitlines():
-                fields = line.split()
-                for index, field in enumerate(fields[:-1]):
-                    if field == "inet6" and fields[index + 1].partition("/")[0] == address:
-                        matching.append(line)
-                        break
+            matching = ipv6_address_lines(result.stdout, address)
             if matching:
                 line = matching[0]
                 if "dadfailed" in line:
