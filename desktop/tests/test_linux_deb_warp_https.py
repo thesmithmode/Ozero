@@ -140,15 +140,45 @@ class WarpHttpsTest(unittest.TestCase):
         self.assertEqual(["check_offline"] + ["start", "https", "stop", "clean", "check_offline"] * 2, events)
         self.assertNotEqual(broker.request.call_args_list[0].args[1], broker.request.call_args_list[1].args[1])
 
+    def test_relay_forwards_response_after_plain_tcp_half_close(self):
+        left, right = mock.Mock(), mock.Mock()
+        left.recv.side_effect = [b"request", b""]
+        right.recv.side_effect = [b"response", b""]
+        with mock.patch.object(lab.select, "select", side_effect=[([left], [], []), ([left], [], []),
+                                                                   ([right], [], []), ([right], [], [])]):
+            lab.bridge(left, right)
+        right.sendall.assert_called_once_with(b"request")
+        right.shutdown.assert_called_once_with(lab.socket.SHUT_WR)
+        left.sendall.assert_called_once_with(b"response")
+        left.shutdown.assert_called_once_with(lab.socket.SHUT_WR)
+
     def test_relay_ends_on_eof_or_reset_but_does_not_swallow_other_failures(self):
         left, right = mock.Mock(), mock.Mock()
-        with mock.patch.object(lab.select, "select", return_value=([left], [], [])):
+        right.recv.return_value = b""
+        with mock.patch.object(lab.select, "select", side_effect=[([left], [], []), ([left], [], []),
+                                                                   ([right], [], []), ([left], [], []),
+                                                                   ([left], [], []), ([left], [], [])]):
             left.recv.side_effect = [b"first", b"", b"second", ConnectionResetError(), TimeoutError()]
             lab.bridge(left, right)
             lab.bridge(left, right)
             self.assertEqual([mock.call(b"first"), mock.call(b"second")], right.sendall.call_args_list)
             with self.assertRaises(TimeoutError):
                 lab.bridge(left, right)
+
+    def test_relay_propagates_unexpected_send_and_shutdown_errors(self):
+        left, right = mock.Mock(), mock.Mock()
+        with mock.patch.object(lab.select, "select", return_value=([left], [], [])):
+            left.recv.return_value = b"data"
+            right.sendall.side_effect = OSError(errno.EACCES, "denied")
+            with self.assertRaises(OSError) as send_failure:
+                lab.bridge(left, right)
+            self.assertEqual(errno.EACCES, send_failure.exception.errno)
+
+            left.recv.return_value = b""
+            right.shutdown.side_effect = OSError(errno.EACCES, "denied")
+            with self.assertRaises(OSError) as shutdown_failure:
+                lab.bridge(left, right)
+            self.assertEqual(errno.EACCES, shutdown_failure.exception.errno)
 
     def test_peer_receives_only_its_own_channel_via_netns_exec(self):
         channel = mock.Mock()
