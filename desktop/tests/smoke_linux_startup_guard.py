@@ -53,6 +53,36 @@ def family_of(address):
     return socket.AF_INET6 if ":" in address else socket.AF_INET
 
 
+def handle_physical_event(stack, selector, key):
+    channel = key.fileobj
+    mode, address = key.data
+    if mode == "listen":
+        client, _ = channel.accept()
+        client.setblocking(False)
+        selector.register(client, selectors.EVENT_READ, ("tcp", address))
+        stack.callback(client.close)
+        print("physical-accept-" + str(ipaddress.ip_address(address).version), flush=True)
+    elif mode == "udp":
+        data, source = channel.recvfrom(2048)
+        require(data == PAYLOAD, "Unexpected physical UDP marker")
+        print("physical-udp-" + str(ipaddress.ip_address(address).version), flush=True)
+        channel.sendto(PHYSICAL, source)
+    else:
+        data = channel.recv(2048)
+        if not data:
+            selector.unregister(channel)
+            channel.close()
+            return
+        # Any data after the gate is installed is a failure even
+        # if the socket was established before the gate.
+        print("physical-tcp-" + str(ipaddress.ip_address(address).version), flush=True)
+        try:
+            channel.sendall(PHYSICAL)
+        except OSError:
+            selector.unregister(channel)
+            channel.close()
+
+
 def serve_physical():
     require(os.geteuid() > 0, "Physical peer must be unprivileged")
     with ExitStack() as stack:
@@ -69,33 +99,7 @@ def serve_physical():
         print("ready", flush=True)
         while True:
             for key, _ in selector.select(timeout=300):
-                channel = key.fileobj
-                mode, address = key.data
-                if mode == "listen":
-                    client, _ = channel.accept()
-                    client.setblocking(False)
-                    selector.register(client, selectors.EVENT_READ, ("tcp", address))
-                    stack.callback(client.close)
-                    print("physical-accept-" + str(ipaddress.ip_address(address).version), flush=True)
-                elif mode == "udp":
-                    data, source = channel.recvfrom(2048)
-                    require(data == PAYLOAD, "Unexpected physical UDP marker")
-                    print("physical-udp-" + str(ipaddress.ip_address(address).version), flush=True)
-                    channel.sendto(PHYSICAL, source)
-                else:
-                    data = channel.recv(2048)
-                    if not data:
-                        selector.unregister(channel)
-                        channel.close()
-                        continue
-                    # Any data after the gate is installed is a failure even
-                    # if the socket was established before the gate.
-                    print("physical-tcp-" + str(ipaddress.ip_address(address).version), flush=True)
-                    try:
-                        channel.sendall(PHYSICAL)
-                    except OSError:
-                        selector.unregister(channel)
-                        channel.close()
+                handle_physical_event(stack, selector, key)
 
 
 class LocalMarkerSocks(socketserver.BaseRequestHandler):
@@ -154,6 +158,22 @@ def request_marker(address, expected, udp=False):
         require(expected != b"blocked" and actual == expected, "Unexpected marker delivery")
 
 
+def send_decoy(udp, established):
+    for channel, address in zip(udp, DESTINATIONS):
+        try:
+            channel.sendto(PAYLOAD, (address, PORT))
+        except OSError as failure:
+            if failure.errno not in BLOCKED_ERRORS:
+                raise
+    try:
+        established.sendall(PAYLOAD)
+    except (socket.timeout, BrokenPipeError):
+        pass
+    except OSError as failure:
+        if failure.errno not in BLOCKED_ERRORS:
+            raise
+
+
 def continuous_decoy():
     require(os.geteuid() > 0, "Continuous decoy must be unprivileged")
     # The TCP socket is already physically established before the gate; no
@@ -170,19 +190,7 @@ def continuous_decoy():
         require(input() == "go", "Continuous decoy was not released by the guard fixture")
         attempts = 0
         while True:
-            for channel, address in zip(udp, DESTINATIONS):
-                try:
-                    channel.sendto(PAYLOAD, (address, PORT))
-                except OSError as failure:
-                    if failure.errno not in BLOCKED_ERRORS:
-                        raise
-            try:
-                established.sendall(PAYLOAD)
-            except (socket.timeout, BrokenPipeError):
-                pass
-            except OSError as failure:
-                if failure.errno not in BLOCKED_ERRORS:
-                    raise
+            send_decoy(udp, established)
             attempts += 1
             if attempts % 5 == 0:
                 print("attempts=" + str(attempts), flush=True)
@@ -384,8 +392,7 @@ def candidate(broker, namespace, user, guard, socks_port, kill=False, fail_domai
     deb.assert_classifier_auxiliary_clean(namespace)
 
 
-def exercise(uid, launcher):
-    user = pwd.getpwuid(uid).pw_name
+def prepare_network():
     client, peer = lab.create_pair()
     for namespace, device, address in ((client, "lab0", "2001:db8:5::1"), (peer, "lab1", "2001:db8:5::2")):
         deb.run_ip(namespace, "-6", "address", "add", address + "/64", "dev", device, "nodad")
@@ -397,6 +404,12 @@ def exercise(uid, launcher):
     for family in ("-4", "-6"):
         require(not deb.run_ip(peer, family, "route", "show", "default"), "Physical decoy has an external gateway")
     install_peer_packet_counter(peer)
+    return client, peer
+
+
+def exercise(uid, launcher):
+    user = pwd.getpwuid(uid).pw_name
+    client, peer = prepare_network()
     directory = Path("/run/ozero-startup-lab")
     directory.mkdir()
     lab.prepare_resolver(Path("/run"), Path("/etc"))
