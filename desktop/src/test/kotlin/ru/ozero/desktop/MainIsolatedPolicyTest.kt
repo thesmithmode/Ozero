@@ -107,6 +107,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                 }
                 settle()
                 runOnIdle {
+                    data.rememberedAppState().physicalNetwork = { listOf("fixture-network") }
                     val provider = data.rememberedAppState().desktopIpInfoProvider
                     val field = DesktopIpInfoProvider::class.java.getDeclaredField("client")
                     field.isAccessible = true
@@ -210,6 +211,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                 }
                 settle()
                 runOnIdle {
+                    data.rememberedAppState().physicalNetwork = { listOf("fixture-network") }
                     val provider = data.rememberedAppState().desktopIpInfoProvider
                     val field = DesktopIpInfoProvider::class.java.getDeclaredField("client")
                     field.isAccessible = true
@@ -286,6 +288,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                 }
                 settle()
                 runOnIdle {
+                    data.rememberedAppState().physicalNetwork = { listOf("fixture-network") }
                     val provider = data.rememberedAppState().desktopIpInfoProvider
                     val field = DesktopIpInfoProvider::class.java.getDeclaredField("client")
                     field.isAccessible = true
@@ -387,6 +390,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                 }
                 settle()
                 runOnIdle {
+                    data.rememberedAppState().physicalNetwork = { listOf("fixture-network") }
                     val provider = data.rememberedAppState().desktopIpInfoProvider
                     val field = DesktopIpInfoProvider::class.java.getDeclaredField("client")
                     field.isAccessible = true
@@ -446,6 +450,7 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
             home, policy, warpConnection = warp, policyRuntime = runtime, fptnConnection = offlineFptn(home, events),
         )
         val state = fixture.contentState().apply {
+            physicalNetwork = { listOf("fixture-network") }
             val slot = localWarpSlot("Offline")
             warpProfiles = listOf(slot)
             preferredWarpProfileId = slot.id
