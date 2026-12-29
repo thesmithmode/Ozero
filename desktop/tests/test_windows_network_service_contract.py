@@ -100,32 +100,39 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
 
     def test_service_authenticates_interactive_local_installed_client(self):
         source = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
+        caller = (SERVICE_SOURCE / "WindowsNetworkServiceCaller.kt").read_text(encoding="utf-8")
         self.assertIn("PIPE_REJECT_REMOTE_CLIENTS", source)
-        self.assertIn("ImpersonateNamedPipeClient", source)
-        self.assertIn("CheckTokenMembership", source)
-        self.assertIn("ProcessIdToSessionId", source)
-        self.assertIn("verifyInstalledUiProcess", source)
-        self.assertIn("WTSGetActiveConsoleSessionId", source)
-        self.assertIn("allowedCaller.userSid", source)
+        self.assertIn("ImpersonateNamedPipeClient", caller)
+        self.assertIn("CheckTokenMembership", caller)
+        self.assertIn("ProcessIdToSessionId", caller)
+        self.assertIn("verifyInstalledUiProcess", caller)
+        self.assertIn("WTSGetActiveConsoleSessionId", caller)
+        self.assertIn("allowedCaller.userSid", caller)
         self.assertNotIn("A;;GA;;;IU", source)
 
     def test_service_pipe_accept_observes_stop_and_restores_blocking_io(self):
         source = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
-        accept = source[source.index("internal fun awaitPipeClient"):source.index("internal fun activeConsoleCaller")]
-        serve = source[source.index("internal fun serveOnePipe"):source.index("internal fun awaitPipeClient")]
+        connection = (SERVICE_SOURCE / "WindowsNetworkServiceConnection.kt").read_text(encoding="utf-8")
+        accept = connection[connection.index("internal fun WinApi.awaitPipeClient"):]
+        serve = connection[connection.index("internal fun WinApi.serveOnePipe"):connection.index("internal fun WinApi.awaitPipeClient")]
         self.assertIn("PIPE_NOWAIT", source)
         self.assertIn("while (!stopRequested.get())", accept)
         self.assertIn("ERROR_PIPE_LISTENING -> Thread.sleep(50)", accept)
         self.assertIn("ERROR_PIPE_CONNECTED -> return true", accept)
-        stop_check = serve.index("if (!pipeIo.awaitClient(pipe) || stopRequested.get()) return")
+        self.assertIn("serveConnected(pipe, allowedCaller)", serve)
+        self.assertIn("readRequests(pipe, allowedCaller, authenticatedProcessId, input, output)", serve)
+        self.assertIn("WindowsNetworkServiceConnection(this, leases, journal).serve()", serve)
+        self.assertLess(serve.index("serveConnected(pipe, allowedCaller)"), serve.index("WindowsNetworkPipeCleanup.close("))
+        stop_check = serve.index("if (!pipeIo.awaitClient(pipe) || api.stopRequested.get()) return")
         restore_mode = serve.index("SetNamedPipeHandleState")
         authenticate = serve.index("pipeIo.authenticate(pipe, allowedCaller, authenticatedProcessId)")
         self.assertLess(stop_check, restore_mode)
         self.assertLess(restore_mode, authenticate)
+        self.assertLess(restore_mode, serve.index("readRequests(pipe, allowedCaller, authenticatedProcessId, input, output)"))
 
     def test_packet_pipe_authenticates_native_process_before_accepting_owner(self):
-        source = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
-        packet = source[source.index("private inner class PacketPipeSession"):source.index("internal fun serveOnePipe")]
+        source = (SERVICE_SOURCE / "WindowsPacketPipeNativeSession.kt").read_text(encoding="utf-8")
+        packet = source[source.index("internal class WindowsPacketPipeNativeSession"):]
         native_pid = packet.index("namedPipeClientProcessId(pipe)")
         owner_check = packet.index("pid == expected.processId")
         authenticate = packet.index("authenticateCaller(pipe, expected, pid)")
@@ -144,10 +151,11 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
 
     def test_service_reads_only_bounded_frame_length_before_authenticating_each_request(self):
         host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
+        connection = (SERVICE_SOURCE / "WindowsNetworkServiceConnection.kt").read_text(encoding="utf-8")
         protocol = (SERVICE_SOURCE / "WindowsNetworkBrokerProtocol.kt").read_text(encoding="utf-8")
         decoder = host[host.index("internal fun decodeRequestFrameBody"):host.index("fun run()")]
-        request_loop_start = host.index("while (true) {", host.index("internal fun serveOnePipe"))
-        request_loop = host[request_loop_start:host.index("val response = try")]
+        request_loop_start = connection.index("while (true) {", connection.index("internal fun WinApi.serveOnePipe"))
+        request_loop = connection[request_loop_start:connection.index("val response = try")]
         self.assertIn("WindowsNetworkBrokerProtocol.readFrameLength(input)", request_loop)
         self.assertIn("pipeIo.authenticate(pipe, allowedCaller, authenticatedProcessId)", request_loop)
         self.assertIn("decodeRequestFrameBody(input, frameLength)", request_loop)
@@ -167,13 +175,15 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("length in 1..MAX_FRAME_BYTES", protocol)
         self.assertIn("if (caller == null) caller = authenticatedCaller", request_loop)
         self.assertIn("require(caller == authenticatedCaller)", request_loop)
+        self.assertLess(request_loop.index("decodeRequestFrameBody(input, frameLength)"), request_loop.index("respond(pipe, output, authenticatedCaller, request)"))
         self.assertIn("fun readFrameLength(input: DataInputStream): Int", protocol)
         self.assertIn("length in 1..MAX_FRAME_BYTES", protocol)
         self.assertIn("fun readFrameBody(input: DataInputStream, length: Int): ByteArray", protocol)
         self.assertIn("internal fun requireWin32Success(stage: String, result: Int)", host)
         self.assertIn("Native.getLastError()", host)
-        authentication = host[
-            host.index("internal fun authenticateCaller"):host.index("private fun sidToString")
+        caller = (SERVICE_SOURCE / "WindowsNetworkServiceCaller.kt").read_text(encoding="utf-8")
+        authentication = caller[
+            caller.index("internal fun WinApi.authenticateCaller"):caller.index("private fun WinApi.sidToString")
         ]
         self.assertIn("val authentication = runCatching {", authentication)
         revert = 'nativeCalls.advapiInt("RevertToSelf", emptyArray())'
@@ -192,11 +202,15 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
             authentication.index("authentication.getOrThrow()"),
         )
         self.assertNotIn("ImpersonationRevertFailure", host)
+        self.assertNotIn("ImpersonationRevertFailure", caller)
 
     def test_service_recovers_before_accepting_clients(self):
         host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
+        recovery_source = (SERVICE_SOURCE / "WindowsNetworkStartupRecovery.kt").read_text(encoding="utf-8")
+        runtime = (SERVICE_SOURCE / "WindowsNetworkServiceRuntime.kt").read_text(encoding="utf-8")
         loop_start = host.index("internal fun runServiceLoop")
-        production = host[host.index("private fun runService()"):loop_start]
+        self.assertIn("startWindowsNetworkService()", host[host.index("private fun runService()"):loop_start])
+        production = runtime[runtime.index("internal fun WinApi.startWindowsNetworkService()"):runtime.index("private fun WinApi.createPacketRegistry")]
         binding = production[production.index("runServiceLoop("):]
         self.assertIn("directRegistry = installedWindowsDirectSmokeRegistry", production)
         release = (ROOT / "desktop/src/production/kotlin/ru/ozero/desktop/ReleasePackageChecks.kt").read_text(
@@ -213,8 +227,8 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("acceptClient = { serveOnePipe(leases, journal) }", binding)
         self.assertEqual(1, production.count("serveOnePipe("))
 
-        startup_start = host.index("private fun recoverStartup(")
-        stages_start = host.index("private fun recoverStartupStages(", startup_start)
+        startup_start = recovery_source.index("internal fun recoverStartup(")
+        stages_start = recovery_source.index("private fun recoverStartupStages(", startup_start)
         loop = host[loop_start:host.index("internal fun serviceStatus", loop_start)]
         running = loop.index("while (true) {\n                serviceStatus(SERVICE_RUNNING")
         startup_guard = re.search(
@@ -226,7 +240,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         )
         self.assertIsNotNone(startup_guard)
         self.assertLess(startup_guard.end(), running)
-        startup = host[startup_start:stages_start]
+        startup = recovery_source[startup_start:stages_start]
         self.assertIn("recover = { recoverStartupStages(leases, journal, recoverHev, recoverWarp, recoverNetwork) }", startup)
         self.assertIn("ERROR_OPERATION_ABORTED", startup)
         self.assertIn("ERROR_EXCEPTION_IN_SERVICE", startup)
@@ -236,9 +250,9 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("reportStartupFailure(journal, failure, ERROR_EXCEPTION_IN_SERVICE, reportStatus)", startup)
         self.assertEqual(2, startup.count("return false"))
         self.assertLess(startup.index("return false"), startup.index("return true"))
-        failure_report = host[host.index("private fun reportStartupFailure("):stages_start]
+        failure_report = recovery_source[recovery_source.index("private fun reportStartupFailure("):stages_start]
         self.assertIn("reportStatus(SERVICE_STOPPED, 0, 0, exitCode)", failure_report)
-        recovery = host[stages_start:host.index("private fun runRecoveryStep", stages_start)]
+        recovery = recovery_source[stages_start:recovery_source.index("private fun runRecoveryStep", stages_start)]
         self.assertIn("leases.recoverBeforeAcceptingClients(", recovery)
         self.assertLess(recovery.index("recoverHevProcesses"), recovery.index("recoverWarpTunnel"))
         self.assertLess(recovery.index("recoverWarpTunnel"), recovery.index("recoverNetworkState"))
@@ -256,8 +270,8 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertLess(loop.index("leases.retryDisconnectedOwnerCleanup()"), loop.index("acceptClient()"))
 
     def test_service_releases_disconnected_owners_and_orders_shutdown(self):
-        host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
-        serve_method = host[host.index("internal fun serveOnePipe"):host.index("internal fun awaitPipeClient")]
+        host = (SERVICE_SOURCE / "WindowsNetworkServiceConnection.kt").read_text(encoding="utf-8")
+        serve_method = host[host.index("internal fun WinApi.serveOnePipe"):host.index("internal fun WinApi.awaitPipeClient")]
         lease = (SERVICE_SOURCE / "WindowsNetworkLeaseService.kt").read_text(encoding="utf-8")
         steps = lease[lease.index("recoverHevProcesses: () -> Unit"):lease.index("internal fun stopNetworkLease")]
         self.assertLess(steps.index("recoverHevProcesses()"), steps.index("recoverWarpTunnel()"))
@@ -277,16 +291,16 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertLess(shutdown.index("stopNetworkLease()"), shutdown.index("packetRegistry?.shutdown()"))
 
     def test_open_thread_token_uses_pointer_sized_current_thread_handle(self):
-        host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
-        authentication = host[
-            host.index("internal fun authenticateCaller"):host.index("private fun sidToString")
+        caller = (SERVICE_SOURCE / "WindowsNetworkServiceCaller.kt").read_text(encoding="utf-8")
+        authentication = caller[
+            caller.index("internal fun WinApi.authenticateCaller"):caller.index("private fun WinApi.sidToString")
         ]
         self.assertIn('nativeCalls.kernelPointer("GetCurrentThread", emptyArray())', authentication)
         self.assertIn("arrayOf(currentThread, 0x0008, 1, tokenOut)", authentication)
         self.assertNotIn("Pointer.createConstant(-2)", authentication)
 
     def test_installed_healthcheck_is_authenticated_and_has_no_network_mutation(self):
-        host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
+        host = (SERVICE_SOURCE / "WindowsBrokerRequestHandler.kt").read_text(encoding="utf-8")
         client = (SERVICE_SOURCE / "WindowsNetworkBrokerClient.kt").read_text(encoding="utf-8")
         main = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/Main.kt").read_text(encoding="utf-8")
         lease = (SERVICE_SOURCE / "WindowsNetworkLeaseService.kt").read_text(encoding="utf-8")
@@ -294,7 +308,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIsNotNone(health)
         self.assertRegex(
             health.group(1),
-            r"\A\s*processExitCode\s*=\s*leases\.hevExitCode\s*\(\s*authenticatedCaller\s*,\s*request\.leaseId\s*\)\s*\Z",
+            r"\A\s*result\.processExitCode\s*=\s*leases\.hevExitCode\s*\(\s*authenticatedCaller\s*,\s*request\.leaseId\s*\)\s*\Z",
         )
         self.assertIn("fun hevExitCode(caller: WindowsPipeCaller, leaseId: UUID)", lease)
         self.assertIn("caller.requireInteractiveLocal()", lease)
@@ -443,7 +457,8 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
 
     def test_health_rpc_diagnostics_correlate_client_and_service_and_survive_timeout(self):
         client = (SERVICE_SOURCE / "WindowsBrokerPipeConnection.kt").read_text(encoding="utf-8")
-        host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
+        host = (SERVICE_SOURCE / "WindowsNetworkServiceConnection.kt").read_text(encoding="utf-8")
+        native_host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
         journal = (SERVICE_SOURCE / "WindowsNetworkServiceJournal.kt").read_text(encoding="utf-8")
         main = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/Main.kt").read_text(encoding="utf-8")
         workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
@@ -455,7 +470,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn('"health-request-decoded"', host)
         self.assertIn('"pipe-create-entered"', host)
         self.assertIn('"blocking-mode-reset-entered"', host)
-        self.assertIn('namedPipeClientProcessId(pipe)', host)
+        self.assertIn('namedPipeClientProcessId(pipe)', native_host)
         self.assertIn('"client-process-identified"', host)
         self.assertIn('"request-handler-entered"', host)
         self.assertIn('"response-flush-complete"', host)

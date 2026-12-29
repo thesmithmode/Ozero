@@ -131,7 +131,7 @@ class WindowsServicePackageChecks:
         self.assertIn("WaitForExit(10000)", module)
         self.assertIn("service-diagnostics.log", module)
         self.assertIn("startup-stage.txt", module)
-        host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
+        host = (SERVICE_SOURCE / "WindowsNetworkStartupRecovery.kt").read_text(encoding="utf-8")
         journal = (SERVICE_SOURCE / "WindowsNetworkServiceJournal.kt").read_text(encoding="utf-8")
         self.assertIn('"HEV_RECOVERY_BEGIN"', host)
         self.assertIn('"WARP_RECOVERY_BEGIN"', host)
