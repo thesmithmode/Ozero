@@ -141,6 +141,59 @@ class UrnetworkLocationSelectionComposeTest {
         verify(exactly = 1) { locations.selectLocation(null) }
     }
 
+    @Test
+    fun sameNamedLocationsRemainDistinctAndIpHandlerFailureDoesNotBlockSelection() {
+        val settings = settingsViewModel(insufficientBalance = false)
+        val germany = LocationToken(countryCode = "DE")
+        val otherCountry = LocationToken(countryCode = "AT")
+        val germanCity = LocationToken(countryCode = "DE", region = "Central", city = "Springfield")
+        val otherCity = LocationToken(countryCode = "AT", region = "Central", city = "Springfield")
+        val germanRegion = LocationToken(countryCode = "DE", region = "Central")
+        val otherRegion = LocationToken(countryCode = "AT", region = "Central")
+        fun item(token: LocationToken, name: String) = UrnetworkLocationItem(token, name, name, "", "", 1)
+        val ready = UrnetworkSettingsUiState.Ready(
+            listOf(item(germany, "German country"), item(otherCountry, "Other country")),
+            listOf(item(germanRegion, "German region"), item(otherRegion, "Other region")),
+            listOf(item(germanCity, "German city"), item(otherCity, "Other city")),
+            listOf(item(germanCity, "German match"), item(otherCity, "Other match")),
+            germanCity, false,
+        )
+        val state = MutableStateFlow<UrnetworkSettingsUiState>(ready)
+        val locations = mockk<UrnetworkLocationsViewModel>(relaxed = true)
+        every { locations.uiState } returns state
+        every { locations.searchQuery } returns MutableStateFlow("")
+        every { locations.selectLocation(any()) } answers {
+            state.value = (state.value as UrnetworkSettingsUiState.Ready).copy(selectedLocation = firstArg())
+        }
+        val handler = mockk<UriHandler>()
+        every { handler.openUri(any()) } throws IllegalStateException("No handler")
+        rule.setContent {
+            CompositionLocalProvider(LocalUriHandler provides handler) {
+                OzeroTheme { UrnetworkEngineSettingsScreen({}, {}, settings, locations) }
+            }
+        }
+        val scroll = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        val checkIp = ApplicationProvider.getApplicationContext<Application>().getString(R.string.urnetwork_check_ip)
+        scroll.performScrollToNode(hasText(checkIp))
+        rule.onNodeWithText(checkIp).performScrollTo().performClick()
+        verify(exactly = 1) { handler.openUri("https://ur.io/ip") }
+        scroll.performScrollToNode(hasText("German match"))
+        rule.onNodeWithText("German match").assertIsSelected()
+        rule.onNodeWithText("Other match").assertIsNotSelected().performClick().assertIsSelected()
+        verify(exactly = 1) { locations.selectLocation(otherCity) }
+        scroll.performScrollToNode(hasText("German city"))
+        rule.onNodeWithText("German city").assertIsNotSelected()
+        rule.onNodeWithText("Other city").assertIsSelected()
+        scroll.performScrollToNode(hasText("Other region"))
+        rule.onNodeWithText("Other region").assertIsNotSelected().performClick().assertIsSelected()
+        verify(exactly = 1) { locations.selectLocation(otherRegion) }
+        rule.onNodeWithText("German region").assertIsNotSelected()
+        scroll.performScrollToNode(hasText("Other country"))
+        rule.onNodeWithText("Other country").assertIsNotSelected().performClick().assertIsSelected()
+        verify(exactly = 1) { locations.selectLocation(otherCountry) }
+        rule.onNodeWithText("German country").assertIsNotSelected()
+    }
+
     private class LocationToken(
         override val countryCode: String = "DE",
         override val region: String? = null,
