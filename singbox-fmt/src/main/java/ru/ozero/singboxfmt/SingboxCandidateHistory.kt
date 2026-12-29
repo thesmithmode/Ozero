@@ -5,7 +5,9 @@ class SingboxCandidateHistory(
     private val clock: () -> Long = System::nanoTime,
     private val capacity: Int = 256,
 ) {
-    init { require(capacity > 0) }
+    init {
+        require(capacity > 0)
+    }
 
     class Session internal constructor(
         internal val network: Any?, internal val generation: Long, internal val ipv6: Boolean,
@@ -66,7 +68,8 @@ class SingboxCandidateHistory(
         val key = Key(session.network ?: return false, session.ipv6, probe.group, probe.version)
         if (session !in active || pending[key] !== probe) return false
         pending.remove(key)
-        if (currentNetwork != session.network || currentGeneration != session.generation ||
+        if (currentNetwork != session.network ||
+            currentGeneration != session.generation ||
             currentIpv6 != session.ipv6
         ) {
             cancel(session)
@@ -111,5 +114,7 @@ class SingboxCandidateHistory(
 
     private fun fresh(start: Long, now: Long): Boolean = (now - start).let { it >= 0 && it < TTL_NANOS }
 
-    private companion object { const val TTL_NANOS = 600_000_000_000L }
+    private companion object {
+        const val TTL_NANOS = 600_000_000_000L
+    }
 }

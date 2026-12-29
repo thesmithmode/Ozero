@@ -46,7 +46,10 @@ private fun countryFromLocalizedName(name: String): String? {
         for ((label, code) in localizedCountryNames[normalized[index]].orEmpty()) {
             val end = index + label.length
             if (normalized.startsWith(label, index) &&
-                (end == normalized.length || !isCountryNameCharacter(normalized[end]))) return code
+                (end == normalized.length || !isCountryNameCharacter(normalized[end]))
+            ) {
+                return code
+            }
         }
     }
     return null

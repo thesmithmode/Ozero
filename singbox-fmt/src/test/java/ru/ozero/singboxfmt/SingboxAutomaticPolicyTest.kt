@@ -9,7 +9,10 @@ class SingboxAutomaticPolicyTest {
 
     @Test
     fun `country names in supported languages are recognized as complete words`() {
-        listOf("Germany", "Германия", "德国", "Alemania", "ألمانيا", "Allemagne", "जर्मनी", "Alemanha", "Deutschland", "ドイツ")
+        listOf(
+            "Germany", "Германия", "德国", "Alemania", "ألمانيا", "Allemagne", "जर्मनी", "Alemanha",
+            "Deutschland", "ドイツ",
+        )
             .forEach { assertEquals("DE", singboxCountryFromName("$it 01"), it) }
         assertEquals("RU", singboxCountryFromName("RUSSIA 01"))
         assertNull(singboxCountryFromName("supergermanyproxy"))
@@ -26,6 +29,7 @@ class SingboxAutomaticPolicyTest {
         assertNull(singboxCountryFromName("superGermany1"))
         assertNull(singboxCountryFromName("GermanyProxy1"))
         assertNull(singboxCountryFromName("美国代理1"))
+        assertNull(singboxCountryFromName("Germany\u20dd 01"))
     }
 
     @Test
@@ -54,6 +58,15 @@ class SingboxAutomaticPolicyTest {
             profiles, null, mapOf(1L to setOf("DE")), 2, Profile::group, Profile::name,
         )
         assertEquals(listOf("DE-03", "FR-01"), selected.map(Profile::name))
+    }
+
+    @Test
+    fun `group exclusions normalize aliases and keep unknown countries eligible`() {
+        val profiles = listOf(Profile(1, "UK-01"), Profile(1, "Unknown"), Profile(2, "GB-02"))
+        val selected = filterSingboxAutomaticProfilesByGroup(
+            profiles, null, mapOf(1L to setOf(" uk ", "invalid")), 2, Profile::group, Profile::name,
+        )
+        assertEquals(listOf(profiles[1], profiles[2]), selected)
     }
 
     @Test

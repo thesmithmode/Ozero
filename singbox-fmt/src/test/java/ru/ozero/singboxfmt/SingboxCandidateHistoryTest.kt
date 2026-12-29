@@ -3,10 +3,81 @@ package ru.ozero.singboxfmt
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SingboxCandidateHistoryTest {
     private data class Candidate(val group: String, val version: String)
+
+    @Test
+    fun `missing candidate identity remains eligible despite recorded failures`() {
+        val history = SingboxCandidateHistory(clock = { 0L })
+        val session = history.begin("wifi", 1, false)
+        val ticket = requireNotNull(history.startProbe(session, "group", "version"))
+        assertTrue(history.failure(ticket, "wifi", 1, false, "group", "version"))
+        val candidates = listOf("failed", "missing-group", "missing-version")
+        assertEquals(
+            listOf("missing-group", "missing-version"),
+            history.prioritize(
+                session, candidates, 3,
+                { if (it == "missing-group") null else "group" },
+                { if (it == "missing-version") null else "version" },
+            ),
+        )
+    }
+
+    @Test
+    fun `network or ipv6 change invalidates all outstanding probes in session`() {
+        for ((network, ipv6) in listOf("mobile" to false, "wifi" to true)) {
+            val history = SingboxCandidateHistory(clock = { 0L })
+            val session = history.begin("wifi", 1, false)
+            val first = requireNotNull(history.startProbe(session, "group", "first"))
+            val second = requireNotNull(history.startProbe(session, "group", "second"))
+            assertFalse(history.success(first, network, 1, ipv6, "group", "first"))
+            assertFalse(history.success(second, "wifi", 1, false, "group", "second"))
+            assertNull(history.startProbe(session, "group", "third"))
+        }
+    }
+
+    @Test
+    fun `expired and backwards clock probes cannot alter remembered order`() {
+        var now = 100L
+        val history = SingboxCandidateHistory(clock = { now })
+        val session = history.begin("wifi", 1, false)
+        val a = Candidate("group", "a")
+        val b = Candidate("group", "b")
+        val expired = requireNotNull(history.startProbe(session, b.group, b.version))
+        now += 600_000_000_000L
+        assertFalse(history.success(expired, "wifi", 1, false, b.group, b.version))
+        val backwards = requireNotNull(history.startProbe(session, b.group, b.version))
+        now--
+        assertFalse(history.success(backwards, "wifi", 1, false, b.group, b.version))
+        assertEquals(listOf(a, b), history.prioritize(session, listOf(a, b), 2, Candidate::group, Candidate::version))
+    }
+
+    @Test
+    fun `capacity evicts oldest session and oldest pending probe`() {
+        assertFailsWith<IllegalArgumentException> { SingboxCandidateHistory(capacity = 0) }
+        val history = SingboxCandidateHistory(clock = { 0L }, capacity = 2)
+        val old = history.begin("wifi", 1, false)
+        val oldProbe = requireNotNull(history.startProbe(old, "group", "old"))
+        val current = history.begin("wifi", 1, false)
+        history.begin("wifi", 1, false)
+        assertFalse(history.success(oldProbe, "wifi", 1, false, "group", "old"))
+        assertNull(history.startProbe(old, "group", "old"))
+        val first = requireNotNull(history.startProbe(current, "group", "first"))
+        val second = requireNotNull(history.startProbe(current, "group", "second"))
+        val third = requireNotNull(history.startProbe(current, "group", "third"))
+        assertFalse(history.success(first, "wifi", 1, false, "group", "first"))
+        assertTrue(history.success(second, "wifi", 1, false, "group", "second"))
+        assertTrue(history.success(third, "wifi", 1, false, "group", "third"))
+        val candidates = listOf(Candidate("group", "first"), Candidate("group", "second"), Candidate("group", "third"))
+        assertEquals(
+            listOf(candidates[1], candidates[2], candidates[0]),
+            history.prioritize(current, candidates, 3, Candidate::group, Candidate::version),
+        )
+    }
 
     @Test
     fun `confirmed failure supersedes success until retry or expiry and rejects late results`() {
