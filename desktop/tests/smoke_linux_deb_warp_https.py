@@ -34,14 +34,20 @@ def public_ipv4(value):
     return str(address)
 
 
+def is_tls(stream):
+    return isinstance(stream, ssl.SSLSocket) or getattr(stream, "is_tls", False) is True
+
+
 def bridge(left, right):
     deadline = time.monotonic() + 25
     remaining = 256 * 1024
-    while True:
+    readers = [left, right]
+    has_tls = any(is_tls(stream) for stream in readers)
+    while readers:
         # TLS may already hold decrypted bytes although its socket is no longer readable.
-        ready = [stream for stream in (left, right) if isinstance(stream, ssl.SSLSocket) and stream.pending()]
+        ready = [stream for stream in readers if isinstance(stream, ssl.SSLSocket) and stream.pending()]
         if not ready:
-            ready = select.select([left, right], [], [], max(0, deadline - time.monotonic()))[0]
+            ready = select.select(readers, [], [], max(0, deadline - time.monotonic()))[0]
         require(ready and time.monotonic() < deadline, "HTTPS relay timed out")
         for source in ready:
             try:
@@ -49,7 +55,16 @@ def bridge(left, right):
             except ConnectionResetError:
                 return
             if not data:
-                return
+                if has_tls:
+                    return
+                readers.remove(source)
+                destination = right if source is left else left
+                try:
+                    destination.shutdown(socket.SHUT_WR)
+                except OSError as failure:
+                    if failure.errno not in (errno.ENOTCONN, errno.ECONNRESET, errno.EPIPE):
+                        raise
+                continue
             remaining -= len(data)
             require(remaining >= 0, "HTTPS relay exceeded the transfer limit")
             destination = right if source is left else left

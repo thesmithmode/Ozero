@@ -6,6 +6,7 @@ import runpy
 import socket
 import struct
 import tempfile
+import threading
 from pathlib import Path
 import unittest
 from unittest import mock
@@ -151,13 +152,84 @@ class UrnetworkFixtureHttpsTest(unittest.TestCase):
     def test_observed_relay_forwards_data_and_preserves_eof(self):
         client, channel = mock.Mock(), mock.Mock()
         client.recv.side_effect = [b"encrypted traffic", b""]
+        channel.recv.return_value = b""
         events = []
         left = smoke["ObservedRelayStream"](client, "client", events.append)
         right = smoke["ObservedRelayStream"](channel, "channel", events.append)
-        with mock.patch.object(smoke["select"], "select", return_value=([left], [], [])):
+        with mock.patch.object(smoke["select"], "select", side_effect=[([left], [], []),
+                                                                      ([left], [], []),
+                                                                      ([right], [], [])]):
             smoke["https"].bridge(left, right)
         channel.sendall.assert_called_once_with(b"encrypted traffic")
-        self.assertEqual(["relay_client_recv_1", "relay_channel_sent_1", "relay_client_eof"], events)
+        self.assertEqual(["relay_client_recv_1", "relay_channel_sent_1", "relay_client_eof"], events[:3])
+        self.assertEqual(["relay_channel_eof"], events[3:])
+        channel.shutdown.assert_called_once_with(socket.SHUT_WR)
+        client.shutdown.assert_called_once_with(socket.SHUT_WR)
+
+    def test_relay_forwards_head_response_after_client_half_close(self):
+        client, relay_client = socket.socketpair()
+        relay_server, server = socket.socketpair()
+        errors = []
+        with client, relay_client, relay_server, server:
+            client.settimeout(2)
+            server.settimeout(2)
+
+            def relay():
+                try:
+                    smoke["https"].bridge(
+                        smoke["ObservedRelayStream"](relay_client, "client", lambda _: None),
+                        smoke["observe_egress"](relay_server, "channel"),
+                    )
+                except Exception as error:
+                    errors.append(error)
+
+            thread = threading.Thread(target=relay, daemon=True)
+            thread.start()
+            request = b"HEAD / HTTP/1.1\r\nHost: example.test\r\n\r\n"
+            client.sendall(request)
+            client.shutdown(socket.SHUT_WR)
+            received = bytearray()
+            while True:
+                chunk = server.recv(1024)
+                if not chunk:
+                    break
+                received.extend(chunk)
+            self.assertEqual(request, bytes(received))
+            server.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 42\r\nConnection: close\r\n\r\n")
+            server.shutdown(socket.SHUT_WR)
+            response = smoke["http"].client.HTTPResponse(client, method="HEAD")
+            response.begin()
+            self.assertEqual(200, response.status)
+            self.assertEqual("42", response.getheader("Content-Length"))
+            self.assertEqual(b"", response.read())
+            response.close()
+            thread.join(3)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual([], errors)
+
+    def test_relay_stops_on_first_eof_when_either_side_is_tls(self):
+        for wrapped in ("none", "relay", "egress"):
+            for tls_first in (False, True):
+                with self.subTest(wrapped=wrapped, tls_first=tls_first):
+                    tls = mock.Mock(spec=smoke["https"].ssl.SSLSocket)
+                    tls.pending.return_value = 0
+                    plain = mock.Mock()
+                    tls_side = tls
+                    if wrapped == "relay":
+                        tls_side = smoke["ObservedRelayStream"](tls, "client", lambda _: None)
+                    elif wrapped == "egress":
+                        tls_side = smoke["observe_egress"](tls, "channel")
+                    left, right = (tls_side, plain) if tls_first else (plain, tls_side)
+                    for source, other in ((left, right), (right, left)):
+                        tls.reset_mock()
+                        plain.reset_mock()
+                        tls.pending.return_value = 0
+                        (tls if source is tls_side else plain).recv.return_value = b""
+                        with mock.patch.object(smoke["select"], "select", return_value=([source], [], [])):
+                            smoke["https"].bridge(left, right)
+                        tls.shutdown.assert_not_called()
+                        plain.shutdown.assert_not_called()
+                        (plain if other is plain else tls).recv.assert_not_called()
 
     def test_cleanup_diagnostics_report_process_state_without_error_details(self):
         events = []

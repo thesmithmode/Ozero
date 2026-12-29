@@ -254,6 +254,10 @@ class EgressStream:
     def fileno(self):
         return self.stream.fileno()
 
+    @property
+    def is_tls(self):
+        return https.is_tls(self.stream)
+
     def recv(self, size):
         data = self.stream.recv(size)
         if not data:
@@ -262,6 +266,9 @@ class EgressStream:
 
     def sendall(self, data):
         self.stream.sendall(data)
+
+    def shutdown(self, how):
+        self.stream.shutdown(how)
 
 
 def observe_egress(stream, side):
@@ -317,6 +324,13 @@ class ObservedRelayStream:
 
     def fileno(self):
         return self.stream.fileno()
+
+    @property
+    def is_tls(self):
+        return https.is_tls(self.stream)
+
+    def shutdown(self, how):
+        self.stream.shutdown(how)
 
     def recv(self, size):
         try:
