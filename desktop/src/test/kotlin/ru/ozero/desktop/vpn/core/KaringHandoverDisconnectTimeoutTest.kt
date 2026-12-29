@@ -42,7 +42,7 @@ class KaringHandoverDisconnectTimeoutTest {
             assertEquals("ROUTE_CONFLICT", result.errorCode)
             assertEquals(1, starts)
             assertEquals(12, pauses)
-            assertEquals(14, observations)
+            assertEquals(13, observations)
             assertEquals(listOf(false), commands)
             assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
             assertEquals(
@@ -57,7 +57,7 @@ class KaringHandoverDisconnectTimeoutTest {
         finalObservation: Set<DesktopVpnRouteOwner>?,
     ): Set<DesktopVpnRouteOwner>? =
         when {
-            index >= 13 -> finalObservation
+            index >= 12 -> finalObservation
             index % 2 == 0 -> emptySet()
             else -> null
         }

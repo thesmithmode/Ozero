@@ -498,7 +498,7 @@ class KaringHandoverTest {
     fun `another start cannot enter while handover is owned`() = runBlocking {
         val commands = mutableListOf<Boolean>()
         val handover = KaringHandover(
-            linuxPreflight = null,
+            linuxPreflight = { karing },
             snapshot = { if (commands.isEmpty()) setOf(karing) else emptySet() },
             send = {
                 commands += it
