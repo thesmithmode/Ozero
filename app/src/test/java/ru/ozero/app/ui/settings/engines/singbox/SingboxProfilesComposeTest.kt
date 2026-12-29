@@ -281,6 +281,22 @@ class SingboxProfilesComposeTest : SingboxProfilesComposeFixture() {
     }
 
     @Test
+    fun staleCountryExclusionCanBeClearedAfterDiscardingAnEdit() {
+        render(state.value.copy(excludedCountriesByGroup = mapOf(group.id to setOf("DE"))))
+        compose.onNodeWithTag("singbox-group-menu-${group.id}").performClick()
+        text(R.string.singbox_exclude_countries).performClick()
+        compose.onNodeWithTag("singbox-country-DE").assertIsOn().performClick().assertIsOff()
+        text(R.string.singbox_cancel).performClick()
+        verify(exactly = 0) { model.onSetExcludedCountries(any(), any()) }
+
+        compose.onNodeWithTag("singbox-group-menu-${group.id}").performClick()
+        text(R.string.singbox_exclude_countries).performClick()
+        compose.onNodeWithTag("singbox-country-DE").assertIsOn().performClick().assertIsOff()
+        text(R.string.singbox_save_button).performClick()
+        verify(exactly = 1) { model.onSetExcludedCountries(group.id, emptySet()) }
+    }
+
+    @Test
     fun `expanded profiles hide stale latency during a probe and dispatch the original profile`() {
         val target = profile(1, "West | SNI: edge.example | Fast", 37)
         val pending = profile(2, "Queued", 89)
