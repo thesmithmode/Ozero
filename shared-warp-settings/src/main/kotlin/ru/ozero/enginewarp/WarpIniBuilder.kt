@@ -131,7 +131,7 @@ private class RawWarpIniMerger(preserveRawIni: String) {
     }
 
     private fun appendSection(output: StringBuilder, section: Section) {
-        if (output.isNotEmpty()) output.appendLine()
+        if (output.isNotEmpty() && !output.endsWith("\n\n")) output.appendLine()
         output.appendLine(section.header)
         section.lines.forEach { output.appendLine(it) }
     }

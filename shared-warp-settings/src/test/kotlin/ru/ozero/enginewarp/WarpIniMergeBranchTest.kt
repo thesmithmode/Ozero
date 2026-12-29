@@ -7,6 +7,21 @@ import org.junit.jupiter.api.Test
 class WarpIniMergeBranchTest {
 
     @Test
+    fun `repeated merges preserve section spacing and opaque lines`() {
+        val config = WarpConfig(
+            privateKey = "private", peerPublicKey = "peer", peerEndpoint = "host:2408",
+            interfaceAddressV4 = "10.0.0.2/32", interfaceAddressV6 = "",
+        )
+        val raw = "[Interface]\nVendor = keep\n\n[Peer]\nEndpoint = host:2408\n\n[Extra]\nValue = keep"
+        val first = WarpIniBuilder.build(config, raw)
+        val second = WarpIniBuilder.build(config, first)
+        assertEquals(first, second)
+        assertEquals(second, WarpIniBuilder.build(config, second))
+        assertTrue(second.contains("Vendor = keep"))
+        assertTrue(second.contains("[Extra]\nValue = keep"))
+    }
+
+    @Test
     fun `merge keeps one current value for duplicate known keys and preserves opaque settings`() {
         val generated = WarpConfig(
             privateKey = "current-private",
