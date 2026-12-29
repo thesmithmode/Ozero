@@ -174,6 +174,37 @@ class SingboxEngineManualLifecycleTest : SingboxEngineSelectionFixture() {
         assertTrue(engine.isStoppedForRetry())
     }
 
+    @Test
+    fun `healthy manual session keeps monitoring until a later failure stops it`() = runTest {
+        val died = CountDownLatch(1)
+        val engine = SingboxEngine(
+            context = mockk(relaxed = true),
+            dataStore = fakeDataStore(),
+            profileDao = fakeProfileDao(emptyMap()),
+            proxyChainDao = fakeProxyChainDao(),
+            onProcessDied = { died.countDown() },
+        )
+        val process = mockk<ISingboxEngineProcess>()
+        every { process.stopAndWait(any(), any()) } returns true
+        engine.setField("proxy", process)
+        val session = mockk<ManualProfileSession>()
+        coEvery { session.start(any()) } returns "{}"
+        every { session.isReady() } returns true
+        coEvery { session.monitor(any()) } returns true andThen false
+        coEvery { session.stop() } returns Unit
+        engine.manualSessionFactory = { _, _ -> session }
+
+        assertIs<StartResult.Success>(engine.start(config(), Upstream.None))
+        assertTrue(withContext(Dispatchers.IO) { died.await(10, TimeUnit.SECONDS) })
+
+        coVerify(exactly = 2) { session.monitor(any()) }
+        coVerify(exactly = 1) { session.stop() }
+        verify(exactly = 1) { process.stopAndWait(any(), any()) }
+        assertNull(engine.field("manualSession"))
+        assertNull(engine.field("pendingConfig"))
+        assertTrue(engine.isStoppedForRetry())
+    }
+
     private fun SingboxEngine.field(name: String): Any? =
         javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this)
 

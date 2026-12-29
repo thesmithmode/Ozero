@@ -2,6 +2,7 @@ package ru.ozero.singboxconfig
 
 import java.io.DataInputStream
 import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
@@ -66,6 +67,66 @@ class TorSessionTest {
         session.stop()
         listening = true
         assertFalse(session.isReady())
+    }
+
+    @Test
+    fun `real listener accepts only a complete SOCKS no-auth response`() = runTest {
+        val replies = listOf(
+            byteArrayOf(5, 0) to true,
+            byteArrayOf(4, 0) to false,
+            byteArrayOf(5, 1) to false,
+            byteArrayOf(5) to false,
+            byteArrayOf() to false,
+        )
+        for ((reply, expected) in replies) {
+            assertListenerReply(reply, expected)
+        }
+    }
+
+    private suspend fun assertListenerReply(reply: ByteArray, expected: Boolean) {
+        ServerSocket(0, 1, java.net.InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))).use { server ->
+            server.soTimeout = 5000
+            val executor = Executors.newSingleThreadExecutor()
+            val ready = CountDownLatch(1)
+            try {
+                val greeting = executor.submit<ByteArray> { serveListenerReply(server, reply, ready) }
+                assertTrue(ready.await(5, TimeUnit.SECONDS), "listener handler did not start")
+                val session = TorSession()
+                session.start(LocalProxyBean().apply {
+                    protocol = "tor"
+                    serverPort = server.localPort
+                })
+                assertEquals(expected, session.isReady())
+                assertTrue(greeting.get(5, TimeUnit.SECONDS).contentEquals(byteArrayOf(5, 1, 0)))
+                session.stop()
+            } finally {
+                executor.shutdownNow()
+            }
+        }
+    }
+
+    private fun serveListenerReply(server: ServerSocket, reply: ByteArray, ready: CountDownLatch): ByteArray {
+        ready.countDown()
+        return server.accept().use { socket ->
+            socket.soTimeout = 5000
+            val bytes = ByteArray(3).also(DataInputStream(socket.getInputStream())::readFully)
+            socket.getOutputStream().write(reply)
+            bytes
+        }
+    }
+
+    @Test
+    fun `closed listener is not ready and cannot verify a route`() = runTest {
+        val server = ServerSocket(0, 1, java.net.InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
+        val session = TorSession()
+        session.start(LocalProxyBean().apply {
+            protocol = "tor"
+            serverPort = server.localPort
+        })
+        server.close()
+        assertFalse(session.isReady())
+        assertFalse(session.verifyRoute(session.port))
+        session.stop()
     }
 
     @Test

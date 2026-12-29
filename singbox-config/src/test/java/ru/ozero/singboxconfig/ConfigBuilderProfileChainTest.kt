@@ -4,8 +4,24 @@ import org.junit.jupiter.api.Test
 import ru.ozero.singboxfmt.VLESSBean
 import kotlin.test.assertContains
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 
 class ConfigBuilderProfileChainTest {
+
+    @Test
+    fun `unsupported wrapper at any position rejects the complete chain`() {
+        val selected = vless("eu.example.com")
+        val valid = vless("valid.example.com")
+        val invalid = vless("invalid.example.com").apply { type = "splithttp" }
+        for (wrappers in listOf(listOf(invalid, valid), listOf(valid, invalid))) {
+            assertFailsWith<IllegalArgumentException> {
+                ConfigBuilder.buildProfileChainConfig(selected, wrappers)
+            }
+            assertFailsWith<IllegalArgumentException> {
+                ConfigBuilder.buildProfileChainProxyConfig(selected, wrappers, socksPort = 49444)
+            }
+        }
+    }
 
     @Test
     fun `one wrapper makes selected detour through wrapper`() {
