@@ -13,6 +13,31 @@ import kotlin.test.assertEquals
 
 class SingboxProbeHistoryTest : SingboxProbeServiceTestFixture() {
     @Test
+    fun `successful retry clears confirmed failure and restores auto candidate`() = runTest {
+        val dao = FakeProxyProfileDao()
+        val profiles = (1L..51L).map { makeProfile(it, "node$it.example", 443) }
+        val memory = SingboxCandidateMemory { SingboxNetworkSnapshot("wifi", 1) }
+        val probe = BatchProbe().apply {
+            observed = RoutedProbeResult.Reason.REMOTE_CLOSED.profileProbeFailure()
+            finalResult = observed
+        }
+        val service = SingboxProbeService(
+            dao,
+            flowDataStore(MutableStateFlow<Preferences>(mutablePreferencesOf())),
+            probe,
+            candidateMemory = memory,
+        )
+
+        service.probeAndAutoSelect(listOf(profiles.last()), updateManualSelection = false)
+        assertEquals(profiles.take(50), memory.prioritize(profiles, 50, false))
+
+        probe.observed = SingboxProbeOutcome.Success(10)
+        probe.finalResult = probe.observed
+        service.probeAndAutoSelect(listOf(profiles.last()), updateManualSelection = false)
+        assertEquals(profiles.last(), memory.prioritize(profiles, 50, false).first())
+    }
+
+    @Test
     fun `only final routed failure releases the fiftieth auto slot`() = runTest {
         val dao = FakeProxyProfileDao()
         val profiles = (1L..51L).map { makeProfile(it, "node$it.example", 443) }
