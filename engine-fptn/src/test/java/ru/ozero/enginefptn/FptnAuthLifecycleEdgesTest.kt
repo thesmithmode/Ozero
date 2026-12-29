@@ -129,9 +129,14 @@ class FptnAuthLifecycleEdgesTest {
 
     private suspend fun authenticate(name: String, vararg args: Any): Any =
         suspendCoroutineUninterceptedOrReturn { continuation ->
-            val method = FptnEngine::class.java.declaredMethods.single { it.name == name }
+            val target = if (name == "authenticateCandidate") {
+                FptnEngine::class.java.getDeclaredField("authenticator").apply { isAccessible = true }.get(engine)
+            } else {
+                engine
+            }
+            val method = target.javaClass.declaredMethods.single { it.name == name }
             method.isAccessible = true
-            method.invoke(engine, *args, continuation)
+            method.invoke(target, *args, continuation)
         }
 
     @Test

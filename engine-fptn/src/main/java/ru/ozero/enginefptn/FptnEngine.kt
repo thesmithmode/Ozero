@@ -48,6 +48,8 @@ import java.net.Socket
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
+private const val TAG = "FptnEngine"
+
 class FptnEngine(
     private val configStore: FptnConfigStore,
     private val onEngineFailed: (String) -> Unit = {},
@@ -56,7 +58,7 @@ class FptnEngine(
     private val tunIo: FptnTunIo = AndroidFptnTunIo,
 ) : EnginePlugin, TunFdAcceptor {
 
-    private val authRequestSequence = AtomicLong()
+    private val authenticator = FptnAuthenticator(httpsClient)
     private val _stats = MutableStateFlow(EngineStats())
     private val transportMutex = Mutex()
     private val transport = FptnTunTransport(wsClient, tunIo, _stats, onEngineFailed)
@@ -353,7 +355,7 @@ class FptnEngine(
             currentCoroutineContext().ensureActive()
             val remainingMs = deadlineMs - System.currentTimeMillis()
             if (remainingMs <= 0L) return FptnAuthResult.Failure(FPTN_AUTH_TIMEOUT)
-            val result = authenticateCandidate(
+            val result = authenticator.authenticateCandidate(
                 server = server,
                 data = data,
                 bypassMethod = bypassMethod,
@@ -423,7 +425,7 @@ class FptnEngine(
             val batchScope = CoroutineScope(dispatcher + batchJob)
             val pending = batch.map { server ->
                 batchScope.async {
-                    authenticateCandidate(
+                    authenticator.authenticateCandidate(
                         server = server,
                         data = data,
                         bypassMethod = bypassMethod,
@@ -452,7 +454,35 @@ class FptnEngine(
         return null
     }
 
-    private suspend fun authenticateCandidate(
+    private fun authTimeoutSeconds(remainingMs: Long, perCandidateMaxTimeoutS: Int): Int =
+        ((remainingMs + 999L) / 1_000L)
+            .coerceAtLeast(1L)
+            .coerceAtMost(perCandidateMaxTimeoutS.toLong())
+            .toInt()
+
+    companion object {
+        internal const val AUTH_TIMEOUT_S = 15
+        internal const val AUTO_AUTH_CANDIDATE_TIMEOUT_S = 10
+        internal const val AUTO_AUTH_PARALLELISM = 16
+        internal const val AUTO_AUTH_MAX_ATTEMPTS = 2
+        internal const val MANUAL_AUTH_MAX_ATTEMPTS = 2
+        internal const val MANUAL_STARTUP_AUTH_BUDGET_MS = 20_000L
+        internal const val AUTO_STARTUP_AUTH_BUDGET_MS = 25_000L
+        private const val PROBE_CONNECT_TIMEOUT_MS = 3_000
+        internal const val FPTN_INVALID_TOKEN = "Invalid FPTN token"
+        internal const val FPTN_NO_SERVER_AVAILABLE = "No FPTN server available"
+        internal const val FPTN_DNS_FAILED = "FPTN DNS resolve failed"
+        internal const val FPTN_AUTH_TIMEOUT = "FPTN auth timeout"
+        internal const val FPTN_API_ERROR = "FPTN API error"
+        internal const val FPTN_ALL_CANDIDATES_FAILED = "FPTN all server candidates failed"
+        internal const val FPTN_TOKEN_REJECTED = "FPTN token rejected"
+    }
+}
+
+private class FptnAuthenticator(private val httpsClient: FptnHttpsClient) {
+    private val authRequestSequence = AtomicLong()
+
+    suspend fun authenticateCandidate(
         server: FptnServer,
         data: FptnTokenData,
         bypassMethod: String,
@@ -466,24 +496,18 @@ class FptnEngine(
         is ServerAuthResult.Success -> {
             val resolveRemainingMs = deadlineMs - System.currentTimeMillis()
             if (resolveRemainingMs <= 0L) {
-                FptnAuthResult.Failure(FPTN_AUTH_TIMEOUT)
+                FptnAuthResult.Failure(FptnEngine.FPTN_AUTH_TIMEOUT)
             } else {
                 val serverIp = withTimeoutOrNull(resolveRemainingMs) { resolveServerIp(server) }
                 if (serverIp != null) {
                     FptnAuthResult.Success(AuthenticatedServer(server, serverIp, auth.accessToken))
                 } else {
                     PersistentLoggers.warn(TAG, "authenticate: resolved IP missing")
-                    FptnAuthResult.Failure(FPTN_DNS_FAILED)
+                    FptnAuthResult.Failure(FptnEngine.FPTN_DNS_FAILED)
                 }
             }
         }
     }
-
-    private fun authTimeoutSeconds(remainingMs: Long, perCandidateMaxTimeoutS: Int): Int =
-        ((remainingMs + 999L) / 1_000L)
-            .coerceAtLeast(1L)
-            .coerceAtMost(perCandidateMaxTimeoutS.toLong())
-            .toInt()
 
     private suspend fun authenticate(
         server: FptnServer,
@@ -546,11 +570,11 @@ class FptnEngine(
                         "result=${if (token != null) "success" else "missing_access_token"} " +
                         "httpStatus=200 elapsedMs=${(System.nanoTime() - startedNs) / 1_000_000L}",
                 )
-                token?.let { ServerAuthResult.Success(it) } ?: ServerAuthResult.Failure(FPTN_API_ERROR)
+                token?.let { ServerAuthResult.Success(it) } ?: ServerAuthResult.Failure(FptnEngine.FPTN_API_ERROR)
             } else {
                 diagnose("login", resp)
                 val reason = classifyFptnAuthFailure(resp)
-                ServerAuthResult.Failure(reason, terminal = reason == FPTN_TOKEN_REJECTED)
+                ServerAuthResult.Failure(reason, terminal = reason == FptnEngine.FPTN_TOKEN_REJECTED)
             }
         } catch (e: CancellationException) {
             PersistentLoggers.debug(TAG, "authenticate: request=$request phase=login result=cancelled")
@@ -579,41 +603,25 @@ class FptnEngine(
         }
     }
 
-    private data class AuthenticatedServer(
-        val server: FptnServer,
-        val serverIp: String,
-        val accessToken: String,
-    )
-
-    private sealed class FptnAuthResult {
-        data class Success(val server: AuthenticatedServer) : FptnAuthResult()
-        data class Failure(val reason: String) : FptnAuthResult()
+    private companion object {
+        const val API_LOGIN_PATH = "/api/v1/login"
     }
+}
 
-    private sealed class ServerAuthResult {
-        data class Success(val accessToken: String) : ServerAuthResult()
-        data class Failure(val reason: String, val terminal: Boolean = false) : ServerAuthResult()
-    }
+private data class AuthenticatedServer(
+    val server: FptnServer,
+    val serverIp: String,
+    val accessToken: String,
+)
 
-    companion object {
-        private const val TAG = "FptnEngine"
-        private const val API_LOGIN_PATH = "/api/v1/login"
-        internal const val AUTH_TIMEOUT_S = 15
-        internal const val AUTO_AUTH_CANDIDATE_TIMEOUT_S = 10
-        internal const val AUTO_AUTH_PARALLELISM = 16
-        internal const val AUTO_AUTH_MAX_ATTEMPTS = 2
-        internal const val MANUAL_AUTH_MAX_ATTEMPTS = 2
-        internal const val MANUAL_STARTUP_AUTH_BUDGET_MS = 20_000L
-        internal const val AUTO_STARTUP_AUTH_BUDGET_MS = 25_000L
-        private const val PROBE_CONNECT_TIMEOUT_MS = 3_000
-        internal const val FPTN_INVALID_TOKEN = "Invalid FPTN token"
-        internal const val FPTN_NO_SERVER_AVAILABLE = "No FPTN server available"
-        internal const val FPTN_DNS_FAILED = "FPTN DNS resolve failed"
-        internal const val FPTN_AUTH_TIMEOUT = "FPTN auth timeout"
-        internal const val FPTN_API_ERROR = "FPTN API error"
-        internal const val FPTN_ALL_CANDIDATES_FAILED = "FPTN all server candidates failed"
-        internal const val FPTN_TOKEN_REJECTED = "FPTN token rejected"
-    }
+private sealed class FptnAuthResult {
+    data class Success(val server: AuthenticatedServer) : FptnAuthResult()
+    data class Failure(val reason: String) : FptnAuthResult()
+}
+
+private sealed class ServerAuthResult {
+    data class Success(val accessToken: String) : ServerAuthResult()
+    data class Failure(val reason: String, val terminal: Boolean = false) : ServerAuthResult()
 }
 
 interface FptnTunIo {
