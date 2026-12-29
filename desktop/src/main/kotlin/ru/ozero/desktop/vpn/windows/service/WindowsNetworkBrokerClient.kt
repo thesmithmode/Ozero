@@ -123,17 +123,23 @@ class WindowsNetworkBrokerClient internal constructor(
             try {
                 action()
             } catch (failure: Throwable) {
-                val networkIdle = activeLease == null && !networkStarting
-                val classifierIdle = activeClassifier == null
-                val cleanupSafe = networkIdle && classifierIdle
-                if (packet != null && activePacket === packet && cleanupSafe) {
-                    packet.retire()
-                    val pending = rollbackPacketAfterNetworkFailure(packet, failure)
-                    if (pending != null) {
-                        throw RouteConfigurationException("Windows packet tunnel cleanup is incomplete", failure, pending)
-                    }
-                }
+                cleanupFailedStartup(packet, failure)
                 throw failure
+            }
+        }
+
+        private fun cleanupFailedStartup(packet: WindowsBrokerPacketLease?, failure: Throwable) = with(client) {
+            val networkIdle = activeLease == null && !networkStarting
+            val classifierIdle = activeClassifier == null
+            val cleanupSafe = networkIdle && classifierIdle
+            if (packet != null && activePacket === packet && cleanupSafe) {
+                packet.retire()
+                val pending = rollbackPacketAfterNetworkFailure(packet, failure)
+                if (pending != null) {
+                    throw RouteConfigurationException(
+                        "Windows packet tunnel cleanup is incomplete", failure, pending,
+                    )
+                }
             }
         }
     }
@@ -145,25 +151,33 @@ class WindowsNetworkBrokerClient internal constructor(
         var retiring = false
         try {
             return PacketStartupCleanup(this).run {
-                var consumed = false
-                try {
-                    action { consumed = true }
-                } catch (failure: Throwable) {
-                    if (borrowed != null) {
-                        synchronized(this) { packetRetiring = true }
-                        retiring = true
-                        activePacket?.retire()
-                    }
-                    if (!consumed && borrowed != null) {
-                        runCatching(borrowed::close).onFailure(failure::addSuppressed)
-                    }
-                    throw failure
-                } finally {
-                    finishNetworkStart()
-                }
+                runReservedPacketAction(borrowed, action) { retiring = true }
             }
         } finally {
             if (retiring) synchronized(this) { packetRetiring = false }
+        }
+    }
+
+    private fun <T> runReservedPacketAction(
+        borrowed: WindowsBrokerPipe?,
+        action: (() -> Unit) -> T,
+        onRetiring: () -> Unit,
+    ): T {
+        var consumed = false
+        try {
+            return action { consumed = true }
+        } catch (failure: Throwable) {
+            if (borrowed != null) {
+                synchronized(this) { packetRetiring = true }
+                onRetiring()
+                activePacket?.retire()
+            }
+            if (!consumed && borrowed != null) {
+                runCatching(borrowed::close).onFailure(failure::addSuppressed)
+            }
+            throw failure
+        } finally {
+            finishNetworkStart()
         }
     }
 

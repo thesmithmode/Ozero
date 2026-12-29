@@ -59,5 +59,4 @@ class SingboxAutoRefreshStatusTest {
         }
         onNodeWithTag("singbox_advanced_settings_button").assertExists()
     }
-
 }

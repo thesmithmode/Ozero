@@ -154,7 +154,11 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         assertTrue(events.indexOf("routes:close") < events.indexOf("egress:tun"))
     }
 
-    private fun ComposeUiTest.assertSupersededMetadata(data: CompositionData, replacement: Job, release: CountDownLatch) {
+    private fun ComposeUiTest.assertSupersededMetadata(
+        data: CompositionData,
+        replacement: Job,
+        release: CountDownLatch,
+    ) {
         val state = runOnIdle { data.rememberedAppState() }
         val old = runOnIdle {
             state.desktopIpMetadataRequestGeneration.incrementAndGet()
