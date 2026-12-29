@@ -34,11 +34,8 @@ import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
 import ru.ozero.enginesingbox.SingboxCandidateMemory
 import ru.ozero.enginesingbox.SingboxPrefs
 import ru.ozero.singboxconfig.ConfigBuilder
-import ru.ozero.singboxconfig.PersistedProfileRecovery
 import ru.ozero.singboxconfig.PersistedProtocol
-import ru.ozero.singboxconfig.RecoveryResult
 import ru.ozero.singboxfmt.AbstractBean
-import ru.ozero.singboxfmt.ManualProfileBean
 import ru.ozero.singboxfmt.SingboxCandidateHistory
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.entity.ProxyProfile
@@ -61,6 +58,7 @@ class SingboxProbeService internal constructor(
     private val probeDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val candidateMemory: SingboxCandidateMemory? = null,
 ) {
+    private val candidateRecovery = SingboxProbeCandidateRecovery(profileDao)
 
     @Inject
     constructor(
@@ -100,7 +98,7 @@ class SingboxProbeService internal constructor(
         val notifyProfileCompleted: (Long) -> Unit = { profileId ->
             if (completedProfiles.add(profileId)) onProfileCompleted(profileId)
         }
-        val probeCandidates = recoverProbeCandidates(profiles, notifyProfileCompleted)
+        val probeCandidates = candidateRecovery.recover(profiles, notifyProfileCompleted)
         val results = ConcurrentLinkedQueue<ProbeResult>()
         val pending = ConcurrentHashMap<Long, ProxyProfile>().apply {
             probeCandidates.forEach { (profile, _) -> put(profile.id, profile) }
@@ -153,54 +151,6 @@ class SingboxProbeService internal constructor(
             }
             prefs[SELECTED_PROFILE_KEY] = currentBest.id
             prefs[BEAN_KEY] = currentBest.beanBlob
-        }
-    }
-
-    private suspend fun recoverProbeCandidates(
-        profiles: List<ProxyProfile>,
-        onProfileCompleted: (Long) -> Unit,
-    ): List<Pair<ProxyProfile, AbstractBean>> {
-        val rejectedProfiles = mutableListOf<RejectedProfile>()
-        val candidates = mutableListOf<Pair<ProxyProfile, AbstractBean>>()
-        profiles.forEach { profile ->
-            when (val recovered = PersistedProfileRecovery.recover(profile.beanBlob, profile.protocolType)) {
-                is RecoveryResult.Failure -> {
-                    recordRejectedProfile(profile, recovered, rejectedProfiles)
-                    onProfileCompleted(profile.id)
-                }
-                is RecoveryResult.Success -> {
-                    if (recovered.bean is ManualProfileBean) {
-                        onProfileCompleted(profile.id)
-                    } else {
-                        candidates += profile to recovered.bean
-                    }
-                }
-            }
-        }
-        logRejectedProfiles(rejectedProfiles)
-        return candidates
-    }
-
-    private suspend fun recordRejectedProfile(
-        profile: ProxyProfile,
-        recovered: RecoveryResult.Failure,
-        rejectedProfiles: MutableList<RejectedProfile>,
-    ) {
-        rejectedProfiles += RejectedProfile(
-            protocol = PersistedProtocol.fromId(profile.protocolType)?.label ?: "unknown",
-            schema = recovered.detectedSchemas.joinToString("+") { it.name }.ifEmpty { "none" },
-            reason = recovered.category.name,
-        )
-        try {
-            profileDao.updateProbeResultIfCurrent(
-                expected = profile,
-                latency = LATENCY_FAILED,
-                error = PROBE_ERROR_UNSUPPORTED,
-            )
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            logProbeFailure("persistUnsupportedProbeResult", error, profile.id)
         }
     }
 
@@ -440,21 +390,6 @@ class SingboxProbeService internal constructor(
             }
         }.awaitAll().toMap()
         ProbeBatchResults(outcomes, persistedProfiles)
-    }
-
-    private suspend fun ProxyProfileDao.updateProbeResultIfCurrent(
-        expected: ProxyProfile,
-        latency: Int,
-        error: String?,
-    ) {
-        updateProbeResultIfCurrent(
-            id = expected.id,
-            protocolType = expected.protocolType,
-            beanBlob = expected.beanBlob,
-            latency = latency,
-            probeError = error,
-            lastProbeAt = System.currentTimeMillis(),
-        )
     }
 
     private data class ProbeResult(
@@ -850,8 +785,6 @@ internal fun RoutedProbeResult.Reason.profileProbeFailure(timedOut: Boolean = fa
     return SingboxProbeOutcome.Failure(status, confirmedNetworkFailure)
 }
 
-private data class RejectedProfile(val protocol: String, val schema: String, val reason: String)
-
 internal fun logProbeFailure(operation: String, failure: Throwable, profileId: Long? = null) {
     PersistentLoggers.warn(
         "SingboxProbeService",
@@ -868,18 +801,3 @@ internal fun logProbeStateFailure(operation: String, stableCategory: String) {
             "sanitizedMessage=$stableCategory generation=probe processId=unknown profileId=unknown",
     )
 }
-
-private fun logRejectedProfiles(rejectedProfiles: List<RejectedProfile>) {
-    if (rejectedProfiles.isEmpty()) return
-    val protocols = rejectedProfiles.groupingBy { it.protocol }.eachCount().toStableDiagnosticString()
-    val schemas = rejectedProfiles.groupingBy { it.schema }.eachCount().toStableDiagnosticString()
-    val reasons = rejectedProfiles.groupingBy { it.reason }.eachCount().toStableDiagnosticString()
-    PersistentLoggers.warn(
-        "SingboxProbeService",
-        "singbox profiles rejected count=${rejectedProfiles.size} " +
-            "byProtocol=$protocols bySchema=$schemas byReason=$reasons",
-    )
-}
-
-private fun Map<String, Int>.toStableDiagnosticString(): String =
-    entries.sortedBy { it.key }.joinToString(prefix = "{", postfix = "}") { "${it.key}=${it.value}" }

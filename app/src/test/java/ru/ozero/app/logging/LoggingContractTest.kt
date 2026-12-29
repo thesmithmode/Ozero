@@ -82,7 +82,7 @@ class LoggingContractTest {
     fun `probe rejection diagnostics are aggregated into one persistent warning`() {
         val source = File(
             locateRepoRoot(),
-            "app/src/main/java/ru/ozero/app/ui/settings/engines/singbox/SingboxProbeService.kt",
+            "app/src/main/java/ru/ozero/app/ui/settings/engines/singbox/SingboxProbeCandidateRecovery.kt",
         ).readText()
 
         val rejectedProfilesLogger = source.substringAfter("private fun logRejectedProfiles(")
@@ -90,6 +90,12 @@ class LoggingContractTest {
         assertEquals(2, Regex("logRejectedProfiles\\(").findAll(source).count())
         assertTrue(source.contains("singbox profiles rejected count="))
         assertTrue(source.contains("groupingBy { it.reason }.eachCount()"))
+        val service = File(
+            locateRepoRoot(),
+            "app/src/main/java/ru/ozero/app/ui/settings/engines/singbox/SingboxProbeService.kt",
+        ).readText()
+        assertTrue(service.contains("SingboxProbeCandidateRecovery(profileDao)"))
+        assertTrue(service.contains("candidateRecovery.recover(profiles, notifyProfileCompleted)"))
     }
 
     @Test
