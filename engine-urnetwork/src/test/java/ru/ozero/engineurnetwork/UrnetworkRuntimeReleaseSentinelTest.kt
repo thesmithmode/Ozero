@@ -20,6 +20,11 @@ class UrnetworkRuntimeReleaseSentinelTest {
         f.readText()
     }
 
+    private val releaseSource by lazy {
+        val moduleRoot = File(System.getProperty("user.dir") ?: ".")
+        File(moduleRoot, "src/main/java/ru/ozero/engineurnetwork/UrnetworkRuntimeCleanup.kt").readText()
+    }
+
     @Test
     fun `UrnetworkRuntime содержит suspend fun release — освобождает Go-runtime ресурсы`() {
         assertTrue(
@@ -89,7 +94,7 @@ class UrnetworkRuntimeReleaseSentinelTest {
         val stopBlock = bridgeSource.substringAfter("private suspend fun stopUnderLock()")
             .substringBefore("private fun closeDevice")
         assertTrue(
-            stopBlock.contains("UrnetworkRuntime.release()"),
+            stopBlock.contains("runtimeCleanup.release()") && releaseSource.contains("UrnetworkRuntime.release()"),
             "stopUnderLock обязан в конце вызывать UrnetworkRuntime.release() — иначе при следующем " +
                 "запуске URnetwork-app оригинального приложения оно не сможет bind UDP/получить " +
                 "ownership Go-runtime ресурсов. Симметричный баг: оба VPN-приложения борются за " +
@@ -109,8 +114,7 @@ class UrnetworkRuntimeReleaseSentinelTest {
 
     @Test
     fun `bridge stop отличает timeout release от success — silent swallow запрещён`() {
-        val stopBlock = bridgeSource.substringAfter("private suspend fun stopUnderLock()")
-            .substringBefore("private fun closeDevice")
+        val stopBlock = releaseSource
         assertTrue(
             stopBlock.contains("runtime release НЕ подтверждён") ||
                 stopBlock.contains("runtime release timed out"),
@@ -121,8 +125,7 @@ class UrnetworkRuntimeReleaseSentinelTest {
 
     @Test
     fun `bridge stop release runtime обёрнут в timeout — не блокирует stop пайплайн при зависании Sdk`() {
-        val stopBlock = bridgeSource.substringAfter("private suspend fun stopUnderLock()")
-            .substringBefore("private fun closeDevice")
+        val stopBlock = releaseSource
         val releaseIdx = stopBlock.indexOf("UrnetworkRuntime.release()")
         assertTrue(releaseIdx >= 0, "UrnetworkRuntime.release() не найден в stopUnderLock")
         val context = stopBlock.substring(maxOf(0, releaseIdx - 200), releaseIdx)

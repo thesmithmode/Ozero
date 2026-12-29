@@ -70,6 +70,7 @@ class RealUrnetworkSdkBridge(
     private val sharingTrafficLogged = AtomicBoolean(false)
     private val running = AtomicBoolean(false)
     private val cleanupUncertain = AtomicBoolean(false)
+    private val runtimeCleanup = UrnetworkRuntimeCleanup(cleanupUncertain)
     private val cleanupInProgress = AtomicBoolean(false)
     private val pendingLoopCompletion = AtomicInteger(0)
     private val preferredLocationRef = AtomicReference<UrnetworkLocationSelection?>(null)
@@ -378,37 +379,7 @@ class RealUrnetworkSdkBridge(
                 PersistentLoggers.warn(TAG, "stop timed out after ${STOP_TIMEOUT_MS}ms - refs cleared")
             }
             if (!releaseRuntime) return
-            val releaseOutcome = runCatching {
-                withContext(Dispatchers.Main.immediate) {
-                    withTimeoutOrNull(RUNTIME_RELEASE_TIMEOUT_MS) { UrnetworkRuntime.release() }
-                }
-            }
-            val released = when {
-                releaseOutcome.isFailure -> {
-                    PersistentLoggers.warn(
-                        TAG,
-                        "runtime release threw: ${releaseOutcome.exceptionOrNull()?.message} - " +
-                            "Go runtime may hold UDP/file handles, URnetwork app may crash",
-                    )
-                    false
-                }
-                releaseOutcome.getOrNull() == null -> {
-                    PersistentLoggers.warn(
-                        TAG,
-                        "runtime release timed out after ${RUNTIME_RELEASE_TIMEOUT_MS}ms - " +
-                            "Sdk.freeMemory hung, Go-runtime resources may leak",
-                    )
-                    false
-                }
-                releaseOutcome.getOrNull() == false -> false
-                else -> true
-            }
-            if (released) {
-                Log.i(TAG, "stop complete - runtime released")
-            } else {
-                cleanupUncertain.set(true)
-                PersistentLoggers.warn(TAG, "stop complete - runtime release not confirmed")
-            }
+            runtimeCleanup.release()
         } finally {
             running.set(false)
         }
@@ -917,7 +888,6 @@ class RealUrnetworkSdkBridge(
         const val TAG = "RealUrnetworkSdkBridge"
         const val SDK_INIT_TIMEOUT_MS = 30_000L
         const val STOP_TIMEOUT_MS = 3_000L
-        const val RUNTIME_RELEASE_TIMEOUT_MS = 2_000L
         const val DEFAULT_APP_VERSION = "0.0.2"
 
         fun bestAvailableConnectLocation(): ConnectLocation {
