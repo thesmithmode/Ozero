@@ -32,6 +32,15 @@ internal fun SemanticsNodeInteractionsProvider.checkSingboxToolbar() {
         .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
     val title = layouts.single()
     assertTrue(
+        title.getLineStart(0) == 0 && title.getLineEnd(0, visibleEnd = true) == title.layoutInput.text.length,
+    )
+    assertTrue(!title.isLineEllipsized(0))
+    assertTrue((0 until title.layoutInput.text.length).all { offset ->
+        val bounds = title.getBoundingBox(offset)
+        bounds.left >= 0f && bounds.right <= title.size.width &&
+            bounds.top >= 0f && bounds.bottom <= title.size.height
+    })
+    assertTrue(
         title.lineCount == 1 && !title.hasVisualOverflow,
         "title: lines=${title.lineCount}, size=${title.size}, " +
             "paragraph=${title.multiParagraph.width}x${title.multiParagraph.height}, " +

@@ -39,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -74,7 +75,7 @@ internal fun SingboxMainScreen(
     extraDialogs()
     Scaffold(modifier = modifier, topBar = {
         TopAppBar(title = {
-            Text(labels.title, modifier = Modifier.testTag("singbox_title"))
+            Text(AnnotatedString(labels.title), modifier = Modifier.testTag("singbox_title"))
         }, navigationIcon = {
             IconButton(onClick = actions.back, modifier = Modifier.testTag("singbox_back_button")) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
