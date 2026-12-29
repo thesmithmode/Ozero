@@ -310,37 +310,87 @@ class StartSequenceCoordinatorContractTest {
 
     @Test
     fun `auto-mode TUN killswitch retry preserves active TUN until next candidate`() {
-        val runBody = source.substringAfter("suspend fun run(").substringBefore("private suspend fun runSingleProxy(")
+        val runBody = source.substringAfter("private suspend fun startCandidates(", missingDelimiterValue = "")
+            .substringBefore("private suspend fun prepareNextCandidate(", missingDelimiterValue = "")
+        val normalized = runBody.replace(Regex("\\s+"), " ")
         assertTrue(
-            runBody.contains("shouldPreserveTunOnAutoRetry(manualEngine, isLast, trafficMode, killswitch)"),
-            "non-final auto retry должен вычислять preserveTunOnFailure только для effective TUN killswitch.",
+            normalized.contains(
+                "val preserveTunOnFailure = " +
+                    "shouldPreserveTunOnAutoRetry(manualEngine, isLast, trafficMode, killswitch) || " +
+                    "(trafficMode == TrafficMode.TUN && killswitch)",
+            ),
+            "TUN kill switch должен сохраняться и при окончательном отказе.",
         )
-        val preserveBody = source.substringAfter("private fun shouldPreserveTunOnAutoRetry(")
-            .substringBefore("private suspend fun autoCandidates(")
+        val preserveBody = source
+            .substringAfter("private fun shouldPreserveTunOnAutoRetry(", missingDelimiterValue = "")
+            .substringBefore("private suspend fun autoCandidates(", missingDelimiterValue = "")
         assertTrue(
-            preserveBody.contains("trafficMode == TrafficMode.TUN") &&
-                preserveBody.contains("killswitch"),
-            "TUN kill switch должен сохраняться и после окончательного отказа до явного Stop.",
+            preserveBody.contains(
+                "manualEngine == null && !isLast && trafficMode == TrafficMode.TUN && killswitch",
+            ),
+            "non-final auto retry должен сохранять только effective TUN killswitch.",
         )
         assertTrue(
-            runBody.contains("preserveTunOnFailure = preserveTunOnFailure"),
+            runBody.substringAfter("startSingleEngineCandidate(", missingDelimiterValue = "")
+                .substringBefore(")", missingDelimiterValue = "")
+                .contains("preserveTunOnFailure = preserveTunOnFailure"),
             "runtime failure path обязан получать preserveTunOnFailure до attach/awaitReady ошибок.",
         )
         assertTrue(
-            runBody.contains("resetAfterAutoCandidateFailure(pick.first, preserveTunOnFailure)"),
+            runBody.contains("prepareNextCandidate(pick.first, preserveTunOnFailure, settings, network, revision)"),
+            "auto retry обязан передавать защиту при подготовке следующего candidate.",
+        )
+        val prepareBody = source
+            .substringAfter("private suspend fun prepareNextCandidate(", missingDelimiterValue = "")
+            .substringBefore("private suspend fun recordSuccessfulCandidate(", missingDelimiterValue = "")
+        assertTrue(
+            prepareBody.contains("resetAfterAutoCandidateFailure(engineId, preserveTunOnFailure)"),
             "reset между auto candidates не должен безусловно закрывать активный TUN при killswitch.",
         )
-        val resetBody = chainSource.substringAfter("suspend fun resetAfterAutoCandidateFailure(")
-            .substringBefore("companion object")
+    }
+
+    @Test
+    fun `confirmed auto failure passes TUN protection to reset`() {
+        val confirmedBody = source
+            .substringAfter("private suspend fun retryConfirmedFailure(", missingDelimiterValue = "")
+            .substringBefore("private suspend fun startSingleEngineCandidate(", missingDelimiterValue = "")
+        assertTrue(
+            confirmedBody.contains("val preserveTun = round.mode == TrafficMode.TUN && round.killswitch") &&
+                confirmedBody.contains("resetAfterAutoCandidateFailure(engineId, preserveTun)"),
+            "подтверждённый обрыв должен передавать защиту TUN в reset.",
+        )
+        assertEquals(2, Regex("chainRuntime\\.resetAfterAutoCandidateFailure\\(").findAll(source).count())
+    }
+
+    @Test
+    fun `candidate routing and reset preserve protected TUN on failure`() {
+        val candidateBody = source
+            .substringAfter("private suspend fun startSingleEngineCandidate(", missingDelimiterValue = "")
+            .substringBefore("private suspend fun runSingleProxy(", missingDelimiterValue = "")
+        assertTrue(
+            candidateBody.substringAfter("chainRuntime.routeTrafficForEngine(", missingDelimiterValue = "")
+                .substringBefore(")", missingDelimiterValue = "")
+                .replace(Regex("\\s+"), " ")
+                .contains("notifyFailure, preserveTunOnFailure, routingEngineId"),
+            "маршрутизация candidate должна получать защиту TUN при ошибке attach.",
+        )
+        val resetBody = chainSource
+            .substringAfter("suspend fun resetAfterAutoCandidateFailure(", missingDelimiterValue = "")
+            .substringBefore("private companion object", missingDelimiterValue = "")
         val guardedClose = "if (!preserveTunOnFailure) runCatching { state.tunFdRef.getAndSet(null)?.close() }"
         assertTrue(
             resetBody.contains(guardedClose),
             "killswitch retry обязан сохранять текущий TUN до establish следующего candidate.",
         )
-        val routeBody = chainSource.substringAfter("suspend fun routeTrafficForEngine(")
-            .substringBefore("private suspend fun startNativeTunnel(")
+        val routeBody = chainSource
+            .substringAfter("suspend fun routeTrafficForEngine(", missingDelimiterValue = "")
+            .substringBefore("private suspend fun startNativeTunnel(", missingDelimiterValue = "")
         assertTrue(
-            routeBody.contains(guardedClose),
+            routeBody.substringAfter("catch (t: Throwable)", missingDelimiterValue = "")
+                .substringBefore("return when (result)", missingDelimiterValue = "")
+                .contains(guardedClose) &&
+                routeBody.substringAfter("is TunAttachResult.Failure ->", missingDelimiterValue = "")
+                    .contains(guardedClose),
             "attachTun failure не должен открывать bypass gap при non-final auto killswitch retry.",
         )
     }
