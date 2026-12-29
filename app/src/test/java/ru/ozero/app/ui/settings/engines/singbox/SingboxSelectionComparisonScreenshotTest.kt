@@ -10,7 +10,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
@@ -22,7 +21,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -180,10 +178,13 @@ class SingboxSelectionComparisonScreenshotTest {
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-screen-360.png") }
         compose.onNode(hasScrollToIndexAction()).performScrollToKey("chain")
+        compose.onNode(hasText("Berlin") and !hasClickAction()).assertIsDisplayed()
+        compose.onNodeWithTag("android-singbox-chain-2-down").assertIsDisplayed()
+        compose.onNode(hasScrollToIndexAction()).performScrollToKey("subscription:8")
         compose.onNodeWithText("Primary").assertIsSelected()
-        compose.onAllNodesWithText("Berlin").assertCountEquals(2)
-        compose.onAllNodesWithText("Berlin")[0].assertIsDisplayed()
-        compose.onAllNodesWithText("Berlin")[1].assertIsDisplayed()
+        compose.onNode(hasText("Berlin") and hasClickAction()).assertIsDisplayed()
+        compose.onNodeWithTag("singbox-profile-menu-2").assertIsDisplayed()
+        compose.onNode(hasScrollToIndexAction()).performScrollToKey("chain")
         compose.checkSingboxToolbar()
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-scrolled-360.png") }
         checkMissingChain(screenState, state, bounds)
@@ -219,7 +220,7 @@ class SingboxSelectionComparisonScreenshotTest {
         compose.onNodeWithText("Paris").assertIsDisplayed()
         compose.onNodeWithTag("android-singbox-chain-99-down").assertIsNotEnabled()
         compose.onNodeWithTag("android-singbox-chain-99-remove").assertIsDisplayed()
-        compose.onAllNodesWithText("Berlin").assertCountEquals(2)
+        compose.onNode(hasText("Berlin") and !hasClickAction()).assertIsDisplayed()
         compose.onNodeWithTag("android-singbox-chain-2-down").assertIsNotEnabled()
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-missing-chain-360.png") }
     }

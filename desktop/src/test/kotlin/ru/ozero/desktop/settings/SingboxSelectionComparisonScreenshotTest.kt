@@ -5,18 +5,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Surface
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
-import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -230,11 +231,13 @@ class SingboxSelectionComparisonScreenshotTest {
         onNodeWithTag("singbox_auto_mode_item").assertIsDisplayed()
         saveComparisonScreenshot(viewport, "singbox-screen-360.png")
         onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("chain")
-        onNodeWithTag("desktop-subscription-profile-fixture:primary").assertIsSelected()
-        onAllNodesWithText("Berlin").assertCountEquals(2)
-        onAllNodesWithText("Berlin")[0].assertIsDisplayed()
-        onAllNodesWithText("Berlin")[1].assertIsDisplayed()
+        onNode(hasText("Berlin") and !hasClickAction()).assertIsDisplayed()
         onNodeWithTag("desktop-singbox-chain-berlin-down").assertIsDisplayed()
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("profile:$groupId:primary")
+        onNodeWithTag("desktop-subscription-profile-fixture:primary").assertIsSelected()
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("profile:$groupId:berlin")
+        onNodeWithTag("desktop-subscription-profile-fixture:berlin").assert(hasText("Berlin")).assertIsDisplayed()
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("chain")
         checkSingboxToolbar()
     }
 

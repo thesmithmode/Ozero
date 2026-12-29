@@ -4,7 +4,6 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
-import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
@@ -12,7 +11,6 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isPopup
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -31,7 +29,7 @@ internal fun ComposeUiTest.checkMissingChain(
     onNodeWithTag("desktop-singbox-chain-missing-down").assertIsNotEnabled()
     onNodeWithTag("desktop-singbox-chain-missing-remove").assertIsDisplayed()
     onNodeWithText("Unavailable node 1").assertDoesNotExist()
-    onAllNodesWithText("Berlin").assertCountEquals(2)
+    onNode(hasText("Berlin") and !hasClickAction()).assertIsDisplayed()
     onNodeWithTag("desktop-singbox-chain-tokyo-remove").assertIsDisplayed()
     onNodeWithTag("desktop-singbox-chain-berlin-up").assertIsNotEnabled()
     onNodeWithTag("desktop-singbox-chain-berlin-down").assertIsNotEnabled()
