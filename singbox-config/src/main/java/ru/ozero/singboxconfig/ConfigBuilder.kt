@@ -509,7 +509,11 @@ private fun profileChainOutboundsCanonical(
     require(ConfigBuilder.supportDecisionCanonicalValue(canonicalSelected) is BeanSupportDecision.Supported) {
         "Unsupported selected transport"
     }
-    require(supportedWrappers.all { ConfigBuilder.supportDecisionCanonicalValue(it) is BeanSupportDecision.Supported }) {
+    require(
+        supportedWrappers.all {
+            ConfigBuilder.supportDecisionCanonicalValue(it) is BeanSupportDecision.Supported
+        },
+    ) {
         "Unsupported wrapper transport"
     }
     val wrapperOutbounds = supportedWrappers.mapIndexed { index, bean ->

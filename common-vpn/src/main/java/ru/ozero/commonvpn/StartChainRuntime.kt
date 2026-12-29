@@ -75,9 +75,11 @@ internal class StartChainRuntime(
         val incompatibleRouting = (activeConfig as? EngineConfig.Singbox)?.routingConfigJson != null
         val incompatibleChain = (activeConfig as? EngineConfig.Singbox)?.let {
             it.autoSelectBeanBlobs.isEmpty() &&
-                (it.chainBeanBlobs.isNotEmpty() ||
+                (
+                    it.chainBeanBlobs.isNotEmpty() ||
                     it.chainProfileIds.isNotEmpty() ||
-                    it.missingChainProfileIds.isNotEmpty())
+                    it.missingChainProfileIds.isNotEmpty()
+                )
         } == true
         if (pairUnavailable || incompatibleRouting || incompatibleChain) {
             reportEngineFailure(activeEngineId, "chain unavailable", notifyFailure)

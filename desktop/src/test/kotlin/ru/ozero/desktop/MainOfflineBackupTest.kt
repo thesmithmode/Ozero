@@ -231,7 +231,8 @@ internal class MainOfflineBackupTest : MainOrchestrationFixture() {
             blockWrites(DesktopPaths.current.byeDpi()) {
                 confirmBackupImport()
                 awaitMessage("Не удалось записать настройки. Предыдущие настройки сохранены.")
-                val subscriptionBytes = DesktopProtectedStoreCodec.current().decode(Files.readAllBytes(subscriptionPath))
+                val subscriptionBytes = DesktopProtectedStoreCodec.current()
+                    .decode(Files.readAllBytes(subscriptionPath))
                 assertTrue(damaged.toByteArray().contentEquals(subscriptionBytes))
                 assertTrue(unreadable.contentEquals(Files.readAllBytes(fptnPath)))
                 if (damagedWarp) {
