@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -11,7 +12,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
@@ -55,14 +55,15 @@ class DesktopAppLogNavigationTest {
         val logStore = DesktopLogStore(home.resolve("logs/desktop.log"))
         DesktopAppTestFixture(home, routingPolicyStore, logStore).use { fixture ->
             runComposeUiTest {
+                val settingsScrollState = LazyListState()
                 mainClock.autoAdvance = false
-                setContent { fixture.Content() }
+                setContent { fixture.Content(settingsScrollState = settingsScrollState) }
                 mainClock.advanceTimeBy(600)
                 waitForIdle()
                 onNode(hasText("Настройки") and hasClickAction()).performClick()
                 mainClock.advanceTimeBy(600)
-                onNodeWithTag(DesktopSettingsNavTestTags.SCROLL_CONTAINER).performScrollToNode(hasText("Логи"))
-                onAllNodesWithText("Логи").filterToOne(hasClickAction() and !isSelectable())
+                scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER,
+                    onAllNodesWithText("Логи").filterToOne(hasClickAction() and !isSelectable()))
                     .performSemanticsAction(SemanticsActions.OnClick)
                 mainClock.advanceTimeBy(600)
                 waitForIdle()
@@ -85,13 +86,14 @@ class DesktopAppLogNavigationTest {
 
         DesktopAppTestFixture(home, DesktopRoutingPolicyStore(), logStore).use { fixture ->
             runComposeUiTest {
+                val settingsScrollState = LazyListState()
                 mainClock.autoAdvance = false
-                setContent { fixture.Content() }
+                setContent { fixture.Content(settingsScrollState = settingsScrollState) }
                 settle()
                 onNode(hasText("Настройки") and hasClickAction()).performClick()
                 settle()
-                onNodeWithTag(DesktopSettingsNavTestTags.SCROLL_CONTAINER).performScrollToNode(hasText("Логи"))
-                onAllNodesWithText("Логи").filterToOne(hasClickAction() and !isSelectable())
+                scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER,
+                    onAllNodesWithText("Логи").filterToOne(hasClickAction() and !isSelectable()))
                     .performSemanticsAction(SemanticsActions.OnClick)
                 settle()
                 onNodeWithText("Desktop запущен", substring = true).assertIsDisplayed()

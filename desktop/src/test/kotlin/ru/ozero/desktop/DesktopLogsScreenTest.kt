@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -15,13 +16,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
-import kotlinx.coroutines.flow.MutableStateFlow
+import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 import ru.ozero.enginescore.RouteLogEvent
 import ru.ozero.enginescore.RouteNetwork
 import ru.ozero.enginescore.RoutePath
@@ -29,6 +31,29 @@ import ru.ozero.enginescore.RouteLogs
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopLogsScreenTest {
+    @Test
+    fun `existing Linux reason follows language changes in the log`() = runComposeUiTest {
+        var language by mutableStateOf("ru")
+        val reason = DesktopUiText.warpLinuxTunPrerequisite
+        setContent {
+            OzeroDesktopTheme {
+                CompositionLocalProvider(LocalDesktopLanguageTag provides language) {
+                    DesktopLogsScreen(
+                        modifier = Modifier.size(700.dp, 700.dp),
+                        entries = listOf("2026-12-08T10:00:00Z ERROR [Desktop] $reason"),
+                        error = null, actionMessage = null, logLocation = "logs/app.log",
+                        onRefresh = {}, onClear = {}, onCopy = {}, onExport = {},
+                    )
+                }
+            }
+        }
+        onNodeWithText("Устройство Linux TUN недоступно.").assertIsDisplayed()
+        runOnIdle { language = "en" }
+        onNodeWithText("The Linux TUN device is unavailable.").assertIsDisplayed()
+        runOnIdle { language = "ru" }
+        onNodeWithText("Устройство Linux TUN недоступно.").assertIsDisplayed()
+    }
+
     @Test
     fun `clearing routes removes them from subsequent copy`() = runComposeUiTest {
         RouteLogs.buffer.reset()
@@ -105,12 +130,32 @@ class DesktopLogsScreenTest {
                 )
             }
         }
-        onNodeWithTag("logs_filter_ERROR").performScrollTo().performClick()
+        onNodeWithTag("logs_filter_ERROR").assertIsDisplayed().performClick()
         onNodeWithText("retrying").assertDoesNotExist()
         onNodeWithText("failed").assertIsDisplayed()
-        onNodeWithTag("logs_filter_WARN").performScrollTo().performClick()
+        onNodeWithTag("logs_filter_WARN").assertIsDisplayed().performClick()
         onNodeWithText("retrying").assertIsDisplayed()
         onNodeWithText("failed").assertIsDisplayed()
+    }
+
+    @Test
+    fun `severity filters scroll in an extra narrow window`() = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme {
+                DesktopLogsScreen(
+                    modifier = Modifier.size(120.dp, 640.dp),
+                    entries = listOf(
+                        "2026-12-08T10:00:00Z WARN [Desktop] retrying",
+                        "2026-12-08T10:01:00Z ERROR [Desktop] failed",
+                    ),
+                    error = null, actionMessage = null, logLocation = "logs/app.log",
+                    onRefresh = {}, onClear = {}, onCopy = {}, onExport = {},
+                )
+            }
+        }
+        onNodeWithTag("logs_filter_ERROR").performScrollTo().assertIsDisplayed().performClick()
+        onNodeWithText("retrying").assertDoesNotExist()
+        onNodeWithText("failed").assertExists()
     }
 
     @Test

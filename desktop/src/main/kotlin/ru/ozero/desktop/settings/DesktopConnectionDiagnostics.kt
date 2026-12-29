@@ -1,7 +1,11 @@
 package ru.ozero.desktop.settings
 
 import org.json.JSONObject
+import ru.ozero.desktop.DesktopDiagnosticText
+import ru.ozero.desktop.DesktopUiText
+import ru.ozero.desktop.engines.singbox.REALITY_VERIFICATION_FAILURE
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
+import ru.ozero.desktop.vpn.linux.hasSafeErrorParams
 import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
 import ru.ozero.desktop.vpn.linux.linuxHelperFailureText
 
@@ -13,11 +17,14 @@ object DesktopConnectionDiagnostics {
     )
 
     fun sanitizeMessage(message: String?, fallback: String): String =
-        message?.let(::localSingboxFailureText) ?: message
-            ?.let(DesktopLogStore::sanitizeForDisplay)
-            ?.take(2_048)
-            ?.takeIf(String::isNotBlank)
-            ?.let(::userFacingFailureText)
+        message?.takeIf(DesktopUiText::isReasonMessage)
+            ?: message?.takeIf(::isKnownFailureText)
+            ?: message?.let(::localSingboxFailureText)
+            ?: message
+                ?.let(DesktopLogStore::sanitizeForDisplay)
+                ?.take(2_048)
+                ?.takeIf(String::isNotBlank)
+                ?.let(::userFacingFailureText)
             ?: userFacingFailureText(fallback)
 
     fun sanitizeFailure(failure: Throwable?, fallback: String): String {
@@ -30,7 +37,8 @@ object DesktopConnectionDiagnostics {
             details.conflictInterface?.let { params.put("interface", it) }
             details.conflictOwner?.let { params.put("owner", it) }
             details.residualRule?.let { params.put("family", it.family).put("priority", it.priority) }
-            return sanitizeMessage(linuxHelperFailureText(details.errorCode, params), fallback)
+            val safeParams = if (hasSafeErrorParams(details.errorCode, params)) params else JSONObject()
+            return linuxHelperFailureText(details.errorCode, safeParams)
         }
         val visited = mutableSetOf<Throwable>()
         var current = failure
@@ -55,7 +63,7 @@ object DesktopConnectionDiagnostics {
     }
 
     private fun userFacingFailureText(value: String): String {
-        if (value.any { it in '\u0400'..'\u04ff' }) return value
+        if (isKnownFailureText(value)) return value
         val text = value.lowercase()
         return when {
             "route" in text && ("conflict" in text || "overlap" in text) ->
@@ -78,6 +86,9 @@ object DesktopConnectionDiagnostics {
             else -> "Не удалось выполнить операцию VPN. Подробности и причина ошибки доступны в журнале."
         }
     }
+
+    private fun isKnownFailureText(value: String): Boolean =
+        value == "Ошибка сети" || value == REALITY_VERIFICATION_FAILURE || DesktopDiagnosticText.isKnown(value)
 
     /**
      * Only preserve the numeric status from the exact messages emitted by DesktopSingboxProcess.

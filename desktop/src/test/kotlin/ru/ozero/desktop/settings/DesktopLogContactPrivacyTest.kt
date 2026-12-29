@@ -42,12 +42,27 @@ class DesktopLogContactPrivacyTest {
         val exception = Files.readString(store.location())
         val output = DesktopLogStore.sanitizeNetworkOutput("Rejected contact $contact")
         val ui = DesktopConnectionDiagnostics.sanitizeMessage("Ошибка для $contact", "fallback")
-        listOf(exception, output, ui).forEach { text ->
+        listOf(exception, output).forEach { text ->
             assertFalse("fixture.contact" in text)
             assertFalse("+archive" in text)
             assertFalse(contact in text)
             assertTrue("<redacted-email>" in text)
         }
+        assertEquals("Не удалось выполнить операцию VPN. Подробности и причина ошибки доступны в журнале.", ui)
+    }
+
+    @Test
+    fun `connection diagnostics never show arbitrary Cyrillic details`() {
+        val message = "Ошибка пользователя Иван: /home/ivan/private и secret.example.invalid"
+        assertEquals(
+            "Не удалось выполнить операцию VPN. Подробности и причина ошибки доступны в журнале.",
+            DesktopConnectionDiagnostics.sanitizeMessage(message, "fallback"),
+        )
+        assertEquals(
+            "Не удалось выполнить операцию VPN. Подробности и причина ошибки доступны в журнале.",
+            DesktopConnectionDiagnostics.sanitizeMessage(null, message),
+        )
+        assertEquals("Ошибка сети", DesktopConnectionDiagnostics.sanitizeMessage("Ошибка сети", "fallback"))
     }
 
     @Test

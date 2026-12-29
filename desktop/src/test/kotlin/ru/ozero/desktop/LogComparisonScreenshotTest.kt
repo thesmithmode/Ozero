@@ -15,7 +15,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -87,7 +86,7 @@ class LogComparisonScreenshotTest {
         onNodeWithTag("logs_share_level_ERROR").performClick()
         runOnIdle { assertTrue(exported.contains("<redacted-uri>")) }
         onNodeWithText("logs/app.log").assertDoesNotExist()
-        onNode(hasClickAction() and hasText("ERROR")).performScrollTo().performClick()
+        onNode(hasClickAction() and hasText("ERROR")).assertIsDisplayed().performClick()
         onNodeWithText("comparison info").assertDoesNotExist()
         onNodeWithText(safe).assertIsDisplayed()
         onNodeWithText("Очистить").performClick()

@@ -1,8 +1,8 @@
 package ru.ozero.desktop
 
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import ru.ozero.app.ui.logs.LogFilterOption
 import ru.ozero.app.ui.logs.SharedLogsActions
@@ -20,9 +21,9 @@ import ru.ozero.app.ui.logs.SharedLogsLabels
 import ru.ozero.app.ui.logs.SharedLogsScreen
 import ru.ozero.app.ui.logs.SharedLogsState
 import ru.ozero.app.ui.logs.formatLogTime
-import kotlinx.coroutines.flow.StateFlow
 import ru.ozero.desktop.settings.DesktopLogExport
 import ru.ozero.desktop.settings.DesktopLogFilter
+import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 import ru.ozero.desktop.settings.desktopString
 import ru.ozero.enginescore.RouteLogEvent
 import ru.ozero.enginescore.RouteLogs
@@ -45,7 +46,10 @@ internal fun DesktopLogsScreen(
     var selectedComponent by remember { mutableStateOf(DesktopLogFilter.ALL) }
     var selectedLevel by remember { mutableStateOf(DesktopLogFilter.ALL) }
     val routeEvents by routeEventFlow.collectAsState()
-    val displayEntries = remember(entries, routeEvents) { entries + routeLogLines(routeEvents) }
+    val languageTag = LocalDesktopLanguageTag.current
+    val displayEntries = remember(entries, routeEvents, languageTag) {
+        (entries + routeLogLines(routeEvents)).map { DesktopUiText.render(it, languageTag) }
+    }
     val components = remember(displayEntries) { DesktopLogFilter.components(displayEntries) }
     if (selectedComponent !in components) selectedComponent = DesktopLogFilter.ALL
     val filtered = remember(displayEntries, selectedComponent, selectedLevel) {
