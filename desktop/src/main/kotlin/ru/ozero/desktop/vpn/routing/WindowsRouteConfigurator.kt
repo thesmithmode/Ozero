@@ -818,7 +818,6 @@ class WindowsRouteConfigurator internal constructor(
                 template.trimIndent().replace("__OZERO_DOLLAR__", 36.toChar().toString())
         }
     }
-
 }
 
 private class RouteActivation(

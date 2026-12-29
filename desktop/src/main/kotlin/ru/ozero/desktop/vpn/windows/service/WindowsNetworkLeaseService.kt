@@ -193,8 +193,10 @@ internal class WindowsNetworkLeaseService(
     internal val directRegistry: WindowsDirectFlowRegistry? = null,
     private val autoOwnerFactory: (WindowsPipeCaller) -> WindowsAutoOwner = WindowsAutoOwnerHandle::open,
     private val resumeGuardedRoutes: (RoutePlan, WindowsTransferableEgressGuard) -> AutoCloseable = { plan, guard ->
-        (configurator as? WindowsRouteConfigurator
-            ?: error("Windows protected route transfer is unavailable")).activateUnderGuard(
+        (
+            configurator as? WindowsRouteConfigurator
+                ?: error("Windows protected route transfer is unavailable")
+        ).activateUnderGuard(
             plan,
             guard,
         )
@@ -204,6 +206,19 @@ internal class WindowsNetworkLeaseService(
 
     private var current: Lease? = null
     private var mutationInProgress = false
+
+    private val onAutoOwnerExit: (WindowsAutoOwner) -> Unit = { owner ->
+        synchronized(this) {
+            try {
+                when {
+                    current?.autoOwner === owner -> stopNetworkLease()
+                    heldGuard?.ownerHandle === owner -> stopHeldGuard(checkNotNull(heldGuard))
+                }
+            } catch (_: Throwable) {
+                // Retain the protected resources; the owner watcher retries cleanup.
+            }
+        }
+    }
 
     override val directOperations = WindowsDirectServiceOperations(
         ownerLock = this,
@@ -417,7 +432,7 @@ internal class WindowsNetworkLeaseService(
             if (request.autoProtected) {
                 val owner = autoOwnerFactory(caller)
                 ownerHandle = owner
-                owner.watch { autoOwnerExited(owner) }
+                owner.watch { onAutoOwnerExit(owner) }
                 check(!owner.hasExited()) { "Auto owner has exited" }
             }
             journal.persistPending(request.leaseId, caller.userSid, request.routePlan)
@@ -545,19 +560,6 @@ internal class WindowsNetworkLeaseService(
             heldGuard = null
         } finally {
             mutationInProgress = false
-        }
-    }
-
-    private fun autoOwnerExited(owner: WindowsAutoOwner) {
-        synchronized(this) {
-            try {
-                when {
-                    current?.autoOwner === owner -> stopNetworkLease()
-                    heldGuard?.ownerHandle === owner -> stopHeldGuard(checkNotNull(heldGuard))
-                }
-            } catch (_: Throwable) {
-                // Retain the protected resources; the owner watcher retries cleanup.
-            }
         }
     }
 

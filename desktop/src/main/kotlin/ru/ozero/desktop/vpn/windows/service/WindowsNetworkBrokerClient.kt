@@ -563,13 +563,9 @@ class WindowsNetworkBrokerClient internal constructor(
         return { lease.verify(WindowsVerifiedLeaseKind.HEV, expectedInterfaceName) }
     }
 
-    /** Authenticated, read-only transport check used by the installed-service CI smoke. */
-    fun healthCheck() {
-        healthCheck(UUID.randomUUID()) {}
-    }
-
-    /** Emits only fixed stage names; the request ID links this client trace to the service journal. */
-    internal fun healthCheck(requestId: UUID, onStage: (String) -> Unit) {
+    /** Authenticated transport check; stage names and request ID link the trace to the service journal. */
+    @JvmOverloads
+    fun healthCheck(requestId: UUID = UUID.randomUUID(), onStage: (String) -> Unit = {}) {
         val reportStage: (String) -> Unit = { stage -> runCatching { onStage(stage) } }
         val active = activeLease
         if (active != null) {
