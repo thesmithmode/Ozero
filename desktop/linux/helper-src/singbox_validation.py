@@ -312,7 +312,12 @@ def validate_singbox_policy_config(config, scoped_ports=None):
     log_config = require_exact_keys(config["log"], {"level"}, "sing-box policy log settings are invalid")
     if not isinstance(log_config["level"], str) or log_config["level"] not in {"warn", "error"}:
         raise HelperError("sing-box policy log level is unsupported")
-    inbounds = config["inbounds"]
+    inbound = validate_singbox_policy_inbound(config["inbounds"])
+    outbound_types, bridge_interfaces = validate_singbox_policy_outbounds(config["outbounds"])
+    return validate_singbox_policy_dns_and_route(config, inbound, outbound_types, bridge_interfaces, scoped_ports)
+
+
+def validate_singbox_policy_inbound(inbounds):
     if not isinstance(inbounds, list) or len(inbounds) != 1:
         raise HelperError("sing-box policy must have one TUN inbound")
     inbound = require_exact_keys(
@@ -331,8 +336,10 @@ def validate_singbox_policy_config(config, scoped_ports=None):
         or inbound["stack"] != "mixed"
     ):
         raise HelperError("sing-box policy TUN inbound is invalid")
+    return inbound
 
-    outbounds = config["outbounds"]
+
+def validate_singbox_policy_outbounds(outbounds):
     if not isinstance(outbounds, list) or not outbounds or len(outbounds) > SINGBOX_MAX_OUTBOUNDS:
         raise HelperError("sing-box policy outbounds are invalid")
     outbound_types = {}
@@ -342,50 +349,9 @@ def validate_singbox_policy_config(config, scoped_ports=None):
             raise HelperError("sing-box policy outbound is invalid")
         kind = outbound.get("type")
         if kind == "socks":
-            keys = {"type", "tag", "server", "server_port"}
-            if {"version", "username", "password"} & set(outbound):
-                keys |= {"version", "username", "password"}
-            require_exact_keys(outbound, keys, "sing-box SOCKS outbound is invalid")
-            if "version" in outbound:
-                if outbound["version"] != "5":
-                    raise HelperError("sing-box SOCKS authentication is invalid")
-                for credential in (outbound["username"], outbound["password"]):
-                    if not isinstance(credential, str) or not credential:
-                        raise HelperError("sing-box SOCKS authentication is invalid")
-                    try:
-                        encoded = credential.encode("utf-8")
-                    except UnicodeEncodeError:
-                        raise HelperError("sing-box SOCKS authentication is invalid") from None
-                    if len(encoded) > 255 or any(
-                        ord(char) < 32 or 0x7F <= ord(char) <= 0x9F or ord(char) in {0x2028, 0x2029}
-                        for char in credential
-                    ):
-                        raise HelperError("sing-box SOCKS authentication is invalid")
-            port = outbound["server_port"]
-            if (
-                not isinstance(outbound["server"], str)
-                or outbound["server"] not in SINGBOX_LOOPBACK_SOCKS_HOSTS
-                or type(port) is not int or not 1 <= port <= 65535
-            ):
-                raise HelperError("sing-box SOCKS outbound must use a loopback engine port")
+            validate_singbox_socks_outbound(outbound)
         elif kind == "bridge":
-            require_exact_keys(
-                outbound,
-                {"type", "tag", "interface", "iproute2_table_index", "iproute2_rule_index"},
-                "sing-box Bridge outbound is invalid",
-            )
-            bridge_interface = validate_interface_name(outbound["interface"])
-            index = len(bridge_interfaces)
-            if (
-                bridge_interface == POLICY_TUN_INTERFACE or bridge_interface in bridge_interfaces
-                or index >= BRIDGE_TABLE_INDEX_COUNT
-                or type(outbound["iproute2_table_index"]) is not int
-                or outbound["iproute2_table_index"] != BRIDGE_TABLE_INDEX_BASE + index
-                or type(outbound["iproute2_rule_index"]) is not int
-                or outbound["iproute2_rule_index"] != BRIDGE_RULE_INDEX_BASE + index * 2
-            ):
-                raise HelperError("sing-box Bridge outbound must use the reserved interface table and rules")
-            bridge_interfaces.append(bridge_interface)
+            validate_singbox_bridge_outbound(outbound, bridge_interfaces)
         elif kind in {"direct", "block"}:
             # Dial-side resolution must use the protected route default. Direct DNS
             # is selected only by ordered DNS rules, never by an outbound override.
@@ -398,20 +364,103 @@ def validate_singbox_policy_config(config, scoped_ports=None):
         if tag in outbound_types:
             raise HelperError("sing-box policy outbound tag is duplicated")
         outbound_types[tag] = kind
+    return outbound_types, bridge_interfaces
 
+
+def validate_singbox_socks_outbound(outbound):
+    keys = {"type", "tag", "server", "server_port"}
+    if {"version", "username", "password"} & set(outbound):
+        keys |= {"version", "username", "password"}
+    require_exact_keys(outbound, keys, "sing-box SOCKS outbound is invalid")
+    if "version" in outbound:
+        validate_singbox_socks_authentication(outbound)
+    port = outbound["server_port"]
+    if (
+        not isinstance(outbound["server"], str)
+        or outbound["server"] not in SINGBOX_LOOPBACK_SOCKS_HOSTS
+        or type(port) is not int or not 1 <= port <= 65535
+    ):
+        raise HelperError("sing-box SOCKS outbound must use a loopback engine port")
+
+
+def validate_singbox_socks_authentication(outbound):
+    if outbound["version"] != "5":
+        raise HelperError("sing-box SOCKS authentication is invalid")
+    for credential in (outbound["username"], outbound["password"]):
+        if not isinstance(credential, str) or not credential:
+            raise HelperError("sing-box SOCKS authentication is invalid")
+        try:
+            encoded = credential.encode("utf-8")
+        except UnicodeEncodeError:
+            raise HelperError("sing-box SOCKS authentication is invalid") from None
+        if len(encoded) > 255 or any(
+            ord(char) < 32 or 0x7F <= ord(char) <= 0x9F or ord(char) in {0x2028, 0x2029}
+            for char in credential
+        ):
+            raise HelperError("sing-box SOCKS authentication is invalid")
+
+
+def validate_singbox_bridge_outbound(outbound, bridge_interfaces):
+    require_exact_keys(
+        outbound,
+        {"type", "tag", "interface", "iproute2_table_index", "iproute2_rule_index"},
+        "sing-box Bridge outbound is invalid",
+    )
+    bridge_interface = validate_interface_name(outbound["interface"])
+    index = len(bridge_interfaces)
+    if (
+        bridge_interface == POLICY_TUN_INTERFACE or bridge_interface in bridge_interfaces
+        or index >= BRIDGE_TABLE_INDEX_COUNT
+        or type(outbound["iproute2_table_index"]) is not int
+        or outbound["iproute2_table_index"] != BRIDGE_TABLE_INDEX_BASE + index
+        or type(outbound["iproute2_rule_index"]) is not int
+        or outbound["iproute2_rule_index"] != BRIDGE_RULE_INDEX_BASE + index * 2
+    ):
+        raise HelperError("sing-box Bridge outbound must use the reserved interface table and rules")
+    bridge_interfaces.append(bridge_interface)
+
+
+def validate_singbox_policy_dns_and_route(config, inbound, outbound_types, bridge_interfaces, scoped_ports):
+    outbounds = config["outbounds"]
+    dns_rules, fakeip_tag, direct_dns_tag, real_dns_tag = validate_singbox_policy_dns(
+        config["dns"], inbound, outbound_types, bridge_interfaces
+    )
+    return validate_singbox_policy_route(
+        config["route"], outbounds, outbound_types, bridge_interfaces, scoped_ports,
+        dns_rules, fakeip_tag, direct_dns_tag, real_dns_tag,
+    )
+
+
+def validate_singbox_policy_dns(dns_config, inbound, outbound_types, bridge_interfaces):
+    dns, dns_rules = validate_singbox_dns_shape(dns_config, inbound)
+    fakeip_tag, direct_dns_tag, real_dns_tag = validate_singbox_dns_servers(dns, outbound_types, bridge_interfaces)
+    dns_rules = strip_singbox_dns_query_guards(dns_rules, real_dns_tag)
+    if direct_dns_tag is None:
+        if dns_rules != [{"action": "route", "server": fakeip_tag}]:
+            raise HelperError("sing-box policy DNS rules are invalid")
+    elif direct_dns_tag in {fakeip_tag, real_dns_tag}:
+        raise HelperError("sing-box policy DNS tags are duplicated")
+    return dns_rules, fakeip_tag, direct_dns_tag, real_dns_tag
+
+
+def validate_singbox_dns_shape(dns_config, inbound):
     dns_keys = {"servers", "rules", "final"}
-    if isinstance(config["dns"], dict) and "reverse_mapping" in config["dns"]:
+    if isinstance(dns_config, dict) and "reverse_mapping" in dns_config:
         dns_keys = dns_keys | {"reverse_mapping"}
     ipv4_only = inbound["address"] == POLICY_TUN_IPV4_ADDRESSES
     if ipv4_only:
         dns_keys = dns_keys | {"strategy"}
-    dns = require_exact_keys(config["dns"], dns_keys, "sing-box policy DNS is invalid")
+    dns = require_exact_keys(dns_config, dns_keys, "sing-box policy DNS is invalid")
     dns_rules = dns["rules"]
     if ipv4_only:
         guard = {"query_type": ["AAAA"], "action": "predefined", "rcode": "NOERROR"}
         if dns["strategy"] != "ipv4_only" or not isinstance(dns_rules, list) or not dns_rules or dns_rules[0] != guard:
             raise HelperError("sing-box IPv4-only DNS guard is invalid")
         dns_rules = dns_rules[1:]
+    return dns, dns_rules
+
+
+def validate_singbox_dns_servers(dns, outbound_types, bridge_interfaces):
     servers = dns["servers"]
     if not isinstance(servers, list) or len(servers) not in {2, 3}:
         raise HelperError("sing-box policy DNS servers are invalid")
@@ -431,6 +480,16 @@ def validate_singbox_policy_config(config, scoped_ports=None):
     ):
         raise HelperError("sing-box FakeIP DNS is invalid")
     fakeip_tag = require_singbox_tag(fakeip["tag"])
+    real_dns_provider = validate_singbox_real_dns(real_dns, outbound_types, bridge_interfaces)
+    if direct_dns_tag is not None and real_dns_provider != direct_dns_provider:
+        raise HelperError("sing-box DNS providers must agree")
+    real_dns_tag = require_singbox_tag(real_dns["tag"])
+    if real_dns_tag == fakeip_tag or dns["final"] != real_dns_tag:
+        raise HelperError("sing-box policy DNS default is invalid")
+    return fakeip_tag, direct_dns_tag, real_dns_tag
+
+
+def validate_singbox_real_dns(real_dns, outbound_types, bridge_interfaces):
     if not isinstance(real_dns, dict):
         raise HelperError("sing-box real DNS is invalid")
     if "bind_interface" in real_dns:
@@ -441,26 +500,14 @@ def validate_singbox_policy_config(config, scoped_ports=None):
         real_dns_provider = validate_singbox_dns_server(real_dns, {"detour"})
         if outbound_types.get(real_dns["detour"]) not in {"socks", "bridge"}:
             raise HelperError("sing-box real DNS must use a protected engine outbound")
-    if direct_dns_tag is not None and real_dns_provider != direct_dns_provider:
-        raise HelperError("sing-box DNS providers must agree")
-    real_dns_tag = require_singbox_tag(real_dns["tag"])
-    if real_dns_tag == fakeip_tag or dns["final"] != real_dns_tag:
-        raise HelperError("sing-box policy DNS default is invalid")
-    dns_rules = strip_singbox_dns_query_guards(dns_rules, real_dns_tag)
-    if direct_dns_tag is None:
-        if dns_rules != [{"action": "route", "server": fakeip_tag}]:
-            raise HelperError("sing-box policy DNS rules are invalid")
-    elif direct_dns_tag in {fakeip_tag, real_dns_tag}:
-        raise HelperError("sing-box policy DNS tags are duplicated")
-    route = config["route"]
-    if not isinstance(route, dict) or not set(route).issubset(
-        {"find_process", "auto_detect_interface", "default_domain_resolver", "final", "rules", "rule_set"}
-    ) or not {"final", "rules", "default_domain_resolver"}.issubset(route):
-        raise HelperError("sing-box policy route is invalid")
-    # The generator omits route.rule_set when no group uses a list; an empty list is not generated.
-    if "rule_set" in route and route["rule_set"] == []:
-        raise HelperError("sing-box rule-set list is invalid")
-    rule_set_tags = validate_singbox_rule_sets(route.get("rule_set", []))
+    return real_dns_provider
+
+
+def validate_singbox_policy_route(
+    route, outbounds, outbound_types, bridge_interfaces, scoped_ports,
+    dns_rules, fakeip_tag, direct_dns_tag, real_dns_tag,
+):
+    rule_set_tags = validate_singbox_route_shape(route)
     if direct_dns_tag is not None:
         validate_singbox_dns_rules(dns_rules, fakeip_tag, direct_dns_tag, rule_set_tags)
     if route.get("find_process", False) not in {True, False} or route.get("auto_detect_interface", True) is not True:
@@ -470,6 +517,24 @@ def validate_singbox_policy_config(config, scoped_ports=None):
     rules = route["rules"]
     if not isinstance(rules, list) or len(rules) > SINGBOX_MAX_ROUTE_RULES:
         raise HelperError("sing-box policy route rules are invalid")
+    scoped_tag = validate_singbox_policy_route_rules(rules, outbound_types, real_dns_tag, rule_set_tags)
+    if scoped_tag is not None:
+        validate_singbox_scoped_routes(rules, route, outbounds, scoped_ports, scoped_tag, real_dns_tag)
+    return bridge_interfaces if len(bridge_interfaces) > 1 else next(iter(bridge_interfaces), None)
+
+
+def validate_singbox_route_shape(route):
+    if not isinstance(route, dict) or not set(route).issubset(
+        {"find_process", "auto_detect_interface", "default_domain_resolver", "final", "rules", "rule_set"}
+    ) or not {"final", "rules", "default_domain_resolver"}.issubset(route):
+        raise HelperError("sing-box policy route is invalid")
+    # The generator omits route.rule_set when no group uses a list; an empty list is not generated.
+    if "rule_set" in route and route["rule_set"] == []:
+        raise HelperError("sing-box rule-set list is invalid")
+    return validate_singbox_rule_sets(route.get("rule_set", []))
+
+
+def validate_singbox_policy_route_rules(rules, outbound_types, real_dns_tag, rule_set_tags):
     resolved = False
     seen_route = False
     scoped_tag = None
@@ -484,55 +549,65 @@ def validate_singbox_policy_config(config, scoped_ports=None):
                 raise HelperError("sing-box policy DNS hijack rule is out of order")
             continue
         if action == "resolve":
-            if not resolved and not seen_route and scoped_tag is None and rule == {
-                "action": "resolve", "server": real_dns_tag
-            }:
-                resolved = True
-                continue
-            following = rules[index + 1] if index + 1 < len(rules) else None
-            tag = following.get("outbound") if isinstance(following, dict) else None
-            if (resolved or not isinstance(tag, str) or outbound_types.get(tag) != "socks"
-                    or scoped_tag not in {None, tag}
-                    or not singbox_matches_scoped_resolve(rule, following, real_dns_tag)):
-                raise HelperError("sing-box policy resolve rule is duplicated, unsupported or out of order")
-            scoped_tag = tag
+            resolved, scoped_tag = validate_singbox_resolve_rule(
+                rule, rules, index, outbound_types, real_dns_tag, resolved, seen_route, scoped_tag
+            )
             continue
-        logical = rule.get("type") == "logical"
-        allowed = {"action", "outbound", "preferred_by"} | (
-            {"type", "mode", "rules"} if logical else {"rule_set"} | SINGBOX_MATCH_FIELDS
-        )
-        if action != "route" or not set(rule).issubset(allowed):
-            raise HelperError("sing-box policy route rule is unsupported")
+        validate_singbox_route_rule(rule, action, outbound_types, rule_set_tags, resolved)
         seen_route = True
-        if singbox_route_needs_ip_resolution(rule) and not resolved:
-            raise HelperError("sing-box policy IP routing requires protected resolution")
-        outbound = rule.get("outbound")
-        if outbound not in outbound_types:
-            raise HelperError("sing-box policy route rule references an unknown outbound")
-        if "preferred_by" in rule and (outbound_types[outbound] != "bridge" or rule["preferred_by"] != [outbound]):
-            raise HelperError("sing-box policy preferred_by is invalid")
-        if logical:
-            validate_singbox_logical_rule(rule, SINGBOX_MATCH_FIELDS | {"rule_set"}, rule_set_tags)
-            continue
-        for field in SINGBOX_MATCH_FIELDS & set(rule):
-            validate_singbox_match_values(field, rule[field])
-        if "rule_set" in rule:
-            validate_singbox_rule_set_references(rule["rule_set"], rule_set_tags)
-    if scoped_tag is not None:
-        # Every route to the numeric-only SOCKS target must use the exact preceding resolver.
-        # The process-launch boundary subsequently requires the exact live marked ByeDPI port.
-        for index, route_rule in enumerate(rules):
-            if route_rule.get("action") == "route" and route_rule.get("outbound") == scoped_tag:
-                if index == 0 or not singbox_matches_scoped_resolve(rules[index - 1], route_rule, real_dns_tag):
-                    raise HelperError("sing-box numeric SOCKS route requires its scoped protected resolver")
-        if route["final"] == scoped_tag and rules[-1] != {"action": "route", "outbound": scoped_tag}:
-            raise HelperError("sing-box numeric SOCKS default requires its explicit scoped protected resolver")
-        scoped_outbound = next(outbound for outbound in outbounds if outbound["tag"] == scoped_tag)
-        if scoped_outbound["server"] != "127.0.0.1":
-            raise HelperError("sing-box numeric SOCKS route requires the exact marked IPv4 loopback listener")
-        if scoped_ports is not None:
-            scoped_ports.append(scoped_outbound["server_port"])
-    return bridge_interfaces if len(bridge_interfaces) > 1 else next(iter(bridge_interfaces), None)
+    return scoped_tag
+
+
+def validate_singbox_resolve_rule(rule, rules, index, outbound_types, real_dns_tag, resolved, seen_route, scoped_tag):
+    if not resolved and not seen_route and scoped_tag is None and rule == {
+        "action": "resolve", "server": real_dns_tag
+    }:
+        return True, scoped_tag
+    following = rules[index + 1] if index + 1 < len(rules) else None
+    tag = following.get("outbound") if isinstance(following, dict) else None
+    if (resolved or not isinstance(tag, str) or outbound_types.get(tag) != "socks"
+            or scoped_tag not in {None, tag}
+            or not singbox_matches_scoped_resolve(rule, following, real_dns_tag)):
+        raise HelperError("sing-box policy resolve rule is duplicated, unsupported or out of order")
+    return resolved, tag
+
+
+def validate_singbox_route_rule(rule, action, outbound_types, rule_set_tags, resolved):
+    logical = rule.get("type") == "logical"
+    allowed = {"action", "outbound", "preferred_by"} | (
+        {"type", "mode", "rules"} if logical else {"rule_set"} | SINGBOX_MATCH_FIELDS
+    )
+    if action != "route" or not set(rule).issubset(allowed):
+        raise HelperError("sing-box policy route rule is unsupported")
+    if singbox_route_needs_ip_resolution(rule) and not resolved:
+        raise HelperError("sing-box policy IP routing requires protected resolution")
+    outbound = rule.get("outbound")
+    if outbound not in outbound_types:
+        raise HelperError("sing-box policy route rule references an unknown outbound")
+    if "preferred_by" in rule and (outbound_types[outbound] != "bridge" or rule["preferred_by"] != [outbound]):
+        raise HelperError("sing-box policy preferred_by is invalid")
+    if logical:
+        validate_singbox_logical_rule(rule, SINGBOX_MATCH_FIELDS | {"rule_set"}, rule_set_tags)
+        return
+    for field in SINGBOX_MATCH_FIELDS & set(rule):
+        validate_singbox_match_values(field, rule[field])
+    if "rule_set" in rule:
+        validate_singbox_rule_set_references(rule["rule_set"], rule_set_tags)
+
+
+def validate_singbox_scoped_routes(rules, route, outbounds, scoped_ports, scoped_tag, real_dns_tag):
+    # Each numeric-only SOCKS route needs its preceding resolver and live marked port.
+    for index, route_rule in enumerate(rules):
+        if route_rule.get("action") == "route" and route_rule.get("outbound") == scoped_tag:
+            if index == 0 or not singbox_matches_scoped_resolve(rules[index - 1], route_rule, real_dns_tag):
+                raise HelperError("sing-box numeric SOCKS route requires its scoped protected resolver")
+    if route["final"] == scoped_tag and rules[-1] != {"action": "route", "outbound": scoped_tag}:
+        raise HelperError("sing-box numeric SOCKS default requires its explicit scoped protected resolver")
+    scoped_outbound = next(outbound for outbound in outbounds if outbound["tag"] == scoped_tag)
+    if scoped_outbound["server"] != "127.0.0.1":
+        raise HelperError("sing-box numeric SOCKS route requires the exact marked IPv4 loopback listener")
+    if scoped_ports is not None:
+        scoped_ports.append(scoped_outbound["server_port"])
 
 
 def singbox_matches_scoped_resolve(resolve, route, real_dns_tag):
