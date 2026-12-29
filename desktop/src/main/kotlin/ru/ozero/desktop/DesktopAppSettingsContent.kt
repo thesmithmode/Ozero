@@ -227,68 +227,68 @@ private fun DesktopAppState.AppSettingsSingbox(
 }
 
 private fun DesktopAppState.singboxSubscriptionState(manualImportError: String?) = SingboxSubscriptionState(
-            subscriptions = subscriptionGroups,
-            subscriptionStoreAvailable = subscriptionStoreAvailable,
-            refreshingSubscriptionId = refreshingSubscriptionId,
-            subscriptionError = subscriptionError,
-            backgroundRefreshError = backgroundRefreshError.value,
-            manualImportError = manualImportError,
-            anotherSessionActive = cachedSingboxSelectionBlocked(includeLive = false),
-            profileChoicesBlocked = singboxChoicesBlocked(includeLive = false),
-            tunStatusKey = singboxTunStatusKey(
-                proxyConnectionSnapshot.engineId,
-                desktopHomeAccess(
-                    proxyConnectionSnapshot,
-                    byeDpiState,
-                    policyProbe != null,
-                    policyRuntime.currentPolicySession?.probeResult,
-                    connecting = autoConnectPending,
-                ),
-            ),
-            probe = ru.ozero.desktop.settings.SingboxProbePresentation(
-                results = singboxProbeResults.takeIf { singboxProbeIpv6 == userPreferences.ipv6Enabled }.orEmpty(),
-                pending = singboxProbePendingIds,
-                total = singboxProbeTotal,
-                running = singboxProbeRunning,
-                cleanupPending = singboxProbeCleanupPending,
-                error = singboxProbeError,
-                timeoutSeconds = userPreferences.singboxProbeTimeoutSeconds,
-            ),
-    )
+    subscriptions = subscriptionGroups,
+    subscriptionStoreAvailable = subscriptionStoreAvailable,
+    refreshingSubscriptionId = refreshingSubscriptionId,
+    subscriptionError = subscriptionError,
+    backgroundRefreshError = backgroundRefreshError.value,
+    manualImportError = manualImportError,
+    anotherSessionActive = cachedSingboxSelectionBlocked(includeLive = false),
+    profileChoicesBlocked = singboxChoicesBlocked(includeLive = false),
+    tunStatusKey = singboxTunStatusKey(
+        proxyConnectionSnapshot.engineId,
+        desktopHomeAccess(
+            proxyConnectionSnapshot,
+            byeDpiState,
+            policyProbe != null,
+            policyRuntime.currentPolicySession?.probeResult,
+            connecting = autoConnectPending,
+        ),
+    ),
+    probe = ru.ozero.desktop.settings.SingboxProbePresentation(
+        results = singboxProbeResults.takeIf { singboxProbeIpv6 == userPreferences.ipv6Enabled }.orEmpty(),
+        pending = singboxProbePendingIds,
+        total = singboxProbeTotal,
+        running = singboxProbeRunning,
+        cleanupPending = singboxProbeCleanupPending,
+        error = singboxProbeError,
+        timeoutSeconds = userPreferences.singboxProbeTimeoutSeconds,
+    ),
+)
 
 private fun DesktopAppState.singboxSubscriptionSelection(automaticUnavailable: Boolean) =
     SingboxSubscriptionSelection(
-            byeDpiChainEnabled = userPreferences.desktopProxyChainEnabled,
-            byeDpiChainAvailable = byeDpiCapabilities.availableForFullTunnel,
-            onByeDpiChainChange = { enabled ->
-                val idle = !cachedSingboxSelectionBlocked(includeLive = true) && !desktopProbeBlocksConnection
-                if (idle && (!enabled || byeDpiCapabilities.availableForFullTunnel)) {
-                    saveLocalizedPreferenceChange(
-                        userPreferences.copy(desktopProxyChainEnabled = enabled),
-                        "desktop_onboarding_save_failed",
-                    )
-                }
-            },
-            selectedSubscriptionProfileId = selectedSubscriptionProfileId,
-            chainProfileIds = userPreferences.singboxChainProfileIds,
-            onChainProfileToggle = { id, enabled -> changeSingboxChainMember(id, enabled) },
-            onMoveChainProfile = ::moveSingboxChainMember,
-            onRemoveMissingChainProfile = { id, snapshot ->
-                changeSingboxChainMember(id, add = false, missingSnapshot = snapshot)
-            },
-            sortSubscriptionProfilesByName = userPreferences.singboxSortByName,
-            onSubscriptionProfileSortChanged = setSubscriptionProfileSortByName,
-            onSelectSubscriptionProfile = { selectSubscriptionProfile(it) },
-            autoGroupId = userPreferences.singboxAutoGroupId,
-            excludedCountriesByGroup = userPreferences.singboxExcludedCountriesByGroup,
-            pinnedProfileId = userPreferences.singboxPinnedProfileId,
-            onSelectAutoGroup = { selectAutomaticSingbox(it) },
-            onSetExcludedCountries = ::setSingboxExcludedCountries,
-            onPinProfile = ::pinSingboxProfile,
-            onUnpinMissingProfile = ::unpinSingboxProfile,
-            automaticSelected = singboxAutomaticSelected,
-            automaticUnavailable = automaticUnavailable,
-            onSelectAutomatic = { selectAutomaticSingbox() },
+        byeDpiChainEnabled = userPreferences.desktopProxyChainEnabled,
+        byeDpiChainAvailable = byeDpiCapabilities.availableForFullTunnel,
+        onByeDpiChainChange = { enabled ->
+            val idle = !cachedSingboxSelectionBlocked(includeLive = true) && !desktopProbeBlocksConnection
+            if (idle && (!enabled || byeDpiCapabilities.availableForFullTunnel)) {
+                saveLocalizedPreferenceChange(
+                    userPreferences.copy(desktopProxyChainEnabled = enabled),
+                    "desktop_onboarding_save_failed",
+                )
+            }
+        },
+        selectedSubscriptionProfileId = selectedSubscriptionProfileId,
+        chainProfileIds = userPreferences.singboxChainProfileIds,
+        onChainProfileToggle = { id, enabled -> changeSingboxChainMember(id, enabled) },
+        onMoveChainProfile = ::moveSingboxChainMember,
+        onRemoveMissingChainProfile = { id, snapshot ->
+            changeSingboxChainMember(id, add = false, missingSnapshot = snapshot)
+        },
+        sortSubscriptionProfilesByName = userPreferences.singboxSortByName,
+        onSubscriptionProfileSortChanged = setSubscriptionProfileSortByName,
+        onSelectSubscriptionProfile = { selectSubscriptionProfile(it) },
+        autoGroupId = userPreferences.singboxAutoGroupId,
+        excludedCountriesByGroup = userPreferences.singboxExcludedCountriesByGroup,
+        pinnedProfileId = userPreferences.singboxPinnedProfileId,
+        onSelectAutoGroup = { selectAutomaticSingbox(it) },
+        onSetExcludedCountries = ::setSingboxExcludedCountries,
+        onPinProfile = ::pinSingboxProfile,
+        onUnpinMissingProfile = ::unpinSingboxProfile,
+        automaticSelected = singboxAutomaticSelected,
+        automaticUnavailable = automaticUnavailable,
+        onSelectAutomatic = { selectAutomaticSingbox() },
     )
 
 @Composable
@@ -317,8 +317,10 @@ private fun DesktopAppState.AppSettingsFptn(modifier: Modifier) {
         ),
         state = if (shared) proxyConnectionSnapshot.state else fptnSnapshot.state,
         operationPending = fptnSnapshot.operationPending,
-        failure = (fptnServerPreferenceError ?: proxyConnectionSnapshot.errorMessage.takeIf { shared }
-            ?: fptnSnapshot.errorMessage)?.let {
+        failure = (
+            fptnServerPreferenceError ?: proxyConnectionSnapshot.errorMessage.takeIf { shared }
+                ?: fptnSnapshot.errorMessage
+            )?.let {
             DesktopUiText.render(it, DesktopStrings.resolveTag(userPreferences.languageTag))
         },
         tokenActions = FptnTokenActions(
@@ -376,13 +378,15 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
             DesktopUiText.render(byeDpiCapabilities.reason, DesktopStrings.resolveTag(userPreferences.languageTag)),
         ),
         state = byeDpiScreenState,
-        failure = (if (byeDpiStrategyBlocksConnection) {
-            desktopProbeBusyMessage
-        } else if (policyByeDpiSession || shared) {
-            proxyConnectionSnapshot.errorMessage
-        } else {
-            byeDpiFailure
-        })?.let { DesktopUiText.render(it, DesktopStrings.resolveTag(userPreferences.languageTag)) },
+        failure = (
+            if (byeDpiStrategyBlocksConnection) {
+                desktopProbeBusyMessage
+            } else if (policyByeDpiSession || shared) {
+                proxyConnectionSnapshot.errorMessage
+            } else {
+                byeDpiFailure
+            }
+            )?.let { DesktopUiText.render(it, DesktopStrings.resolveTag(userPreferences.languageTag)) },
         operationPending =
         byeDpiOperationPending || proxyConnectionSnapshot.operationPending || byeDpiStrategyBlocksConnection,
         settings = byeDpiSettings,

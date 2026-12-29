@@ -821,7 +821,9 @@ private fun DesktopAppState.MonitorDesktopBackgroundTasks() {
             runCatching {
                 autoStartManager.recoverPendingXdgDisable(preferencesStore)
             }.onSuccess { warning ->
-                if (warning != null) autoStartErrorMessage.setResource(loginMessageKey(warning, "desktop_login_disable"))
+                if (warning != null) {
+                    autoStartErrorMessage.setResource(loginMessageKey(warning, "desktop_login_disable"))
+                }
             }.onFailure {
                 autoStartErrorMessage.setResource(loginMessageKey(it.message, "desktop_login_disable"))
             }

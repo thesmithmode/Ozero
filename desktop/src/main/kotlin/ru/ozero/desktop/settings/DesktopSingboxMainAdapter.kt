@@ -246,8 +246,11 @@ private fun removeDesktopSingboxChainProfile(
     selection: SingboxSubscriptionSelection,
 ) {
     if (access.canEditChain && id in selection.chainProfileIds) {
-        if (id in profiles) selection.onChainProfileToggle(id, false)
-        else selection.onRemoveMissingChainProfile(id, selection.chainProfileIds)
+        if (id in profiles) {
+            selection.onChainProfileToggle(id, false)
+        } else {
+            selection.onRemoveMissingChainProfile(id, selection.chainProfileIds)
+        }
     }
 }
 

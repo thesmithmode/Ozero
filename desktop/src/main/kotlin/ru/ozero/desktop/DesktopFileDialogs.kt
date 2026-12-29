@@ -210,8 +210,11 @@ internal fun requestDesktopBackupPassword(
         Arrays.fill(password, '\u0000')
         confirmation?.let { Arrays.fill(it, '\u0000') }
         val message = text(error)
-        if (reportError != null) reportError(message)
-        else passwordDialog(message, text("desktop_password_error"), tag, error = true)
+        if (reportError != null) {
+            reportError(message)
+        } else {
+            passwordDialog(message, text("desktop_password_error"), tag, error = true)
+        }
         return null
     }
     confirmation?.let { Arrays.fill(it, '\u0000') }

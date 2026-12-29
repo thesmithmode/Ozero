@@ -14,10 +14,14 @@ internal fun rememberDesktopSingboxSnackbar(
 ): SnackbarHostState {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(preferencesError, dialogOpen) {
-        if (preferencesError != null && !dialogOpen) snackbar.showSnackbar(preferencesError, duration = SnackbarDuration.Long)
+        if (preferencesError != null && !dialogOpen) {
+            snackbar.showSnackbar(preferencesError, duration = SnackbarDuration.Long)
+        }
     }
     LaunchedEffect(subscriptionError, dialogOpen) {
-        if (subscriptionError != null && !dialogOpen) snackbar.showSnackbar(subscriptionError, duration = SnackbarDuration.Long)
+        if (subscriptionError != null && !dialogOpen) {
+            snackbar.showSnackbar(subscriptionError, duration = SnackbarDuration.Long)
+        }
     }
     return snackbar
 }

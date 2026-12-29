@@ -428,12 +428,17 @@ internal fun DesktopAppState.homeModel(
 
 private fun DesktopAppState.homeControls(runtime: String?, state: DesktopVpnController.State) = DesktopHomePageControls(
     manualEngineId = userPreferences.manualEngineId,
-    uiSelectedEngineId = if (homeSwitchSelection != null) homeSwitchSelection?.engineId else
-        desktopHomeSelectedEngine(userPreferences.manualEngineId, runtime, state),
+    uiSelectedEngineId = if (homeSwitchSelection != null) {
+        homeSwitchSelection?.engineId
+    } else {
+        desktopHomeSelectedEngine(userPreferences.manualEngineId, runtime, state)
+    },
     engineAutoPriority = userPreferences.engineAutoPriority,
     selectedEngineAvailable = !awaitingWarp &&
-        (userPreferences.effectiveManualEngineId()?.let(desktopEngineAvailable)
-            ?: userPreferences.engineAutoPriority.any(desktopEngineAvailable)),
+        (
+            userPreferences.effectiveManualEngineId()?.let(desktopEngineAvailable)
+                ?: userPreferences.engineAutoPriority.any(desktopEngineAvailable)
+            ),
     gfVpnSupported = gfVpnController.supported,
     selectedEngineSupported = userPreferences.effectiveManualEngineId()?.let(desktopEngineSupported) == true,
 )

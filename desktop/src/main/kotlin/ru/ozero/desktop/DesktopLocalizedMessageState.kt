@@ -32,7 +32,7 @@ internal class DesktopLocalizedMessageState(
 ) : ReadWriteProperty<Any?, String?> {
     private sealed interface Message {
         data class Plain(val text: String?) : Message
-        data class Resource(val key: String, val arguments: List<Any>) : Message
+        data class Resource(val key: String, val render: (String) -> String) : Message
         data class SubscriptionError(val code: String) : Message
         data class Parts(val content: DesktopMessageParts) : Message
         data class Startup(val notice: DesktopStartupNotice) : Message
@@ -45,18 +45,18 @@ internal class DesktopLocalizedMessageState(
             is Message.Startup -> current.notice.render(DesktopStrings.resolveTag(language()))
             is Message.Parts -> current.content.render(DesktopStrings.resolveTag(language()))
             is Message.Plain -> current.text?.let { DesktopUiText.render(it, DesktopStrings.resolveTag(language())) }
-            is Message.Resource -> DesktopStrings.get(
-                current.key, DesktopStrings.resolveTag(language()), *current.arguments.toTypedArray(),
-            )
+            is Message.Resource -> current.render(DesktopStrings.resolveTag(language()))
             is Message.SubscriptionError -> {
                 val tag = DesktopStrings.resolveTag(language())
                 desktopSubscriptionRefreshError(current.code, tag)
             }
         }
-        set(value) { message = Message.Plain(value) }
+        set(value) {
+            message = Message.Plain(value)
+        }
 
     fun setResource(key: String, vararg arguments: Any) {
-        message = Message.Resource(key, arguments.toList())
+        message = Message.Resource(key) { tag -> DesktopStrings.get(key, tag, *arguments) }
     }
 
     fun setStartup(notice: DesktopStartupNotice?) {

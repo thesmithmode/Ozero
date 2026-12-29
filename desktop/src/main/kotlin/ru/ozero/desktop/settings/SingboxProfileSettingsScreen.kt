@@ -201,8 +201,13 @@ internal fun SingboxProfileSettingsScreen(
     val actions = DesktopSingboxMainActions(
         subscriptionActions, onSelectImportedProfile, onImport, onSaveSelection, isCurrentImportedProfile,
     )
-    val dialogOpen = dialogs.profileDialog || dialogs.detailsId != null || dialogs.editor.showDialog || dialogs.statusDialog
-    val snackbar = rememberDesktopSingboxSnackbar(importInputs.preferencesError, subscriptionState.subscriptionError, dialogOpen)
+    val dialogOpen =
+        dialogs.profileDialog || dialogs.detailsId != null || dialogs.editor.showDialog || dialogs.statusDialog
+    val snackbar = rememberDesktopSingboxSnackbar(
+        importInputs.preferencesError,
+        subscriptionState.subscriptionError,
+        dialogOpen,
+    )
     if (advanced) {
         val missingPin = selection.pinnedProfileId?.takeIf { id ->
             subscriptionState.subscriptions.none { group -> group.profiles.any { it.id == id } }
@@ -219,7 +224,9 @@ internal fun SingboxProfileSettingsScreen(
                 canPing = access.canProbe && subscriptionState.subscriptions.isNotEmpty(),
                 canRefresh = access.canEditSubscriptions && subscriptionState.subscriptions.any { !it.local },
                 commitTimeoutOnRelease = true,
-                menuActions = desktopSingboxAdvancedMenu(importInputs, subscriptionState, selection, access, missingPin),
+                menuActions = desktopSingboxAdvancedMenu(
+                    importInputs, subscriptionState, selection, access, missingPin,
+                ),
             ),
             labels = desktopSingboxAdvancedLabels(),
             extraDialogs = { DesktopSingboxDialogs(dialogs, inputs, actions) },
@@ -276,14 +283,21 @@ private fun desktopSingboxAdvancedMenu(
     val hasStatusError = listOf(
         state.subscriptionError, state.backgroundRefreshError, state.probe.error, state.tunStatusKey,
     ).any { it != null }
-    val hasStatus = (selection.automaticSelected && selection.automaticUnavailable) || hasRefreshStatus ||
-        chainNeedsPrimary || selection.chainProfileIds.size >= MAX_SINGBOX_CHAIN_PROFILES || hasStatusError
+    val hasStatus = (selection.automaticSelected && selection.automaticUnavailable) ||
+        hasRefreshStatus ||
+        chainNeedsPrimary ||
+        selection.chainProfileIds.size >= MAX_SINGBOX_CHAIN_PROFILES ||
+        hasStatusError
     return listOfNotNull(
         if (imports.hasLocalProfile || imports.importError != null || imports.preferencesError != null) {
             SingboxMainMenuAction("profile", desktopString("desktop_singbox_local_profile"))
-        } else null,
+        } else {
+            null
+        },
         if (hasStatus) SingboxMainMenuAction("status", desktopString("desktop_singbox_status")) else null,
-        missingPin?.let { SingboxMainMenuAction("unpin", desktopString("saved_strategy_unpin"), access.canSelectAutomatic) },
+        missingPin?.let {
+            SingboxMainMenuAction("unpin", desktopString("saved_strategy_unpin"), access.canSelectAutomatic)
+        },
     )
 }
 

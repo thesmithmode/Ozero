@@ -4,11 +4,11 @@ import ru.ozero.desktop.settings.DesktopStrings
 
 /** Stable reason codes travel through runtime state; messages are resolved at presentation time. */
 internal object DesktopUiText {
-    val byeDpiLinuxPrerequisite = "[desktop:byedpi.linux.prerequisite]"
-    val warpLinuxPackagePrerequisite = "[desktop:warp.linux.package.prerequisite]"
-    val warpLinuxDnsPrerequisite = "[desktop:warp.linux.dns.prerequisite]"
-    val warpLinuxRuntimePrerequisite = "[desktop:warp.linux.runtime.prerequisite]"
-    val warpLinuxTunPrerequisite = "[desktop:warp.linux.tun.prerequisite]"
+    const val byeDpiLinuxPrerequisite = "[desktop:byedpi.linux.prerequisite]"
+    const val warpLinuxPackagePrerequisite = "[desktop:warp.linux.package.prerequisite]"
+    const val warpLinuxDnsPrerequisite = "[desktop:warp.linux.dns.prerequisite]"
+    const val warpLinuxRuntimePrerequisite = "[desktop:warp.linux.runtime.prerequisite]"
+    const val warpLinuxTunPrerequisite = "[desktop:warp.linux.tun.prerequisite]"
 
     private val keys = mapOf(
         byeDpiLinuxPrerequisite to "desktop_byedpi_linux_prerequisite",

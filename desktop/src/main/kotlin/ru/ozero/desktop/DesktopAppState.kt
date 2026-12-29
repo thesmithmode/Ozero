@@ -410,7 +410,10 @@ internal class DesktopAppState(
     val desktopIpMetadataLookup = run { AtomicReference<DesktopIpMetadataLookup?>(null) }
     var proxyConnectionSnapshot by run { mutableStateOf(policyRuntime.snapshot()) }
     var byeDpiState by run { mutableStateOf(byeDpiRuntime.state) }
-    val byeDpiFailureMessage = DesktopLocalizedMessageState(byeDpiRuntime.failure?.message) { userPreferences.languageTag }
+    val byeDpiFailureMessage =
+        DesktopLocalizedMessageState(byeDpiRuntime.failure?.message) {
+            userPreferences.languageTag
+        }
     var byeDpiFailure by byeDpiFailureMessage
     var byeDpiOperationPending by run { mutableStateOf(false) }
     val byeDpiSettingsStore = run { DesktopByeDpiSettingsStore() }
