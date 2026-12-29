@@ -102,49 +102,58 @@ def read_exact(sock, size):
     return result
 
 
+def peer_listeners(stack, addresses, answer):
+    listeners = {}
+    for address in addresses.split(","):
+        family = socket.AF_INET6 if ":" in address else socket.AF_INET
+        for kind, port in ((socket.SOCK_DGRAM, 53), (socket.SOCK_STREAM, 53), (socket.SOCK_STREAM, 853)):
+            # Physical decoy 853 records any DoT connection; it does not need a certificate.
+            if port == 853 and answer != DECOY:
+                continue
+            listener = stack.enter_context(socket.socket(family, kind))
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind((address, port))
+            if kind == socket.SOCK_STREAM:
+                listener.listen(8)
+            listeners[listener] = (address, kind, port)
+    return listeners
+
+
+def handle_peer(listener, address, kind, port, answer):
+    if kind == socket.SOCK_DGRAM:
+        packet, sender = listener.recvfrom(4096)
+        # Wait briefly so both equally preferred root scopes can be reached.
+        truncate = answer == ANSWER and packet[13:17] == b"tcp-"
+        reply, name = dns_response(packet, answer, truncate)
+        print("UDP", address, name, flush=True)
+        time.sleep(.12)
+        listener.sendto(reply, sender)
+        return
+    with listener.accept()[0] as client:
+        client.settimeout(3)
+        if port == 853:
+            print("DOT", address, flush=True)
+            return
+        try:
+            size = struct.unpack("!H", read_exact(client, 2))[0]
+            require(size <= 4096, "DNS TCP packet exceeds test limit")
+            reply, name = dns_response(read_exact(client, size), answer, False)
+            print("TCP", address, name, flush=True)
+            time.sleep(.12)
+            client.sendall(struct.pack("!H", len(reply)) + reply)
+        except (EOFError, socket.timeout, BrokenPipeError, ConnectionResetError):
+            return
+
+
 def serve_peer(addresses, answer):
     with contextlib.ExitStack() as stack:
-        listeners = {}
-        for address in addresses.split(","):
-            family = socket.AF_INET6 if ":" in address else socket.AF_INET
-            for kind, port in ((socket.SOCK_DGRAM, 53), (socket.SOCK_STREAM, 53), (socket.SOCK_STREAM, 853)):
-                # Physical decoy 853 records any DoT connection; it does not need a certificate.
-                if port == 853 and answer != DECOY:
-                    continue
-                listener = stack.enter_context(socket.socket(family, kind))
-                listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                listener.bind((address, port))
-                if kind == socket.SOCK_STREAM:
-                    listener.listen(8)
-                listeners[listener] = (address, kind, port)
+        listeners = peer_listeners(stack, addresses, answer)
         print("READY", flush=True)
         while True:
             ready, _, _ = select.select(listeners, [], [], 15)
             for listener in ready:
                 address, kind, port = listeners[listener]
-                if kind == socket.SOCK_DGRAM:
-                    packet, sender = listener.recvfrom(4096)
-                    # Wait briefly so both equally preferred root scopes can be reached.
-                    truncate = answer == ANSWER and packet[13:17] == b"tcp-"
-                    reply, name = dns_response(packet, answer, truncate)
-                    print("UDP", address, name, flush=True)
-                    time.sleep(.12)
-                    listener.sendto(reply, sender)
-                else:
-                    with listener.accept()[0] as client:
-                        client.settimeout(3)
-                        if port == 853:
-                            print("DOT", address, flush=True)
-                            continue
-                        try:
-                            size = struct.unpack("!H", read_exact(client, 2))[0]
-                            require(size <= 4096, "DNS TCP packet exceeds test limit")
-                            reply, name = dns_response(read_exact(client, size), answer, False)
-                            print("TCP", address, name, flush=True)
-                            time.sleep(.12)
-                            client.sendall(struct.pack("!H", len(reply)) + reply)
-                        except (EOFError, socket.timeout, BrokenPipeError, ConnectionResetError):
-                            continue
+                handle_peer(listener, address, kind, port, answer)
 
 
 def ip(*args):
@@ -362,6 +371,49 @@ def verify_local_forwarder_blocked(send_probe=send_resolver_forwarder_probe):
             require(decoy.recvfrom(32)[0] == b"after", "LOCAL_FORWARDER_CONTROL_FAILED")
 
 
+def production_dot_check(resolver_uid, guarded_query):
+    # Root-owned test-only observer counts the attempted physical DoT
+    # before the actual fingerprinted (counterless) production guard.
+    observer = "ozero_resolver_observer"
+    script = (
+        f"table inet {observer} {{\n"
+        "  chain watch {\n"
+        "    type filter hook postrouting priority -1; policy accept;\n"
+        f'    meta skuid {resolver_uid} meta oifname "{UPLINK}" tcp dport 853 counter\n'
+        "  }\n}\n"
+    )
+    run("/usr/sbin/nft", "-f", "-", input=script.encode())
+    try:
+        def attempts():
+            snapshot = json.loads(text("/usr/sbin/nft", "-j", "list", "table", "inet", observer))
+            counters = [e["counter"]["packets"] for row in snapshot["nftables"] if "rule" in row
+                        for e in row["rule"]["expr"] if "counter" in e]
+            require(len(counters) == 1, "PRODUCTION_DOT_OBSERVER_INVALID")
+            return counters[0]
+        run("/usr/bin/resolvectl", "dns", UPLINK, PHYSICAL_LINK + ":853")
+        run("/usr/bin/resolvectl", "dnsovertls", UPLINK, "yes")
+        run("/usr/bin/resolvectl", "reset-server-features")
+        before = attempts()
+        forced = subprocess.Popen(["/usr/bin/resolvectl", "--interface=" + UPLINK, "--type=A", "query",
+                                   "prod-dot-" + secrets.token_hex(4) + ".ozero.test"],
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, env=SAFE_ENV)
+        try:
+            wait_for(lambda: attempts() > before, "PRODUCTION_FOREIGN_DOT_NOT_EXERCISED")
+        finally:
+            retire(forced)
+        # No physical DoT listener hit, and the protected answer still works.
+        guarded_query("post-dot")
+    finally:
+        run("/usr/sbin/nft", "delete", "table", "inet", observer)
+        run("/usr/bin/resolvectl", "dns", UPLINK, PHYSICAL_LINK)
+        run("/usr/bin/resolvectl", "dnsovertls", UPLINK, "no")
+    # Resolver UID may reply to stub clients on loopback:53, but may
+    # not use another local forwarding process to bypass its tunnel.
+    verify_local_forwarder_blocked()
+    stage("PRODUCTION_DOT_AND_LOCAL_FORWARDER_BLOCK_OK")
+
+
 def production_guard_cycle(helper, servers, resolver_uid, physical_log, protected_log, prefix):
     # Actual installed helper DNS component, not a simulated backend. The
     # fixture retains only a DNS component journal; it does not claim the
@@ -396,46 +448,7 @@ def production_guard_cycle(helper, servers, resolver_uid, physical_log, protecte
         if servers[0] == PROTECTED:
             name = guarded_query("tcp")
             require("TCP " + PROTECTED + " " + name in protected_log.read_text(), "PRODUCTION_DNS_TCP_NOT_OBSERVED")
-            # Root-owned test-only observer counts the attempted physical DoT
-            # before the actual fingerprinted (counterless) production guard.
-            observer = "ozero_resolver_observer"
-            script = (
-                f"table inet {observer} {{\n"
-                "  chain watch {\n"
-                "    type filter hook postrouting priority -1; policy accept;\n"
-                f'    meta skuid {resolver_uid} meta oifname "{UPLINK}" tcp dport 853 counter\n'
-                "  }\n}\n"
-            )
-            run("/usr/sbin/nft", "-f", "-", input=script.encode())
-            try:
-                def attempts():
-                    snapshot = json.loads(text("/usr/sbin/nft", "-j", "list", "table", "inet", observer))
-                    counters = [e["counter"]["packets"] for row in snapshot["nftables"] if "rule" in row
-                                for e in row["rule"]["expr"] if "counter" in e]
-                    require(len(counters) == 1, "PRODUCTION_DOT_OBSERVER_INVALID")
-                    return counters[0]
-                run("/usr/bin/resolvectl", "dns", UPLINK, PHYSICAL_LINK + ":853")
-                run("/usr/bin/resolvectl", "dnsovertls", UPLINK, "yes")
-                run("/usr/bin/resolvectl", "reset-server-features")
-                before = attempts()
-                forced = subprocess.Popen(["/usr/bin/resolvectl", "--interface=" + UPLINK, "--type=A", "query",
-                                           "prod-dot-" + secrets.token_hex(4) + ".ozero.test"],
-                                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                          stderr=subprocess.DEVNULL, env=SAFE_ENV)
-                try:
-                    wait_for(lambda: attempts() > before, "PRODUCTION_FOREIGN_DOT_NOT_EXERCISED")
-                finally:
-                    retire(forced)
-                # No physical DoT listener hit, and the protected answer still works.
-                guarded_query("post-dot")
-            finally:
-                run("/usr/sbin/nft", "delete", "table", "inet", observer)
-                run("/usr/bin/resolvectl", "dns", UPLINK, PHYSICAL_LINK)
-                run("/usr/bin/resolvectl", "dnsovertls", UPLINK, "no")
-            # Resolver UID may reply to stub clients on loopback:53, but may
-            # not use another local forwarding process to bypass its tunnel.
-            verify_local_forwarder_blocked()
-            stage("PRODUCTION_DOT_AND_LOCAL_FORWARDER_BLOCK_OK")
+            production_dot_check(resolver_uid, guarded_query)
         helper.require_retained_dns_guard(state)
         stage("PRODUCTION_UID_GUARD_IPV4_TCP_UDP_OK" if servers[0] == PROTECTED else "PRODUCTION_UID_GUARD_IPV6_OK")
     finally:
@@ -468,6 +481,60 @@ def exercise_production_guard(work, user, physical_log, protected_log, suffix):
     wait_for(lambda: after in physical_log.read_text(), "PRODUCTION_PHYSICAL_DNS_DID_NOT_RESUME")
     require(not list(Path(helper.STATE_DIRECTORY).glob("*.json")), "PRODUCTION_GUARD_JOURNAL_NOT_RETIRED")
     stage("PRODUCTION_GUARD_JOURNAL_RESTORE_OK")
+
+
+def lab_guard_checks(physical, protected, physical_log, protected_log, suffix):
+    before_drops = guard_drops()
+    before_physical = physical_log.read_text()
+    def protected_query(prefix):
+        name = prefix + "-" + secrets.token_hex(4) + ".ozero.test"
+        reply = stub_query(name)
+        require(has_ipv4_answer(reply, ANSWER), "WRONG_PROTECTED_DNS_ANSWER")
+        require(name in protected_log.read_text(), "PROTECTED_DNS_NOT_OBSERVED")
+        require(physical.poll() is None and protected.poll() is None, "DNS_PEER_EXITED")
+        return name
+    protected_query("udp")
+    name = protected_query("tcp")
+    require("TCP " + PROTECTED + " " + name in protected_log.read_text(), "PROTECTED_DNS_TCP_NOT_OBSERVED")
+    stage("ACTUAL_GUARDED_IPV4_UDP_TCP_OK")
+    run("/usr/bin/resolvectl", "dns", TUN, PROTECTED_V6)
+    name = protected_query("ipv6")
+    require("UDP " + PROTECTED_V6 + " " + name in protected_log.read_text(), "PROTECTED_IPV6_DNS_NOT_OBSERVED")
+    # A healthy protected answer can win before a redundant foreign
+    # TLS transaction is sent. Exercise the precise physical scope
+    # independently, without granting an exception or disabling protection.
+    run("/usr/bin/resolvectl", "dns", UPLINK, PHYSICAL_LINK + ":853")
+    run("/usr/bin/resolvectl", "dnsovertls", UPLINK, "yes")
+    run("/usr/bin/resolvectl", "reset-server-features")
+    dot_mode = text("/usr/bin/resolvectl", "dnsovertls", UPLINK).strip()
+    require(dot_mode.endswith(": yes"), "FOREIGN_DOT_MODE_NOT_CONFIRMED")
+    protected_query("dot-foreign")
+    dot_baseline = guard_drops()["foreign-dot"]
+    forced = subprocess.Popen(["/usr/bin/resolvectl", "--interface=" + UPLINK,
+                               "--type=A", "query", "dot-required-" + suffix + ".ozero.test"],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, env=SAFE_ENV)
+    try:
+        wait_for(lambda: guard_drops()["foreign-dot"] > dot_baseline,
+                 "FOREIGN_DOT_DENIAL_NOT_EXERCISED")
+    finally:
+        retire(forced)
+    protected_query("dot-still-protected")
+    time.sleep(.3)
+    require(guard_drops()["foreign-resolver"] > before_drops["foreign-resolver"]
+            and physical_log.read_text() == before_physical,
+            "PHYSICAL_DNS_ESCAPE_OR_GUARD_NOT_EXERCISED")
+    stage("ACTUAL_GUARDED_IPV6_AND_FOREIGN_DOT_BLOCK_OK")
+    # An unrelated local socket (root in this private lab) remains able
+    # to reach the synthetic ordinary peer. The prototype is not a broad
+    # mark or network exception, only the verified resolver UID's denial.
+    marker = "other-uid-" + suffix + ".ozero.test"
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as direct:
+        direct.settimeout(4)
+        direct.sendto(query(marker), (PHYSICAL, 53))
+        require(has_ipv4_answer(direct.recv(4096), DECOY), "UNRELATED_SOCKET_UNEXPECTEDLY_BLOCKED")
+    require(marker in physical_log.read_text(), "UNRELATED_SOCKET_SCOPE_NOT_PROVEN")
+    stage("ACTUAL_RESOLVER_UID_SCOPE_OK")
 
 
 def lab(host_net, host_mnt):
@@ -525,57 +592,7 @@ def lab(host_net, host_mnt):
             if guard_active:
                 run("/usr/sbin/nft", "delete", "table", "inet", TABLE)
         stack.callback(cleanup_guard)
-        before_drops = guard_drops()
-        before_physical = physical_log.read_text()
-        def protected_query(prefix):
-            name = prefix + "-" + secrets.token_hex(4) + ".ozero.test"
-            reply = stub_query(name)
-            require(has_ipv4_answer(reply, ANSWER), "WRONG_PROTECTED_DNS_ANSWER")
-            require(name in protected_log.read_text(), "PROTECTED_DNS_NOT_OBSERVED")
-            require(physical.poll() is None and protected.poll() is None, "DNS_PEER_EXITED")
-            return name
-        protected_query("udp")
-        name = protected_query("tcp")
-        require("TCP " + PROTECTED + " " + name in protected_log.read_text(), "PROTECTED_DNS_TCP_NOT_OBSERVED")
-        stage("ACTUAL_GUARDED_IPV4_UDP_TCP_OK")
-        run("/usr/bin/resolvectl", "dns", TUN, PROTECTED_V6)
-        name = protected_query("ipv6")
-        require("UDP " + PROTECTED_V6 + " " + name in protected_log.read_text(), "PROTECTED_IPV6_DNS_NOT_OBSERVED")
-        # A healthy protected answer can win before a redundant foreign
-        # TLS transaction is sent. Exercise the precise physical scope
-        # independently, without granting an exception or disabling protection.
-        run("/usr/bin/resolvectl", "dns", UPLINK, PHYSICAL_LINK + ":853")
-        run("/usr/bin/resolvectl", "dnsovertls", UPLINK, "yes")
-        run("/usr/bin/resolvectl", "reset-server-features")
-        dot_mode = text("/usr/bin/resolvectl", "dnsovertls", UPLINK).strip()
-        require(dot_mode.endswith(": yes"), "FOREIGN_DOT_MODE_NOT_CONFIRMED")
-        protected_query("dot-foreign")
-        dot_baseline = guard_drops()["foreign-dot"]
-        forced = subprocess.Popen(["/usr/bin/resolvectl", "--interface=" + UPLINK,
-                                   "--type=A", "query", "dot-required-" + suffix + ".ozero.test"],
-                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.DEVNULL, env=SAFE_ENV)
-        try:
-            wait_for(lambda: guard_drops()["foreign-dot"] > dot_baseline,
-                     "FOREIGN_DOT_DENIAL_NOT_EXERCISED")
-        finally:
-            retire(forced)
-        protected_query("dot-still-protected")
-        time.sleep(.3)
-        require(guard_drops()["foreign-resolver"] > before_drops["foreign-resolver"]
-                and physical_log.read_text() == before_physical,
-                "PHYSICAL_DNS_ESCAPE_OR_GUARD_NOT_EXERCISED")
-        stage("ACTUAL_GUARDED_IPV6_AND_FOREIGN_DOT_BLOCK_OK")
-        # An unrelated local socket (root in this private lab) remains able
-        # to reach the synthetic ordinary peer. The prototype is not a broad
-        # mark or network exception, only the verified resolver UID's denial.
-        marker = "other-uid-" + suffix + ".ozero.test"
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as direct:
-            direct.settimeout(4)
-            direct.sendto(query(marker), (PHYSICAL, 53))
-            require(has_ipv4_answer(direct.recv(4096), DECOY), "UNRELATED_SOCKET_UNEXPECTEDLY_BLOCKED")
-        require(marker in physical_log.read_text(), "UNRELATED_SOCKET_SCOPE_NOT_PROVEN")
-        stage("ACTUAL_RESOLVER_UID_SCOPE_OK")
+        lab_guard_checks(physical, protected, physical_log, protected_log, suffix)
         # Restore only test settings in this isolated daemon. Remove only the table we just created.
         run("/usr/sbin/nft", "delete", "table", "inet", TABLE)
         guard_active = False
