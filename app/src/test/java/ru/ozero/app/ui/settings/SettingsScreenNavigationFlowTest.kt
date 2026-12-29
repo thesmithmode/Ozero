@@ -8,6 +8,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
@@ -203,6 +204,24 @@ class SettingsScreenNavigationFlowTest {
 
         assertEquals(EngineId.MASQUE, repository.current.manualEngine)
         assertEquals(EngineId.MASQUE, repository.current.warpTransport)
+    }
+
+    @Test
+    fun selectingWarpUsesTheLatestTransportAfterSettingsChange() {
+        render(expert.copy(manualEngine = null, warpTransport = EngineId.MASQUE))
+        val warpTag = SettingsTestTags.MANUAL_ENGINE_PREFIX + EngineId.WARP.name
+
+        row(SettingsTestTags.MANUAL_ENGINE_AUTO).assertIsSelected()
+        row(warpTag).assertIsNotSelected().performClick()
+        row(warpTag).assertIsSelected()
+        assertEquals(EngineId.MASQUE, repository.current.manualEngine)
+
+        row(SettingsTestTags.MANUAL_ENGINE_AUTO).performClick()
+        row(SettingsTestTags.MANUAL_ENGINE_AUTO).assertIsSelected()
+        rule.runOnIdle { repository.state.value = repository.current.copy(warpTransport = EngineId.WARP) }
+        row(warpTag).assertIsNotSelected().performClick()
+        row(warpTag).assertIsSelected()
+        assertEquals(expert.copy(manualEngine = EngineId.WARP, warpTransport = EngineId.WARP), repository.current)
     }
 
     @Test
