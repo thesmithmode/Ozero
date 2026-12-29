@@ -176,6 +176,7 @@ class ManualProfileBoundaryTest {
         assertFalse(session.verifyRoute(1080))
         assertEquals(listOf(1080), ports)
     }
+
     @Test
     fun malformedIpv6DnsFallsBackToLocalResolver() {
         val invalid = listOf(
@@ -189,5 +190,4 @@ class ManualProfileBoundaryTest {
             assertEquals(1, dns.getJSONArray("servers").length(), address)
         }
     }
-
 }

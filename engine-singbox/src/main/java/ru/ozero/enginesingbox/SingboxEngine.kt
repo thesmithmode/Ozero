@@ -1068,13 +1068,15 @@ class SingboxEngine @Inject constructor(
                 return null
             }
         if (isManualProtocol(type)) {
-            if (settings == null || settings.manualEngine != EngineId.SINGBOX
-                || settings.singboxUseByeDpiUpstream
+            if (settings == null ||
+                settings.manualEngine != EngineId.SINGBOX ||
+                settings.singboxUseByeDpiUpstream
             ) {
                 return null
             }
-            if (selectedProfile == null || snapshot.chainProfileIds.isNotEmpty()
-                || settings.routingConfigJson != null
+            if (selectedProfile == null ||
+                snapshot.chainProfileIds.isNotEmpty() ||
+                settings.routingConfigJson != null
             ) {
                 return null
             }

@@ -123,6 +123,7 @@ class TorSessionTest {
         assertFalse(session.isReady())
         assertFalse(session.verifyRoute(9050))
     }
+
     @Test
     fun `SOCKS probe rejects malformed greeting and connection replies`() = runTest {
         val replies = listOf(
@@ -168,5 +169,4 @@ class TorSessionTest {
             }
         }
     }
-
 }

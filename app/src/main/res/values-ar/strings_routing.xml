@@ -1,5 +1,2 @@
 <resources>
-    <string name="singbox_actions_section">الإجراءات</string>
-    <string name="singbox_ping_all_button">اختبار</string>
-    <string name="singbox_refresh_all_button">تحديث الكل</string>
 </resources>

@@ -31,7 +31,9 @@ internal fun <T> acknowledgeProtectedSocket(
     }
 }
 
-internal class AndroidEndpointProtection : EndpointProtection {
+internal class AndroidEndpointProtection(
+    serverFactory: (String) -> LocalServerSocket = ::LocalServerSocket,
+) : EndpointProtection {
     private val name = "ozero-${UUID.randomUUID()}"
     override val path = "@$name"
     private val closed = AtomicBoolean()
@@ -39,7 +41,7 @@ internal class AndroidEndpointProtection : EndpointProtection {
 
     init {
         check(VpnSocketProtectorHolder.isBound())
-        server = LocalServerSocket(name)
+        server = serverFactory(name)
         thread(name = "endpoint-protect", isDaemon = true) {
             while (!closed.get()) {
                 val peer = runCatching { server.accept() }.getOrNull() ?: break

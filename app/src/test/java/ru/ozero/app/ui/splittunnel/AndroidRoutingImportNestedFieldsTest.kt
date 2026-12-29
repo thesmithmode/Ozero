@@ -17,14 +17,19 @@ class AndroidRoutingImportNestedFieldsTest {
         groups = listOf(
             RoutingGroup(
                 "group", "Group", true, RoutingGroupAction.Block,
-                RoutingGroupSources(remoteRuleSets = listOf(RemoteRuleSet("remote", "https://example.org/a.srs", RuleSetKind.DOMAIN))),
+                RoutingGroupSources(
+                    remoteRuleSets = listOf(RemoteRuleSet("remote", "https://example.org/a.srs", RuleSetKind.DOMAIN)),
+                ),
             ),
         ),
     )
 
     @Test
     fun `remote rule set survives export and Android import`() {
-        assertEquals(RoutingImportResult.Accepted(config), parseAndroidRoutingImport(RoutingConfigCodec.toJson(config), 35))
+        assertEquals(
+            RoutingImportResult.Accepted(config),
+            parseAndroidRoutingImport(RoutingConfigCodec.toJson(config), 35),
+        )
     }
 
     @Test
@@ -35,8 +40,13 @@ class AndroidRoutingImportNestedFieldsTest {
             { it.getJSONObject("final").put("kind", "ENGINE") },
             { it.getJSONObject("final").put("kind", "ENGINE").put("engineId", "masterdns") },
             { it.getJSONArray("groups").getJSONObject(0).getJSONObject("sources").remove("domains") },
-            { it.getJSONArray("groups").getJSONObject(0).getJSONObject("sources").put("ports", JSONArray().put("443")) },
-            { it.getJSONArray("groups").getJSONObject(0).getJSONObject("sources").put("networks", JSONArray().put("UNKNOWN")) },
+            {
+                it.getJSONArray("groups").getJSONObject(0).getJSONObject("sources").put("ports", JSONArray().put("443"))
+            },
+            {
+                it.getJSONArray("groups").getJSONObject(0).getJSONObject("sources")
+                    .put("networks", JSONArray().put("UNKNOWN"))
+            },
             { it.remote().put("kind", "UNKNOWN") },
             { it.remote().put("url", 12) },
             { it.remote().put("extra", true) },
@@ -44,7 +54,10 @@ class AndroidRoutingImportNestedFieldsTest {
         for (change in changes) {
             val json = JSONObject(RoutingConfigCodec.toJson(config))
             change(json)
-            assertEquals(RoutingImportResult.Rejected(RoutingImportError.INVALID), parseAndroidRoutingImport(json.toString(), 35))
+            assertEquals(
+                RoutingImportResult.Rejected(RoutingImportError.INVALID),
+                parseAndroidRoutingImport(json.toString(), 35),
+            )
         }
     }
 

@@ -107,7 +107,7 @@ private fun checkTorExit(port: Int): Boolean {
                 (
                     "GET /api/ip HTTP/1.1\r\nHost: $hostname\r\nConnection: close\r\n" +
                         "Accept: application/json\r\n\r\n"
-                ).toByteArray(Charsets.US_ASCII),
+                    ).toByteArray(Charsets.US_ASCII),
             )
             it.outputStream.flush()
             val response = it.inputStream.readNBytesLimited(32768).toString(Charsets.UTF_8)

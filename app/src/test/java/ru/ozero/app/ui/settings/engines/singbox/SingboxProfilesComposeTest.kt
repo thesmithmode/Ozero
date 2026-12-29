@@ -669,5 +669,4 @@ class SingboxProfilesFormsComposeTest : SingboxProfilesComposeFixture() {
         verify(exactly = 1) { model.onAddGroupDialog(false) }
         verify(exactly = 0) { model.onAddGroupConfirm() }
     }
-
 }

@@ -8,9 +8,7 @@ import android.os.Process
 import android.system.Os
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.mockkConstructor
 import io.mockk.mockkStatic
-import io.mockk.unmockkConstructor
 import io.mockk.unmockkStatic
 import io.mockk.verify
 import java.io.ByteArrayInputStream
@@ -40,16 +38,16 @@ class AndroidEndpointProtectionTest {
         true
     }
     private val accepted = CountDownLatch(1)
+    private val server = mockk<LocalServerSocket>()
 
     @Before
     fun setUp() {
-        mockkConstructor(LocalServerSocket::class)
-        every { anyConstructed<LocalServerSocket>().accept() } answers {
+        every { server.accept() } answers {
             accepted.countDown()
             throw IOException("closed")
         }
-        every { anyConstructed<LocalServerSocket>().close() } returns Unit
-        every { anyConstructed<LocalServerSocket>().fileDescriptor } returns FileDescriptor()
+        every { server.close() } returns Unit
+        every { server.fileDescriptor } returns FileDescriptor()
         mockkStatic(Os::class)
         every { Os.shutdown(any(), any()) } returns Unit
         every { Os.close(any()) } returns Unit
@@ -59,18 +57,18 @@ class AndroidEndpointProtectionTest {
     fun tearDown() {
         VpnSocketProtectorHolder.unbind(protector)
         unmockkStatic(Os::class)
-        unmockkConstructor(LocalServerSocket::class)
     }
 
     @Test
     fun refusesToOpenWhenNoVpnProtectorIsBound() {
-        assertFailsWith<IllegalStateException> { AndroidEndpointProtection() }
+        assertFailsWith<IllegalStateException> { AndroidEndpointProtection { server } }
+        verify(exactly = 0) { server.accept() }
     }
 
     @Test
     fun rejectsForeignPeersWithoutReadingTheirDescriptors() {
         VpnSocketProtectorHolder.bind(protector)
-        val endpoint = AndroidEndpointProtection()
+        val endpoint = AndroidEndpointProtection { server }
         try {
             assertTrue(accepted.await(3, TimeUnit.SECONDS))
             val peer = mockk<LocalSocket>()
@@ -84,13 +82,13 @@ class AndroidEndpointProtectionTest {
             endpoint.close()
             endpoint.close()
         }
-        verify(exactly = 1) { anyConstructed<LocalServerSocket>().close() }
+        verify(exactly = 1) { server.close() }
     }
 
     @Test
     fun protectsSingleDescriptorBeforeAcknowledgingAndClosesBothCopies() {
         VpnSocketProtectorHolder.bind(protector)
-        val endpoint = AndroidEndpointProtection()
+        val endpoint = AndroidEndpointProtection { server }
         mockkStatic(ParcelFileDescriptor::class)
         try {
             assertTrue(accepted.await(3, TimeUnit.SECONDS))
@@ -116,7 +114,7 @@ class AndroidEndpointProtectionTest {
     fun failedProtectionSendsNoAcknowledgementButStillClosesDescriptors() {
         val refusing = VpnSocketProtector { false }
         VpnSocketProtectorHolder.bind(refusing)
-        val endpoint = AndroidEndpointProtection()
+        val endpoint = AndroidEndpointProtection { server }
         mockkStatic(ParcelFileDescriptor::class)
         try {
             assertTrue(accepted.await(3, TimeUnit.SECONDS))
@@ -140,7 +138,7 @@ class AndroidEndpointProtectionTest {
     @Test
     fun malformedDescriptorSetIsRejectedAndEveryReceivedDescriptorIsClosed() {
         VpnSocketProtectorHolder.bind(protector)
-        val endpoint = AndroidEndpointProtection()
+        val endpoint = AndroidEndpointProtection { server }
         try {
             assertTrue(accepted.await(3, TimeUnit.SECONDS))
             val first = FileDescriptor()
@@ -161,7 +159,7 @@ class AndroidEndpointProtectionTest {
     @Test
     fun duplicationFailureStillClosesReceivedDescriptor() {
         VpnSocketProtectorHolder.bind(protector)
-        val endpoint = AndroidEndpointProtection()
+        val endpoint = AndroidEndpointProtection { server }
         mockkStatic(ParcelFileDescriptor::class)
         try {
             assertTrue(accepted.await(3, TimeUnit.SECONDS))
@@ -177,6 +175,41 @@ class AndroidEndpointProtectionTest {
         } finally {
             endpoint.close()
             unmockkStatic(ParcelFileDescriptor::class)
+        }
+    }
+
+    @Test
+    fun closedEndpointRejectsPeersAndStillClosesServerWhenShutdownFails() {
+        VpnSocketProtectorHolder.bind(protector)
+        val endpoint = AndroidEndpointProtection { server }
+        assertTrue(accepted.await(3, TimeUnit.SECONDS))
+        every { Os.shutdown(any(), any()) } throws IOException("shutdown failed")
+        endpoint.close()
+        val peer = mockk<LocalSocket>()
+        handle(endpoint, peer)
+        verify(exactly = 0) { peer.peerCredentials }
+        verify(exactly = 1) { server.close() }
+    }
+
+    @Test
+    fun invalidRequestAndMissingDescriptorsReceiveNoAcknowledgement() {
+        VpnSocketProtectorHolder.bind(protector)
+        val endpoint = AndroidEndpointProtection { server }
+        try {
+            assertTrue(accepted.await(3, TimeUnit.SECONDS))
+            val descriptor = FileDescriptor()
+            val output = ByteArrayOutputStream()
+            val peer = peer(descriptor, output)
+            every { peer.inputStream } returns ByteArrayInputStream(byteArrayOf(0))
+            handle(endpoint, peer)
+            verify(exactly = 1) { Os.close(descriptor) }
+            every { peer.inputStream } returns ByteArrayInputStream(byteArrayOf(1))
+            every { peer.ancillaryFileDescriptors } returns null
+            handle(endpoint, peer)
+            assertTrue(output.toByteArray().isEmpty())
+            assertTrue(protected.isEmpty())
+        } finally {
+            endpoint.close()
         }
     }
 

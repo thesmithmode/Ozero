@@ -23,10 +23,14 @@ class AndroidRuleSetStoreIsolationTest {
     fun `refreshing one stale URL leaves a different fresh URL untouched`() = runTest {
         val first = RemoteRuleSet("first", "https://example.org/first.srs", RuleSetKind.DOMAIN)
         val second = RemoteRuleSet("second", "https://example.org/second.srs", RuleSetKind.DOMAIN)
-        val config = RoutingConfig(groups = listOf(RoutingGroup(
-            "rules", "Rules", true, RoutingGroupAction.Block,
-            RoutingGroupSources(remoteRuleSets = listOf(first, second)),
-        )))
+        val config = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "rules", "Rules", true, RoutingGroupAction.Block,
+                    RoutingGroupSources(remoteRuleSets = listOf(first, second)),
+                ),
+            ),
+        )
         var now = 1_800_000_000_000L
         val requests = mutableListOf<String>()
         val store = AndroidRuleSetStore(directory, nowMillis = { now }) { url, output, _ ->

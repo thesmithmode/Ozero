@@ -438,8 +438,12 @@ fun RoutingGroupEditor(
             RoutingListField(routingEditorText("regex", languageTag), draft.domainRegexes) {
                 onDraftChange(draft.copy(domainRegexes = it))
             }
-            RoutingListField(routingEditorText("ip", languageTag), draft.ipCidrs) { onDraftChange(draft.copy(ipCidrs = it)) }
-            RoutingListField(routingEditorText("ports", languageTag), draft.ports) { onDraftChange(draft.copy(ports = it)) }
+            RoutingListField(routingEditorText("ip", languageTag), draft.ipCidrs) {
+                onDraftChange(draft.copy(ipCidrs = it))
+            }
+            RoutingListField(routingEditorText("ports", languageTag), draft.ports) {
+                onDraftChange(draft.copy(ports = it))
+            }
             Text(routingEditorText("network", languageTag))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 RoutingNetwork.values().forEach { network ->
@@ -506,7 +510,10 @@ private fun RoutingCatalogPicker(
         CatalogRuleSetRow(entry.id, entry, false, tagPrefix, onToggle)
     }
     if (matches.size > 12) {
-        Text(routingEditorText("catalog_more", languageTag).replace("{count}", (matches.size - 12).toString()), style = MaterialTheme.typography.bodySmall)
+        Text(
+            routingEditorText("catalog_more", languageTag).replace("{count}", (matches.size - 12).toString()),
+            style = MaterialTheme.typography.bodySmall,
+        )
     } else if (matches.isEmpty() && query.isNotBlank()) {
         Text(routingEditorText("catalog_none", languageTag), style = MaterialTheme.typography.bodySmall)
     }

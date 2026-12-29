@@ -509,7 +509,6 @@ class GfVpnEngineSessionTest : GfVpnEngineSessionFixture() {
         assertTrue(requests.isEmpty())
         assertEquals(0, unbinds)
     }
-
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -580,5 +579,4 @@ class GfVpnEngineNetworkSessionTest : GfVpnEngineSessionFixture() {
         assertFalse(requests.contains(GfVpnProcessService.NETWORK_CHANGED))
         drain { engine.stop() }
     }
-
 }

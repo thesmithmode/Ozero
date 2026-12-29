@@ -60,7 +60,9 @@ class TrafficModeTranslationParityTest {
         return Regex("%(?:(\\d+)\\$)?[-#+ 0,(<]*\\d*(?:\\.\\d+)?([a-zA-Z%])")
             .findAll(value).mapNotNull { match ->
                 val conversion = match.groupValues[2]
-                if (conversion == "%" || conversion == "n") null else {
+                if (conversion == "%" || conversion == "n") {
+                    null
+                } else {
                     val index = match.groupValues[1].ifEmpty { (next++).toString() }
                     "$index:$conversion"
                 }

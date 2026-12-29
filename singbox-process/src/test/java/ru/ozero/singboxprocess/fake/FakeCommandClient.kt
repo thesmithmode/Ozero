@@ -53,6 +53,7 @@ class FakeConnection(
 
 class FakeClient(val handler: CommandClientHandler) {
     @Volatile var disconnected = false
+
     @Volatile var disconnectCount = 0
 
     fun connect() {

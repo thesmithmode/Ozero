@@ -1,5 +1,2 @@
 <resources>
-    <string name="singbox_actions_section">कार्रवाइयाँ</string>
-    <string name="singbox_ping_all_button">जाँच</string>
-    <string name="singbox_refresh_all_button">सभी रीफ़्रेश करें</string>
 </resources>
