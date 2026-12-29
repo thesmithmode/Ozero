@@ -14,6 +14,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import ru.ozero.app.ui.settings.engines.singbox.SingboxProbeService
 import ru.ozero.corebackup.BackupSingbox
+import ru.ozero.singboxfmt.KryoSerializer
+import ru.ozero.singboxfmt.ShadowsocksBean
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.SubscriptionGroup
@@ -26,9 +28,22 @@ class SingboxBackupStoreFailureTest : SingboxBackupStoreTestFixture() {
     fun partialProfileWriteRollsBackDatabaseAndLeavesSelectionIntact() = runBlocking {
         val source = database()
         val sourceGroup = source.subscriptionGroupDao().insert(SubscriptionGroup(name = "Imported"))
-        source.proxyProfileDao().insert(row(sourceGroup, "First"))
-        source.proxyProfileDao().insert(row(sourceGroup, "Second"))
-        val archive = requireNotNull(SingboxBackupStore(source, Prefs(), context).export())
+        val remote = source.subscriptionGroupDao().insert(
+            SubscriptionGroup(name = "Subscription", subscriptionUrl = "https://fixture.invalid/list"),
+        )
+        val first = source.proxyProfileDao().insert(row(sourceGroup, "First"))
+        val shadowsocks = ShadowsocksBean().apply {
+            name = "Second"
+            serverAddress = "saved.invalid"
+            serverPort = 8443
+        }
+        val second = source.proxyProfileDao().insert(
+            row(remote, "Second").copy(protocolType = 3, beanBlob = KryoSerializer.serialize(shadowsocks)),
+        )
+        source.proxyChainDao().replace(listOf(second, first))
+        val sourcePrefs = Prefs()
+        sourcePrefs.edit { it[SingboxProbeService.SELECTED_PROFILE_KEY] = second }
+        val archive = requireNotNull(SingboxBackupStore(source, sourcePrefs, context).export())
 
         val target = database()
         val group = target.subscriptionGroupDao().insert(SubscriptionGroup(name = "Original"))
@@ -58,6 +73,20 @@ class SingboxBackupStoreFailureTest : SingboxBackupStoreTestFixture() {
         assertEquals(listOf(id), target.proxyChainDao().getAll().map { it.profileId })
         assertEquals(id, prefs.data.first()[SingboxProbeService.SELECTED_PROFILE_KEY])
         assertTrue(original.beanBlob.contentEquals(prefs.data.first()[SingboxProbeService.BEAN_KEY]))
+
+        SingboxBackupStore(target, prefs, context).restore(archive)
+        val groups = target.subscriptionGroupDao().getAll()
+        val restoredFirst = target.proxyProfileDao().getByGroupId(groups.single { it.name == "Imported" }.id).single()
+        val restoredSecond = target.proxyProfileDao()
+            .getByGroupId(groups.single { it.name == "Subscription" }.id).single()
+        assertEquals(2, restoredFirst.protocolType)
+        assertEquals(3, restoredSecond.protocolType)
+        val restoredBean = KryoSerializer.deserialize<ShadowsocksBean>(restoredSecond.beanBlob)
+        assertEquals("saved.invalid", restoredBean.serverAddress)
+        assertEquals(8443, restoredBean.serverPort)
+        assertEquals(listOf(restoredSecond.id, restoredFirst.id), target.proxyChainDao().getAll().map { it.profileId })
+        assertEquals(restoredSecond.id, prefs.data.first()[SingboxProbeService.SELECTED_PROFILE_KEY])
+        assertTrue(restoredSecond.beanBlob.contentEquals(prefs.data.first()[SingboxProbeService.BEAN_KEY]))
     }
 
     @Test
