@@ -51,8 +51,6 @@ internal class LinuxHelperSessionBrokerClient(
         var cancellationFailure: LinuxHelperBrokerException? = null
     }
 
-    private data class Response(val requestId: String, val result: JSONObject)
-
     private data class PendingStartCancellation(
         val accepted: Boolean = false,
         val leasesToStop: List<String> = emptyList(),
@@ -62,7 +60,7 @@ internal class LinuxHelperSessionBrokerClient(
     private val stateLock = Any()
     private val writeLock = Any()
     private val processLock = Any()
-    private val pending = ConcurrentHashMap<String, CompletableFuture<Response>>()
+    private val pending = ConcurrentHashMap<String, CompletableFuture<LinuxHelperBrokerResponse>>()
     private val leases = ConcurrentHashMap<String, LeaseState>()
     private val yieldingLeases = ConcurrentHashMap.newKeySet<String>()
 
@@ -464,7 +462,7 @@ internal class LinuxHelperSessionBrokerClient(
         ensureReady(leaseState)
         checkAvailable()
         val requestId = UUID.randomUUID().toString()
-        val responseFuture = CompletableFuture<Response>()
+        val responseFuture = CompletableFuture<LinuxHelperBrokerResponse>()
         check(pending.putIfAbsent(requestId, responseFuture) == null)
         val requestStartedAtNanos = requestNanoTime()
         val request = JSONObject()
@@ -660,7 +658,7 @@ internal class LinuxHelperSessionBrokerClient(
                 } catch (invalid: Throwable) {
                     throw LinuxHelperBrokerException("Linux helper returned an invalid protocol frame", invalid)
                 }
-                if (frame.has("event")) handleEvent(frame) else handleResponse(frame)
+                if (frame.has("event")) handleEvent(frame) else handleLinuxHelperResponse(frame, ready, pending)
             }
         } catch (readFailure: Throwable) {
             val exitCode = if (!readyReceived && readFailure is EOFException) {
@@ -710,25 +708,6 @@ internal class LinuxHelperSessionBrokerClient(
             }
             else -> throw LinuxHelperBrokerException("Linux helper returned an unknown protocol event")
         }
-    }
-
-    private fun handleResponse(frame: JSONObject) {
-        if (!ready.isDone || ready.isCompletedExceptionally) {
-            throw LinuxHelperBrokerException("Linux helper returned a response before readiness")
-        }
-        val requestId = frame.optString("requestId")
-        if (!isLeaseId(requestId)) throw LinuxHelperBrokerException("Linux helper returned an invalid request identity")
-        val responseFuture = pending[requestId] ?: return
-        val ok = frame.opt("ok")
-        if (ok !is Boolean) {
-            throw LinuxHelperBrokerException("Linux helper response has no status")
-        }
-        if (!ok) {
-            responseFuture.completeExceptionally(parseLinuxHelperErrorResponse(frame))
-            return
-        }
-        val result = parseLinuxHelperSuccessResponse(frame)
-        responseFuture.complete(Response(requestId, result))
     }
 
     private fun failBroker(failureCause: Throwable, recordDiagnostic: Boolean = true) {
