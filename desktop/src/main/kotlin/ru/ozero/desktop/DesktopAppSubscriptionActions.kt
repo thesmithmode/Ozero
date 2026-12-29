@@ -428,29 +428,34 @@ private fun DesktopAppState.canEditSubscriptionCatalog(): Boolean {
     return !singboxProbeBlocksConnection && refreshingSubscriptionId == null && subscriptionStoreAvailable
 }
 
-private fun DesktopAppState.canSubmitSubscription(url: String): Boolean {
+private fun DesktopAppState.canSubmitSubscription(url: String, adding: Boolean = false): Boolean {
     if (!canEditSubscriptionCatalog()) return false
     if (isSupportedSubscriptionUrl(url)) return true
-    subscriptionErrorMessage.setResource("desktop_action_subscription_url_invalid")
+    val error = when {
+        !adding -> "desktop_action_subscription_url_invalid"
+        url.isBlank() -> "singbox_add_error_empty_fields"
+        else -> "singbox_refresh_error_invalid_url"
+    }
+    (if (adding) addSubscriptionErrorMessage else subscriptionErrorMessage).setResource(error)
     return false
 }
 
 // Return whether the user's source was actually committed. Loading its list of servers is a separate operation.
 internal val DesktopAppState.addSubscription: (String, String) -> Boolean get() = add@{ name, url ->
-    if (!canSubmitSubscription(url)) return@add false
+    if (!canSubmitSubscription(url, adding = true)) return@add false
     val group = DesktopSubscriptionGroup(
         id = DesktopSubscriptionStore.newGroupId(),
-        name = name.trim(),
+        name = name.trim().ifEmpty { "Ozero-${subscriptionGroups.size + 1}" },
         url = url.trim(),
         userOrder = subscriptionGroups.size,
     )
     val updatedGroups = subscriptionGroups + group
     val saved = runCatching { subscriptionStore.save(updatedGroups) }
     if (saved.isFailure) {
-        subscriptionErrorMessage.setResource("desktop_action_subscription_save_invalid")
+        addSubscriptionErrorMessage.setResource("desktop_action_subscription_save_invalid")
     } else {
         subscriptionGroups = updatedGroups
-        subscriptionError = null
+        addSubscriptionError = null
         refreshSubscription(group.id, null)
     }
     saved.isSuccess

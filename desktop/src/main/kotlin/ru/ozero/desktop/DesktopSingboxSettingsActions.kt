@@ -30,6 +30,7 @@ internal fun DesktopAppState.singboxSubscriptionActions() = SingboxSubscriptionA
     onImportManualLinks = importManualSingboxLinks,
     onClearManualImportError = { manualImportErrorKey = null },
     onAddSubscription = addSubscription,
+    onClearAddSubscriptionError = { addSubscriptionError = null },
     onEditSubscription = editSubscription,
     onRefreshSubscription = { id -> refreshSubscription(id, null) },
     onRefreshAllSubscriptions = refreshAllSubscriptions,

@@ -47,6 +47,7 @@ internal data class SingboxSubscriptionState(
     val subscriptionStoreAvailable: Boolean = true,
     val refreshingSubscriptionId: String? = null,
     val subscriptionError: String? = null,
+    val addSubscriptionError: String? = null,
     val manualImportError: String? = null,
     val anotherSessionActive: Boolean = false,
     val profileChoicesBlocked: Boolean = anotherSessionActive,
@@ -69,6 +70,7 @@ internal data class SingboxSubscriptionActions(
     val onImportManualLinks: (String, String) -> Boolean = { _, _ -> false },
     val onClearManualImportError: () -> Unit = {},
     val onAddSubscription: (String, String) -> Boolean = { _, _ -> false },
+    val onClearAddSubscriptionError: () -> Unit = {},
     val onEditSubscription: (String, String, String) -> Boolean = { _, _, _ -> false },
     val onRefreshSubscription: (String) -> Unit = {},
     val onRefreshAllSubscriptions: () -> Unit = {},
@@ -498,12 +500,15 @@ internal fun SingboxEditorDialog(
             },
             cancelLabel = desktopString("singbox_cancel"),
             error = if (sourceUnchanged) {
-                subscriptionState.subscriptionError
+                if (source == null) subscriptionState.addSubscriptionError else subscriptionState.subscriptionError
             } else {
                 desktopString("desktop_singbox_source_changed")
             },
             onNameChanged = { editor.name = it.take(128) },
-            onUrlChanged = { editor.url = it.take(4096) },
+            onUrlChanged = {
+                editor.url = it.take(4096)
+                if (source == null) subscriptionActions.onClearAddSubscriptionError()
+            },
             onConfirm = {
                 val committed = if (source == null) {
                     subscriptionActions.onAddSubscription(editor.name.trim(), editor.url.trim())
@@ -514,17 +519,25 @@ internal fun SingboxEditorDialog(
                     editor.showDialog = false
                 }
             },
-            onDismiss = { editor.showDialog = false },
-            confirmEnabled = access.canEditSubscriptions &&
-                sourceUnchanged &&
-                editor.name.isNotBlank() &&
-                (source?.local == true || editor.url.isNotBlank()),
+            onDismiss = {
+                editor.showDialog = false
+                if (source == null) subscriptionActions.onClearAddSubscriptionError()
+            },
+            confirmEnabled = canConfirmSubscriptionEditor(access, source, sourceUnchanged, editor),
             nameEnabled = access.canEditSubscriptions,
             urlEnabled = access.canEditSubscriptions && source?.local != true,
             dismissEnabled = access.canEditSubscriptions,
         )
     }
 }
+
+private fun canConfirmSubscriptionEditor(
+    access: SingboxSettingsAccess,
+    source: DesktopSubscriptionGroup?,
+    sourceUnchanged: Boolean,
+    editor: SubscriptionEditor,
+): Boolean = access.canEditSubscriptions && sourceUnchanged &&
+    (source == null || (editor.name.isNotBlank() && (source.local || editor.url.isNotBlank())))
 
 internal data class SingboxImportInputs(
     val profile: SingboxDesktopProfile?,

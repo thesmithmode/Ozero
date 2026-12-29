@@ -116,7 +116,7 @@ internal class MainSubscriptionPersistenceBoundaryTest : MainDesktopActionFixtur
                     assertFalse(addSubscription("Failed", "https://new.example/list"))
                     assertEquals(original, subscriptionGroups)
                     assertNull(refreshingSubscriptionId)
-                    assertEquals("Не удалось сохранить подписку. Проверьте название и URL.", subscriptionError)
+                    assertEquals("Не удалось сохранить подписку. Проверьте название и URL.", addSubscriptionError)
                 }
                 assertEquals(original, subscriptionStore.load())
             }

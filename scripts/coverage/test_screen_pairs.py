@@ -188,6 +188,30 @@ class ProductionScreenPairsTest(unittest.TestCase):
                     duplicate.unlink()
                     path.unlink()
 
+    def test_singbox_import_states_require_production_pairs(self):
+        owner = 'ru.ozero.desktop.settings.SingboxImportComparisonScreenshotTest'
+        self.assert_route_pairs(720, {
+            'singbox-empty-360.png': owner,
+            'singbox-failed-group-360.png': owner,
+        })
+        pairs = json.loads((HERE / 'screen_pairs.json').read_text(encoding='utf-8'))
+        for state in ('import-menu', 'subscription-dialog', 'subscription-empty-dialog', 'manual-links-dialog'):
+            pair = dict(file=f'singbox-windows/{state}.png', width=None, height=None, desktop_class=owner)
+            self.assertIn(pair, pairs)
+            self.assertTrue(validate_manifest([p for p in pairs if p != pair]))
+            self.assertTrue(validate_manifest(pairs + [pair]))
+            self.assertTrue(validate_manifest([dict(p, width=360) if p == pair else p for p in pairs]))
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                directory = root / 'singbox-windows'
+                directory.mkdir()
+                path = directory / f'{state}-211x137.png'
+                for platform, shard in (('android', None), ('desktop', shard_for(owner))):
+                    self.assertTrue(check_screens(root, [pair], platform, shard))
+                    path.write_bytes(png(211, 137))
+                    self.assertEqual([], check_screens(root, [pair], platform, shard))
+                    path.unlink()
+
     def test_russian_settings_warp_and_masque_keep_the_english_masque_pair(self):
         warp_owner = 'ru.ozero.desktop.settings.WarpMasqueSettingsScreenshotTest'
         self.assert_route_pairs(640, {

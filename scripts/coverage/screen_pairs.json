@@ -156,6 +156,42 @@
     "desktop_class": "ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest"
   },
   {
+    "file": "singbox-empty-360.png",
+    "width": 360,
+    "height": 720,
+    "desktop_class": "ru.ozero.desktop.settings.SingboxImportComparisonScreenshotTest"
+  },
+  {
+    "file": "singbox-failed-group-360.png",
+    "width": 360,
+    "height": 720,
+    "desktop_class": "ru.ozero.desktop.settings.SingboxImportComparisonScreenshotTest"
+  },
+  {
+    "file": "singbox-windows/import-menu.png",
+    "width": null,
+    "height": null,
+    "desktop_class": "ru.ozero.desktop.settings.SingboxImportComparisonScreenshotTest"
+  },
+  {
+    "file": "singbox-windows/subscription-dialog.png",
+    "width": null,
+    "height": null,
+    "desktop_class": "ru.ozero.desktop.settings.SingboxImportComparisonScreenshotTest"
+  },
+  {
+    "file": "singbox-windows/subscription-empty-dialog.png",
+    "width": null,
+    "height": null,
+    "desktop_class": "ru.ozero.desktop.settings.SingboxImportComparisonScreenshotTest"
+  },
+  {
+    "file": "singbox-windows/manual-links-dialog.png",
+    "width": null,
+    "height": null,
+    "desktop_class": "ru.ozero.desktop.settings.SingboxImportComparisonScreenshotTest"
+  },
+  {
     "file": "singbox-windows/pinned-menu.png",
     "width": null,
     "height": null,

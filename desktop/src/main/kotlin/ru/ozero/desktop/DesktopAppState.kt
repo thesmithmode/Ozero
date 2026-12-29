@@ -279,6 +279,8 @@ internal class DesktopAppState(
         if (loadedSubscriptionGroups.isFailure) setResource("desktop_action_subscriptions_load")
     }
     var subscriptionError by subscriptionErrorMessage
+    val addSubscriptionErrorMessage = DesktopLocalizedMessageState { userPreferences.languageTag }
+    var addSubscriptionError by addSubscriptionErrorMessage
     val backgroundRefreshError = DesktopLocalizedMessageState { userPreferences.languageTag }
     var manualImportErrorKey by mutableStateOf<String?>(null)
     val subscriptionClient = run { factories.subscriptionClient() }

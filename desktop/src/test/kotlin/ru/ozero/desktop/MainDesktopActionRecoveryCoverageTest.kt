@@ -115,8 +115,8 @@ internal class MainDesktopActionRecoveryCoverageTest : MainDesktopActionFixture(
             subscriptionGroups = listOf(group)
             subscriptionStore.save(subscriptionGroups)
             assertFalse(addSubscription("Bad", "file:///tmp/list"))
-            assertEquals("Введите полный URL подписки, начинающийся с http:// или https://.", subscriptionError)
-            subscriptionError = null
+            assertEquals("некорректный URL подписки", addSubscriptionError)
+            addSubscriptionError = null
             subscriptionStoreAvailable = false
             assertFalse(addSubscription("New", "https://example.org/list"))
             subscriptionStoreAvailable = true

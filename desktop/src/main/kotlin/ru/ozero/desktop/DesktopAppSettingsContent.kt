@@ -231,6 +231,7 @@ private fun DesktopAppState.singboxSubscriptionState(manualImportError: String?)
     subscriptionStoreAvailable = subscriptionStoreAvailable,
     refreshingSubscriptionId = refreshingSubscriptionId,
     subscriptionError = subscriptionError,
+    addSubscriptionError = addSubscriptionError,
     backgroundRefreshError = backgroundRefreshError.value,
     manualImportError = manualImportError,
     anotherSessionActive = cachedSingboxSelectionBlocked(includeLive = false),

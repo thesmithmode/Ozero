@@ -1,0 +1,123 @@
+package ru.ozero.app.ui.settings.engines.singbox
+
+import android.app.Application
+import android.view.View
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isPopup
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import ru.ozero.app.ui.saveComparisonScreenshot
+import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.singboxroom.entity.SubscriptionGroup
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "en-w360dp-h720dp-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SingboxImportComparisonScreenshotTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    private lateinit var view: View
+
+    @Test
+    fun emptyScreenAndImportDialogs() {
+        val state = MutableStateFlow(SingboxSettingsUiState(isAutoSelectMode = true))
+        val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
+        val chain = mockk<ByeDpiChainViewModel>(relaxed = true)
+        every { model.state } returns state
+        every { chain.state } returns MutableStateFlow(ByeDpiChainState(available = true, idle = true))
+        every { model.onShowAddMenu(any()) } answers { state.value = state.value.copy(showAddMenu = firstArg()) }
+        every { model.onAddGroupDialog(any()) } answers {
+            state.value = state.value.copy(showAddGroupDialog = firstArg())
+        }
+        every { model.onAddGroupFieldChanged(name = any()) } answers {
+            state.value = state.value.copy(addGroupName = firstArg())
+        }
+        every { model.onAddGroupFieldChanged(url = any()) } answers {
+            state.value = state.value.copy(addGroupUrl = secondArg())
+        }
+        every { model.onShowAddManualLinksDialog(any()) } answers {
+            state.value = state.value.copy(showAddMenu = false, showAddManualLinksDialog = firstArg())
+        }
+        compose.setContent {
+            view = LocalView.current
+            OzeroTheme {
+                Box(Modifier.size(360.dp, 720.dp).testTag("singbox_import_screen")) {
+                    SingboxEngineSettingsScreen(onBack = {}, viewModel = model, chainViewModel = chain)
+                }
+            }
+        }
+        val viewport = compose.onNodeWithTag("singbox_import_screen").assertIsDisplayed()
+        compose.onNodeWithTag("singbox_auto_mode_item").assertDoesNotExist()
+        val bounds = viewport.fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-empty-360.png") }
+        compose.onNodeWithTag("singbox_add_button").performClick()
+        compose.onNodeWithText("Import from file").assertIsDisplayed()
+        saveSingboxStateScreenshot(compose.onNode(isPopup()), "import-menu")
+        compose.onNodeWithText("Add subscription").performClick()
+        compose.onNodeWithText("New subscription").assertIsDisplayed()
+        compose.onNodeWithTag("singbox_add_group_confirm").assertIsEnabled()
+        saveSingboxStateScreenshot(compose.onNode(isDialog()), "subscription-empty-dialog")
+        compose.onNodeWithTag("singbox_add_group_name").performTextInput("Fixture")
+        compose.onNodeWithTag("singbox_add_group_url").performTextInput("https://example.org/sub")
+        saveSingboxStateScreenshot(compose.onNode(isDialog()), "subscription-dialog")
+        compose.onNodeWithText("Cancel").performClick()
+        verify(exactly = 1) { model.onAddGroupDialog(false) }
+        compose.onNodeWithTag("singbox_add_button").performClick()
+        compose.onNodeWithText("Add links manually").performClick()
+        compose.onNodeWithText("Add links manually").assertIsDisplayed()
+        saveSingboxStateScreenshot(compose.onNode(isDialog()), "manual-links-dialog")
+        compose.onNodeWithText("Cancel").performClick()
+        verify(exactly = 1) { model.onShowAddManualLinksDialog(false) }
+    }
+
+    @Test
+    fun failedSubscriptionAt360Dp() {
+        val group = SubscriptionGroup(
+            id = 8, name = "Fixture subscription", subscriptionUrl = "https://example.org/sub",
+            lastRefreshErrorCode = "network",
+        )
+        val state = MutableStateFlow(SingboxSettingsUiState(
+            groups = listOf(group), expandedGroupId = group.id, isAutoSelectMode = true,
+        ))
+        val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
+        val chain = mockk<ByeDpiChainViewModel>(relaxed = true)
+        every { model.state } returns state
+        every { chain.state } returns MutableStateFlow(ByeDpiChainState(available = true, idle = true))
+        compose.setContent {
+            view = LocalView.current
+            OzeroTheme {
+                Box(Modifier.size(360.dp, 720.dp).testTag("singbox_import_screen")) {
+                    SingboxEngineSettingsScreen(onBack = {}, viewModel = model, chainViewModel = chain)
+                }
+            }
+        }
+        val viewport = compose.onNodeWithTag("singbox_import_screen").assertIsDisplayed()
+        compose.onNodeWithTag("singbox_auto_mode_item").assertIsSelected()
+        compose.onNodeWithText("Fixture subscription").assertIsDisplayed()
+        compose.onNodeWithText("Refresh error: network error").assertIsDisplayed()
+        val bounds = viewport.fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-failed-group-360.png") }
+    }
+}

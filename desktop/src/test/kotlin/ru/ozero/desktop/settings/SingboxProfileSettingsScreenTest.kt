@@ -2,7 +2,6 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -62,12 +61,12 @@ class SingboxProfileSummaryScreenTest {
         val profile = SingboxDesktopProfile.parse(profileJson("identity.example"))
         var language by mutableStateOf("ru")
         setContent {
-            CompositionLocalProvider(LocalDesktopLanguageTag provides language) {
-                OzeroDesktopTheme {
-                    SingboxProfileSummary(profile = profile, selectionSaved = true, onSaveSelection = {})
-                }
+            OzeroDesktopTheme(languageTag = language) {
+                SingboxProfileSummary(profile = profile, selectionSaved = true, onSaveSelection = {})
             }
         }
+        onNodeWithText("⋮").assertDoesNotExist()
+        onNodeWithTag("desktop-singbox-profile-actions").assertIsDisplayed()
         onNodeWithTag("desktop-singbox-profile-actions").performClick()
         onNodeWithText("Экспортировать JSON-профиль").performClick()
         onNodeWithText("Экспортировать профиль sing-box?").assertExists()
@@ -328,11 +327,29 @@ class SingboxProfileSettingsScreenTest {
         )
         singboxText("Цепочка sing-box").assertIsDisplayed()
         singboxText("Цепочка не настроена").assertIsDisplayed()
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscription:a")
+        onNodeWithTag(DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + "a:node").assertDoesNotExist()
+        singboxGroupText("a", "Source").assertIsDisplayed().assertIsEnabled()
+        refreshGroup("a").assertIsDisplayed().assertIsEnabled()
+        deleteGroup("a").assertIsDisplayed().assertIsEnabled()
+        onNodeWithTag("singbox-group-auto-a").assertIsDisplayed().assertIsEnabled()
+        groupMenuAction("a", "Изменить").assertIsDisplayed().assertIsEnabled()
+        onNodeWithText("Сведения").assertIsDisplayed().assertIsEnabled()
+        onNodeWithText("Исключить страны").assertIsDisplayed().assertIsEnabled()
+        onNodeWithText("Отключить автообновление").assertIsDisplayed().assertIsEnabled()
+        onNodeWithText("Переместить вверх").assertIsNotEnabled()
+        onNodeWithText("Переместить вниз").assertIsNotEnabled()
+        dismissMenu()
         toggleSingboxGroup("a")
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("profile:a:node")
         singboxText("Alpha node").assertIsDisplayed()
+        onNodeWithTag("singbox-profile-menu-node").assertIsDisplayed().assertIsEnabled().performClick()
+        onNodeWithText("Закрепить").assertIsDisplayed().assertIsEnabled()
+        dismissMenu()
         toggleSingboxGroup("a")
         onNodeWithTag(DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + "a:node").assertDoesNotExist()
         toggleSingboxGroup("a")
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("profile:a:node")
         click("Alpha node")
         assertEquals(listOf("select:node"), events)
     }
@@ -351,6 +368,7 @@ class SingboxProfileSettingsScreenTest {
         groupMenuAction("a", "Изменить").assertIsEnabled()
         dismissMenu()
         toggleSingboxGroup("a")
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("profile:a:node")
         click("Alpha node")
         assertEquals(listOf("select:node"), events)
     }
@@ -698,8 +716,10 @@ class SingboxSubscriptionPolicyScreenTest {
         singboxNode(hasTestTag("singbox-group-auto-source")).performClick()
         assertTrue("groupAuto:source" in events)
         toggleSingboxGroup("source")
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("profile:source:node2")
         click("🇫🇷 Paris")
         assertTrue("select:node2" in events)
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscription:source")
         singboxNode(hasTestTag("singbox-group-menu-source")).performClick()
         onNodeWithText("Исключить страны").performClick()
         onNodeWithTag("singbox-country-DE").performClick()
@@ -707,6 +727,7 @@ class SingboxSubscriptionPolicyScreenTest {
         onNodeWithTag("singbox-country-IT").performClick()
         onNodeWithText("Сохранить").performClick()
         assertEquals(listOf("countries:source:FR,IT"), events.filter { it.startsWith("countries:") })
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("profile:source:node")
         singboxNode(hasTestTag("singbox-profile-menu-node")).performClick()
         onNodeWithText("Закрепить").performClick()
         assertTrue("pin:node:true" in events)
@@ -715,6 +736,7 @@ class SingboxSubscriptionPolicyScreenTest {
         onNodeWithText("Открепить").performClick()
         assertTrue("pin:node:false" in events)
         update(initial.copy(anotherSession = true))
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscription:source")
         singboxNode(hasTestTag("singbox-group-auto-source")).assertIsNotEnabled()
         singboxNode(hasTestTag("singbox-group-menu-source")).performClick()
         onNodeWithText("Исключить страны").assertIsDisplayed().assertIsNotEnabled()
@@ -826,7 +848,8 @@ class SingboxSubscriptionSettingsScreenTest {
         toggleSingboxGroup("first")
         groupMenuAction("first", "Переместить вниз").performClick()
         groupMenuAction("second", "Переместить вверх").performClick()
-        singboxText("Alpha node").performClick()
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("profile:first:node-b")
+        onNodeWithTag("desktop-subscription-profile-first:node-b").performClick()
         onNodeWithTag("desktop-singbox-chain-node-b-remove").performClick()
         assertTrue(
             events.containsAll(
@@ -907,8 +930,12 @@ class SingboxSubscriptionSettingsScreenTest {
         singboxText("использовано 5 МБ", substring = true).assertExists()
         closeDetails()
         singboxText("Звено 1").assertExists()
-        singboxText("Zulu node").assertIsSelected().assertIsEnabled()
-        singboxText("Alpha node").assertIsNotSelected().assertIsEnabled()
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("profile:first:node-a")
+        onNodeWithTag(DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + "first:node-a")
+            .assertIsSelected().assertIsEnabled()
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("profile:first:node-b")
+        onNodeWithTag(DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + "first:node-b")
+            .assertIsNotSelected().assertIsEnabled()
     }
 
     @Test
@@ -944,8 +971,12 @@ class SingboxSubscriptionSettingsScreenTest {
         update(initial)
         onNodeWithTag("singbox_refresh_all_button").assertIsEnabled()
         addAction("Добавить подписку").performClick()
-        update(initial.copy(subscriptionError = "Manual failure", backgroundRefreshError = "Background failure"))
-        onNodeWithText("Manual failure").assertExists()
+        update(initial.copy(
+            subscriptionError = "Manual failure", backgroundRefreshError = "Background failure",
+            addSubscriptionError = "Add failure",
+        ))
+        onNodeWithText("Add failure").assertExists()
+        onNodeWithText("Manual failure").assertDoesNotExist()
         onNodeWithText("Background failure").assertDoesNotExist()
         onNodeWithText("Отмена").performClick()
         openStatus()
@@ -983,9 +1014,11 @@ class SingboxSubscriptionSettingsScreenTest {
         onNodeWithTag("singbox_manual_input").performTextReplacement("trojan://p@trojan.example:443#Trojan")
         onNodeWithTag("singbox_manual_save").performClick()
         assertEquals(1, events.count { it.startsWith("manual:") })
-        openLocalProfile()
-
+        onNodeWithTag("singbox_advanced_settings_button").performClick()
+        onNodeWithTag("singbox_advanced_more_button").assertDoesNotExist()
+        onNodeWithTag("singbox_advanced_back").performClick()
         update(Model(profile = manual, profileId = "manual", importError = "Неверный JSON", snapshot = stopped))
+        openLocalProfile()
         onNodeWithText("Внутренний вход TUN · SOCKS5").assertDoesNotExist()
         onNodeWithText("127.0.0.1:10820").assertDoesNotExist()
         singboxText("Неверный JSON").assertExists()
@@ -1228,7 +1261,7 @@ class SingboxSubscriptionSettingsScreenTest {
             onNodeWithTag("desktop-singbox-chain-Gamma-down").assertIsNotEnabled()
         }
         update(chained.copy(refreshing = AUTO_SUBSCRIPTIONS_REFRESH_ID))
-        singboxText("Alpha").assertIsEnabled()
+        onNodeWithTag(DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + "source:Alpha").assertIsEnabled()
         singboxText("Beta").assertIsSelected().assertIsEnabled()
         onNodeWithTag("desktop-singbox-chain-Gamma-remove").assertIsNotEnabled()
         onNodeWithTag("desktop-singbox-chain-Gamma-up").assertIsNotEnabled()
@@ -1422,6 +1455,7 @@ private data class Model(
     val refreshing: String? = null,
     val cancellable: Boolean = false,
     val subscriptionError: String? = null,
+    val addSubscriptionError: String? = null,
     val backgroundRefreshError: String? = null,
     val manualImportError: String? = null,
     val anotherSession: Boolean = false,
@@ -1488,6 +1522,7 @@ private fun Model.subscriptionState() = SingboxSubscriptionState(
     subscriptionStoreAvailable = storeAvailable,
     refreshingSubscriptionId = refreshing,
     subscriptionError = subscriptionError,
+    addSubscriptionError = addSubscriptionError,
     backgroundRefreshError = backgroundRefreshError,
     manualImportError = manualImportError,
     anotherSessionActive = anotherSession,
