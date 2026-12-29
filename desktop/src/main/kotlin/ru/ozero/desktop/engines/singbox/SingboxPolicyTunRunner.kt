@@ -5,8 +5,6 @@ import ru.ozero.desktop.vpn.windows.service.WindowsAutoGuard
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 import java.io.IOException
 import java.io.InputStream
-import java.net.InetAddress
-import java.security.MessageDigest
 import java.net.NetworkInterface
 import java.nio.file.Files
 import java.nio.file.Path
@@ -22,13 +20,9 @@ import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.vpn.routing.isMarkedStandaloneByeDpi
 import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
 import ru.ozero.desktop.vpn.routing.LinuxStartupGuardLease
-import ru.ozero.desktop.vpn.routing.RoutingHostname
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
-import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
-import ru.ozero.desktop.vpn.routing.UpstreamBypassResolver
-import ru.ozero.desktop.vpn.routing.WindowsRouteConfigurator
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 
 private fun checkStartupInterrupted() {
@@ -221,32 +215,7 @@ internal class SingboxPolicyTunRunner(
             deviceLease = deviceFactory.create(config)
             val processConfig = windowsPolicyHev?.singboxConfig(config) ?: config.sourceJson
             val leaseSlot = PolicyTunRouteLeaseSlot(routeLease)
-            val startup = PolicyTunStartup(
-                config = config,
-                processConfig = processConfig,
-                privateDataDirectory = privateDataDirectory,
-                process = process,
-                targets = this.targets,
-                routeLease = leaseSlot,
-                routeFactory = PolicyTunRouteLeaseFactory { plan, consent ->
-                    routeFactory.activate(plan, consent, handoverIdentity)
-                },
-                interfaceProbe = interfaceProbe,
-                windowsPolicyHev = windowsPolicyHev,
-                startupTimeoutMillis = startupTimeoutMillis,
-                awaitInterface = ::awaitInterface,
-                awaitWindowsPolicyHev = { bridge, pid ->
-                    awaitWindowsPolicyHev(
-                        bridge,
-                        pid,
-                        startupTimeoutMillis,
-                        pollIntervalMillis,
-                        ::checkStartupInterrupted,
-                    )
-                },
-                checkInterrupted = ::checkStartupInterrupted,
-                consentHandover = consentHandover,
-            )
+            val startup = createStartup(config, processConfig, leaseSlot, consentHandover, handoverIdentity)
             val startupFailure = try {
                 startup.start()
             } finally {
@@ -285,6 +254,33 @@ internal class SingboxPolicyTunRunner(
             currentState
         }
     }
+
+    private fun createStartup(
+        config: SingboxPolicyTunConfig,
+        processConfig: String,
+        leaseSlot: PolicyTunRouteLeaseSlot,
+        consentHandover: Boolean,
+        handoverIdentity: LinuxRouteHandoverIdentity?,
+    ): PolicyTunStartup = PolicyTunStartup(
+        config = config,
+        processConfig = processConfig,
+        privateDataDirectory = privateDataDirectory,
+        process = process,
+        targets = targets,
+        routeLease = leaseSlot,
+        routeFactory = PolicyTunRouteLeaseFactory { plan, consent ->
+            routeFactory.activate(plan, consent, handoverIdentity)
+        },
+        interfaceProbe = interfaceProbe,
+        windowsPolicyHev = windowsPolicyHev,
+        startupTimeoutMillis = startupTimeoutMillis,
+        awaitInterface = ::awaitInterface,
+        awaitWindowsPolicyHev = { bridge, pid ->
+            awaitWindowsPolicyHev(bridge, pid, startupTimeoutMillis, pollIntervalMillis, ::checkStartupInterrupted)
+        },
+        checkInterrupted = ::checkStartupInterrupted,
+        consentHandover = consentHandover,
+    )
 
     /** On process failure, leave routes/guard active. Explicit stop removes process → routes → device. */
     fun stop(): State = lock.withLock {
@@ -348,20 +344,8 @@ internal class SingboxPolicyTunRunner(
         }
     }
 
-    private fun awaitInterface(name: String): Boolean {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(startupTimeoutMillis)
-        while (System.nanoTime() < deadline) {
-            if (process.state() !is PolicyTunProcess.State.Running) return false
-            if (interfaceProbe.isReady(name)) return true
-            try {
-                TimeUnit.MILLISECONDS.sleep(pollIntervalMillis)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                return false
-            }
-        }
-        return interfaceProbe.isReady(name)
-    }
+    private fun awaitInterface(name: String): Boolean =
+        PolicyTunReadiness.awaitInterface(name, process, interfaceProbe, startupTimeoutMillis, pollIntervalMillis)
 
     private fun observeExit() {
         val session = ++observedSession
@@ -570,17 +554,8 @@ internal class SingboxPolicyTunRunner(
                 windowsAutoGuard = windowsAutoGuard,
             )
 
-        internal fun resolveStartupGuardedUpstreams(hosts: List<String>, ipv6Enabled: Boolean): List<String> {
-            require(hosts.all(RoutingHostname::isNumericCandidate)) {
-                "Startup protection requires separately scoped DNS for upstream hostnames."
-            }
-            // Never instantiate or call the ordinary external DoH resolver while
-            // the loopback-only startup packet gate is active.
-            val numericOnly = UpstreamBypassResolver(lookup = {
-                throw RouteConfigurationException("Unscoped startup DNS lookup was refused")
-            })
-            return numericOnly.resolve(hosts, ipv6Enabled)
-        }
+        internal fun resolveStartupGuardedUpstreams(hosts: List<String>, ipv6Enabled: Boolean): List<String> =
+            PolicyTunRoutes.resolveStartupGuardedUpstreams(hosts, ipv6Enabled)
 
         internal fun policyRoutePlan(
             config: SingboxPolicyTunConfig,
@@ -588,56 +563,7 @@ internal class SingboxPolicyTunRunner(
             linux: Boolean,
             consentHandover: Boolean,
             handoverIdentity: LinuxRouteHandoverIdentity? = null,
-        ): RoutePlan {
-            hosts.forEach { route ->
-                val address = RouteInputs.network(route).address
-                require(!InetAddress.getByName(address.literal).isLoopbackAddress) {
-                    "Proxy upstream bypass must not point at a loopback interface."
-                }
-                val fakeIpRange = if (address.family == 4) {
-                    SingboxPolicyTunConfig.FAKEIP_INET4_RANGE
-                } else {
-                    SingboxPolicyTunConfig.FAKEIP_INET6_RANGE
-                }
-                require(
-                    RouteInputs.network("${address.literal}/${fakeIpRange.substringAfter('/')}").prefix != fakeIpRange
-                ) {
-                    "An upstream bypass route conflicts with the policy TUN FakeIP range."
-                }
-            }
-            require("${config.dnsServerAddress}/32" !in hosts) {
-                "The policy DNS server conflicts with an upstream bypass route."
-            }
-            return RoutePlan(
-                interfaceName = config.interfaceName,
-                addresses = config.addresses,
-                mtu = config.mtu,
-                fwmark = if (linux) RoutePlan.MARKED_PROXY_FWMARK else null,
-                tunnelRoutes = if (config.bypassLan) {
-                    ru.ozero.desktop.vpn.routing.DesktopLanRoutePolicy.tunnelRoutes(
-                        includeIpv6 = config.ipv6Enabled,
-                    )
-                } else {
-                    buildList {
-                        add("0.0.0.0/1")
-                        add("128.0.0.0/1")
-                        if (config.ipv6Enabled) {
-                            add("::/1")
-                            add("8000::/1")
-                        }
-                    }
-                },
-                bypassRoutes = hosts,
-                dnsServers = listOf(config.dnsServerAddress),
-                bypassLan = config.bypassLan,
-                externalTunnel = true,
-                permittedEgressInterfaces = config.permittedEgressInterfaces,
-                bridgeRouteTables = if (linux) config.bridgeRouteTables else emptyList(),
-                warpTelegramRoutes = if (linux) emptyList() else config.warpTelegramRoutes,
-                consentHandover = consentHandover,
-                handoverIdentity = handoverIdentity,
-            )
-        }
+        ): RoutePlan = PolicyTunRoutes.plan(config, hosts, linux, consentHandover, handoverIdentity)
 
         /** Injectable boundaries keep platform/runtime construction testable without launching helpers. */
         internal fun extractBundled(
@@ -686,7 +612,7 @@ internal class SingboxPolicyTunRunner(
                 val policyProcess = processFactory(linux, runtime)
                 val routeFactory = object : PolicyTunRouteLeaseFactory {
                     override fun activate(config: SingboxPolicyTunConfig, consentHandover: Boolean): AutoCloseable =
-                        activatePolicyRoute(
+                        PolicyTunRoutes.activate(
                             config, consentHandover, linux, startupGuard, windowsPolicyHev, policyProcess, null,
                             windowsAutoGuard?.guarded == true,
                         )
@@ -695,7 +621,7 @@ internal class SingboxPolicyTunRunner(
                         config: SingboxPolicyTunConfig,
                         consentHandover: Boolean,
                         identity: LinuxRouteHandoverIdentity?,
-                    ): AutoCloseable = activatePolicyRoute(
+                    ): AutoCloseable = PolicyTunRoutes.activate(
                         config, consentHandover, linux, startupGuard, windowsPolicyHev, policyProcess, identity,
                         windowsAutoGuard?.guarded == true,
                     )
@@ -715,77 +641,12 @@ internal class SingboxPolicyTunRunner(
             }
         }
 
-        private fun activatePolicyRoute(
-            config: SingboxPolicyTunConfig,
-            consentHandover: Boolean,
-            linux: Boolean,
-            startupGuard: LinuxStartupGuardLease?,
-            windowsPolicyHev: WindowsPolicyTunBridge?,
-            process: PolicyTunProcess,
-            handoverIdentity: LinuxRouteHandoverIdentity?,
-            guardedWindows: Boolean,
-        ): ResolvedPolicyTunRouteLease {
-            val hosts = when {
-                linux &&
-                    config.upstreamHosts.isEmpty() &&
-                    isMarkedStandaloneByeDpi("byedpi", config.linuxByeDpiLeaseId) -> emptyList()
-                startupGuard != null || guardedWindows ->
-                    resolveStartupGuardedUpstreams(config.upstreamHosts, config.upstreamIpv6Enabled)
-                else -> UpstreamBypassResolver().resolve(config.upstreamHosts, config.upstreamIpv6Enabled)
-            }
-            val plan = policyRoutePlan(config, hosts, linux, consentHandover, handoverIdentity)
-            val lease = when {
-                startupGuard != null -> LinuxRouteConfigurator().activateGuarded(plan, startupGuard)
-                linux -> LinuxRouteConfigurator().activate(plan)
-                windowsPolicyHev != null -> return windowsPolicyHev.activate(config, plan, process.exitSignal())
-                else -> WindowsRouteConfigurator().activate(plan)
-            }
-            return ResolvedPolicyTunRouteLease(lease, hosts)
-        }
-
         internal fun copyWintunRuntime(
             destination: Path,
             resource: (String) -> InputStream? = { name ->
                 SingboxPolicyTunRunner::class.java.getResourceAsStream(name)
             },
-        ) {
-            val source =
-                resource("/native/warp/windows-x86_64/wintun.dll")
-                    ?: throw IOException("A pinned Wintun runtime is missing from the desktop package.")
-            source.use {
-                val manifestStream = resource("/native/warp/windows-x86_64/source-manifest.json")
-                    ?: throw IOException("The pinned Wintun runtime manifest is missing from the desktop package.")
-                val manifest = manifestStream.use { it.readNBytes(MAX_MANIFEST_BYTES + 1) }
-                require(manifest.isNotEmpty() && manifest.size <= MAX_MANIFEST_BYTES) {
-                    "The packaged Wintun source manifest has an invalid size."
-                }
-                val values = org.json.JSONObject(manifest.toString(Charsets.UTF_8))
-                require(
-                    values.optString("runtime") == "AmneziaWG" &&
-                        values.optString("target") == "windows-x86_64" &&
-                        values.optString("wintun_version") == WINTUN_VERSION &&
-                        values.optString("wintun_archive_sha256") == WINTUN_ARCHIVE_SHA256
-                ) { "The packaged Wintun runtime is not pinned to the expected source release." }
-                val expectedHash = values.optString("wintun_dll_sha256")
-                require(expectedHash.matches(Regex("[0-9a-f]{64}"))) {
-                    "The packaged Wintun runtime hash is missing or invalid."
-                }
-                val bytes = it.readNBytes(MAX_WINTUN_BYTES + 1)
-                require(bytes.isNotEmpty() && bytes.size <= MAX_WINTUN_BYTES) {
-                    "The packaged Wintun runtime has an invalid size."
-                }
-                val actualHash = MessageDigest.getInstance("SHA-256").digest(bytes)
-                    .joinToString("") { "%02x".format(it) }
-                require(actualHash == expectedHash) { "The packaged Wintun runtime failed its SHA-256 check." }
-                Files.write(destination, bytes)
-                bytes.fill(0)
-            }
-        }
-
-        private const val WINTUN_VERSION = "0.14.1"
-        private const val WINTUN_ARCHIVE_SHA256 = "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51"
-        private const val MAX_WINTUN_BYTES = 16 * 1024 * 1024
-        private const val MAX_MANIFEST_BYTES = 32 * 1024
+        ) = PolicyTunWintunRuntime.copy(destination, resource)
     }
 }
 
