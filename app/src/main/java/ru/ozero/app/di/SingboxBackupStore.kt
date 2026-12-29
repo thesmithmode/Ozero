@@ -129,21 +129,7 @@ class SingboxBackupStore @Inject constructor(
         var staged = false
         try {
             db.withTransaction {
-                val mapping = mutableMapOf<Long, Long>()
-                val groupMapping = mutableMapOf<Long, Long>()
-                val oldGroups = groupDao.getAll()
-                oldGroups.forEach { groupDao.delete(it) }
-                for ((order, group) in snapshot.groups.withIndex()) {
-                    val restored = group.settings.copy(
-                        userOrder = order,
-                        isBuiltin = group.settings.isBuiltin && group.settings.subscriptionUrl in trustedBuiltins,
-                    )
-                    val groupId = groupDao.insert(restored)
-                    group.id?.let { groupMapping[it] = groupId }
-                    for (profile in group.profiles) {
-                        mapping[profile.id] = profileDao.insert(profile.row.copy(groupId = groupId))
-                    }
-                }
+                val (mapping, groupMapping) = restoreGroups(snapshot.groups, trustedBuiltins, groupDao, profileDao)
                 chainDao.replace(snapshot.chain.map { mapping.getValue(it) })
                 val picked = snapshot.selected
                 val newId = picked?.let { if (it < 0) it else mapping.getValue(it) }
@@ -204,6 +190,30 @@ class SingboxBackupStore @Inject constructor(
         }
         return PortableProfileJson.encode(bean)
     }
+}
+
+private suspend fun restoreGroups(
+    groups: List<ImportedGroup>,
+    trustedBuiltins: Set<String>,
+    groupDao: SubscriptionGroupDao,
+    profileDao: ProxyProfileDao,
+): Pair<Map<Long, Long>, Map<Long, Long>> {
+    val mapping = mutableMapOf<Long, Long>()
+    val groupMapping = mutableMapOf<Long, Long>()
+    val oldGroups = groupDao.getAll()
+    oldGroups.forEach { groupDao.delete(it) }
+    for ((order, group) in groups.withIndex()) {
+        val restored = group.settings.copy(
+            userOrder = order,
+            isBuiltin = group.settings.isBuiltin && group.settings.subscriptionUrl in trustedBuiltins,
+        )
+        val groupId = groupDao.insert(restored)
+        group.id?.let { groupMapping[it] = groupId }
+        for (profile in group.profiles) {
+            mapping[profile.id] = profileDao.insert(profile.row.copy(groupId = groupId))
+        }
+    }
+    return mapping to groupMapping
 }
 
 private class ImportedRow(val id: Long, val row: ProxyProfile)
