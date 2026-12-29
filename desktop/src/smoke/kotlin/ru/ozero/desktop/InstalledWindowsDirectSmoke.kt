@@ -112,12 +112,16 @@ internal object InstalledWindowsDirectSmoke {
         "sing-box executable is not installed or bundled." -> "executable-unavailable"
         "sing-box executable is not executable." -> "executable-not-executable"
         "sing-box configuration is empty." -> "config-empty"
-        "Could not validate config (IOException; win32=5)." -> "validation-access-denied"
-        "Could not validate config (IOException; win32=2)." -> "validation-file-missing"
-        "Could not validate config (IOException; win32=3)." -> "validation-path-missing"
-        "Could not validate config (IOException; win32=193)." -> "validation-invalid-executable"
-        "Could not validate config (IOException; win32=740)." -> "validation-elevation-required"
         "Could not validate config (IOException)." -> "validation-io"
+        "Could not launch config validation (IOException)." -> "validation-launch-io"
+        "Could not launch config validation (AccessDeniedException)." -> "validation-launch-other-io"
+        "Could not launch config validation (NoSuchFileException)." -> "validation-launch-other-io"
+        "Could not launch config validation (FileSystemException)." -> "validation-launch-other-io"
+        "Could not validate config (output; IOException)." -> "validation-output-io"
+        "Could not validate config (stdin-open; IOException)." -> "validation-stdin-open-io"
+        "Could not validate config (stdin-write; IOException)." -> "validation-stdin-write-io"
+        "Could not validate config (stdin-close; IOException)." -> "validation-stdin-close-io"
+        "Could not validate config (wait; IOException)." -> "validation-wait-io"
         "Could not validate config (SecurityException)." -> "validation-security"
         "Could not validate config (IllegalStateException)." -> "validation-state"
         "Could not validate config (IllegalArgumentException)." -> "validation-argument"
@@ -147,18 +151,32 @@ internal object InstalledWindowsDirectSmoke {
         "Windows broker is already in use" -> "broker-busy"
         "The Windows policy SOCKS listener did not match the sing-box process." -> "listener"
         "sing-box or an engine target exited before protected routes were installed." -> "early-exit"
-        else -> when {
+        else -> validationWin32Category(message) ?: when {
             message?.matches(Regex("sing-box config rejected \\(exit -?[0-9]+\\)\\.")) == true -> "config-rejected"
             message?.matches(Regex("sing-box exited during startup \\(exit -?[0-9]+\\)\\.")) == true -> "process-exit"
             message?.matches(Regex("Could not validate config \\([A-Za-z0-9_]+\\)\\.")) == true -> "validation-error"
-            message?.matches(Regex("Could not validate config \\(IOException; win32=[0-9]{1,5}\\)\\.")) == true ->
-                "validation-win32-other"
             message?.matches(Regex("Could not create config \\([A-Za-z0-9_]+\\)\\.")) == true -> "config-create-error"
             message?.matches(Regex("Could not start sing-box \\([A-Za-z0-9_]+\\)\\.")) == true -> "process-start-error"
             message?.matches(Regex("Could not start sing-box \\(IOException; win32=[0-9]{1,5}\\)\\.")) == true ->
                 "process-start-error"
             else -> null
         }
+    }
+
+    private fun validationWin32Category(message: String?): String? {
+        val match = Regex(
+            "Could not (validate config|launch config validation) \\(IOException; win32=([0-9]{1,5})\\)\\.",
+        ).matchEntire(message ?: return null) ?: return null
+        val prefix = if (match.groupValues[1] == "validate config") "validation" else "validation-launch"
+        val reason = when (match.groupValues[2]) {
+            "2" -> "file-missing"
+            "3" -> "path-missing"
+            "5" -> "access-denied"
+            "193" -> "invalid-executable"
+            "740" -> "elevation-required"
+            else -> "win32-other"
+        }
+        return "$prefix-$reason"
     }
 
     private fun verifyDns() {

@@ -627,6 +627,7 @@ def exercise(uid, launcher, groups=False, gfvpn=False, prepare_https=None, cover
         wait_ipv6_ready(client)
         command = [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
                    "HOME=" + user.pw_dir, *runtime_environment, "OZERO_INSTALLED_POLICY_LAB=1",
+                   "OZERO_INSTALLED_POLICY_DIRECT_NFT=" + ("1" if static else "0"),
                    "OZERO_INSTALLED_POLICY_GROUPS=" + ("1" if groups else "0"),
                    "OZERO_INSTALLED_POLICY_GFVPN_SECONDARY=" + ("1" if gfvpn else "0")]
         if https_fixture is not None:

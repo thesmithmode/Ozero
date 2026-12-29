@@ -6,6 +6,7 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import ru.ozero.desktop.InstalledLinuxVpnLifecycleSmoke.RunDependencies
+import ru.ozero.desktop.engines.fptn.FptnCredentialRejected
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.fptn.FptnDesktopToken
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
@@ -85,12 +86,16 @@ internal object InstalledLinuxFptnPolicySmoke {
         check(result == FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP) {
             "Wrong FPTN credentials did not fail with completed native cleanup"
         }
-        check(connection.snapshot().diagnosticFailure?.message == "FPTN authentication failed") {
-            "The native FPTN authentication failure was not observed"
-        }
+        requireCredentialRejection(connection.snapshot().diagnosticFailure)
         check(connection.disconnectAndWait())
         requirePhysical(dependencies, httpPorts.first())
         println("OZERO_INSTALLED_FPTN_AUTH_FAILURE_CLEANUP_OK")
+    }
+
+    internal fun requireCredentialRejection(failure: Throwable?) {
+        check(failure is FptnCredentialRejected) {
+            "The native FPTN credential rejection was not observed (${fptnSmokeFailureCategory(failure)})"
+        }
     }
 
     private fun verifyCycle(

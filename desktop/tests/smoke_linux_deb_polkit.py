@@ -515,6 +515,19 @@ def require_lifecycle_evidence(result, submitted, markers):
         raise RuntimeError("The installed VPN did not establish and clean up through actual Polkit")
 
 
+def lifecycle_failure_category(message):
+    return {
+        "Stored authorization unexpectedly prompted again": "STORED_AUTHORIZATION_PROMPTED",
+        "Authentic Polkit VPN lifecycle did not finish": "LIFECYCLE_TIMEOUT",
+        "Authentication window lookup failed": "WINDOW_LOOKUP_FAILED",
+        "More than one authentication window is visible": "MULTIPLE_AUTH_WINDOWS",
+        "Could not verify authentication process identity": "AGENT_IDENTITY_UNAVAILABLE",
+        "Authentication window lacks its process identity": "WINDOW_PID_MISSING",
+        "The packaged launcher has already exited": "LAUNCHER_EXITED",
+        "The authentication window belongs to a different executable": "AGENT_EXECUTABLE_MISMATCH",
+    }.get(message)
+
+
 def run_lifecycle(launcher, password, namespace):
     require_private_network(namespace)
     require_active_session()
@@ -667,6 +680,33 @@ class FixtureAccountCleanupError(RuntimeError):
     """Fixed cleanup stages, not raw account names, argv or command output."""
 
 
+def revoke_fixture_authorization(user, home, expected_gid, account):
+    current = synthetic_account(user, home, expected_gid)
+    if current is None or current.pw_uid != account.pw_uid:
+        raise FixtureAccountCleanupError("ACCOUNT_IDENTITY_CHANGED")
+    name = "49-ozero-vpn-" + str(account.pw_uid) + ".rules"
+    # The maintenance command also removes a legacy record. Never touch one
+    # that could predate this fixture's freshly created account.
+    if os.path.lexists("/etc/polkit-1/rules.d/" + name):
+        raise FixtureAccountCleanupError("LEGACY_GRANT_PRESENT")
+    grant = "/var/lib/ozero/authorizations/" + name
+    if not os.path.lexists(grant):
+        return
+    try:
+        verified = subprocess.run(["/usr/libexec/ozero/ozero-auth-verify", user],
+                                  timeout=15, check=False, capture_output=True)
+        if verified.returncode != 0:
+            raise FixtureAccountCleanupError("GRANT_IDENTITY_MISMATCH")
+        result = subprocess.run(["/usr/libexec/ozero/ozero-net-helper", "revoke-authorization",
+                                 str(account.pw_uid)], timeout=15, check=False, capture_output=True)
+    except subprocess.TimeoutExpired:
+        raise FixtureAccountCleanupError("GRANT_REVOCATION_TIMEOUT") from None
+    except OSError:
+        raise FixtureAccountCleanupError("GRANT_REVOCATION_EXEC_FAILED") from None
+    if result.returncode != 0 or os.path.lexists(grant):
+        raise FixtureAccountCleanupError("GRANT_REVOCATION_FAILED")
+
+
 def retire_fixture_account(user, home, expected_gid, account):
     deadline = time.monotonic() + 20
     while True:
@@ -714,6 +754,10 @@ def cleanup_account(user, service_unit, login_unit, home, expected_gid):
         except OSError:
             failures.append(name + "_EXEC_FAILED")
     try:
+        revoke_fixture_authorization(user, home, expected_gid, account)
+    except FixtureAccountCleanupError as failure:
+        failures.append(str(failure))
+    try:
         retire_fixture_account(user, home, expected_gid, account)
     except FixtureAccountCleanupError as failure:
         failures.append(str(failure))
@@ -729,7 +773,7 @@ def cleanup_account(user, service_unit, login_unit, home, expected_gid):
 def report_retained_processes(pids):
     # No command lines, arbitrary process names, user names or PIDs in CI.
     categories = {
-        "Xvfb": "XVFB", "xdotool": "XDOTOOL", "Ozero": "LAUNCHER",
+        "Xvfb": "XVFB", "xdotool": "XDOTOOL", "Ozero": "LAUNCHER", "java": "JAVA",
         Path(AGENT).name[:15]: "AGENT", "pkexec": "PKEXEC", "dbus-daemon": "DBUS",
     }
     for pid in pids.split():
@@ -941,5 +985,6 @@ if __name__ == "__main__":
                 "The fixture cannot inspect its network sysfs view": "SYSFS_INSPECTION_FAILED",
                 "The fixture network sysfs differs from netlink": "SYSFS_NETLINK_MISMATCH",
             }
-            stage("OZERO_POLKIT_ERROR_" + known_failures.get(str(failure), "OTHER"))
+            category = lifecycle_failure_category(str(failure)) or known_failures.get(str(failure), "OTHER")
+            stage("OZERO_POLKIT_ERROR_" + category)
         raise SystemExit(1) from None

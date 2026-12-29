@@ -124,19 +124,6 @@ class DesktopSingboxProcess(
         useStdin = true,
     )
 
-    private class LaunchConfig(val directory: Path, val file: Path?, private val stdin: String?) {
-        val argument: String get() = file?.toString() ?: "stdin"
-
-        fun deliver(process: Process) {
-            val bytes = stdin?.toByteArray(StandardCharsets.UTF_8) ?: return
-            try {
-                process.outputStream.use { it.write(bytes) }
-            } finally {
-                bytes.fill(0)
-            }
-        }
-    }
-
     private val startupCoordinator = StartupCoordinator()
 
     private inner class StartupCoordinator {
@@ -244,6 +231,16 @@ class DesktopSingboxProcess(
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 failStartup(operation, "Sing-box validation failed (InterruptedException).", config)
+                return false
+            } catch (error: ValidationLaunchIOException) {
+                failStartup(
+                    operation,
+                    "Could not launch config validation (${safeProcessFailure(error.original)}).",
+                    config,
+                )
+                return false
+            } catch (error: ValidationStageIOException) {
+                failStartup(operation, "Could not validate config (${error.stage}; IOException).", config)
                 return false
             } catch (error: Exception) {
                 failStartup(operation, "Could not validate config (${safeProcessFailure(error)}).", config)
@@ -472,29 +469,38 @@ class DesktopSingboxProcess(
 
     private fun runCheck(input: LaunchConfig, operation: StartupOperation): CheckResult? {
         val config = input.file
-        val process = processStarter(
-            configuredProcessBuilder(
-                executable,
-                input.directory,
-                executable.toString(),
-                "check",
-                "-c",
-                input.argument,
-            ),
-        )
+        val process = try {
+            processStarter(
+                configuredProcessBuilder(
+                    executable,
+                    input.directory,
+                    executable.toString(),
+                    "check",
+                    "-c",
+                    input.argument,
+                ),
+            )
+        } catch (error: IOException) {
+            throw ValidationLaunchIOException(error)
+        }
         if (!attachProcess(operation, process)) {
             terminateProcess(process, config)
             return null
         }
+        var stage = "output"
         val timedOut = try {
             captureOutput(process)
             throwIfInterrupted()
-            input.deliver(process)
+            input.deliver(process) { stage = it }
+            stage = "wait"
             !process.waitFor(startupTimeoutSeconds, TimeUnit.SECONDS)
         } catch (error: InterruptedException) {
             Thread.currentThread().interrupt()
             terminateProcess(process, config)
             throw error
+        } catch (_: IOException) {
+            terminateProcess(process, config)
+            throw ValidationStageIOException(stage)
         } catch (error: Exception) {
             terminateProcess(process, config)
             throw error
@@ -580,17 +586,6 @@ class DesktopSingboxProcess(
         return stopped
     }
 
-    private class StartupOperation(val generation: Long) {
-        var process: Process? = null
-        var config: Path? = null
-    }
-
-    private data class StartReservation(
-        val operation: StartupOperation,
-        val staleConfigs: List<Path>,
-        val staleExitSignal: CompletableFuture<Int>?,
-    )
-
     private data class StopSnapshot(
         val processes: List<ProcessCleanup>,
         val configs: List<Path>,
@@ -600,8 +595,6 @@ class DesktopSingboxProcess(
     )
 
     private data class ProcessCleanup(val process: Process, val config: Path?)
-
-    private data class CheckResult(val timedOut: Boolean, val exitCode: Int?)
 
     data class Availability(
         val supportedOs: Boolean,
@@ -618,8 +611,42 @@ class DesktopSingboxProcess(
     }
 }
 
+private class StartupOperation(val generation: Long) {
+    var process: Process? = null
+    var config: Path? = null
+}
+
+private data class StartReservation(
+    val operation: StartupOperation,
+    val staleConfigs: List<Path>,
+    val staleExitSignal: CompletableFuture<Int>?,
+)
+
+private data class CheckResult(val timedOut: Boolean, val exitCode: Int?)
+
+private class LaunchConfig(val directory: Path, val file: Path?, private val stdin: String?) {
+    val argument: String get() = file?.toString() ?: "stdin"
+
+    fun deliver(process: Process, onStage: (String) -> Unit = {}) {
+        val bytes = stdin?.toByteArray(StandardCharsets.UTF_8) ?: return
+        try {
+            onStage("stdin-open")
+            process.outputStream.use {
+                onStage("stdin-write")
+                it.write(bytes)
+                onStage("stdin-close")
+            }
+        } finally {
+            bytes.fill(0)
+        }
+    }
+}
+
 private fun captureOutput(process: Process, onLine: (String) -> Unit = {}): Thread =
     drainSingboxOutput(process.inputStream, onLine)
+
+private class ValidationLaunchIOException(val original: IOException) : IOException()
+private class ValidationStageIOException(val stage: String) : IOException()
 
 /** Retain only a bounded Windows error code; process errors can contain private paths. */
 internal fun safeProcessFailure(error: Exception): String {

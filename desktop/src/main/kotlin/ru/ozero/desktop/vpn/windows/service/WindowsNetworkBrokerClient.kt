@@ -145,8 +145,14 @@ class WindowsNetworkBrokerClient internal constructor(
         }
 
     override fun activate(plan: RoutePlan): AutoCloseable {
-        if (activeLease != null) return attachRoutes(plan)
         require(plan.fwmark == null) { "Windows network broker rejects Linux route plans" }
+        if (activeLease != null) {
+            val existing = synchronized(this) {
+                if (networkStarting) throw RouteConfigurationException("Windows network service is already in use")
+                checkNotNull(activeLease) { "The Windows service lease is no longer active" }
+            }
+            return existing.attachRoutes(plan)
+        }
         require(plan.warpTelegramRoutes.isEmpty()) {
             "WARP route targets require an active typed WARP egress lease"
         }
@@ -156,19 +162,6 @@ class WindowsNetworkBrokerClient internal constructor(
                 activateRoutes(plan, borrowed, consume)
             }
         }
-    }
-
-    private fun attachRoutes(plan: RoutePlan): AutoCloseable {
-        require(plan.fwmark == null) { "Windows network broker rejects Linux route plans" }
-        val existing = synchronized(this) {
-            if (networkStarting) throw RouteConfigurationException("Windows network service is already in use")
-            checkNotNull(activeLease) { "The Windows service lease is no longer active" }
-        }
-        require(existing.warpEgressOnly) { "A policy route cannot attach to this Windows service lease" }
-        require(plan.warpTelegramRoutes.isNotEmpty()) {
-            "Only a WARP policy route plan can attach to the active WARP egress lease"
-        }
-        return existing.attachWarpPolicy(plan)
     }
 
     private fun activateRoutes(
@@ -563,9 +556,10 @@ class WindowsNetworkBrokerClient internal constructor(
         return { lease.verify(WindowsVerifiedLeaseKind.HEV, expectedInterfaceName) }
     }
 
+    fun healthCheck() = healthCheck(UUID.randomUUID()) {}
+
     /** Authenticated transport check; stage names and request ID link the trace to the service journal. */
-    @JvmOverloads
-    fun healthCheck(requestId: UUID = UUID.randomUUID(), onStage: (String) -> Unit = {}) {
+    internal fun healthCheck(requestId: UUID, onStage: (String) -> Unit) {
         val reportStage: (String) -> Unit = { stage -> runCatching { onStage(stage) } }
         val active = activeLease
         if (active != null) {
@@ -1426,6 +1420,14 @@ internal interface WindowsBrokerHandover {
 private object WindowsSystemBrokerHandover : WindowsBrokerHandover {
     override fun <T> run(consent: Boolean, onStage: (String) -> Unit, start: () -> T): T =
         WindowsNativeVpnHandover.withHandover(consent, onStage, start)
+}
+
+private fun WindowsNetworkBrokerClient.BrokerLease.attachRoutes(plan: RoutePlan): AutoCloseable {
+    require(warpEgressOnly) { "A policy route cannot attach to this Windows service lease" }
+    require(plan.warpTelegramRoutes.isNotEmpty()) {
+        "Only a WARP policy route plan can attach to the active WARP egress lease"
+    }
+    return attachWarpPolicy(plan)
 }
 
 private fun retireFailedPipe(connection: WindowsBrokerPipe, failure: Throwable) {

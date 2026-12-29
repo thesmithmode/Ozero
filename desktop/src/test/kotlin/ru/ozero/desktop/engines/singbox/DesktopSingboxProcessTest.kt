@@ -27,7 +27,7 @@ class DesktopSingboxProcessTest {
             throw IOException("Cannot run program private-token: CreateProcess error=5, Access is denied")
         })
         val result = runtime.start("{}", directory) as DesktopSingboxProcess.State.Failed
-        assertEquals("Could not validate config (IOException; win32=5).", result.message)
+        assertEquals("Could not launch config validation (IOException; win32=5).", result.message)
         assertEquals("IOException", safeProcessFailure(IOException("CreateProcess error=999999, private-token")))
         assertEquals("IOException", safeProcessFailure(IOException("private-token")))
         assertEquals(
@@ -35,6 +35,28 @@ class DesktopSingboxProcessTest {
             safeProcessFailure(IllegalStateException("CreateProcess error=5, private")),
         )
         runtime.close()
+    }
+
+    @Test
+    fun `validation launch IO without a Windows code reports only its stage`(@TempDir directory: Path) {
+        val executable = Files.writeString(directory.resolve("sing-box"), "fixture")
+        executable.toFile().setExecutable(true)
+        val runtime = DesktopSingboxProcess(executable, processStarter = { throw IOException("private-token") })
+        val result = runtime.start("{}", directory) as DesktopSingboxProcess.State.Failed
+        assertEquals("Could not launch config validation (IOException).", result.message)
+        runtime.close()
+    }
+
+    @Test
+    fun `validation IO identifies output stdin and wait stages without exception text`(@TempDir directory: Path) {
+        val executable = Files.writeString(directory.resolve("sing-box"), "fixture")
+        executable.toFile().setExecutable(true)
+        for (stage in listOf("output", "stdin-open", "stdin-write", "stdin-close", "wait")) {
+            val runtime = DesktopSingboxProcess(executable, processStarter = { ValidationIoProcess(stage) })
+            val result = runtime.startFromStdin("{}", directory, { true }, 1_000) as DesktopSingboxProcess.State.Failed
+            assertEquals("Could not validate config ($stage; IOException).", result.message)
+            runtime.close()
+        }
     }
 
     @Test
@@ -278,6 +300,34 @@ class DesktopSingboxProcessTest {
         }
 
         override fun isAlive(): Boolean = alive
+    }
+
+    private class ValidationIoProcess(private val stage: String) : Process() {
+        override fun getOutputStream(): OutputStream {
+            if (stage == "stdin-open") throw IOException("private path")
+            return object : OutputStream() {
+                override fun write(value: Int) {
+                    if (stage == "stdin-write") throw IOException("private payload")
+                }
+                override fun close() {
+                    if (stage == "stdin-close") throw IOException("private path")
+                }
+            }
+        }
+        override fun getInputStream(): InputStream {
+            if (stage == "output") throw IOException("private path")
+            return ByteArrayInputStream(byteArrayOf())
+        }
+        override fun getErrorStream(): InputStream = ByteArrayInputStream(byteArrayOf())
+        override fun waitFor(): Int = 0
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+            if (stage == "wait") throw IOException("private endpoint")
+            return true
+        }
+        override fun exitValue(): Int = 0
+        override fun destroy() = Unit
+        override fun destroyForcibly(): Process = this
+        override fun isAlive(): Boolean = false
     }
 
     private class ExitedProcess(private val result: Int) : Process() {

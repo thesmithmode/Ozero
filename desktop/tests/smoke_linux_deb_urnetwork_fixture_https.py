@@ -9,6 +9,7 @@ socket; the only public egress is the existing unprivileged GitHub HTTPS relay.
 import argparse
 from contextlib import ExitStack
 import fcntl
+import http.client
 import ipaddress
 import json
 import os
@@ -224,6 +225,29 @@ def safe_peer_error(line):
 
 PEER_STAGES = {"channel_address", "channel_handoff"}
 CLIENT_STAGES = ("connect", "tls", "http")
+CLIENT_FAILURES = {"timeout", "eof", "http", "http_status", "io", "other"}
+
+
+def client_failure_category(error):
+    if isinstance(error, TimeoutError):
+        return "timeout"
+    if isinstance(error, EOFError):
+        return "eof"
+    if isinstance(error, http.client.HTTPException):
+        return "http"
+    if isinstance(error, OSError):
+        return "io"
+    if isinstance(error, RuntimeError) and str(error) == "Unexpected HTTP status from GitHub":
+        return "http_status"
+    return "other"
+
+
+def client_https(address):
+    try:
+        https.check_https(address, progress=lambda current: print(current, flush=True))
+    except Exception as error:
+        print("failure=" + client_failure_category(error), flush=True)
+        raise
 
 
 def write_peer_event(descriptor, event):
@@ -268,10 +292,19 @@ def safe_client_stage(text):
 def report_client_stage(stream):
     try:
         stream.seek(0)
-        result = safe_client_stage(stream.read(1025))
+        content = stream.read(1025)
+        lines = content.splitlines()
+        failure = lines[-1].removeprefix("failure=") if lines and lines[-1].startswith("failure=") else "none"
+        if failure in CLIENT_FAILURES:
+            content = "\n".join(lines[:-1])
+        else:
+            failure = "none"
+        result = safe_client_stage(content)
     except (OSError, ValueError):
         result = "unavailable"
+        failure = "unavailable"
     print("OZERO_URNETWORK_FIXTURE_CLIENT_STAGE=" + result, flush=True)
+    print("OZERO_URNETWORK_FIXTURE_CLIENT_FAILURE=" + failure, flush=True)
 
 
 def wait_peer_line(relay, expected, timeout):
@@ -472,7 +505,8 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
             urnet_before = tunnel_counters(client, "ozero-urnet")
             direct_before = direct_count(client)
             client_log = stack.enter_context(tempfile.TemporaryFile(mode="w+", encoding="ascii", errors="replace"))
-            client_probe = subprocess.Popen(probe.client_command(client, user.pw_name, "client_https", DESTINATION),
+            client_probe = subprocess.Popen([*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--",
+                                             *worker("client_https", DESTINATION)],
                                             stdout=client_log, stderr=subprocess.DEVNULL)
             stack.callback(lab.stop_process, client_probe)
             try:

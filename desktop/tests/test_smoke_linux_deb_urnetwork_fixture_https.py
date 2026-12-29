@@ -73,6 +73,14 @@ class UrnetworkFixtureHttpsTest(unittest.TestCase):
         for data in ("http\n", "connect\nconnect\n", "connect\nprivate.example\n", "x" * 1025):
             self.assertEqual("invalid", stage(data))
 
+    def test_client_failure_categories_do_not_expose_exception_messages(self):
+        classify = smoke["client_failure_category"]
+        self.assertEqual("timeout", classify(TimeoutError("private")))
+        self.assertEqual("eof", classify(EOFError("private")))
+        self.assertEqual("http", classify(smoke["http"].client.BadStatusLine("private")))
+        self.assertEqual("io", classify(OSError("private")))
+        self.assertEqual("other", classify(RuntimeError("private")))
+
     def test_peer_diagnostics_use_unlinked_fd_and_only_safe_categories(self):
         event = smoke["write_peer_event"]
         events = smoke["safe_peer_events"]

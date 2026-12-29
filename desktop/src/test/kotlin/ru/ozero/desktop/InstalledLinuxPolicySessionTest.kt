@@ -6,6 +6,7 @@ import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -139,6 +140,18 @@ class InstalledLinuxPolicySessionTest {
             val wrong = Lab()
             assertThrows(IllegalStateException::class.java) { wrong.verify(badMarker = destination) }
             assertEquals(destinations.take(index + 1), wrong.requests)
+        }
+    }
+
+    @Test
+    fun `direct nft lab selects only the static resolver`() {
+        val select = InstalledLinuxPolicyTunSmoke::staticLabResolver
+        assertTrue(select { if (it == "OZERO_INSTALLED_POLICY_DIRECT_NFT") "1" else null })
+        assertTrue(select { if (it == "OZERO_INSTALLED_STATIC_DNS_PROOF_LAB") "1" else null })
+        assertFalse(select { "0" })
+        InstalledLinuxPolicyTunSmoke.requireLabResolver(listOf("nameserver 192.0.2.2"), true)
+        assertThrows(IllegalStateException::class.java) {
+            InstalledLinuxPolicyTunSmoke.requireLabResolver(listOf("nameserver 127.0.0.53"), true)
         }
     }
 

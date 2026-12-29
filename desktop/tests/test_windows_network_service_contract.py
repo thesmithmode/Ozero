@@ -788,6 +788,15 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
                         "package:warp-rollback-route-query-launch-failed-createprocess-error-5",
                         "package:warp-rollback-route-query-launch-failed-unknown",
                         "package:warp-installed-cleanup-attempt-1-failed",
+                        *(f"package:direct-failed-{category}" for category in (
+                            "validation-launch-io", "validation-launch-access-denied",
+                            "validation-launch-file-missing", "validation-launch-path-missing",
+                            "validation-launch-invalid-executable", "validation-launch-elevation-required",
+                            "validation-launch-win32-other", "validation-launch-other-io",
+                            "validation-output-io", "validation-stdin-open-io", "validation-stdin-write-io",
+                            "validation-stdin-close-io", "validation-wait-io",
+                        )),
+                        "package:direct-failed-validation-launch-io-private-secret",
                         "package:failed type=IllegalStateException",
                         r"C:\\Users" r"\\runner\\secret.txt",
                         "https://private.example/profile?token=secret",
@@ -823,6 +832,14 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("package:warp-installed-cleanup-attempt-1-failed", summary)
         self.assertIn("package:warp-rollback-route-query-launch-failed-createprocess-error-5", summary)
         self.assertIn("package:warp-rollback-route-query-launch-failed-unknown", summary)
+        for category in (
+            "validation-launch-io", "validation-launch-access-denied", "validation-launch-file-missing",
+            "validation-launch-path-missing", "validation-launch-invalid-executable",
+            "validation-launch-elevation-required", "validation-launch-win32-other", "validation-launch-other-io",
+            "validation-output-io", "validation-stdin-open-io", "validation-stdin-write-io",
+            "validation-stdin-close-io", "validation-wait-io",
+        ):
+            self.assertIn(f"package:direct-failed-{category}", summary.split(", "))
         self.assertIn("package:failed type=IllegalStateException", summary)
         self.assertNotIn("secret", summary)
         self.assertNotIn("https://", summary)

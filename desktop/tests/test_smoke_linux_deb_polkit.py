@@ -12,6 +12,17 @@ import smoke_linux_deb_polkit as lab
 
 
 class PolkitFixtureTest(unittest.TestCase):
+    def test_lifecycle_failure_categories_do_not_disclose_unknown_details(self):
+        self.assertEqual(lab.lifecycle_failure_category("Stored authorization unexpectedly prompted again"),
+                         "STORED_AUTHORIZATION_PROMPTED")
+        self.assertEqual(lab.lifecycle_failure_category("Authentic Polkit VPN lifecycle did not finish"),
+                         "LIFECYCLE_TIMEOUT")
+        self.assertEqual(lab.lifecycle_failure_category("More than one authentication window is visible"),
+                         "MULTIPLE_AUTH_WINDOWS")
+        self.assertEqual(lab.lifecycle_failure_category("The packaged launcher has already exited"),
+                         "LAUNCHER_EXITED")
+        self.assertIsNone(lab.lifecycle_failure_category("private process or credential"))
+
     def test_only_categorical_markers_are_forwarded(self):
         raw = "\n".join([
             "a private token or password",
@@ -141,10 +152,11 @@ class PolkitFixtureTest(unittest.TestCase):
                 lab.read_fixture_password(io.BytesIO(invalid))
 
     def test_retained_process_diagnostics_never_emit_names_or_pids(self):
-        with patch.object(lab.Path, "read_bytes", side_effect=[b"Xvfb\n", b"private-data\n", FileNotFoundError]), \
+        with patch.object(lab.Path, "read_bytes", side_effect=[b"Xvfb\n", b"java\n", b"private-data\n", FileNotFoundError]), \
              patch.object(lab, "stage") as stage:
-            lab.report_retained_processes("123\n456\n789\n")
+            lab.report_retained_processes("123\n456\n789\n101\n")
         self.assertEqual(stage.call_args_list, [call("OZERO_POLKIT_RETAINED_XVFB"),
+                                                call("OZERO_POLKIT_RETAINED_JAVA"),
                                                 call("OZERO_POLKIT_RETAINED_OTHER")])
 
     def test_session_env_alone_never_proves_actual_local_seat(self):
@@ -275,12 +287,37 @@ class PolkitFixtureTest(unittest.TestCase):
         with patch.object(lab, "synthetic_account", return_value=account), \
              patch.object(lab.subprocess, "run", side_effect=[
                  lab.subprocess.TimeoutExpired("private", 15), SimpleNamespace(returncode=1),
-             ]), patch.object(lab, "retire_fixture_account") as retire, patch.object(lab, "stage") as stage, \
+             ]), patch.object(lab, "revoke_fixture_authorization"), \
+             patch.object(lab, "retire_fixture_account") as retire, patch.object(lab, "stage") as stage, \
              self.assertRaisesRegex(lab.FixtureAccountCleanupError, "ACCOUNT_CLEANUP_FAILED"):
             lab.cleanup_account("synthetic", "service", "login", lab.Path("/fixture/home"), 1234)
         retire.assert_called_once_with("synthetic", lab.Path("/fixture/home"), 1234, account)
         self.assertIn("OZERO_POLKIT_ACCOUNT_CLEANUP_UNIT_STOP_TIMEOUT",
                       [call.args[0] for call in stage.call_args_list])
+
+    def test_fixture_grant_is_revoked_only_after_identity_and_content_verification(self):
+        account = SimpleNamespace(pw_uid=1234)
+        with patch.object(lab, "synthetic_account", return_value=account), \
+             patch.object(lab.os.path, "lexists", side_effect=[False, True, False]), \
+             patch.object(lab.subprocess, "run", side_effect=[SimpleNamespace(returncode=0),
+                                                               SimpleNamespace(returncode=0)]) as command:
+            lab.revoke_fixture_authorization("synthetic", lab.Path("/fixture/home"), 1234, account)
+        self.assertEqual([entry.args[0] for entry in command.call_args_list], [
+            ["/usr/libexec/ozero/ozero-auth-verify", "synthetic"],
+            ["/usr/libexec/ozero/ozero-net-helper", "revoke-authorization", "1234"],
+        ])
+
+    def test_fixture_does_not_revoke_foreign_or_unverifiable_grants(self):
+        account = SimpleNamespace(pw_uid=1234)
+        for paths, result, identity in (([True], 0, account), ([False, True], 1, account),
+                                        ([], 0, SimpleNamespace(pw_uid=4321))):
+            with self.subTest(paths=paths, result=result), \
+                 patch.object(lab, "synthetic_account", return_value=identity), \
+                 patch.object(lab.os.path, "lexists", side_effect=paths), \
+                 patch.object(lab.subprocess, "run", return_value=SimpleNamespace(returncode=result)) as command, \
+                 self.assertRaises(lab.FixtureAccountCleanupError):
+                lab.revoke_fixture_authorization("synthetic", lab.Path("/fixture/home"), 1234, account)
+            self.assertFalse(any("revoke-authorization" in entry.args[0] for entry in command.call_args_list))
 
 
 if __name__ == "__main__":

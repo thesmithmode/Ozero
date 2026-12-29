@@ -131,6 +131,18 @@ class FptnPrePublicationCleanupTest {
         }
     }
 
+    @Test
+    fun `native credential rejection remains typed and retires the host without acquiring a tunnel`() {
+        val child = ExitingHost(eventStream = "{\"event\":\"ERROR\",\"code\":10}\n".byteInputStream())
+        exercise(launch = { child }) { connection, result ->
+            assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP, result)
+            assertTrue(connection.snapshot().diagnosticFailure is FptnCredentialRejected)
+            assertEquals(emptyList<String>(), operations())
+            assertFalse(child.isAlive)
+            assertFalse(Files.exists(workspace))
+        }
+    }
+
     @ParameterizedTest
     @CsvSource("2,0,0", "3,1,0", "5,0,1", "9,1,1", "3,2,2")
     fun `native error retains a retryable process and tunnel until both acknowledge shutdown`(
