@@ -854,6 +854,100 @@ def route_selects_interface(route, egress_interface):
     )
 
 
+def read_bridge_route_entries(family, label, table_index, log_file):
+    routes_result = run(["ip", "-j", family, "route", "show", "table", str(table_index)], check=False)
+    if is_missing_fib_table(routes_result, label):
+        route_entries = []
+    elif routes_result.returncode != 0:
+        details = " ".join((routes_result.stdout + " " + routes_result.stderr).split())
+        raise RuntimeError(
+            f"The {label} Bridge route table could not be inspected: "
+            f"{details or 'no command output'}; sing-box log tail: {recent_process_log(log_file)}"
+        )
+    else:
+        try:
+            route_entries = json.loads(routes_result.stdout)
+        except (json.JSONDecodeError, RecursionError):
+            raise RuntimeError(
+                f"The {label} Bridge route table returned invalid JSON; "
+                f"sing-box log tail: {recent_process_log(log_file)}"
+            ) from None
+        if not isinstance(route_entries, list) or any(not isinstance(entry, dict) for entry in route_entries):
+            raise RuntimeError(
+                f"The {label} Bridge route table returned an invalid shape; "
+                f"sing-box log tail: {recent_process_log(log_file)}"
+            )
+    return route_entries
+
+
+def read_bridge_policy_rules(family, label, log_file):
+    rules_result = run(["ip", "-j", family, "rule", "show"], check=False)
+    if rules_result.returncode != 0:
+        details = " ".join((rules_result.stdout + " " + rules_result.stderr).split())
+        raise RuntimeError(
+            f"The {label} Bridge policy rules could not be inspected: "
+            f"{details or 'no command output'}; sing-box log tail: {recent_process_log(log_file)}"
+        )
+    try:
+        rules = json.loads(rules_result.stdout)
+    except (json.JSONDecodeError, RecursionError):
+        raise RuntimeError(
+            f"The {label} Bridge policy rules returned invalid JSON; "
+            f"sing-box log tail: {recent_process_log(log_file)}"
+        ) from None
+    if not isinstance(rules, list) or any(not isinstance(rule, dict) for rule in rules):
+        raise RuntimeError(
+            f"The {label} Bridge policy rules returned an invalid shape; "
+            f"sing-box log tail: {recent_process_log(log_file)}"
+        )
+
+    return rules
+
+
+def observe_bridge_family(
+    family, label, address_family, destination, peer_destination, bridge_tun_name,
+    egress_interface, table_index, rule_index, log_file, observations,
+):
+    rules = read_bridge_policy_rules(family, label, log_file)
+
+    def number(rule, key, fallback):
+        value = rule.get(key, rule.get(fallback))
+        if isinstance(value, str) and value.isdecimal():
+            return int(value)
+        return value
+
+    route_rule = any(
+        number(rule, "priority", "pref") == rule_index
+        and number(rule, "table", "lookup") == table_index
+        and rule.get("iif") == bridge_tun_name
+        for rule in rules
+    )
+    main_rule = any(
+        number(rule, "priority", "pref") == rule_index + 1
+        and number(rule, "table", "lookup") in (254, "main")
+        and is_host_rule_destination(rule, destination, address_family)
+        for rule in rules
+    )
+    route_entries = read_bridge_route_entries(family, label, table_index, log_file)
+    egress_route_ready = bridge_route_selects_egress(route_entries, peer_destination, egress_interface)
+    observations[label] = {
+        "rules": [
+            rule
+            for rule in rules
+            if number(rule, "priority", "pref") == rule_index
+            or number(rule, "priority", "pref") == rule_index + 1
+            or rule.get("iif") == bridge_tun_name
+        ],
+        "routeTable": route_entries[:32],
+        "expected": {
+            "routeRule": route_rule,
+            "hostRule": main_rule,
+            "egressRouteReady": egress_route_ready,
+        },
+    }
+    return bool(route_rule and main_rule and egress_route_ready)
+
+
 def wait_for_bridge_rules_and_tables(
     bridge_tun_name, egress_interface, table_index, rule_index, process, log_file, timeout=15
 ):
@@ -870,83 +964,10 @@ def wait_for_bridge_rules_and_tables(
             ("-4", "ipv4", 4, BRIDGE_HOST_IPV4, PEER_IPV4),
             ("-6", "ipv6", 6, BRIDGE_HOST_IPV6, PEER_IPV6),
         ):
-            rules_result = run(["ip", "-j", family, "rule", "show"], check=False)
-            if rules_result.returncode != 0:
-                details = " ".join((rules_result.stdout + " " + rules_result.stderr).split())
-                raise RuntimeError(
-                    f"The {label} Bridge policy rules could not be inspected: "
-                    f"{details or 'no command output'}; sing-box log tail: {recent_process_log(log_file)}"
-                )
-            try:
-                rules = json.loads(rules_result.stdout)
-            except (json.JSONDecodeError, RecursionError):
-                raise RuntimeError(
-                    f"The {label} Bridge policy rules returned invalid JSON; "
-                    f"sing-box log tail: {recent_process_log(log_file)}"
-                ) from None
-            if not isinstance(rules, list) or any(not isinstance(rule, dict) for rule in rules):
-                raise RuntimeError(
-                    f"The {label} Bridge policy rules returned an invalid shape; "
-                    f"sing-box log tail: {recent_process_log(log_file)}"
-                )
-
-            def number(rule, key, fallback):
-                value = rule.get(key, rule.get(fallback))
-                if isinstance(value, str) and value.isdecimal():
-                    return int(value)
-                return value
-
-            route_rule = any(
-                number(rule, "priority", "pref") == rule_index
-                and number(rule, "table", "lookup") == table_index
-                and rule.get("iif") == bridge_tun_name
-                for rule in rules
-            )
-            main_rule = any(
-                number(rule, "priority", "pref") == rule_index + 1
-                and number(rule, "table", "lookup") in (254, "main")
-                and is_host_rule_destination(rule, destination, address_family)
-                for rule in rules
-            )
-            routes_result = run(["ip", "-j", family, "route", "show", "table", str(table_index)], check=False)
-            if is_missing_fib_table(routes_result, label):
-                route_entries = []
-            elif routes_result.returncode != 0:
-                details = " ".join((routes_result.stdout + " " + routes_result.stderr).split())
-                raise RuntimeError(
-                    f"The {label} Bridge route table could not be inspected: "
-                    f"{details or 'no command output'}; sing-box log tail: {recent_process_log(log_file)}"
-                )
-            else:
-                try:
-                    route_entries = json.loads(routes_result.stdout)
-                except (json.JSONDecodeError, RecursionError):
-                    raise RuntimeError(
-                        f"The {label} Bridge route table returned invalid JSON; "
-                        f"sing-box log tail: {recent_process_log(log_file)}"
-                    ) from None
-                if not isinstance(route_entries, list) or any(not isinstance(entry, dict) for entry in route_entries):
-                    raise RuntimeError(
-                        f"The {label} Bridge route table returned an invalid shape; "
-                        f"sing-box log tail: {recent_process_log(log_file)}"
-                    )
-            egress_route_ready = bridge_route_selects_egress(route_entries, peer_destination, egress_interface)
-            observations[label] = {
-                "rules": [
-                    rule
-                    for rule in rules
-                    if number(rule, "priority", "pref") == rule_index
-                    or number(rule, "priority", "pref") == rule_index + 1
-                    or rule.get("iif") == bridge_tun_name
-                ],
-                "routeTable": route_entries[:32],
-                "expected": {
-                    "routeRule": route_rule,
-                    "hostRule": main_rule,
-                    "egressRouteReady": egress_route_ready,
-                },
-            }
-            if not route_rule or not main_rule or not egress_route_ready:
+            if not observe_bridge_family(
+                family, label, address_family, destination, peer_destination, bridge_tun_name,
+                egress_interface, table_index, rule_index, log_file, observations,
+            ):
                 ready = False
         if ready:
             return
@@ -1234,6 +1255,241 @@ def stop_process(process):
         return f"killed after graceful shutdown timeout (exit {process.returncode})"
 
 
+def wait_for_bridge_test_tun(tun_name, singbox_process, log_file):
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline and not interface_exists(tun_name):
+        if singbox_process.poll() is not None:
+            log_file.flush()
+            log_file.seek(0)
+            raise RuntimeError(
+                "sing-box exited before TUN initialization: "
+                + log_file.read().decode("utf-8", errors="replace")[-8000:]
+            )
+        time.sleep(0.2)
+    if not interface_exists(tun_name):
+        raise RuntimeError("sing-box did not create its Bridge test TUN")
+
+
+def verify_bridge_ipv4_traffic(singbox_process, log_file, diagnostics_context):
+    fake4 = dns_query(BRIDGE_DOMAIN, 1, DNS_IPV4)
+    if ipaddress.ip_address(fake4) not in ipaddress.ip_network(FAKE_IPV4_RANGE):
+        raise RuntimeError("A query through sing-box did not return an IPv4 FakeIP")
+    response4 = fetch_positive(
+        fake4,
+        BRIDGE_DOMAIN,
+        "IPv4 FakeIP a.test",
+        log_file,
+        diagnostics_context=diagnostics_context,
+    )
+    if not response4.endswith(MARKER4):
+        raise RuntimeError("IPv4 FakeIP traffic did not reach the isolated Bridge peer")
+    fake4_sniff = dns_query(SNIFF_DOMAIN, 1, DNS_IPV4)
+    response4_sniff = fetch_positive(
+        fake4_sniff,
+        SNIFF_DOMAIN,
+        "IPv4 FakeIP c.test",
+        log_file,
+        diagnostics_context=diagnostics_context,
+    )
+    if not response4_sniff.endswith(MARKER4):
+        raise RuntimeError("IPv4 FakeIP c.test traffic did not reach the isolated Bridge peer")
+    fake4_ip_rule = dns_query(IP_DOMAIN, 1, DNS_IPV4)
+    assert_blocked(fake4_ip_rule, IP_DOMAIN, singbox_process)
+
+
+def verify_bridge_ipv6_traffic(singbox_process, log_file, diagnostics_context):
+    fake6 = dns_query(BRIDGE_DOMAIN, 28, DNS_IPV6)
+    if ipaddress.ip_address(fake6) not in ipaddress.ip_network(FAKE_IPV6_RANGE):
+        raise RuntimeError("A query through sing-box did not return an IPv6 FakeIP")
+    response6 = fetch_positive(
+        fake6,
+        BRIDGE_DOMAIN,
+        "IPv6 FakeIP a.test",
+        log_file,
+        diagnostics_context=diagnostics_context,
+    )
+    if not response6.endswith(MARKER6):
+        raise RuntimeError("IPv6 FakeIP traffic did not reach the isolated Bridge peer")
+    fake6_sniff = dns_query(SNIFF_DOMAIN, 28, DNS_IPV6)
+    response6_sniff = fetch_positive(
+        fake6_sniff,
+        SNIFF_DOMAIN,
+        "IPv6 FakeIP c.test",
+        log_file,
+        diagnostics_context=diagnostics_context,
+    )
+    if not response6_sniff.endswith(MARKER6):
+        raise RuntimeError("IPv6 FakeIP c.test traffic did not reach the isolated Bridge peer")
+    fake6_ip_rule = dns_query(IP_DOMAIN, 28, DNS_IPV6)
+    assert_blocked(fake6_ip_rule, IP_DOMAIN, singbox_process)
+
+
+def cleanup_bridge_interfaces(
+    owned_tunnel_guard, tun_name, bridge_interface_created, bridge_tun_name, tun_interface_created,
+    bridge_resources_started, log_file, table_index, rule_index, shutdown, cleanup_status,
+):
+    try:
+        if owned_tunnel_guard:
+            remove_tunnel_capture_guard(owned_tunnel_guard, tun_name)
+    finally:
+        if bridge_interface_created or interface_exists(bridge_tun_name):
+            remove_interface_if_present(bridge_tun_name)
+        if tun_interface_created:
+            remove_interface_if_present(tun_name)
+        if interface_exists(bridge_tun_name):
+            raise RuntimeError("The sing-box Bridge TUN interface could not be removed")
+        if interface_exists(tun_name):
+            raise RuntimeError("The sing-box test TUN interface could not be removed")
+        if bridge_resources_started:
+            log_file.flush()
+            log_file.seek(0)
+            process_log = log_file.read().decode("utf-8", errors="replace")[-8000:]
+            verify_bridge_slots_clean(
+                table_index, rule_index, shutdown=shutdown, process_log=process_log,
+                cleanup_status=cleanup_status,
+            )
+
+
+def cleanup_bridge_shutdown(
+    singbox_process, bridge_resources_started, table_index, rule_index, owned_tunnel_guard,
+    tun_name, bridge_interface_created, bridge_tun_name, tun_interface_created, log_file,
+):
+    shutdown = "unknown"
+    cleanup_status = "not-started"
+    try:
+        shutdown = stop_process(singbox_process)
+        if bridge_resources_started:
+            cleanup_status = "running"
+            try:
+                NETWORK_HELPER.cleanup_bridge_route_table(table_index)
+            except NETWORK_HELPER.HelperError as failure:
+                raise RuntimeError(f"Bridge route-table cleanup failed: {failure}") from failure
+            cleanup_status = "completed"
+    finally:
+        try:
+            cleanup_bridge_interfaces(
+                owned_tunnel_guard, tun_name, bridge_interface_created, bridge_tun_name,
+                tun_interface_created, bridge_resources_started, log_file, table_index,
+                rule_index, shutdown, cleanup_status,
+            )
+        finally:
+            log_file.close()
+
+
+def cleanup_bridge_process_smoke(
+    packet_traces, owned_routes, tun_name, singbox_process, bridge_resources_started,
+    table_index, rule_index, owned_tunnel_guard, bridge_interface_created,
+    bridge_tun_name, tun_interface_created, log_file,
+):
+    close_packet_traces(packet_traces)
+    try:
+        if owned_routes:
+            remove_test_routes(tun_name, owned_routes)
+    finally:
+        cleanup_bridge_shutdown(
+            singbox_process, bridge_resources_started, table_index, rule_index, owned_tunnel_guard,
+            tun_name, bridge_interface_created, bridge_tun_name, tun_interface_created, log_file,
+        )
+
+
+def run_bridge_process_smoke(
+    executable, tun_name, bridge_tun_name, host_interface, peer_interface, namespace,
+    table_index, rule_index, config,
+):
+    singbox_process = None
+    tun_interface_created = False
+    bridge_interface_created = False
+    bridge_resources_started = False
+    owned_routes = []
+    owned_tunnel_guard = []
+    packet_traces = []
+    with tempfile.TemporaryDirectory(prefix="ozero-bridge-fakeip-") as directory:
+        log_file = tempfile.TemporaryFile(mode="w+b")
+        config_path = os.path.join(directory, "config.json")
+        with open(config_path, "w", encoding="utf-8") as output:
+            json.dump(config, output)
+        try:
+            run([executable, "check", "-c", config_path])
+            singbox_process = subprocess.Popen(
+                [executable, "run", "-c", config_path],
+                stdin=subprocess.DEVNULL,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+                cwd=os.path.dirname(executable),
+            )
+            bridge_resources_started = True
+            wait_for_bridge_test_tun(tun_name, singbox_process, log_file)
+            tun_interface_created = True
+            wait_for_interface_up(tun_name, singbox_process, log_file)
+            install_tunnel_capture_guard(owned_tunnel_guard, tun_name)
+            install_test_routes(tun_name, owned_routes)
+            wait_for_interface_up(bridge_tun_name, singbox_process, log_file)
+            bridge_interface_created = True
+            wait_for_bridge_rules_and_tables(
+                bridge_tun_name,
+                host_interface,
+                table_index,
+                rule_index,
+                singbox_process,
+                log_file,
+            )
+
+            verify_bridge_egress_route(
+                PEER_IPV4, bridge_tun_name, host_interface, table_index, 4, log_file=log_file
+            )
+            verify_bridge_egress_route(
+                PEER_IPV6, bridge_tun_name, host_interface, table_index, 6, log_file=log_file
+            )
+
+            diagnostics_context = {
+                "bridge_tun_name": bridge_tun_name,
+                "tun_name": tun_name,
+                "egress_interface": host_interface,
+                "namespace": namespace,
+                "peer_interface": peer_interface,
+                "table_index": table_index,
+            }
+            packet_traces.extend((
+                start_packet_trace(None, host_interface),
+                start_packet_trace(namespace, peer_interface),
+            ))
+            diagnostics_context["packet_traces"] = packet_traces
+            verify_bridge_ipv4_traffic(singbox_process, log_file, diagnostics_context)
+            verify_bridge_ipv6_traffic(singbox_process, log_file, diagnostics_context)
+        finally:
+            cleanup_bridge_process_smoke(
+                packet_traces, owned_routes, tun_name, singbox_process, bridge_resources_started,
+                table_index, rule_index, owned_tunnel_guard, bridge_interface_created,
+                bridge_tun_name, tun_interface_created, log_file,
+            )
+
+
+def cleanup_bridge_peer(ownership, host_interface, namespace):
+    try:
+        if ownership["host_interface_created"] and interface_exists(host_interface):
+            run(["ip", "link", "del", "dev", host_interface], check=False)
+        if interface_exists(host_interface):
+            raise RuntimeError("The isolated peer interface could not be removed")
+    finally:
+        if ownership["namespace_created"]:
+            run(["ip", "netns", "del", namespace], check=False)
+            if namespace_exists(namespace):
+                raise RuntimeError("The isolated peer namespace could not be removed")
+
+
+def cleanup_bridge_peer_servers(server4, server6, owned_forward_rules, ownership, host_interface, namespace):
+    try:
+        try:
+            stop_process(server4)
+        finally:
+            remove_forward_allowance(owned_forward_rules)
+    finally:
+        try:
+            stop_process(server6)
+        finally:
+            cleanup_bridge_peer(ownership, host_interface, namespace)
+
+
 def run_linux_bridge_smoke(
     executable,
     tun_name,
@@ -1259,17 +1515,10 @@ def run_linux_bridge_smoke(
         raise RuntimeError(f"Bridge route-table preflight failed: {failure}") from failure
 
     config = build_config(tun_name, bridge_name, host_interface, table_index, rule_index)
-    singbox_process = None
     server4 = None
     server6 = None
-    tun_interface_created = False
-    bridge_interface_created = False
-    bridge_resources_started = False
     ownership = {"namespace_created": False, "host_interface_created": False}
-    owned_routes = []
-    owned_tunnel_guard = []
     owned_forward_rules = []
-    packet_traces = []
     try:
         setup_peer(namespace, host_interface, peer_interface, ownership)
         install_forward_allowance(owned_forward_rules, bridge_tun_name, host_interface)
@@ -1279,181 +1528,12 @@ def run_linux_bridge_smoke(
         server6 = start_http(namespace, PEER_IPV6, MARKER6)
         wait_for_http(server4, PEER_IPV4)
         wait_for_http(server6, PEER_IPV6)
-        with tempfile.TemporaryDirectory(prefix="ozero-bridge-fakeip-") as directory:
-            log_file = tempfile.TemporaryFile(mode="w+b")
-            config_path = os.path.join(directory, "config.json")
-            with open(config_path, "w", encoding="utf-8") as output:
-                json.dump(config, output)
-            try:
-                run([executable, "check", "-c", config_path])
-                singbox_process = subprocess.Popen(
-                    [executable, "run", "-c", config_path],
-                    stdin=subprocess.DEVNULL,
-                    stdout=log_file,
-                    stderr=subprocess.STDOUT,
-                    cwd=os.path.dirname(executable),
-                )
-                bridge_resources_started = True
-                deadline = time.monotonic() + 15
-                while time.monotonic() < deadline and not interface_exists(tun_name):
-                    if singbox_process.poll() is not None:
-                        log_file.flush()
-                        log_file.seek(0)
-                        raise RuntimeError(
-                            "sing-box exited before TUN initialization: "
-                            + log_file.read().decode("utf-8", errors="replace")[-8000:]
-                        )
-                    time.sleep(0.2)
-                if not interface_exists(tun_name):
-                    raise RuntimeError("sing-box did not create its Bridge test TUN")
-                tun_interface_created = True
-                wait_for_interface_up(tun_name, singbox_process, log_file)
-                install_tunnel_capture_guard(owned_tunnel_guard, tun_name)
-                install_test_routes(tun_name, owned_routes)
-                wait_for_interface_up(bridge_tun_name, singbox_process, log_file)
-                bridge_interface_created = True
-                wait_for_bridge_rules_and_tables(
-                    bridge_tun_name,
-                    host_interface,
-                    table_index,
-                    rule_index,
-                    singbox_process,
-                    log_file,
-                )
-
-                verify_bridge_egress_route(
-                    PEER_IPV4, bridge_tun_name, host_interface, table_index, 4, log_file=log_file
-                )
-                verify_bridge_egress_route(
-                    PEER_IPV6, bridge_tun_name, host_interface, table_index, 6, log_file=log_file
-                )
-
-                diagnostics_context = {
-                    "bridge_tun_name": bridge_tun_name,
-                    "tun_name": tun_name,
-                    "egress_interface": host_interface,
-                    "namespace": namespace,
-                    "peer_interface": peer_interface,
-                    "table_index": table_index,
-                }
-                packet_traces.extend((
-                    start_packet_trace(None, host_interface),
-                    start_packet_trace(namespace, peer_interface),
-                ))
-                diagnostics_context["packet_traces"] = packet_traces
-                fake4 = dns_query(BRIDGE_DOMAIN, 1, DNS_IPV4)
-                if ipaddress.ip_address(fake4) not in ipaddress.ip_network(FAKE_IPV4_RANGE):
-                    raise RuntimeError("A query through sing-box did not return an IPv4 FakeIP")
-                response4 = fetch_positive(
-                    fake4,
-                    BRIDGE_DOMAIN,
-                    "IPv4 FakeIP a.test",
-                    log_file,
-                    diagnostics_context=diagnostics_context,
-                )
-                if not response4.endswith(MARKER4):
-                    raise RuntimeError("IPv4 FakeIP traffic did not reach the isolated Bridge peer")
-                fake4_sniff = dns_query(SNIFF_DOMAIN, 1, DNS_IPV4)
-                response4_sniff = fetch_positive(
-                    fake4_sniff,
-                    SNIFF_DOMAIN,
-                    "IPv4 FakeIP c.test",
-                    log_file,
-                    diagnostics_context=diagnostics_context,
-                )
-                if not response4_sniff.endswith(MARKER4):
-                    raise RuntimeError("IPv4 FakeIP c.test traffic did not reach the isolated Bridge peer")
-                fake4_ip_rule = dns_query(IP_DOMAIN, 1, DNS_IPV4)
-                assert_blocked(fake4_ip_rule, IP_DOMAIN, singbox_process)
-
-                fake6 = dns_query(BRIDGE_DOMAIN, 28, DNS_IPV6)
-                if ipaddress.ip_address(fake6) not in ipaddress.ip_network(FAKE_IPV6_RANGE):
-                    raise RuntimeError("A query through sing-box did not return an IPv6 FakeIP")
-                response6 = fetch_positive(
-                    fake6,
-                    BRIDGE_DOMAIN,
-                    "IPv6 FakeIP a.test",
-                    log_file,
-                    diagnostics_context=diagnostics_context,
-                )
-                if not response6.endswith(MARKER6):
-                    raise RuntimeError("IPv6 FakeIP traffic did not reach the isolated Bridge peer")
-                fake6_sniff = dns_query(SNIFF_DOMAIN, 28, DNS_IPV6)
-                response6_sniff = fetch_positive(
-                    fake6_sniff,
-                    SNIFF_DOMAIN,
-                    "IPv6 FakeIP c.test",
-                    log_file,
-                    diagnostics_context=diagnostics_context,
-                )
-                if not response6_sniff.endswith(MARKER6):
-                    raise RuntimeError("IPv6 FakeIP c.test traffic did not reach the isolated Bridge peer")
-                fake6_ip_rule = dns_query(IP_DOMAIN, 28, DNS_IPV6)
-                assert_blocked(fake6_ip_rule, IP_DOMAIN, singbox_process)
-            finally:
-                close_packet_traces(packet_traces)
-                try:
-                    if owned_routes:
-                        remove_test_routes(tun_name, owned_routes)
-                finally:
-                    shutdown = "unknown"
-                    cleanup_status = "not-started"
-                    try:
-                        shutdown = stop_process(singbox_process)
-                        if bridge_resources_started:
-                            cleanup_status = "running"
-                            try:
-                                NETWORK_HELPER.cleanup_bridge_route_table(table_index)
-                            except NETWORK_HELPER.HelperError as failure:
-                                raise RuntimeError(f"Bridge route-table cleanup failed: {failure}") from failure
-                            cleanup_status = "completed"
-                    finally:
-                        try:
-                            try:
-                                if owned_tunnel_guard:
-                                    remove_tunnel_capture_guard(owned_tunnel_guard, tun_name)
-                            finally:
-                                if bridge_interface_created or interface_exists(bridge_tun_name):
-                                    remove_interface_if_present(bridge_tun_name)
-                                if tun_interface_created:
-                                    remove_interface_if_present(tun_name)
-                                if interface_exists(bridge_tun_name):
-                                    raise RuntimeError("The sing-box Bridge TUN interface could not be removed")
-                                if interface_exists(tun_name):
-                                    raise RuntimeError("The sing-box test TUN interface could not be removed")
-                                if bridge_resources_started:
-                                    log_file.flush()
-                                    log_file.seek(0)
-                                    process_log = log_file.read().decode("utf-8", errors="replace")[-8000:]
-                                    verify_bridge_slots_clean(
-                                        table_index,
-                                        rule_index,
-                                        shutdown=shutdown,
-                                        process_log=process_log,
-                                        cleanup_status=cleanup_status,
-                                    )
-                        finally:
-                            log_file.close()
+        run_bridge_process_smoke(
+            executable, tun_name, bridge_tun_name, host_interface, peer_interface, namespace,
+            table_index, rule_index, config,
+        )
     finally:
-        try:
-            try:
-                stop_process(server4)
-            finally:
-                remove_forward_allowance(owned_forward_rules)
-        finally:
-            try:
-                stop_process(server6)
-            finally:
-                try:
-                    if ownership["host_interface_created"] and interface_exists(host_interface):
-                        run(["ip", "link", "del", "dev", host_interface], check=False)
-                    if interface_exists(host_interface):
-                        raise RuntimeError("The isolated peer interface could not be removed")
-                finally:
-                    if ownership["namespace_created"]:
-                        run(["ip", "netns", "del", namespace], check=False)
-                        if namespace_exists(namespace):
-                            raise RuntimeError("The isolated peer namespace could not be removed")
+        cleanup_bridge_peer_servers(server4, server6, owned_forward_rules, ownership, host_interface, namespace)
 
 
 def main():
