@@ -422,17 +422,9 @@ internal fun runDesktopApplication(
     val routingPolicyStore = remember { DesktopRoutingPolicyStore() }
     val policyRuntime = remember(routingPolicyStore) { DesktopPolicyRuntime(routingPolicyStore) }
     val byeDpiRuntime = remember { LinuxDesktopVpnRuntime() }
-    val fptnConnection = remember { FptnDesktopConnection() }
-    val urNetworkConnection = rememberUrnetworkDesktopConnection()
-    val urNetworkRelay = remember {
-        createUrnetworkRelay(
-            connection, warpConnection, policyRuntime, byeDpiRuntime, fptnConnection, urNetworkConnection,
-        )
-    }
-    DisposableEffect(urNetworkRelay) {
-        urNetworkRelay.start()
-        onDispose { urNetworkRelay.stopAndClose() }
-    }
+    val (fptnConnection, urNetworkConnection, urNetworkRelay) = rememberUrnetworkRelayLifecycle(
+        connection, warpConnection, policyRuntime, byeDpiRuntime,
+    )
     val trafficStatsStore = remember { DesktopTrafficStatsStore() }
     val autoConnectCoordinator = remember { DesktopAutoConnectCoordinator() }
     val desktopLogStore = remember { DesktopLogStore() }
@@ -498,6 +490,27 @@ internal fun runDesktopApplication(
             routingPolicyStore, desktopLogStore, manualProxyOwner,
         )
     }
+}
+
+@Composable
+private fun rememberUrnetworkRelayLifecycle(
+    connection: SingboxDesktopConnection,
+    warpConnection: DesktopWarpConnection,
+    policyRuntime: DesktopPolicyRuntime,
+    byeDpiRuntime: LinuxDesktopVpnRuntime,
+): Triple<FptnDesktopConnection, UrnetworkDesktopConnection, UrnetworkDesktopRelay> {
+    val fptnConnection = remember { FptnDesktopConnection() }
+    val urNetworkConnection = rememberUrnetworkDesktopConnection()
+    val urNetworkRelay = remember {
+        createUrnetworkRelay(
+            connection, warpConnection, policyRuntime, byeDpiRuntime, fptnConnection, urNetworkConnection,
+        )
+    }
+    DisposableEffect(urNetworkRelay) {
+        urNetworkRelay.start()
+        onDispose { urNetworkRelay.stopAndClose() }
+    }
+    return Triple(fptnConnection, urNetworkConnection, urNetworkRelay)
 }
 
 @Composable
