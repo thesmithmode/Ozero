@@ -45,7 +45,7 @@ object RawShareLinksParser {
         val tokens = text.lines()
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("#") }
-            .flatMap(::extractShareLinks)
+            .flatMap(ShareLinkExtractor::extract)
             .map { it.trim() }
             .filter { it.isNotEmpty() }
         val result = mutableListOf<AbstractBean>()
@@ -74,32 +74,6 @@ object RawShareLinksParser {
             else -> null
         }
     }.getOrNull()?.takeIf { it.hasValidPort() && (it !is ModernTlsBean || it.hasSupportedModernOptions()) }
-
-    private fun extractShareLinks(line: String): List<String> {
-        val starts = SHARE_LINK_START.findAll(line)
-            .map { match -> match.range.first + match.value.indexOfFirst { !it.isWhitespace() } }
-            .toList()
-        if (starts.isEmpty()) return emptyList()
-        return starts.mapIndexed { index, start ->
-            val limit = starts.getOrNull(index + 1)?.let { next ->
-                line.lastIndexOf(' ', next - 1).takeIf { it >= start } ?: next
-            } ?: line.length
-            val end = linkTokenEnd(line, start, limit)
-            line.substring(start, end).trim()
-        }
-    }
-
-    private val SHARE_LINK_START = Regex("""(?:^|\s)(?:vless|vmess|trojan|ss|hy2|hysteria2|tuic|anytls)://""")
-
-    private fun linkTokenEnd(line: String, start: Int, limit: Int): Int {
-        var inFragment = false
-        for (index in start until limit) {
-            val char = line[index]
-            if (char == '#') inFragment = true
-            if (!inFragment && char.isWhitespace()) return index
-        }
-        return limit
-    }
 
     private fun parseSingboxJson(text: String, onRejectedModern: () -> Unit): List<AbstractBean> = runCatching {
         val root = JSONObject(text)
@@ -226,5 +200,33 @@ object RawShareLinksParser {
             bean.realityShortId = reality.optString("short_id")
             bean.realityFingerprint = fingerprint.ifEmpty { bean.realityFingerprint }
         }
+    }
+}
+
+private object ShareLinkExtractor {
+    fun extract(line: String): List<String> {
+        val starts = SHARE_LINK_START.findAll(line)
+            .map { match -> match.range.first + match.value.indexOfFirst { !it.isWhitespace() } }
+            .toList()
+        if (starts.isEmpty()) return emptyList()
+        return starts.mapIndexed { index, start ->
+            val limit = starts.getOrNull(index + 1)?.let { next ->
+                line.lastIndexOf(' ', next - 1).takeIf { it >= start } ?: next
+            } ?: line.length
+            val end = linkTokenEnd(line, start, limit)
+            line.substring(start, end).trim()
+        }
+    }
+
+    private val SHARE_LINK_START = Regex("""(?:^|\s)(?:vless|vmess|trojan|ss|hy2|hysteria2|tuic|anytls)://""")
+
+    private fun linkTokenEnd(line: String, start: Int, limit: Int): Int {
+        var inFragment = false
+        for (index in start until limit) {
+            val char = line[index]
+            if (char == '#') inFragment = true
+            if (!inFragment && char.isWhitespace()) return index
+        }
+        return limit
     }
 }

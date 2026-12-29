@@ -279,5 +279,4 @@ class RawUpdaterTest : RawUpdaterTestFixture() {
         assertTrue(isTransientSubscriptionRefreshFailure(SocketTimeoutException("timeout")))
         assertFalse(isTransientSubscriptionRefreshFailure(IllegalArgumentException("unsupported")))
     }
-
 }

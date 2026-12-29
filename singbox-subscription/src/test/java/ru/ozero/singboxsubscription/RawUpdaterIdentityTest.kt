@@ -427,5 +427,4 @@ class RawUpdaterIdentityTest : RawUpdaterTestFixture() {
         assertEquals(firstId, secondByName.getValue("SS1").id)
         assertEquals(secondId, secondByName.getValue("SS2").id)
     }
-
 }

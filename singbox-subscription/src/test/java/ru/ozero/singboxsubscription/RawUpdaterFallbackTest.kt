@@ -237,5 +237,4 @@ class RawUpdaterFallbackTest : RawUpdaterTestFixture() {
         assertTrue(job.isCancelled)
         assertEquals(0, profileDao.profiles.size)
     }
-
 }

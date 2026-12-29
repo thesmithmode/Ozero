@@ -344,5 +344,4 @@ class RawUpdaterResponseTest : RawUpdaterTestFixture() {
         val orders = profileDao.profiles.sortedBy { it.userOrder }.map { it.userOrder }
         assertEquals(listOf(0, 1), orders)
     }
-
 }
