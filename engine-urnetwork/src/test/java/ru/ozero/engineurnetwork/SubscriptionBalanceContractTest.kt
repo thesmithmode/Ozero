@@ -10,9 +10,30 @@ class SubscriptionBalanceContractTest {
 
     private val source by lazy {
         val moduleRoot = File(System.getProperty("user.dir") ?: ".")
-        val f = File(moduleRoot, "src/main/java/ru/ozero/engineurnetwork/RealUrnetworkSdkBridge.kt")
-        assertTrue(f.exists(), "RealUrnetworkSdkBridge.kt не найден: $f")
+        val f = File(moduleRoot, "src/main/java/ru/ozero/engineurnetwork/UrnetworkSubscriptionBalance.kt")
+        assertTrue(f.exists(), "UrnetworkSubscriptionBalance.kt не найден: $f")
         f.readText()
+    }
+
+    private val balanceBlock: String
+        get() {
+            val start = source.indexOf("suspend fun fetchSubscriptionBalance")
+            val end = source.indexOf("private companion object", start)
+            assertTrue(start >= 0 && end > start)
+            return source.substring(start, end)
+        }
+
+    @Test
+    fun `bridge delegates balance to the session owner`() {
+        val bridge = File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/engineurnetwork/RealUrnetworkSdkBridge.kt",
+        ).readText()
+        assertTrue(bridge.contains("subscriptionBalance.fetchSubscriptionBalance()"))
+        assertTrue(bridge.contains("subscriptionBalance.clear()"))
+        val guard = balanceBlock.indexOf("!running.get()")
+        val sdkAccess = balanceBlock.indexOf("device.api")
+        assertTrue(guard in 0 until sdkAccess)
     }
 
     @Test
@@ -34,9 +55,7 @@ class SubscriptionBalanceContractTest {
 
     @Test
     fun `RealBridge формула used = startBalance - balance - pending`() {
-        val block = source
-            .substringAfter("override suspend fun fetchSubscriptionBalance")
-            .substringBefore("override suspend fun fetchAccountPoints")
+        val block = balanceBlock
         assertTrue(
             block.contains("startBalance - balance - pending"),
             "Формула used должна быть startBalance - balance - pending — иначе UI покажет неверный consumed bytes",
@@ -49,17 +68,13 @@ class SubscriptionBalanceContractTest {
             source.contains("SUBSCRIPTION_BALANCE_TIMEOUT_MS = 10_000L"),
             "Timeout subscriptionBalance обязан быть 10s — без него callback может никогда не resume",
         )
-        val block = source
-            .substringAfter("override suspend fun fetchSubscriptionBalance")
-            .substringBefore("override suspend fun fetchAccountPoints")
+        val block = balanceBlock
         assertTrue(block.contains("withTimeoutOrNull(SUBSCRIPTION_BALANCE_TIMEOUT_MS)"))
     }
 
     @Test
     fun `RealBridge fetchSubscriptionBalance возвращает null при отсутствии device`() {
-        val block = source
-            .substringAfter("override suspend fun fetchSubscriptionBalance")
-            .substringBefore("override suspend fun fetchAccountPoints")
+        val block = balanceBlock
         assertTrue(
             block.contains("deviceRef.get() ?: return null"),
             "Без device subscriptionBalance не должна крашить — возвращать null",
@@ -68,9 +83,7 @@ class SubscriptionBalanceContractTest {
 
     @Test
     fun `RealBridge fetchSubscriptionBalance защищает callback от двойного resume`() {
-        val block = source
-            .substringAfter("override suspend fun fetchSubscriptionBalance")
-            .substringBefore("override suspend fun fetchAccountPoints")
+        val block = balanceBlock
         assertTrue(
             block.contains("AtomicBoolean") && block.contains("compareAndSet(false, true)"),
             "Callback может вызваться + timeout одновременно — guard через AtomicBoolean обязателен",
@@ -79,9 +92,7 @@ class SubscriptionBalanceContractTest {
 
     @Test
     fun `RealBridge fetchSubscriptionBalance кеширует последний снимок`() {
-        val block = source
-            .substringAfter("override suspend fun fetchSubscriptionBalance")
-            .substringBefore("override suspend fun fetchAccountPoints")
+        val block = balanceBlock
         assertTrue(
             block.contains("subscriptionBalanceRef.set"),
             "Snapshot должен кешироваться — на timeout вернётся последний известный, не null",
@@ -141,9 +152,7 @@ class SubscriptionBalanceContractTest {
 
     @Test
     fun `RealBridge subscriptionBalance does not log client or provider state`() {
-        val block = source
-            .substringAfter("override suspend fun fetchSubscriptionBalance")
-            .substringBefore("override suspend fun fetchAccountPoints")
+        val block = balanceBlock
         assertTrue(
             !block.contains("clientId="),
             "subscription balance logs must not expose client identity",

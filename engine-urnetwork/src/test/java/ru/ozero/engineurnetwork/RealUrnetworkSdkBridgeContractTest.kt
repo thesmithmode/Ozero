@@ -524,7 +524,7 @@ class RealUrnetworkSdkBridgeContractTest {
             "openLocationsViewController",
             "setProvidePaused", "isProvidePaused",
             "applyPerformanceProfile",
-            "peerCount", "fetchTransferStats", "fetchSubscriptionBalance",
+            "peerCount", "fetchTransferStats",
         )
         for (method in gatedMethods) {
             val signature = "override (?:suspend )?fun $method"

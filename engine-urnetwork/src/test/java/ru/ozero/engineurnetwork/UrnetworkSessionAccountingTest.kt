@@ -39,6 +39,19 @@ internal class UrnetworkSessionAccountingTest : UrnetworkBridgeFixture() {
     }
 
     @Test
+    fun `a new session clears the previous subscription balance`() = session {
+        startAccounting()
+        api.balance = { it.result(SubscriptionBalanceResult(90, 2, 100, null), null) }
+        assertEquals(fresh, bridge.fetchSubscriptionBalance())
+        bridge.stop()
+        assertEquals(fresh, bridge.fetchSubscriptionBalance())
+        space = UrnetworkRuntime.ensure(app)
+        startAccounting()
+        api.balance = { it.result(null, Exception("offline")) }
+        assertNull(bridge.fetchSubscriptionBalance())
+    }
+
+    @Test
     fun `a response from a stopped session cannot overwrite the new subscription balance`() = session {
         startAccounting()
         lateinit var delayed: SubscriptionBalanceCallback
