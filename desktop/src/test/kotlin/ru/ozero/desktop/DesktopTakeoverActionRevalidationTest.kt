@@ -148,6 +148,7 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
     @Test
     fun `automatic selection and manual selection report missing setup without touching takeover`() {
         with(desktop) {
+            physicalNetwork = { listOf("fixture-network") }
             userPreferences = userPreferences.copy(languageTag = "ru")
             val reads = AtomicInteger()
             karingHandover = KaringHandover(
@@ -230,6 +231,7 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
     @Test
     fun `automatic connection blocks when the previous session cannot stop`() {
         with(desktop) {
+            physicalNetwork = { listOf("fixture-network") }
             userPreferences = userPreferences.copy(languageTag = "ru")
             userPreferences = userPreferences.copy(manualEngineId = null, engineAutoPriority = listOf("MASQUE"))
             configureMasqueForTakeover()
@@ -254,6 +256,7 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
     @Test
     fun `cancelling automatic connection while stopping the previous session does not start a new one`() {
         with(desktop) {
+            physicalNetwork = { listOf("fixture-network") }
             userPreferences = userPreferences.copy(
                 manualEngineId = null,
                 engineAutoPriority = listOf("MASQUE"),
