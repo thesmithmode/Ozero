@@ -16,7 +16,7 @@ class SingboxAidlOwnershipSentinelTest {
         ).readText()
         val routedProbe = File(
             root,
-            "app/src/main/java/ru/ozero/app/ui/settings/engines/singbox/SingboxProbeService.kt",
+            "app/src/main/java/ru/ozero/app/ui/settings/engines/singbox/SingboxRoutedProfileProbe.kt",
         ).readText()
         val splitRouting = File(
             root,

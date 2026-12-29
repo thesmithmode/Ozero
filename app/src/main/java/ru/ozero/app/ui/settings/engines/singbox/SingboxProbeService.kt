@@ -29,13 +29,10 @@ import ru.ozero.enginescore.LogSanitizer
 import ru.ozero.enginescore.PersistentLoggers
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.SettingsRepository
-import ru.ozero.enginesingbox.RoutedProbeCancellation
 import ru.ozero.enginesingbox.RoutedProbeResult
 import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
 import ru.ozero.enginesingbox.SingboxCandidateMemory
-import ru.ozero.enginesingbox.SingboxHttp204RoutedProbe
 import ru.ozero.enginesingbox.SingboxPrefs
-import ru.ozero.enginesingbox.logAndroidRoutedProbe
 import ru.ozero.singboxconfig.ConfigBuilder
 import ru.ozero.singboxconfig.PersistedProfileRecovery
 import ru.ozero.singboxconfig.PersistedProtocol
@@ -51,7 +48,6 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.coroutineContext
@@ -719,7 +715,9 @@ internal class SingboxServiceProfileProbe(
         coroutineContext.ensureActive()
         if (!processBinding.waitWhileProcessAlive(binding, PROBE_START_DELAY_MS) ||
             binding.processDied.get()
-        ) return false
+        ) {
+            return false
+        }
         val running = try {
             binding.process.runtimeRunning()
         } catch (error: CancellationException) {
@@ -787,40 +785,6 @@ internal class SingboxServiceProfileProbe(
         return stopped && unlinked && unbound
     }
 
-    private suspend fun probeRouted(
-        port: Int,
-        timeoutMs: Int,
-        deadlineNanos: Long,
-        processDied: AtomicBoolean,
-        probeCancellation: RoutedProbeCancellation,
-    ): SingboxProbeOutcome {
-        val probe = SingboxHttp204RoutedProbe(
-            timeoutMs = timeoutMs.normalizedSingboxProbeTimeoutMs(),
-            diagnostic = ::logAndroidRoutedProbe,
-        )
-        kotlinx.coroutines.currentCoroutineContext().ensureActive()
-        if (processDied.get()) {
-            return SingboxProbeOutcome.Failure(SingboxProbeService.PROBE_ERROR_PROCESS_DIED)
-        }
-        if (remainingTimeoutMs(deadlineNanos) == null) {
-            return SingboxProbeOutcome.Failure(SingboxProbeService.PROBE_ERROR_TIMEOUT)
-        }
-        return when (val result = probe.probeUntil(port, deadlineNanos, probeCancellation)) {
-            is ru.ozero.enginesingbox.RoutedProbeResult.Success -> {
-                SingboxProbeOutcome.Success(
-                    result.latencyMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
-                )
-            }
-            is ru.ozero.enginesingbox.RoutedProbeResult.Failure -> {
-                if (processDied.get()) {
-                    SingboxProbeOutcome.Failure(SingboxProbeService.PROBE_ERROR_PROCESS_DIED)
-                } else {
-                    result.reason.profileProbeFailure(timedOut = remainingTimeoutMs(deadlineNanos) == null)
-                }
-            }
-        }
-    }
-
     private fun failedOutcomes(
         targets: List<SingboxProfileProbeTarget>,
         processDied: Boolean = false,
@@ -847,12 +811,6 @@ internal class SingboxServiceProfileProbe(
         } finally {
             sockets.forEach { it.close() }
         }
-    }
-
-    private fun remainingTimeoutMs(deadlineNanos: Long): Long? {
-        val remainingNanos = deadlineNanos - System.nanoTime()
-        if (remainingNanos <= 0) return null
-        return TimeUnit.NANOSECONDS.toMillis(remainingNanos).coerceAtLeast(1L)
     }
 
     private enum class ProbeRuntimeStart {

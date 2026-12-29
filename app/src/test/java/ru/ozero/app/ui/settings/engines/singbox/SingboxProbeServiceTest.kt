@@ -83,11 +83,15 @@ class SingboxProbeServiceTest : SingboxProbeServiceTestFixture() {
     @Test
     fun `profile probe uses one bounded endpoint fallback pass`() {
         val source = java.io.File(
-            "src/main/java/ru/ozero/app/ui/settings/engines/singbox/SingboxProbeService.kt",
+            "src/main/java/ru/ozero/app/ui/settings/engines/singbox/SingboxRoutedProfileProbe.kt",
         ).readText()
 
         assertTrue(source.contains("probe.probeUntil(port, deadlineNanos, probeCancellation)"))
         assertFalse(source.contains("PROBE_ATTEMPTS"))
+        val service = java.io.File(
+            "src/main/java/ru/ozero/app/ui/settings/engines/singbox/SingboxProbeService.kt",
+        ).readText()
+        assertTrue(service.contains("probeRouted("))
     }
 
     @Test
