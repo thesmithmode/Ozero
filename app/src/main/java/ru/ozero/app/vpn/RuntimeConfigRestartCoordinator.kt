@@ -186,22 +186,7 @@ class RuntimeConfigRestartCoordinator @Inject constructor(
             } else {
                 awaitAutoRestarted(startupTimeoutMs)
             }
-            return when (restarted) {
-                is TunnelState.Connected -> {
-                    tunnelController.onSwitchingFinished("runtime config restart connected")
-                    true
-                }
-                is TunnelState.Failed -> {
-                    tunnelController.onSwitchingFinished("runtime config restart failed: ${restarted.reason}")
-                    false
-                }
-                null -> {
-                    AppLogger.w(TAG, "runtime config restart skipped: start timeout")
-                    tunnelController.onSwitchingFinished("runtime config restart start timeout")
-                    false
-                }
-                else -> false
-            }
+            return finishRestart(restarted)
         } catch (e: CancellationException) {
             abortQueuedRestarts()
             tunnelController.onSwitchingFinished("runtime config restart cancelled")
@@ -211,6 +196,23 @@ class RuntimeConfigRestartCoordinator @Inject constructor(
             tunnelController.onSwitchingFinished("runtime config restart failed: ${e.message}")
             throw e
         }
+    }
+
+    private fun finishRestart(restarted: TunnelState?): Boolean = when (restarted) {
+        is TunnelState.Connected -> {
+            tunnelController.onSwitchingFinished("runtime config restart connected")
+            true
+        }
+        is TunnelState.Failed -> {
+            tunnelController.onSwitchingFinished("runtime config restart failed: ${restarted.reason}")
+            false
+        }
+        null -> {
+            AppLogger.w(TAG, "runtime config restart skipped: start timeout")
+            tunnelController.onSwitchingFinished("runtime config restart start timeout")
+            false
+        }
+        else -> false
     }
 
     private fun EngineSettingsRestartObserver.Snapshot.restartReason(): String =
