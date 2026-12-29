@@ -240,20 +240,24 @@ class WindowsNetworkBrokerClient internal constructor(
                 programData = programData,
             )
             synchronized(this) { activeClassifier = lease }
-            try {
-                lease.prepare()
-                return lease
-            } catch (failure: Throwable) {
-                try {
-                    lease.close()
-                } catch (cleanupFailure: Throwable) {
-                    failure.addSuppressed(cleanupFailure)
-                    throw RouteConfigurationException("Windows classifier cleanup is incomplete", failure, lease)
-                }
-                throw RouteConfigurationException("Windows classifier preparation failed", failure)
-            }
+            return prepareClassifierLease(lease)
         } finally {
             synchronized(this) { classifierStarting = false }
+        }
+    }
+
+    private fun prepareClassifierLease(lease: WindowsBrokerClassifierLease): WindowsBrokerClassifierLease {
+        try {
+            lease.prepare()
+            return lease
+        } catch (failure: Throwable) {
+            try {
+                lease.close()
+            } catch (cleanupFailure: Throwable) {
+                failure.addSuppressed(cleanupFailure)
+                throw RouteConfigurationException("Windows classifier cleanup is incomplete", failure, lease)
+            }
+            throw RouteConfigurationException("Windows classifier preparation failed", failure)
         }
     }
 

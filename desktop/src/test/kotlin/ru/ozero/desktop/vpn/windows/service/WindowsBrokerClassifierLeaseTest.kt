@@ -5,8 +5,44 @@ import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 
 class WindowsBrokerClassifierLeaseTest {
+    @Test
+    fun `client rolls back a failed classifier preparation and permits retry`() {
+        val requests = mutableListOf<String>()
+        var invalidState = true
+        var closes = 0
+        val client = WindowsNetworkBrokerClient(pipeFactory = {
+            object : WindowsNetworkBrokerTransport {
+                override fun exchange(request: WindowsNetworkBrokerProtocol.Request) = exchange(request) {}
+                override fun exchange(
+                    request: WindowsNetworkBrokerProtocol.Request,
+                    onStage: (String) -> Unit,
+                ): WindowsNetworkBrokerProtocol.Response {
+                    requests += request.javaClass.simpleName
+                    val state = if (invalidState) 999 else WindowsDirectClassifierState.READY.wireCode
+                    return WindowsNetworkBrokerProtocol.Response(request.requestId, true, processExitCode = state)
+                }
+                override fun close() { closes++ }
+            }
+        })
+        val failure = assertThrows(RouteConfigurationException::class.java) {
+            client.prepareClassifier(Path.of("/protected"))
+        }
+        assertEquals("Windows classifier preparation failed", failure.message)
+        assertEquals("Classifier service state is invalid", failure.cause?.message)
+        assertEquals(listOf("PrepareClassifier", "ClassifierState", "StopClassifier"), requests)
+        assertEquals(1, closes)
+        invalidState = false
+        client.prepareClassifier(Path.of("/protected")).close()
+        assertEquals(2, closes)
+        assertEquals(
+            listOf("PrepareClassifier", "ClassifierState", "StopClassifier"),
+            requests.takeLast(3),
+        )
+    }
+
     @Test
     fun `classifier lease owns one runtime and closes after dependent routes`() {
         val requests = mutableListOf<WindowsNetworkBrokerProtocol.Request>()
