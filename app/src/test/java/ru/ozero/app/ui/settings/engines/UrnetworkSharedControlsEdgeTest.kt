@@ -2,11 +2,13 @@ package ru.ozero.app.ui.settings.engines
 
 import android.app.Application
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
@@ -68,6 +70,70 @@ class UrnetworkSharedControlsEdgeTest {
         rule.onNodeWithTag("location").performClick().assertIsSelected()
         rule.runOnIdle { assertEquals(1, choices) }
         rule.onNodeWithTag("automatic").performClick().assertIsSelected()
+    }
+
+    @Test
+    @Config(qualifiers = "w600dp-h1600dp-mdpi")
+    fun locationAvailabilityShowsErrorsAndEnablesSelectionAfterRecovery() {
+        val recovered = mutableStateOf(false)
+        val selected = mutableStateOf("current")
+        var bestSelections = 0
+        rule.setContent {
+            OzeroTheme {
+                LazyColumn {
+                    item {
+                        UrnetworkLocationHeader(
+                            state = UrnetworkLocationHeaderState(
+                                title = "Locations", searchHint = "Search", query = "",
+                                bestAvailable = "Best available", bestSelected = selected.value == "best",
+                                bestEnabled = recovered.value, bestTestTag = "best",
+                                next = "Next: Berlin", current = "Current: Paris",
+                                status = if (recovered.value) "Available" else "Unavailable",
+                                statusIsError = !recovered.value,
+                                saveError = if (recovered.value) null else "Could not save location",
+                            ),
+                            onQueryChange = {},
+                            onSelectBest = {
+                                selected.value = "best"
+                                bestSelections++
+                            },
+                        )
+                    }
+                    urnetworkLocationGroups(
+                        listOf(
+                            UrnetworkLocationGroupState(
+                                "Cities",
+                                listOf(
+                                    UrnetworkLocationRowState(
+                                        key = "berlin", name = "Berlin", flag = "", providerCount = 1,
+                                        selected = selected.value == "berlin", enabled = recovered.value,
+                                        testTag = "berlin", error = if (recovered.value) null else "No providers",
+                                    ),
+                                ),
+                            ),
+                            UrnetworkLocationGroupState("Empty group", emptyList()),
+                        ),
+                        onSelect = { selected.value = it },
+                    )
+                }
+            }
+        }
+        rule.onNodeWithText("Current: Paris").assertExists()
+        rule.onNodeWithText("Next: Berlin").assertExists()
+        rule.onNodeWithText("Unavailable").assertExists()
+        rule.onNodeWithText("Could not save location").assertExists()
+        rule.onNodeWithText("No providers").assertExists()
+        rule.onNodeWithText("Empty group").assertDoesNotExist()
+        rule.onNodeWithTag("best").assertIsNotEnabled()
+        rule.onNodeWithTag("berlin").assertIsNotEnabled().assertIsNotSelected()
+        rule.runOnIdle { recovered.value = true }
+        rule.onNodeWithText("Available").assertExists()
+        rule.onNodeWithText("Could not save location").assertDoesNotExist()
+        rule.onNodeWithText("No providers").assertDoesNotExist()
+        rule.onNodeWithTag("berlin").performClick().assertIsSelected()
+        rule.onNodeWithTag("best").assertIsNotSelected().performClick().assertIsSelected()
+        rule.onNodeWithTag("berlin").assertIsNotSelected()
+        rule.runOnIdle { assertEquals(1, bestSelections) }
     }
 
     @Test
