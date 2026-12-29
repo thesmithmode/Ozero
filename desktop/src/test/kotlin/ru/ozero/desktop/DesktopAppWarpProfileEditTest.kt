@@ -92,7 +92,7 @@ class DesktopAppWarpProfileEditTest {
                 onNodeWithText("Проверьте значения и сохранение профиля.").assertExists()
                 assertEquals(1280, DesktopWarpProfileStore().load().single().profile.config.mtu)
 
-                onNodeWithText("Отмена").performClick()
+                onNodeWithTag("warp_edit_back").assertIsDisplayed().performClick()
                 settle()
                 onNodeWithText("Проверьте поля профиля WARP и повторите сохранение.").assertExists()
 
@@ -108,8 +108,10 @@ class DesktopAppWarpProfileEditTest {
                 warpProfileAction("Saved WARP", edit = true).performClick()
                 settle()
                 editMtu("1360", "1400")
-                onNodeWithText("Отмена").performClick()
+                onNodeWithTag("warp_edit_back").assertIsDisplayed().performClick()
                 settle()
+                onNodeWithTag("warp_edit_mtu").assertDoesNotExist()
+                warpProfileAction("Saved WARP", edit = true).assertIsDisplayed()
                 assertEquals(1360, DesktopWarpProfileStore().load().single().profile.config.mtu)
             }
         }

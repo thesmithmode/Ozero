@@ -103,9 +103,11 @@ internal class WarpProfileSettingsDraftAndRuntimeTest : WarpProfileSettingsScree
         warpProfileAction("Travel", edit = true).performClick()
         onNode(hasSetTextAction() and hasText("Travel")).performTextReplacement("   ")
         onNodeWithText("Сохранить").assertIsNotEnabled()
-        onNodeWithText("Отмена").performClick()
+        onNodeWithTag("warp_edit_back").assertIsDisplayed().performClick()
         waitForIdle()
         warpProfileAction("Travel", edit = true).performClick()
+        onNode(hasSetTextAction() and hasText("Travel")).assertIsDisplayed()
+        assertTrue(calls.edits.isEmpty())
         val fields = mapOf(
             "name" to "Mobile", "priv" to "private", "pub" to "public", "addr4" to "192.0.2.1/32",
             "addr6" to "2001:db8::1/128", "dns" to "192.0.2.53", "endpoint" to "192.0.2.2:443",
@@ -210,7 +212,7 @@ internal class WarpProfileSettingsDraftAndRuntimeTest : WarpProfileSettingsScree
         onNodeWithText("Сохранить").performClick()
         val message = "Проверьте значения и сохранение профиля."
         onNodeWithText(message).assertExists()
-        onNodeWithText("Отмена").performClick()
+        onNodeWithTag("warp_edit_back").assertIsDisplayed().performClick()
         waitForIdle()
         warpProfileAction("Travel", edit = true).performClick()
         onNodeWithText(message).assertDoesNotExist()

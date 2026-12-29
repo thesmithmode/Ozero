@@ -6,6 +6,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -184,8 +186,13 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         assertEquals("second", calls.edits.last().slotId)
 
         warpProfileAction("Home WARP", edit = true).performClick()
-        onNodeWithText("Отмена").performClick()
+        onNodeWithTag("warp_edit_name").performTextReplacement("Discarded")
+        onNodeWithTag("warp_edit_back").assertIsDisplayed().performClick()
         waitForIdle()
+        onNodeWithText("Home WARP").assertIsDisplayed()
+        onNodeWithText("Discarded").assertDoesNotExist()
+        onNodeWithTag("warp_edit_name").assertDoesNotExist()
+        assertEquals(2, calls.edits.size)
 
         warpProfileAction("Home WARP", edit = false).performClick()
         onNodeWithText("Удалить профиль?").assertDoesNotExist()
@@ -285,8 +292,11 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         onNodeWithTag("warp_edit_mtu").assertExists()
         onNodeWithTag("warp_dns_presets").assertExists()
         onNodeWithTag("warp_edit_dns").assertExists()
-        onNodeWithTag("warp_dns_preset_google").performScrollTo().performClick()
-        onNodeWithText("отдельный DNS для адреса узла", substring = true).assertExists()
+        val googleDns = DnsPresets.ALL.first { it.id == "google" }.servers.joinToString(", ")
+        onNodeWithTag("warp_dns_preset_google").performScrollTo().performClick().assertIsSelected()
+        onNodeWithTag("warp_edit_dns").performScrollTo().assertIsDisplayed().assertTextContains(googleDns)
+        onNodeWithText("отдельный DNS для адреса узла", substring = true).assertDoesNotExist()
+        onNodeWithTag("warp_doh_section").assertDoesNotExist()
         onNodeWithTag("warp_tweaks_ep_engage_4500").performScrollTo().performClick()
         onNodeWithTag("warp_tweaks_awg_off").performScrollTo().performClick()
         onNodeWithTag("warp_edit_pub").performScrollTo().performTextReplacement("fixture-public")
@@ -294,7 +304,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         onNodeWithText("Сохранить").performClick()
         waitForIdle()
 
-        assertEquals(DnsPresets.ALL.first { it.id == "google" }.servers.joinToString(", "), calls.edits.single().dns)
+        assertEquals(googleDns, calls.edits.single().dns)
         assertEquals("engage.cloudflareclient.com:4500", calls.edits.single().endpoint)
         assertEquals("0", calls.edits.single().jc)
         assertEquals("fixture-public", calls.edits.single().publicKey)
@@ -413,18 +423,44 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
     @Test
     fun `import success animation replays for success but not failure`() = runComposeUiTest {
         val initial = State(emptyList(), null, stopped)
-        val update = render(initial, Calls())
+        val calls = Calls()
+        val update = render(initial, calls)
         mainClock.autoAdvance = false
+        fun advanceAnimation(milliseconds: Long) {
+            val end = mainClock.currentTime + milliseconds
+            while (mainClock.currentTime < end) {
+                mainClock.advanceTimeByFrame()
+                waitForIdle()
+            }
+        }
+
         onNodeWithTag("warp_import_success").assertDoesNotExist()
-        update(initial.copy(importSuccessCount = 1))
-        mainClock.advanceTimeBy(650)
-        onNodeWithTag("warp_import_success").assertExists()
-        mainClock.advanceTimeBy(1600)
-        update(initial.copy(importSuccessCount = 1, importError = "Import failed"))
-        onNodeWithText("Import failed").assertExists()
+        onNodeWithTag("warp_import_button_empty").assertIsDisplayed().performClick()
+        assertEquals(listOf("import"), calls.events)
+        val profile = slot("home", "Home WARP", ipv6 = false)
+        val imported = State(listOf(profile), profile.id, stopped, importSuccessCount = 1)
+        update(imported)
+        advanceAnimation(650)
+        onNodeWithText(profile.name).assertIsDisplayed()
+        onNodeWithTag("warp_import_success").assertIsDisplayed()
+        advanceAnimation(1_600)
         onNodeWithTag("warp_import_success").assertDoesNotExist()
-        update(initial.copy(importSuccessCount = 2))
-        mainClock.advanceTimeBy(650)
-        onNodeWithTag("warp_import_success").assertExists()
+
+        onNodeWithTag("warp_import_button").assertIsDisplayed().performClick()
+        assertEquals(listOf("import", "import"), calls.events)
+        update(imported.copy(importError = "Import failed"))
+        advanceAnimation(650)
+        onNodeWithText("Import failed").assertIsDisplayed()
+        onNodeWithText(profile.name).assertIsDisplayed()
+        onNodeWithTag("warp_import_success").assertDoesNotExist()
+
+        onNodeWithTag("warp_import_button").assertIsDisplayed().performClick()
+        assertEquals(listOf("import", "import", "import"), calls.events)
+        update(imported.copy(importSuccessCount = 2))
+        advanceAnimation(650)
+        onNodeWithText("Import failed").assertDoesNotExist()
+        onNodeWithTag("warp_import_success").assertIsDisplayed()
+        advanceAnimation(1_600)
+        onNodeWithTag("warp_import_success").assertDoesNotExist()
     }
 }

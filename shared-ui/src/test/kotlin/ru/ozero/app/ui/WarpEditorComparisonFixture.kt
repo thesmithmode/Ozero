@@ -43,11 +43,6 @@ internal fun WarpEditorComparisonFixture(draft: MutableState<WarpEditDraft>, des
         color = OzeroPalette.Bg1,
         role = if (desktop) Role.RadioButton else null,
         maskPrivateKey = desktop,
-        endpointNote = if (desktop) {
-            "На ПК нельзя выбрать отдельный DNS для адреса узла. Поле DNS выше относится к туннелю."
-        } else {
-            null
-        },
     )
     OzeroTheme {
         Surface {

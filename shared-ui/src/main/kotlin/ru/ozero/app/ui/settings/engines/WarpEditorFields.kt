@@ -46,7 +46,6 @@ internal data class WarpEditorPresentation(
     val color: Color,
     val role: Role? = null,
     val maskPrivateKey: Boolean = false,
-    val endpointNote: String? = null,
 )
 
 @Composable
@@ -150,9 +149,6 @@ private fun WarpPeerSection(
                 onValueChange = { onDraftChange(draft.copy(endpoint = it)) },
                 tag = "warp_edit_endpoint",
             )
-            presentation.endpointNote?.let { note ->
-                Text(note, style = MaterialTheme.typography.bodySmall)
-            }
             WarpTextField(
                 label = presentation.labels.fieldPeerPublicKey,
                 value = draft.peerPublicKey,
