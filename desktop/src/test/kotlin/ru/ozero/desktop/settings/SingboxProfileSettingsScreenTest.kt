@@ -799,7 +799,7 @@ class SingboxSubscriptionPolicyScreenTest {
 }
 
 @OptIn(ExperimentalTestApi::class)
-class SingboxSubscriptionSettingsScreenTest {
+class SingboxSubscriptionLifecycleScreenTest {
     @Test
     fun `subscriptions can be added, edited, refreshed, reordered, removed, and chained`() = runComposeUiTest {
         val events = mutableListOf<String>()
@@ -938,7 +938,10 @@ class SingboxSubscriptionSettingsScreenTest {
         onNodeWithTag(DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + "first:node-b")
             .assertIsNotSelected().assertIsEnabled()
     }
+}
 
+@OptIn(ExperimentalTestApi::class)
+class SingboxSubscriptionSettingsScreenTest {
     @Test
     fun `only cancellable manual refreshes offer the Android cancel action`() = runComposeUiTest {
         val events = mutableListOf<String>()
