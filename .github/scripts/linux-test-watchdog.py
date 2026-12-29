@@ -59,17 +59,22 @@ def capture_stalled_test(root, directory, label, captured):
     try:
         value = progress.read_text().strip()
         match = PROGRESS.fullmatch(value)
-        if match and time.time() - progress.stat().st_mtime >= 85:
+        if match:
             key = (label, match[2], match[1])
-            if key not in captured:
-                captured.add(key)
-                (directory / f'{label}-threads-{match[2]}-{match[1]}.txt').write_text(capture(root))
+            count, last_capture = captured.get(key, (0, None))
+            now = time.monotonic()
+            if (count < 3 and time.time() - progress.stat().st_mtime >= 85
+                    and (last_capture is None or now - last_capture >= 10)):
+                report = capture(root)
+                captured[key] = (count + 1, time.monotonic())
+                if progress.read_text().strip() == value:
+                    (directory / f'{label}-threads-{match[2]}-{match[1]}-{count + 1}.txt').write_text(report)
     except OSError:
         return
 
 
 def watch(root, directory):
-    captured = set()
+    captured = {}
     while True:
         for label in ('desktop', 'shared-routing'):
             capture_stalled_test(root, directory, label, captured)

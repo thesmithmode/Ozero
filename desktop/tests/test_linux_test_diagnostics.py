@@ -45,8 +45,53 @@ class LinuxThreadDiagnosticsTest(unittest.TestCase):
                  patch.object(watchdog, 'capture', side_effect=['first\n', 'second\n']):
                 with self.assertRaises(StopIteration):
                     watchdog.watch(1, directory)
-            self.assertEqual('first\n', (directory / 'desktop-threads-1-1.txt').read_text())
-            self.assertEqual('second\n', (directory / 'desktop-threads-2-1.txt').read_text())
+            self.assertEqual('first\n', (directory / 'desktop-threads-1-1-1.txt').read_text())
+            self.assertEqual('second\n', (directory / 'desktop-threads-2-1-1.txt').read_text())
+
+    def test_watchdog_samples_only_the_same_stalled_test_at_bounded_intervals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            progress = directory / 'desktop.progress'
+            progress.write_text('RUNNING class=ru.ozero.Test method_id=012345abcdef sequence=1 attempt=1\n')
+            os.utime(progress, (100, 100))
+            captured = {}
+            with patch.object(watchdog.time, 'time') as now, \
+                 patch.object(watchdog.time, 'monotonic') as monotonic, \
+                 patch.object(watchdog, 'capture') as capture:
+                capture.side_effect = ['first\n', 'second\n', 'third\n']
+                for timestamp in (184, 185, 194, 195, 204, 205, 215):
+                    now.return_value = timestamp
+                    monotonic.return_value = timestamp
+                    watchdog.capture_stalled_test(1, directory, 'desktop', captured)
+                self.assertEqual(3, capture.call_count)
+                self.assertEqual(['first\n', 'second\n', 'third\n'], [
+                    (directory / f'desktop-threads-1-1-{index}.txt').read_text() for index in (1, 2, 3)])
+                progress.write_text('RUNNING class=ru.ozero.Test method_id=012345abcdef sequence=2 attempt=1\n')
+                os.utime(progress, (100, 100))
+                capture.side_effect = lambda _: progress.write_text('FINISHED class=ru.ozero.Test method_id=012345abcdef sequence=2 attempt=1\n')
+                watchdog.capture_stalled_test(1, directory, 'desktop', captured)
+                self.assertFalse((directory / 'desktop-threads-1-2-1.txt').exists())
+
+    def test_watchdog_spaces_late_captures_by_actual_elapsed_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            progress = directory / 'desktop.progress'
+            progress.write_text('RUNNING class=ru.ozero.Test method_id=012345abcdef sequence=1 attempt=1\n')
+            os.utime(progress, (100, 100))
+            captured = {}
+            with patch.object(watchdog.time, 'time') as now, \
+                 patch.object(watchdog.time, 'monotonic') as monotonic, \
+                 patch.object(watchdog, 'capture') as capture:
+                def slow_capture(_):
+                    monotonic.return_value += 4
+                    return 'filtered\n'
+
+                capture.side_effect = slow_capture
+                for timestamp, expected in ((210, 1), (212, 1), (220, 1), (223, 1),
+                                            (224, 2), (233, 2), (238, 3), (252, 3)):
+                    now.return_value = monotonic.return_value = timestamp
+                    watchdog.capture_stalled_test(1, directory, 'desktop', captured)
+                    self.assertEqual(expected, capture.call_count)
 
     def test_worker_selection_requires_both_gradle_worker_identity_and_descendant(self):
         listing = ('11 worker.org.gradle.process.internal.worker.GradleWorkerMain Gradle Test Executor 1\n'
