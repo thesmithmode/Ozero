@@ -167,7 +167,7 @@ class DesktopSettingsWriteRecoveryTest {
         replace("dns", "192.0.2.1, 192.0.2.2")
         replace("keepalive", "41")
         onNodeWithText("Сохранить").performClick()
-        onNodeWithText("Проверьте значения и сохранение профиля.").assertIsDisplayed()
+        onNodeWithText("Проверьте значения и сохранение профиля.").performScrollTo().assertIsDisplayed()
         assertEquals(original.name, DesktopWarpProfileStore(file).load().single().name)
         replace("mtu", "1360")
         onNodeWithText("Сохранить").performClick()

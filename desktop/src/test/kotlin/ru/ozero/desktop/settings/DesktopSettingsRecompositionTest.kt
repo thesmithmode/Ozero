@@ -108,9 +108,6 @@ class DesktopSettingsRecompositionTest {
         addMenu.assertIsEnabled().performClick()
         onNodeWithText("Загрузить из файла").assertIsEnabled().performClick()
         runOnIdle { id = "new" }
-        onNodeWithTag("singbox_advanced_settings_button").performClick()
-        onNodeWithTag("singbox_advanced_more_button").performClick()
-        onNodeWithText("Локальный профиль").performClick()
         warning.assertDoesNotExist()
         onNodeWithText("Сохранить выбранный профиль").assertIsEnabled().performClick()
         runOnIdle { id = "saved" }
