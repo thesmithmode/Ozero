@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.AnnotatedString
 import androidx.test.core.app.ApplicationProvider
@@ -90,6 +92,7 @@ class WarpProfilesComposeTest {
 
     private fun update(next: WarpSettingsUiState) {
         compose.runOnIdle { state.value = next }
+        if (!compose.mainClock.autoAdvance) compose.mainClock.advanceTimeByFrame()
         compose.waitForIdle()
     }
 
@@ -205,6 +208,8 @@ class WarpProfilesComposeTest {
         update(configured.copy(importSuccessCount = 1))
         tag("warp_import_success").assertDoesNotExist()
         update(configured.copy(importSuccessCount = 1, errorMessage = "Import failed"))
+        compose.onNodeWithText(primary.name).assertIsSelected()
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
         compose.onNodeWithText("Import failed").assertExists()
         tag("warp_import_success").assertDoesNotExist()
         update(configured.copy(importSuccessCount = 2))
