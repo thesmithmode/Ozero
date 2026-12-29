@@ -10,25 +10,15 @@ import org.json.JSONObject
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopProvideNetwork
-import ru.ozero.desktop.engines.warp.DesktopWarpProfile
-import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
-import ru.ozero.desktop.engines.warp.UnsupportedDesktopWarpPeerException
 import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
 import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
 import java.io.IOException
 import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.nio.file.StandardOpenOption
 import java.security.SecureRandom
 import java.util.Arrays
-import java.util.UUID
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
@@ -65,24 +55,7 @@ internal data class DesktopBackupData(
     val gfVpnSettings: GfVpnV2Settings? = null,
 ) {
     // Sanitize before validation and serialization, including credentials in unselected profiles.
-    fun selectedData(): DesktopBackupData {
-        require(categories.isNotEmpty())
-        val core = BackupCategory.CORE in categories
-        val masque = BackupCategory.MASQUE in categories
-        return copy(
-            preferences = if (core) preferences else DesktopUserPreferences(),
-            gfVpnSettings = if (BackupCategory.GFVPN in categories) gfVpnSettings else null,
-            routingConfig = if (core) routingConfig else null,
-            warpProfiles = if (core) warpProfiles else emptyList(),
-            singboxProfileJson = if (core) singboxProfileJson else null,
-            localSingboxProfileJson = if (core) localSingboxProfileJson else null,
-            subscriptionGroups = if (core) subscriptionGroups else emptyList(),
-            fptnToken = if (core) fptnToken else null,
-            masqueProfileJson = if (masque) masqueProfileJson else null,
-            masqueTransport = if (masque) masqueTransport else MasqueTransport.AUTO.name,
-            byeDpiSettings = if (BackupCategory.BYEDPI in categories) byeDpiSettings else DesktopByeDpiSettings(),
-        )
-    }
+    fun selectedData(): DesktopBackupData = selectBackupData(this)
 
     override fun toString(): String =
         "DesktopBackupData(warpProfiles=${warpProfiles.size}, " +
@@ -234,55 +207,14 @@ internal object DesktopBackupArchive {
         }
     }
 
-    fun write(path: Path, data: DesktopBackupData, password: CharArray) {
-        val target = path.toAbsolutePath().normalize()
-        val parent = target.parent ?: throw IOException("Backup file must have a parent directory")
-        Files.createDirectories(parent)
-        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) &&
-            !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
-        ) {
-            throw IOException("Backup destination is not a regular file")
-        }
-        val archive = encrypt(data, password)
-        val temporary = DesktopPrivateFiles.temporary(parent, ".ozero-backup-", ".tmp")
-        try {
-            FileChannel.open(temporary, StandardOpenOption.WRITE).use { channel ->
-                val buffer = ByteBuffer.wrap(archive)
-                while (buffer.hasRemaining()) channel.write(buffer)
-                channel.force(true)
-            }
-            try {
-                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            } catch (unsupported: AtomicMoveNotSupportedException) {
-                throw IOException("Filesystem does not support atomic backup replacement", unsupported)
-            }
-            DesktopPrivateFiles.restrictFile(target)
-        } finally {
-            Arrays.fill(archive, 0)
-            Files.deleteIfExists(temporary)
-        }
-    }
+    fun write(path: Path, data: DesktopBackupData, password: CharArray) =
+        DesktopBackupFiles.write(path, data, password)
 
     fun read(
         path: Path,
         password: CharArray,
         requested: Set<BackupCategory> = BackupCategory.entries.toSet(),
-    ): DesktopBackupData {
-        val source = path.toAbsolutePath().normalize()
-        if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) {
-            throw IOException("Backup file is not a regular file")
-        }
-        if (Files.size(source) > MAX_ARCHIVE_BYTES) throw IOException("Backup archive exceeds the size limit")
-        val bytes = Files.newInputStream(source, LinkOption.NOFOLLOW_LINKS).use {
-            it.readNBytes(MAX_ARCHIVE_BYTES + 1)
-        }
-        if (bytes.size > MAX_ARCHIVE_BYTES) throw IOException("Backup archive exceeds the size limit")
-        return try {
-            decrypt(bytes, password, requested)
-        } finally {
-            Arrays.fill(bytes, 0)
-        }
-    }
+    ): DesktopBackupData = DesktopBackupFiles.read(path, password, requested, MAX_ARCHIVE_BYTES)
 
     internal fun encodePreferences(preferences: DesktopUserPreferences): JSONObject {
         val preferenceJson = JSONObject()
@@ -415,60 +347,10 @@ internal object DesktopBackupArchive {
         }
 
     private fun decode(bytes: ByteArray, archiveVersion: Int): DesktopBackupData {
-        val root = try {
-            JSONObject(bytes.toString(Charsets.UTF_8))
-        } catch (_: JSONException) {
-            throw IOException("Backup data is invalid")
-        }
-        val version = (root.opt("version") as? Number)?.toString()?.toIntOrNull() ?: -1
-        val rootFields = root.keys().asSequence().toSet()
-        val schema = FORMAT_SCHEMAS[version] ?: throw IOException("Backup data format is not supported")
-        if (rootFields !in schema) throw IOException("Backup data format is not supported")
-        if (version != archiveVersion) throw IOException("Backup data format is not supported")
-        if (root.opt("version") !is Number) throw IOException("Backup data format is not supported")
-        if (version < FORMAT_VERSION && root.optString("appMode") !in APP_MODES) {
-            throw IOException("Backup data format is not supported")
-        }
-        if (version < FORMAT_VERSION && root.opt("appMode") !is String) {
-            throw IOException("Backup data format is not supported")
-        }
+        val (root, version) = decodeBackupRoot(bytes, archiveVersion)
         val preferencesJson = root.optJSONObject("preferences")
             ?: throw IOException("Backup preferences are invalid")
-        if (!PREFERENCE_FIELDS.containsAll(preferencesJson.keys().asSequence().toSet())) {
-            throw IOException("Backup preferences contain unsupported fields")
-        }
-        val fptnFieldsPresent = preferencesJson.keys().asSequence().filter { it in FPTN_SETTINGS_FIELDS }.toSet()
-        if (fptnFieldsPresent != if (version >= FPTN_SETTINGS_VERSION) FPTN_SETTINGS_FIELDS else emptySet()) {
-            throw IOException("Backup preferences contain unsupported fields")
-        }
-        if (preferencesJson.has("warpTransportId") != (version >= WARP_TRANSPORT_CHOICE_VERSION)) {
-            throw IOException("Backup preferences contain unsupported fields")
-        }
-        if (version < URNETWORK_PROVIDE_NETWORK_VERSION && preferencesJson.has("urNetworkProvideNetwork")) {
-            throw IOException("Backup preferences contain unsupported fields")
-        }
-        val policyFields = setOf(
-            "singboxSelectionId", "singboxAutoGroupId", "singboxPinnedProfileId", "singboxExcludedCountries",
-        )
-        val hasUnexpectedPolicyFields = version < SINGBOX_POLICY_VERSION && policyFields.any(preferencesJson::has)
-        val missingPolicySelection = version >= SINGBOX_POLICY_VERSION && !preferencesJson.has("singboxSelectionId")
-        if (hasUnexpectedPolicyFields || missingPolicySelection) {
-            throw IOException("Backup preferences contain unsupported fields")
-        }
-        if (version < AUTOMATIC_SELECTION_VERSION && preferencesJson.has("singboxAutoSelect")) {
-            throw IOException("Backup preferences contain unsupported fields")
-        }
-        if (version == AUTOMATIC_SELECTION_VERSION && preferencesJson.opt("singboxAutoSelect") != true) {
-            throw IOException("Backup sing-box auto-select mode is invalid")
-        }
-        for (key in preferencesJson.keys()) {
-            val value = preferencesJson.opt(key)
-            if ((key in BOOLEAN_PREFERENCE_FIELDS && value !is Boolean) ||
-                (key !in BOOLEAN_PREFERENCE_FIELDS && value !is String)
-            ) {
-                throw IOException("Backup preferences are invalid")
-            }
-        }
+        validateBackupPreferences(preferencesJson, version)
         val preferences = try {
             val removedLast = removedDesktopEngine(preferencesJson.optString("lastEngineId"))
             val priority = parseDesktopPriority(
@@ -571,92 +453,13 @@ internal object DesktopBackupArchive {
         } catch (_: IllegalArgumentException) {
             throw IOException("Backup preferences are invalid")
         }
-        val profileArray = root.optJSONArray("warpProfiles")
-            ?: throw IOException("Backup WARP profile list is invalid")
-        if (profileArray.length() > MAX_PROFILES) throw IOException("Backup has too many WARP profiles")
-        val ids = mutableSetOf<String>()
-        val profiles = buildList {
-            for (index in 0 until profileArray.length()) {
-                val item = profileArray.optJSONObject(index) ?: throw IOException("Backup WARP profile is invalid")
-                val expectedFields = if (version >= WARP_METADATA_VERSION) {
-                    PROFILE_FIELDS + "metadata"
-                } else {
-                    PROFILE_FIELDS
-                }
-                if (item.keys().asSequence().toSet() != expectedFields) {
-                    throw IOException("Backup WARP profile format is not supported")
-                }
-                val id = item.optString("id")
-                val name = item.optString("name")
-                val config = item.optString("config")
-                if (item.opt("id") !is String ||
-                    item.opt("name") !is String ||
-                    item.opt("config") !is String ||
-                    !isUuid(id) ||
-                    !ids.add(id) ||
-                    !isProfileName(name) ||
-                    config.toByteArray(Charsets.UTF_8).size > MAX_PROFILE_BYTES
-                ) {
-                    throw IOException("Backup WARP profile is invalid")
-                }
-                val profile = when (val result = DesktopWarpProfile.parse(config)) {
-                    is DesktopWarpProfileResult.Parsed -> result.profile
-                    DesktopWarpProfileResult.UnsupportedPeerConfiguration -> throw UnsupportedDesktopWarpPeerException()
-                    DesktopWarpProfileResult.InvalidProfile,
-                    DesktopWarpProfileResult.TooLarge -> throw IOException("Backup WARP profile is invalid")
-                }
-                val restored = if (version >= WARP_METADATA_VERSION) {
-                    val metadata = item.optJSONObject("metadata") ?: throw IOException("Invalid WARP profile metadata")
-                    DesktopWarpProfileMetadata.apply(profile, metadata)
-                } else {
-                    profile
-                }
-                add(DesktopWarpProfileSlot(id = id, name = name, profile = restored))
-            }
-        }
-        val singboxProfileJson = when (val value = root.opt("singboxProfile")) {
-            JSONObject.NULL -> null
-            is String -> {
-                if (value.toByteArray(Charsets.UTF_8).size > MAX_SINGBOX_PROFILE_BYTES) {
-                    throw IOException("Backup sing-box profile exceeds the size limit")
-                }
-                try {
-                    SingboxDesktopProfile.parse(value)
-                } catch (_: IllegalArgumentException) {
-                    throw IOException("Backup sing-box profile is invalid")
-                }
-                value
-            }
-            else -> throw IOException("Backup sing-box profile is invalid")
-        }
-        val masqueFields = if (version < MASQUE_FORMAT_VERSION) {
-            null
-        } else {
-            when (val value = root.opt("masqueProfile")) {
-                JSONObject.NULL -> null
-                is JSONObject -> {
-                    if (value.keys().asSequence().toSet() != MASQUE_FIELDS ||
-                        value.opt("profileJson") !is String ||
-                        value.opt("transport") !is String
-                    ) {
-                        throw IOException("Backup MASQUE profile is invalid")
-                    }
-                    try {
-                        MasqueProfile.parse(value.getString("profileJson"))
-                        MasqueTransport.valueOf(value.getString("transport"))
-                    } catch (failure: Exception) {
-                        DesktopApplicationExceptionLogging.recordCaught(
-                            "Backup",
-                            "Validate MASQUE backup profile",
-                            failure,
-                        )
-                        throw IOException("Backup MASQUE profile is invalid")
-                    }
-                    value
-                }
-                else -> throw IOException("Backup MASQUE profile is invalid")
-            }
-        }
+        val profiles = DesktopBackupWarpProfiles.decode(
+            root, version >= WARP_METADATA_VERSION, MAX_PROFILES, MAX_PROFILE_BYTES,
+        )
+        val singboxProfileJson = DesktopBackupEngineSections.decodeSingboxProfile(
+            root.opt("singboxProfile"), MAX_SINGBOX_PROFILE_BYTES,
+        )
+        val masqueFields = DesktopBackupEngineSections.decodeMasqueProfile(root, version >= MASQUE_FORMAT_VERSION)
         val fptnToken = if (root.has("fptnToken")) {
             when (val value = root.opt("fptnToken")) {
                 JSONObject.NULL -> null
@@ -697,29 +500,11 @@ internal object DesktopBackupArchive {
                 hasDns,
             )
         }
-        val categories = if (version == PARTIAL_VERSION || version >= LOCAL_PROFILE_PARTIAL_VERSION) {
-            val names = root.optJSONArray("categories") ?: throw IOException("Backup categories are invalid")
-            val categoryNames = (0 until names.length()).map { names.opt(it) }
-            val invalidCount = categoryNames.size !in 1..BackupCategory.entries.size + 1
-            val invalidTypes = categoryNames.any { it !is String }
-            val duplicateNames = categoryNames.distinct().size != categoryNames.size
-            val unknownNames = categoryNames.any { name ->
-                (name == BackupCategory.GFVPN.name && version < GFVPN_VERSION) ||
-                    (name != "MASTER_DNS" && BackupCategory.entries.none { it.name == name })
-            }
-            val invalidShape = invalidCount || invalidTypes || duplicateNames
-            if (invalidShape || unknownNames) {
-                throw IOException("Backup categories are invalid")
-            }
-            categoryNames.mapNotNull { name -> BackupCategory.entries.firstOrNull { it.name == name } }.toSet()
-                .also { if (it.isEmpty()) throw IOException("Backup categories are invalid") }
-        } else {
-            buildSet {
-                add(BackupCategory.CORE)
-                if (root.has("masqueProfile")) add(BackupCategory.MASQUE)
-                if (root.has("byeDpiSettings")) add(BackupCategory.BYEDPI)
-            }
-        }
+        val categories = decodeBackupCategories(
+            root,
+            version == PARTIAL_VERSION || version >= LOCAL_PROFILE_PARTIAL_VERSION,
+            version >= GFVPN_VERSION,
+        )
         if (hasSavedStrategies && BackupCategory.BYEDPI !in categories) {
             throw IOException("Missing ByeDPI category for saved strategies")
         }
@@ -733,49 +518,17 @@ internal object DesktopBackupArchive {
             categories = categories,
             containsFptnTokenSection = root.has("fptnToken"),
             containsSubscriptionSection = root.has("subscriptionGroups"),
-            gfVpnSettings = if (version >= GFVPN_VERSION) {
-                if (BackupCategory.GFVPN !in categories &&
-                    (version == GFVPN_VERSION || root.opt("gfVpn") != JSONObject.NULL)
-                ) {
-                    throw IOException("Missing gfVPN category")
-                }
-                when (val item = root.opt("gfVpn")) {
-                    JSONObject.NULL -> null
-                    is JSONObject -> DesktopGfVpnSettingsStore.decodeBackup(item)
-                    else -> throw IOException("Invalid gfVPN archive section")
-                }
-            } else {
-                null
-            },
-            routingConfig = if (version == ROUTING_VERSION ||
-                version >= GFVPN_VERSION &&
-                !root.isNull("routingPolicy")
-            ) {
-                if (BackupCategory.CORE !in categories) throw IOException("Routing must belong to core settings")
-                val value = root.optJSONObject("routingPolicy") ?: throw IOException("Backup routing policy is invalid")
-                DesktopRoutingConfigJson.fromJson(value.toString())
-            } else {
-                null
-            },
+            gfVpnSettings = DesktopBackupEngineSections.decodeGfVpn(root, version, GFVPN_VERSION, categories),
+            routingConfig = DesktopBackupEngineSections.decodeRouting(
+                root, version, ROUTING_VERSION, GFVPN_VERSION, categories,
+            ),
             preferences = preferences,
             warpProfiles = profiles,
             singboxProfileJson = singboxProfileJson,
             localSingboxProfileJson = if (version >= LOCAL_PROFILE_VERSION) {
-                when (val value = root.opt("localSingboxProfile")) {
-                    JSONObject.NULL -> null
-                    is String -> {
-                        if (value.toByteArray(Charsets.UTF_8).size > MAX_SINGBOX_PROFILE_BYTES) {
-                            throw IOException("Backup sing-box profile exceeds the size limit")
-                        }
-                        try {
-                            SingboxDesktopProfile.parse(value)
-                        } catch (_: IllegalArgumentException) {
-                            throw IOException("Backup sing-box profile is invalid")
-                        }
-                        value
-                    }
-                    else -> throw IOException("Backup sing-box profile is invalid")
-                }
+                DesktopBackupEngineSections.decodeSingboxProfile(
+                    root.opt("localSingboxProfile"), MAX_SINGBOX_PROFILE_BYTES,
+                )
             } else {
                 null
             },
@@ -797,6 +550,69 @@ internal object DesktopBackupArchive {
             subscriptionGroups = subscriptionGroups,
             byeDpiSettings = byeDpiSettings,
         )
+    }
+
+    private fun decodeBackupRoot(bytes: ByteArray, archiveVersion: Int): Pair<JSONObject, Int> {
+        val root = try {
+            JSONObject(bytes.toString(Charsets.UTF_8))
+        } catch (_: JSONException) {
+            throw IOException("Backup data is invalid")
+        }
+        val version = (root.opt("version") as? Number)?.toString()?.toIntOrNull() ?: -1
+        val rootFields = root.keys().asSequence().toSet()
+        val schema = FORMAT_SCHEMAS[version] ?: throw IOException("Backup data format is not supported")
+        if (rootFields !in schema) throw IOException("Backup data format is not supported")
+        if (version != archiveVersion) throw IOException("Backup data format is not supported")
+        if (root.opt("version") !is Number) throw IOException("Backup data format is not supported")
+        if (version < FORMAT_VERSION && root.optString("appMode") !in APP_MODES) {
+            throw IOException("Backup data format is not supported")
+        }
+        if (version < FORMAT_VERSION && root.opt("appMode") !is String) {
+            throw IOException("Backup data format is not supported")
+        }
+        return root to version
+    }
+
+    private fun validateBackupPreferences(preferencesJson: JSONObject, version: Int) {
+        if (!PREFERENCE_FIELDS.containsAll(preferencesJson.keys().asSequence().toSet())) {
+            throw IOException("Backup preferences contain unsupported fields")
+        }
+        val fptnFieldsPresent = preferencesJson.keys().asSequence().filter { it in FPTN_SETTINGS_FIELDS }.toSet()
+        if (fptnFieldsPresent != if (version >= FPTN_SETTINGS_VERSION) FPTN_SETTINGS_FIELDS else emptySet()) {
+            throw IOException("Backup preferences contain unsupported fields")
+        }
+        if (preferencesJson.has("warpTransportId") != (version >= WARP_TRANSPORT_CHOICE_VERSION)) {
+            throw IOException("Backup preferences contain unsupported fields")
+        }
+        if (version < URNETWORK_PROVIDE_NETWORK_VERSION && preferencesJson.has("urNetworkProvideNetwork")) {
+            throw IOException("Backup preferences contain unsupported fields")
+        }
+        validateBackupPreferencePolicy(preferencesJson, version)
+    }
+
+    private fun validateBackupPreferencePolicy(preferencesJson: JSONObject, version: Int) {
+        val policyFields = setOf(
+            "singboxSelectionId", "singboxAutoGroupId", "singboxPinnedProfileId", "singboxExcludedCountries",
+        )
+        val hasUnexpectedPolicyFields = version < SINGBOX_POLICY_VERSION && policyFields.any(preferencesJson::has)
+        val missingPolicySelection = version >= SINGBOX_POLICY_VERSION && !preferencesJson.has("singboxSelectionId")
+        if (hasUnexpectedPolicyFields || missingPolicySelection) {
+            throw IOException("Backup preferences contain unsupported fields")
+        }
+        if (version < AUTOMATIC_SELECTION_VERSION && preferencesJson.has("singboxAutoSelect")) {
+            throw IOException("Backup preferences contain unsupported fields")
+        }
+        if (version == AUTOMATIC_SELECTION_VERSION && preferencesJson.opt("singboxAutoSelect") != true) {
+            throw IOException("Backup sing-box auto-select mode is invalid")
+        }
+        for (key in preferencesJson.keys()) {
+            val value = preferencesJson.opt(key)
+            if ((key in BOOLEAN_PREFERENCE_FIELDS && value !is Boolean) ||
+                (key !in BOOLEAN_PREFERENCE_FIELDS && value !is String)
+            ) {
+                throw IOException("Backup preferences are invalid")
+            }
+        }
     }
 
     private fun standaloneMasqueTransport(root: JSONObject, categories: Set<BackupCategory>): String {
@@ -830,15 +646,7 @@ internal object DesktopBackupArchive {
         uiFormat: Boolean,
         dnsFormat: Boolean,
     ): DesktopByeDpiSettings {
-        if (dnsFormat && !uiFormat) invalidByeDpiBackup()
-        val fields = BYEDPI_SETTINGS_FIELDS + (if (savedLibrary) setOf("savedStrategies") else emptySet()) +
-            (if (uiFormat) setOf("useUiMode", "uiSettings") else emptySet()) +
-            (if (dnsFormat) setOf("dnsServers") else emptySet())
-        val validTypes =
-            value.opt("args") is String && value.opt("hostsMode") is String && value.opt("hosts") is JSONArray
-        if (value.keys().asSequence().toSet() != fields || !validTypes) {
-            invalidByeDpiBackup()
-        }
+        validateByeDpiBackupFields(value, savedLibrary, uiFormat, dnsFormat)
         val hostsJson = value.getJSONArray("hosts")
         val hosts = (0 until hostsJson.length()).map { index ->
             hostsJson.opt(index) as? String ?: invalidByeDpiBackup()
@@ -873,6 +681,21 @@ internal object DesktopBackupArchive {
         } catch (_: Exception) {
             throw IOException("Backup ByeDPI settings are invalid")
         }
+    }
+
+    private fun validateByeDpiBackupFields(
+        value: JSONObject,
+        savedLibrary: Boolean,
+        uiFormat: Boolean,
+        dnsFormat: Boolean,
+    ) {
+        if (dnsFormat && !uiFormat) invalidByeDpiBackup()
+        val fields = BYEDPI_SETTINGS_FIELDS + (if (savedLibrary) setOf("savedStrategies") else emptySet()) +
+            (if (uiFormat) setOf("useUiMode", "uiSettings") else emptySet()) +
+            (if (dnsFormat) setOf("dnsServers") else emptySet())
+        val validTypes =
+            value.opt("args") is String && value.opt("hostsMode") is String && value.opt("hosts") is JSONArray
+        if (value.keys().asSequence().toSet() != fields || !validTypes) invalidByeDpiBackup()
     }
 
     private fun invalidByeDpiBackup(): Nothing = throw IOException("Backup ByeDPI settings are invalid")
@@ -1036,10 +859,6 @@ internal object DesktopBackupArchive {
         }
     }
 
-    private fun isUuid(value: String): Boolean = runCatching {
-        UUID.fromString(value).toString() == value
-    }.getOrDefault(false)
-
     private fun isProfileName(value: String): Boolean =
         isSafeDesktopWarpProfileName(value)
 
@@ -1125,7 +944,6 @@ internal object DesktopBackupArchive {
         )
     }
     private val BYEDPI_SETTINGS_FIELDS = setOf("args", "hostsMode", "hosts")
-    private val MASQUE_FIELDS = setOf("profileJson", "transport")
     private val MASTER_DNS_FIELDS = setOf("configToml", "resolvers")
     private val SUBSCRIPTION_GROUP_FIELDS = setOf(
         "id", "name", "url", "allowInsecureTls", "autoUpdate", "autoUpdateDelayMinutes", "lastUpdated",
@@ -1152,5 +970,4 @@ internal object DesktopBackupArchive {
         "singboxAutoSelect", "fptnReconnectOnNetworkChange", "fptnReconnectOnIpChange",
         "fptnResetServerOnDisconnect",
     )
-    private val PROFILE_FIELDS = setOf("id", "name", "config")
 }
