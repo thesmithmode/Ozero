@@ -57,19 +57,26 @@ def project_frames(event, project_files):
     return ','.join(frames) or 'none'
 
 
+def lower_level_diagnostic(line):
+    match = LOWER_LEVELS.fullmatch(line)
+    if not match:
+        return None
+    width, height, *levels = map(int, match.groups())
+    if (width not in (16, 24, 32, 48, 64, 96, 128) or height != width
+            or any(value > width * height for value in levels)
+            or any(a < b for a, b in zip(levels, levels[1:]))):
+        return None
+    return f'LINUX_ICON_LOWER width={width} height={height} levels={",".join(map(str, levels))}'
+
+
 def icon_metrics(owner, event):
     output = []
     if owner != ICON_CLASS or not isinstance(event.get('message'), str):
         return output
     for line in event['message'].splitlines()[:30]:
-        lower = LOWER_LEVELS.fullmatch(line)
+        lower = lower_level_diagnostic(line)
         if lower:
-            width, height, *levels = map(int, lower.groups())
-            if (width in (16, 24, 32, 48, 64, 96, 128) and height == width
-                    and all(value <= width * height for value in levels)
-                    and all(a >= b for a, b in zip(levels, levels[1:]))):
-                output.append(f'LINUX_ICON_LOWER width={width} height={height} '
-                              f'levels={",".join(map(str, levels))}')
+            output.append(lower)
             continue
         match = METRICS.fullmatch(line)
         if not match:
