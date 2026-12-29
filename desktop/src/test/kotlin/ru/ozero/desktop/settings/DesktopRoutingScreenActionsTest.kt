@@ -118,6 +118,7 @@ class DesktopRoutingScreenActionsTest {
         )
         store().saveConfig(RoutingConfig(groups = listOf(group)))
         show(DesktopRoutingEditorState(store(), "Windows 11"), language = "en")
+        onNodeWithTag(DesktopRoutingScreenTags.GROUP + group.id).performScrollTo()
         onNodeWithText("On Windows, a direct route is unavailable: the kill switch allows traffic only through VPN.")
             .assertExists()
         onNodeWithText(DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE).assertDoesNotExist()

@@ -272,11 +272,15 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             assertTrue(onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty(), "Missing title: $title")
             if (destination == "gfVPN") {
                 onAllNodesWithText(title).assertCountEquals(1)
-                onNodeWithText("Встроенное стороннее ядро работает с правами приложения.").assertExists()
                 onNodeWithText("Выбрать сервер Cyberportal").assertIsDisplayed()
                 val empty = onNodeWithText("Добавьте ссылку на сервер или подписку.")
                 scrollTo(gfVpnScroll, empty)
                 empty.assertIsDisplayed()
+                onNodeWithContentDescription("Дополнительные настройки gfVPN").performClick()
+                settle()
+                scrollToStart(gfVpnScroll)
+                onNodeWithText("Встроенное стороннее ядро работает с правами приложения.").assertExists()
+                back()
             }
             if (destination == "DNS для TUN") {
                 onNodeWithText(
