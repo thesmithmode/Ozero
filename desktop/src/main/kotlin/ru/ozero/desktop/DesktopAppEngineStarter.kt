@@ -250,56 +250,63 @@ private fun DesktopAppState.startUrnetworkEngine(
     consentHandover: Boolean,
     cancellation: DesktopEngineSwitch.Cancellation?,
 ): CompletableFuture<DesktopEngineStartOutcome> {
-    return CompletableFuture.supplyAsync<CompletableFuture<DesktopEngineStartOutcome>>({
-        val worker = Thread.currentThread()
-        if (cancellation?.isCancelled == true) {
-            CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
-        } else if (cancellation != null && !cancellation.onCancel { worker.interrupt() }) {
-            CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
-        } else {
-            var prepared = false
-            try {
-                val ipv6Enabled = userPreferences.ipv6Enabled
-                val target = urNetworkConnection.prepareEgressTarget(
-                    ipv6Enabled = ipv6Enabled,
-                )
-                prepared = true
-                refreshUrNetworkSnapshot()
-                urNetworkConnection.reportOwnedExitOnEdt(target.exitSignal()) { profileError = it }
-                val policyTarget = PolicyTunTargetBridge.fromUrnetwork(
-                    engineId = "urnetwork",
-                    target = target,
-                    owner = AutoCloseable {
-                        try {
-                            urNetworkConnection.disconnect()
-                        } finally {
-                            refreshUrNetworkSnapshot()
-                        }
-                    },
-                )
-                startPreparedPolicyTarget(cancellation, policyTarget, consentHandover, ipv6Enabled)
-            } catch (failure: Throwable) {
-                val cleaned = if (prepared) {
-                    urNetworkConnection.stopAndClose()
-                } else {
-                    urNetworkConnection.startupCleanupComplete()
-                }
-                refreshUrNetworkSnapshot()
-                CompletableFuture.completedFuture(
-                    if (cancellation?.isCancelled == true && cleaned) {
-                        DesktopEngineStartOutcome.Cancelled
-                    } else {
-                        DesktopEngineStartOutcome.Failed(
-                            cleaned,
-                            failure.message ?: "Не удалось безопасно очистить URnetwork-сеанс.",
-                        )
-                    },
-                )
-            } finally {
-                cancellation?.clearCancelCallback()
-            }
-        }
+    return CompletableFuture.supplyAsync({
+        prepareUrnetworkEngine(consentHandover, cancellation)
     }, DesktopIoExecutors.executor).thenCompose { it }
+}
+
+private fun DesktopAppState.prepareUrnetworkEngine(
+    consentHandover: Boolean,
+    cancellation: DesktopEngineSwitch.Cancellation?,
+): CompletableFuture<DesktopEngineStartOutcome> {
+    val worker = Thread.currentThread()
+    return if (cancellation?.isCancelled == true) {
+        CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
+    } else if (cancellation != null && !cancellation.onCancel { worker.interrupt() }) {
+        CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
+    } else {
+        var prepared = false
+        try {
+            val ipv6Enabled = userPreferences.ipv6Enabled
+            val target = urNetworkConnection.prepareEgressTarget(
+                ipv6Enabled = ipv6Enabled,
+            )
+            prepared = true
+            refreshUrNetworkSnapshot()
+            urNetworkConnection.reportOwnedExitOnEdt(target.exitSignal()) { profileError = it }
+            val policyTarget = PolicyTunTargetBridge.fromUrnetwork(
+                engineId = "urnetwork",
+                target = target,
+                owner = AutoCloseable {
+                    try {
+                        urNetworkConnection.disconnect()
+                    } finally {
+                        refreshUrNetworkSnapshot()
+                    }
+                },
+            )
+            startPreparedPolicyTarget(cancellation, policyTarget, consentHandover, ipv6Enabled)
+        } catch (failure: Throwable) {
+            val cleaned = if (prepared) {
+                urNetworkConnection.stopAndClose()
+            } else {
+                urNetworkConnection.startupCleanupComplete()
+            }
+            refreshUrNetworkSnapshot()
+            CompletableFuture.completedFuture(
+                if (cancellation?.isCancelled == true && cleaned) {
+                    DesktopEngineStartOutcome.Cancelled
+                } else {
+                    DesktopEngineStartOutcome.Failed(
+                        cleaned,
+                        failure.message ?: "Не удалось безопасно очистить URnetwork-сеанс.",
+                    )
+                },
+            )
+        } finally {
+            cancellation?.clearCancelCallback()
+        }
+    }
 }
 
 internal fun UrnetworkDesktopConnection.reportOwnedExitOnEdt(
@@ -343,89 +350,106 @@ private fun DesktopAppState.startWarpEngine(
     return if (slot == null) {
         failedBeforeStart("Импортируйте профиль WARP перед подключением.")
     } else if (isWindowsStandaloneWarpAttempt(DesktopEngineOption.WARP.name)) {
-        warpConnection.connect(
-            slot.profile,
-            slot.name,
-            bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN &&
-                routingEditor.config.privateDirect,
-            ipv6Enabled = userPreferences.ipv6Enabled,
-            consentHandover = consentHandover,
-        ).thenApplyAsync({ result ->
-            when (result) {
-                DesktopWarpConnection.StartupAttemptResult.Active -> DesktopEngineStartOutcome.Started
-                DesktopWarpConnection.StartupAttemptResult.Cancelled -> cleanedStartupCancellation(cancellation)
-                DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete -> warpStartupFailureOutcome(
-                    cleanupComplete = true,
-                    safeError = warpConnection.snapshot().errorMessage,
-                    failure = warpConnection.snapshot().diagnosticFailure,
-                )
-                DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending -> warpStartupFailureOutcome(
-                    cleanupComplete = false,
-                    safeError = warpConnection.snapshot().errorMessage,
-                    failure = warpConnection.snapshot().diagnosticFailure,
-                )
-                DesktopWarpConnection.StartupAttemptResult.NotStarted -> DesktopEngineStartOutcome.Rejected
-            }
-        }, DesktopIoExecutors.executor)
+        startStandaloneWarp(slot, consentHandover, cancellation)
     } else {
-        warpConnection.connectEgressOnly(
-            slot.profile,
-            slot.name,
-            consentHandover = consentHandover,
-            ipv6Enabled = userPreferences.ipv6Enabled,
-            handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
-        ).thenComposeAsync({ result ->
-            when (result) {
-                DesktopWarpConnection.StartupAttemptResult.Active -> {
-                    val target = warpConnection.egressTarget()
-                    if (target == null) {
-                        CompletableFuture.completedFuture(
-                            missingEgressTargetOutcome("WARP") {
-                                warpConnection.closeEgressSession()
-                                true
-                            },
-                        )
-                    } else {
-                        val policyTarget = PolicyTunTargetBridge.fromWarp(
-                            engineId = "warp",
-                            target = target,
-                            owner = AutoCloseable { warpConnection.closeEgressSession() },
-                            isAlive = {
-                                warpConnection.snapshot().state in setOf(
-                                    DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
-                                    DesktopWarpConnection.State.VERIFIED,
-                                )
-                            },
-                        )
-                        startPreparedPolicyTarget(
-                            cancellation, policyTarget, consentHandover, userPreferences.ipv6Enabled,
-                            handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
-                        )
-                    }
-                }
-                DesktopWarpConnection.StartupAttemptResult.Cancelled ->
-                    CompletableFuture.completedFuture(cleanedStartupCancellation(cancellation))
-                DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete ->
-                    CompletableFuture.completedFuture(
-                        warpStartupFailureOutcome(
-                            cleanupComplete = true,
-                            safeError = warpConnection.snapshot().errorMessage,
-                            failure = warpConnection.snapshot().diagnosticFailure,
-                        ),
-                    )
-                DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending ->
-                    CompletableFuture.completedFuture(
-                        warpStartupFailureOutcome(
-                            cleanupComplete = false,
-                            safeError = warpConnection.snapshot().errorMessage,
-                            failure = warpConnection.snapshot().diagnosticFailure,
-                        ),
-                    )
-                DesktopWarpConnection.StartupAttemptResult.NotStarted ->
-                    CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
-            }
-        }, DesktopIoExecutors.executor)
+        startWarpEgress(slot, consentHandover, cancellation, handoverRoute)
     }
+}
+
+private fun DesktopAppState.startStandaloneWarp(
+    slot: DesktopWarpProfileSlot,
+    consentHandover: Boolean,
+    cancellation: DesktopEngineSwitch.Cancellation?,
+): CompletableFuture<DesktopEngineStartOutcome> {
+    return warpConnection.connect(
+        slot.profile,
+        slot.name,
+        bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN &&
+            routingEditor.config.privateDirect,
+        ipv6Enabled = userPreferences.ipv6Enabled,
+        consentHandover = consentHandover,
+    ).thenApplyAsync({ result ->
+        when (result) {
+            DesktopWarpConnection.StartupAttemptResult.Active -> DesktopEngineStartOutcome.Started
+            DesktopWarpConnection.StartupAttemptResult.Cancelled -> cleanedStartupCancellation(cancellation)
+            DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete -> warpStartupFailureOutcome(
+                cleanupComplete = true,
+                safeError = warpConnection.snapshot().errorMessage,
+                failure = warpConnection.snapshot().diagnosticFailure,
+            )
+            DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending -> warpStartupFailureOutcome(
+                cleanupComplete = false,
+                safeError = warpConnection.snapshot().errorMessage,
+                failure = warpConnection.snapshot().diagnosticFailure,
+            )
+            DesktopWarpConnection.StartupAttemptResult.NotStarted -> DesktopEngineStartOutcome.Rejected
+        }
+    }, DesktopIoExecutors.executor)
+}
+
+private fun DesktopAppState.startWarpEgress(
+    slot: DesktopWarpProfileSlot,
+    consentHandover: Boolean,
+    cancellation: DesktopEngineSwitch.Cancellation?,
+    handoverRoute: DesktopVpnRouteOwner?,
+): CompletableFuture<DesktopEngineStartOutcome> {
+    return warpConnection.connectEgressOnly(
+        slot.profile,
+        slot.name,
+        consentHandover = consentHandover,
+        ipv6Enabled = userPreferences.ipv6Enabled,
+        handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
+    ).thenComposeAsync({ result ->
+        when (result) {
+            DesktopWarpConnection.StartupAttemptResult.Active -> {
+                val target = warpConnection.egressTarget()
+                if (target == null) {
+                    CompletableFuture.completedFuture(
+                        missingEgressTargetOutcome("WARP") {
+                            warpConnection.closeEgressSession()
+                            true
+                        },
+                    )
+                } else {
+                    val policyTarget = PolicyTunTargetBridge.fromWarp(
+                        engineId = "warp",
+                        target = target,
+                        owner = AutoCloseable { warpConnection.closeEgressSession() },
+                        isAlive = {
+                            warpConnection.snapshot().state in setOf(
+                                DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
+                                DesktopWarpConnection.State.VERIFIED,
+                            )
+                        },
+                    )
+                    startPreparedPolicyTarget(
+                        cancellation, policyTarget, consentHandover, userPreferences.ipv6Enabled,
+                        handoverIdentity = handoverRoute?.let(::desktopLinuxHandoverIdentity),
+                    )
+                }
+            }
+            DesktopWarpConnection.StartupAttemptResult.Cancelled ->
+                CompletableFuture.completedFuture(cleanedStartupCancellation(cancellation))
+            DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete ->
+                CompletableFuture.completedFuture(
+                    warpStartupFailureOutcome(
+                        cleanupComplete = true,
+                        safeError = warpConnection.snapshot().errorMessage,
+                        failure = warpConnection.snapshot().diagnosticFailure,
+                    ),
+                )
+            DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending ->
+                CompletableFuture.completedFuture(
+                    warpStartupFailureOutcome(
+                        cleanupComplete = false,
+                        safeError = warpConnection.snapshot().errorMessage,
+                        failure = warpConnection.snapshot().diagnosticFailure,
+                    ),
+                )
+            DesktopWarpConnection.StartupAttemptResult.NotStarted ->
+                CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
+        }
+    }, DesktopIoExecutors.executor)
 }
 
 private fun DesktopAppState.startFptnEngine(
