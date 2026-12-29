@@ -21,6 +21,11 @@ METRICS = re.compile(
     r'reason=(?:ok|(?:dimensions|dark|white|left|right|lower)(?:,(?:dimensions|dark|white|left|right|lower))*)'
     r'(?: ==> expected: <true> but was: <false>)?'
 )
+LOWER_LEVELS = re.compile(
+    r'OZERO_ICON_LOWER width=(\d{1,3}) height=(\d{1,3}) levels='
+    r'(\d{1,5}),(\d{1,5}),(\d{1,5}),(\d{1,5}),(\d{1,5})'
+    r'(?: ==> expected: <true> but was: <false>)?'
+)
 THREAD_STATE = re.compile(r'^\s*java\.lang\.Thread\.State: (NEW|RUNNABLE|BLOCKED|WAITING|TIMED_WAITING|TERMINATED)(?:\s.*)?$')
 THREAD_FRAME = re.compile(
     r'^\s*at ((?:ru\.ozero|java|javax|kotlin|kotlinx|androidx|org\.jetbrains\.skia)'
@@ -57,6 +62,15 @@ def icon_metrics(owner, event):
     if owner != ICON_CLASS or not isinstance(event.get('message'), str):
         return output
     for line in event['message'].splitlines()[:30]:
+        lower = LOWER_LEVELS.fullmatch(line)
+        if lower:
+            width, height, *levels = map(int, lower.groups())
+            if (width in (16, 24, 32, 48, 64, 96, 128) and height == width
+                    and all(value <= width * height for value in levels)
+                    and all(a >= b for a, b in zip(levels, levels[1:]))):
+                output.append(f'LINUX_ICON_LOWER width={width} height={height} '
+                              f'levels={",".join(map(str, levels))}')
+            continue
         match = METRICS.fullmatch(line)
         if not match:
             continue

@@ -190,3 +190,15 @@ class LinuxTestDiagnosticsTest(unittest.TestCase):
                             'dark=300 white=200 left=3 right=4 lower=5 reason=lower '
                             '==> expected: <true> but was: <false>'}
         self.assertIn('LINUX_ICON_METRICS width=128', diagnostics.format_failure(event, set()))
+
+    def test_icon_brightness_diagnostics_are_bounded_and_class_scoped(self):
+        event = {'class': 'ru.ozero.desktop.DesktopWindowIconEvidenceTest',
+                 'message': 'OZERO_ICON_LOWER width=64 height=64 levels=100,80,60,40,20\n'
+                            'OZERO_ICON_LOWER width=64 height=64 levels=100,80,60,40,4097\n'
+                            'OZERO_ICON_LOWER width=64 height=64 levels=100,80,60,40,20 secret'}
+        result = diagnostics.format_failure(event, set())
+        self.assertEqual(1, result.count('LINUX_ICON_LOWER'))
+        self.assertIn('LINUX_ICON_LOWER width=64 height=64 levels=100,80,60,40,20', result)
+        self.assertNotIn('secret', result)
+        event['class'] = 'ru.ozero.desktop.OtherTest'
+        self.assertNotIn('LINUX_ICON_LOWER', diagnostics.format_failure(event, set()))

@@ -58,9 +58,17 @@ internal class DesktopWindowIconEvidenceTest {
             val widths = (0 until sizes.length()).map(sizes::getInt).toSet()
             val diagnostics = result.getJSONArray("diagnostics")
             val details = (0 until diagnostics.length()).joinToString("\n") { diagnostics.getString(it) }
+            val lowerLevels = result.getJSONArray("lower_levels")
+            val brightness = (0 until lowerLevels.length()).joinToString("\n") { index ->
+                val frame = lowerLevels.getJSONArray(index)
+                val size = frame.getInt(0)
+                val levels = frame.getJSONArray(1)
+                "OZERO_ICON_LOWER width=$size height=$size levels=" +
+                    (0 until levels.length()).joinToString(",") { levels.getInt(it).toString() }
+            }
             assertTrue(
                 widths.size >= 2 && widths.any { it >= 64 },
-                "Actual artwork did not match:\n$details\nLower brightness counts: ${result.getJSONArray("lower_levels")}",
+                "Actual artwork did not match:\n$details\n$brightness",
             )
         } finally {
             if (process.isAlive) process.destroyForcibly()
