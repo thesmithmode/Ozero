@@ -210,7 +210,9 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
     def test_desktop_kotlin_coverage_merges_parallel_platform_results(self):
         workflow = ".github/workflows/desktop.yml"
         linux = job_block(workflow, "desktop-kotlin-tests")
+        lint = job_block(workflow, "desktop-kotlin-lint")
         coverage = job_block(workflow, "desktop-kotlin-coverage")
+        final_gate = job_block(workflow, "desktop-final-gate")
 
         self.assertIn("needs: [desktop-coverage-scope, native-linux-test-runtimes, native-artifact-reuse]", linux)
         self.assertNotIn("windows-tests", linux)
@@ -221,7 +223,11 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("run-id: ${{ needs.native-artifact-reuse.outputs.source-run-id }}", linux)
         self.assertIn("name: native-linux-hev", linux)
         self.assertIn("path: desktop/src/main/resources/native", linux)
-        self.assertIn("tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt)", linux)
+        self.assertIn("tasks=(test :shared-routing-ui:jvmTest)", linux)
+        self.assertNotIn("ktlintCheck detekt", linux)
+        self.assertIn("needs: [desktop-coverage-scope]", lint)
+        self.assertIn("./gradlew -p desktop ktlintCheck detekt", lint)
+        self.assertNotIn("continue-on-error", lint)
         self.assertIn("name: desktop-jacoco-linux", linux)
         self.assertIn("shared-routing-ui/build/jacoco/jvmTest.exec", linux)
         self.assertIn("desktop/build/classes/kotlin/main", linux)
@@ -242,7 +248,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("desktop/build/test-results/test", package)
         self.assertIn("!cancelled() && steps.linux-jacoco-package.outcome == 'success'", upload)
         self.assertIn("if-no-files-found: error", upload)
-        self.assertIn("needs: [desktop-coverage-scope, desktop-kotlin-tests, windows-tests, linux-deb]", coverage)
+        self.assertIn("needs: [desktop-coverage-scope, desktop-kotlin-tests, desktop-kotlin-lint, windows-tests, linux-deb]", coverage)
         self.assertIn('INSTALLED_LINUX_RESULT: ${{ needs.linux-deb.result }}', coverage)
         self.assertIn('if [[ "$INSTALLED_LINUX_RESULT" != success ]]', coverage)
         self.assertIn("name: desktop-jacoco-installed-linux", coverage)
@@ -252,6 +258,12 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn('WINDOWS_TESTS_RESULT: ${{ needs.windows-tests.result }}', coverage)
         self.assertIn('LINUX_TESTS_RESULT: ${{ needs.desktop-kotlin-tests.result }}', coverage)
         self.assertIn('if [[ "$LINUX_TESTS_RESULT" != success || "$WINDOWS_TESTS_RESULT" != success ]]', coverage)
+        self.assertIn('LINUX_LINT_RESULT: ${{ needs.desktop-kotlin-lint.result }}', coverage)
+        self.assertRegex(coverage, r'if \[\[ "\$LINUX_LINT_RESULT" != success \]\]; then\s+echo [^\n]+\s+exit 1\s+fi')
+        self.assertIn('KOTLIN_COVERAGE_RESULT: ${{ needs.desktop-kotlin-coverage.result }}', final_gate)
+        self.assertIn('"Desktop Kotlin coverage:$KOTLIN_COVERAGE_RESULT"', final_gate)
+        self.assertIn('if [[ "$status" != success ]]; then failed=1; fi', final_gate)
+        self.assertIn('exit "$failed"', final_gate)
         self.assertIn("scripts/coverage/windows_shards.json", coverage)
         self.assertIn('for name in ("test.exec", "coverage-origin.txt")', coverage)
         self.assertIn('file.stat().st_size', coverage)
@@ -522,6 +534,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             "desktop-linux-helper-tests",
             "desktop-coverage-scope",
             "desktop-kotlin-tests",
+            "desktop-kotlin-lint",
             "desktop-kotlin-coverage",
             "linux-route-preflight",
             "native-linux",
@@ -761,7 +774,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertNotIn("desktop-kotlin-coverage", package)
         self.assertNotIn(":shared-routing-ui:jvmTest", package)
         self.assertNotIn("desktop test packageDistributionForCurrentOS", package)
-        self.assertIn("tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt)", linux)
+        self.assertIn("tasks=(test :shared-routing-ui:jvmTest)", linux)
         self.assertIn("Generate and verify desktop JaCoCo report from completed tests", kotlin)
         self.assertIn("jacocoTestReport jacocoTestCoverageVerification -x test -x :shared-routing-ui:jvmTest", kotlin)
 

@@ -209,7 +209,7 @@ jobs:
           echo "required=true" >> "$GITHUB_OUTPUT"
 
   desktop-kotlin-tests:
-    name: Desktop Kotlin Linux tests and lint
+    name: Desktop Kotlin Linux tests
     needs: [desktop-coverage-scope, native-linux-test-runtimes, native-artifact-reuse]
     if: >-
       always() &&
@@ -270,7 +270,7 @@ jobs:
           path: desktop/src/main/resources/native
           github-token: ${{ github.token }}
           run-id: ${{ needs.native-artifact-reuse.outputs.source-run-id }}
-      - name: Run desktop tests, lint, and coverage report
+      - name: Run desktop tests
         id: desktop-coverage
         shell: bash
         timeout-minutes: 22
@@ -282,7 +282,7 @@ jobs:
           setsid python3 -I -B .github/scripts/linux-test-watchdog.py "$$" >/dev/null 2>&1 &
           watchdog_pid=$!
           trap 'kill -- "-$watchdog_pid" 2>/dev/null || true; wait "$watchdog_pid" 2>/dev/null || true' EXIT
-          tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt)
+          tasks=(test :shared-routing-ui:jvmTest)
           timeout --signal=TERM --kill-after=20s 20m bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop "${tasks[@]}" -Pkotlin.daemon.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=768m" --no-daemon --continue --max-workers=3 --console=plain --stacktrace --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle --init-script ../.github/scripts/linux-test-progress.init.gradle 2>&1 \
             | tee "$RUNNER_TEMP/desktop-kotlin-coverage.log"
       - name: Upload filtered Linux test thread dumps
@@ -415,9 +415,42 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  desktop-kotlin-lint:
+    name: Desktop Kotlin Linux lint
+    needs: [desktop-coverage-scope]
+    if: >-
+      always() &&
+      needs.desktop-coverage-scope.outputs.required == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        timeout-minutes: 5
+        with:
+          ref: ${{ inputs.desktop-ref || github.sha }}
+      - uses: ./.github/actions/record-desktop-validation-sha
+        with:
+          block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
+          checkout_sha: ${{ inputs.desktop-ref || github.sha }}
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+      - name: Run desktop lint
+        shell: bash
+        timeout-minutes: 22
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=20s 20m bash .github/scripts/gradle-retry.sh ./gradlew -p desktop ktlintCheck detekt -Pkotlin.daemon.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=768m" --no-daemon --continue --max-workers=3 --console=plain --stacktrace --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle
+
   desktop-kotlin-coverage:
     name: Desktop Kotlin tests, lint, and coverage report
-    needs: [desktop-coverage-scope, desktop-kotlin-tests, windows-tests, linux-deb]
+    needs: [desktop-coverage-scope, desktop-kotlin-tests, desktop-kotlin-lint, windows-tests, linux-deb]
     if: >-
       always() &&
       needs.desktop-coverage-scope.outputs.required == 'true'
@@ -542,11 +575,16 @@ jobs:
         if: always()
         env:
           LINUX_TESTS_RESULT: ${{ needs.desktop-kotlin-tests.result }}
+          LINUX_LINT_RESULT: ${{ needs.desktop-kotlin-lint.result }}
           WINDOWS_TESTS_RESULT: ${{ needs.windows-tests.result }}
           INSTALLED_LINUX_RESULT: ${{ needs.linux-deb.result }}
         run: |
           if [[ "$LINUX_TESTS_RESULT" != success || "$WINDOWS_TESTS_RESULT" != success ]]; then
             echo "::error::Kotlin test jobs did not pass (Linux: $LINUX_TESTS_RESULT, Windows: $WINDOWS_TESTS_RESULT)."
+            exit 1
+          fi
+          if [[ "$LINUX_LINT_RESULT" != success ]]; then
+            echo "::error::Linux Kotlin lint job did not pass ($LINUX_LINT_RESULT)."
             exit 1
           fi
           if [[ "$INSTALLED_LINUX_RESULT" != success ]]; then

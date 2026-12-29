@@ -14,7 +14,8 @@ def job(workflow, name):
 class LinuxKotlinCacheTest(unittest.TestCase):
     def test_only_requested_jobs_enable_scoped_cache(self):
         for workflow, name, tasks in (
-            ("desktop", "desktop-kotlin-tests", 'ktlintCheck detekt'),
+            ("desktop", "desktop-kotlin-tests", 'test :shared-routing-ui:jvmTest'),
+            ("desktop", "desktop-kotlin-lint", 'ktlintCheck detekt'),
         ):
             with self.subTest(workflow=workflow):
                 section = job(workflow, name)

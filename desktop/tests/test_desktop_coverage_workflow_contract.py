@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import unittest
 
 
@@ -32,7 +33,7 @@ class DesktopCoverageWorkflowContractTest(unittest.TestCase):
         self.assertIn("desktop-ref:\n        description: Commit SHA from the desktop branch to build\n        required: true", workflow)
         self.assertIn("package-version:\n        description: Release version to use for desktop installer metadata\n        required: true", workflow)
         self.assertIn("coverage-mode:\n        description: Reusable workflow validation mode; must remain final\n        required: false\n        type: string\n        default: final", workflow)
-        self.assertIn("tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt)", workflow)
+        self.assertIn("tasks=(test :shared-routing-ui:jvmTest)", workflow)
         self.assertIn("Generate and verify desktop JaCoCo report from completed tests", workflow)
 
     def test_final_gate_keeps_exact_line_and_branch_thresholds_and_scope(self):
@@ -53,8 +54,25 @@ class DesktopCoverageWorkflowContractTest(unittest.TestCase):
         self.assertIn("jacocoTestReport jacocoTestCoverageVerification -x test -x :shared-routing-ui:jvmTest", workflow)
         self.assertIn("--console=plain", workflow)
         self.assertNotIn("verify_coverage_baseline.py", workflow)
-        self.assertIn("tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt)", workflow)
+        self.assertIn("tasks=(test :shared-routing-ui:jvmTest)", workflow)
         self.assertIn("Generate and verify desktop JaCoCo report from completed tests", workflow)
+
+    def test_linux_lint_runs_independently_and_remains_required(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        def job(name):
+            return re.search(rf"(?ms)^  {name}:\n(.*?)(?=^  [\w-]+:|\Z)", workflow).group(1)
+
+        tests = job("desktop-kotlin-tests")
+        lint = job("desktop-kotlin-lint")
+        coverage = job("desktop-kotlin-coverage")
+        self.assertNotIn("ktlintCheck detekt", tests)
+        self.assertIn("ktlintCheck detekt", lint)
+        self.assertIn("needs.desktop-coverage-scope.outputs.required == 'true'", lint)
+        self.assertNotIn("desktop-kotlin-tests", lint)
+        self.assertIn("timeout --signal=TERM --kill-after=20s 20m", lint)
+        self.assertIn("desktop-kotlin-lint", coverage.split("    if:", 1)[0])
+        self.assertIn("${{ needs.desktop-kotlin-lint.result }}", coverage)
+        self.assertIn('"$LINUX_LINT_RESULT" != success', coverage)
 
     def test_linux_helper_coverage_is_measured_with_a_ninety_five_percent_gate(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
