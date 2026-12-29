@@ -37,9 +37,10 @@ internal fun SharedAboutScreen(
     channel: String,
     onBack: () -> Unit,
     openChannel: () -> Unit,
+    backDescription: String,
     modifier: Modifier = Modifier,
 ) {
-    SharedLeafScreen(title, onBack, modifier.testTag("about")) { padding ->
+    SharedLeafScreen(title, onBack, modifier.testTag("about"), backDescription = backDescription) { padding ->
         AboutContent(
             version = version,
             channel = channel,

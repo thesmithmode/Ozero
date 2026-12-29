@@ -3,10 +3,14 @@ package ru.ozero.app.ui.about
 import android.app.Application
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,6 +26,17 @@ import ru.ozero.app.ui.theme.OzeroTheme
 class AboutScreenMatrixTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun backControlHasLocalizedDescriptionAndReturns() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        var backs = 0
+        composeRule.setContent { OzeroTheme { AboutScreen(onBack = { backs++ }) } }
+
+        composeRule.onNodeWithContentDescription(context.getString(R.string.settings_back))
+            .assertIsDisplayed().assertIsEnabled().performClick()
+        composeRule.runOnIdle { assertEquals(1, backs) }
+    }
 
     @Test
     fun aboutScreenPresentsVersionAndCommunityDestination() {

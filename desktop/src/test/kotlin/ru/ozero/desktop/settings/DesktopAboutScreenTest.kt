@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -22,11 +23,30 @@ import androidx.compose.ui.unit.dp
 import java.net.URI
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import ru.ozero.desktop.OZERO_RELEASES_URL
 import ru.ozero.desktop.OzeroDesktopTheme
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopAboutScreenTest {
+    @ParameterizedTest
+    @CsvSource("360, 640, ru", "720, 405, en")
+    fun `back control is accessible and invokes navigation`(width: Int, height: Int, language: String) =
+        runComposeUiTest {
+            var backs = 0
+            setContent {
+                Box(Modifier.size(width.dp, height.dp)) {
+                    OzeroDesktopTheme(languageTag = language) {
+                        DesktopAboutScreen(onBack = { backs++ })
+                    }
+                }
+            }
+            onNodeWithContentDescription(DesktopStrings.get("settings_back", language))
+                .assertIsDisplayed().assertIsEnabled().performClick()
+            runOnIdle { assertEquals(1, backs) }
+        }
+
     @Test
     fun `small windows scroll from static version to channel`() = runComposeUiTest {
         setContent {

@@ -18,6 +18,7 @@ fun AboutScreen(appVersionName: String = BuildConfig.VERSION_NAME, onBack: () ->
         version = stringResource(R.string.about_version, appVersionName),
         channel = stringResource(R.string.about_telegram_channel),
         onBack = onBack,
+        backDescription = stringResource(R.string.settings_back),
         openChannel = {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(TELEGRAM_URL))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

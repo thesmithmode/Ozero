@@ -17,6 +17,7 @@ internal fun DesktopAboutScreen(
     SharedAboutScreen(
         title = desktopString("about_title"),
         onBack = onBack,
+        backDescription = desktopString("settings_back"),
         version = desktopString("about_version", appVersionName),
         channel = desktopString("about_telegram_channel"),
         modifier = modifier,
