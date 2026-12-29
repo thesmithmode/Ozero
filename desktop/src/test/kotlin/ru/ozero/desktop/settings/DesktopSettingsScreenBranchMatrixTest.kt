@@ -189,10 +189,7 @@ class DesktopSettingsScreenBranchMatrixTest {
 
         verifySingboxRefreshDiagnostics(groups)
 
-        onNodeWithText("Обновить все").assertDoesNotExist()
-        busyGroupId = AUTO_SUBSCRIPTIONS_REFRESH_ID
-        waitForIdle()
-        verifySingboxAutoRefresh()
+        verifySingboxAutoRefresh { busyGroupId = AUTO_SUBSCRIPTIONS_REFRESH_ID }
 
         busyGroupId = null
         selectedProfileId = "main-profile"
@@ -212,7 +209,10 @@ class DesktopSettingsScreenBranchMatrixTest {
         errorMessage = null,
     )
 
-    private fun ComposeUiTest.verifySingboxAutoRefresh() {
+    private fun ComposeUiTest.verifySingboxAutoRefresh(startAutoRefresh: () -> Unit) {
+        onNodeWithText("Обновить все").assertDoesNotExist()
+        startAutoRefresh()
+        waitForIdle()
         openSingboxAdvancedMenu()
         onNodeWithText("Состояние").performClick()
         singboxText("Выполняется автообновление подписок…").assertExists()
