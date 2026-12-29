@@ -30,6 +30,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowLegacyChoreographer
 import ru.ozero.app.ui.saveComparisonScreenshot
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.singboxroom.entity.SubscriptionGroup
@@ -81,17 +82,23 @@ class SingboxImportComparisonScreenshotTest {
         compose.onNodeWithText("New subscription").assertIsDisplayed()
         compose.onNodeWithTag("singbox_add_group_confirm").assertIsEnabled()
         saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "subscription-empty-dialog")
-        compose.onNodeWithTag("singbox_add_group_name").performTextInput("Fixture")
-        compose.onNodeWithTag("singbox_add_group_url").performTextInput("https://example.org/sub")
-        saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "subscription-dialog")
-        compose.onNodeWithText("Cancel").performClick()
-        verify(exactly = 1) { model.onAddGroupDialog(false) }
-        compose.onNodeWithTag("singbox_add_button").performClick()
-        compose.onNodeWithText("Add links manually").performClick()
-        compose.onNodeWithText("Add links manually").assertIsDisplayed()
-        saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "manual-links-dialog")
-        compose.onNodeWithText("Cancel").performClick()
-        verify(exactly = 1) { model.onShowAddManualLinksDialog(false) }
+        // Avoid reentrant ViewRoot traversal while Compose attaches nodes in LEGACY mode.
+        ShadowLegacyChoreographer.setPostCallbackDelay(1)
+        try {
+            compose.onNodeWithTag("singbox_add_group_name").performTextInput("Fixture")
+            compose.onNodeWithTag("singbox_add_group_url").performTextInput("https://example.org/sub")
+            saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "subscription-dialog")
+            compose.onNodeWithText("Cancel").performClick()
+            verify(exactly = 1) { model.onAddGroupDialog(false) }
+            compose.onNodeWithTag("singbox_add_button").performClick()
+            compose.onNodeWithText("Add links manually").performClick()
+            compose.onNodeWithText("Add links manually").assertIsDisplayed()
+            saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "manual-links-dialog")
+            compose.onNodeWithText("Cancel").performClick()
+            verify(exactly = 1) { model.onShowAddManualLinksDialog(false) }
+        } finally {
+            ShadowLegacyChoreographer.setPostCallbackDelay(0)
+        }
     }
 
     @Test
