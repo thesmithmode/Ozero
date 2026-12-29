@@ -1,0 +1,17 @@
+<resources>
+    <string name="diagnostic_route_conflict">Un conflit de routes réseau a été détecté. Déconnectez l’autre VPN et réessayez.</string>
+    <string name="diagnostic_masque">Impossible de démarrer MASQUE. Les détails et la cause figurent dans le journal.</string>
+    <string name="diagnostic_byedpi">Impossible de démarrer ByeDPI. Consultez le journal et vérifiez les dépendances système.</string>
+    <string name="diagnostic_singbox_leased">sing-box s’est arrêté de manière inattendue. Les routes protégées restent réservées jusqu’à la déconnexion.</string>
+    <string name="diagnostic_singbox">Impossible de démarrer sing-box. Les détails et la cause figurent dans le journal.</string>
+    <string name="diagnostic_fptn">Impossible de démarrer FPTN. Les détails figurent dans le journal.</string>
+    <string name="diagnostic_opera">Impossible de démarrer Opera. Les détails figurent dans le journal.</string>
+    <string name="diagnostic_dependency">Un composant système requis est indisponible. Installez-le et réessayez.</string>
+    <string name="diagnostic_timeout">La connexion a expiré. Vérifiez votre connexion Internet et réessayez.</string>
+    <string name="diagnostic_generic">Impossible de terminer l’opération VPN. Les détails et la cause figurent dans le journal.</string>
+    <string name="diagnostic_validation_timeout">La validation de la configuration sing-box a expiré. Vérifiez le profil et réessayez.</string>
+    <string name="diagnostic_start_timeout">sing-box n’a pas démarré à temps. Les détails figurent dans le journal.</string>
+    <string name="diagnostic_config_rejected">sing-box a rejeté la configuration (code de sortie : %1$s). Vérifiez le profil et le journal.</string>
+    <string name="diagnostic_start_exit">sing-box s’est arrêté au démarrage (code de sortie : %1$s). Consultez le journal.</string>
+    <string name="diagnostic_process_exit">Le processus sing-box s’est arrêté (code de sortie : %1$s). Consultez le journal.</string>
+</resources>

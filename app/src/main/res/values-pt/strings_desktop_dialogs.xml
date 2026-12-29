@@ -1,0 +1,26 @@
+<resources>
+    <string name="dialog_shutdown_stopping">A parar ligações</string>
+    <string name="dialog_shutdown_wait">Aguarde enquanto o Ozero desliga os túneis e restaura as definições de rede.</string>
+    <string name="dialog_shutdown_failed">Não foi possível parar todas as ligações</string>
+    <string name="dialog_shutdown_warning">Tente parar novamente. Se fechar a aplicação agora, a concessão de rede protetora poderá permanecer ativa e bloquear a Internet até ser removida manualmente.</string>
+    <string name="dialog_shutdown_retry">Tentar parar novamente</string>
+    <string name="dialog_shutdown_close">Fechar aplicação</string>
+    <string name="dialog_handover_title">Foi detetada uma VPN ativa na interface %1$s</string>
+    <string name="dialog_handover_owner">(proprietário: %1$s)</string>
+    <string name="dialog_handover_driver">(controlador: %1$s)</string>
+    <string name="dialog_handover_owner_unknown">(proprietário não confirmado)</string>
+    <string name="dialog_handover_manual">Desligue a VPN em conflito (%1$s) na respetiva aplicação e tente ligar novamente. %2$s</string>
+    <string name="dialog_handover_policy_reason">O Ozero não pode desligar a VPN com segurança com as regras de encaminhamento atuais.</string>
+    <string name="dialog_handover_unconfirmed_reason">O Ozero não desligará uma interface não confirmada.</string>
+    <string name="dialog_handover_karing">Com o seu consentimento, o Ozero pode enviar ao Karing um comando para desligar a VPN. O Karing continuará em execução.</string>
+    <string name="dialog_handover_automatic">Uma VPN confirmada é gerida por %1$s. Com o seu consentimento, o Ozero pode mudá-la temporariamente. Caso contrário, desligue-a na sua aplicação ou no %1$s.</string>
+    <string name="dialog_handover_connecting">A ligar…</string>
+    <string name="dialog_handover_disconnect">Desligar e continuar</string>
+    <string name="dialog_handover_retry">Tentar novamente</string>
+    <string name="dialog_handover_cancelling">A cancelar…</string>
+    <string name="dialog_handover_cancel">Cancelar ligação</string>
+    <string name="dialog_handover_leave">Deixar como está</string>
+    <string name="dialog_handover_engine_failed">Não foi possível iniciar o motor selecionado.</string>
+    <string name="dialog_handover_retry_failed">Não foi possível tentar a ligação novamente.</string>
+    <string name="dialog_handover_cancelled">Ligação cancelada.</string>
+</resources>

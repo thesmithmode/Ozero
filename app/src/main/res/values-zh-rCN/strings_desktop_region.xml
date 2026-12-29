@@ -1,0 +1,11 @@
+<resources>
+    <string name="routing_region_direct">直连 (Direct)</string>
+    <string name="routing_region_vpn">通过 VPN</string>
+    <string name="routing_region_default_effect">所选国家的地址将直连。其他流量通过 VPN。先前设置的规则保持优先。</string>
+    <string name="routing_region_same_fallback">地区操作与最终操作相同。如果选择国家应更改路由，请更改最终操作。</string>
+    <string name="routing_region_windows_effect">Windows 不支持 Direct。地区流量使用当前 VPN。选择后可编辑组并选择其他可用引擎。</string>
+    <string name="routing_region_save_failed">无法保存路由规则。</string>
+    <string name="routing_region_error_group_id">用户组已使用此地区 ID。</string>
+    <string name="routing_region_error_rule_set_id">其他组已使用此规则集 ID。</string>
+    <string name="routing_region_error_limit">无法再添加路由组。</string>
+</resources>

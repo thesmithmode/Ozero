@@ -1,0 +1,26 @@
+<resources>
+    <string name="dialog_shutdown_stopping">正在停止连接</string>
+    <string name="dialog_shutdown_wait">请等待 Ozero 断开隧道并恢复网络设置。</string>
+    <string name="dialog_shutdown_failed">无法停止所有连接</string>
+    <string name="dialog_shutdown_warning">请重试停止。如果现在关闭应用，保护性网络租约可能仍然有效，并阻止互联网访问，直到手动清除。</string>
+    <string name="dialog_shutdown_retry">重试停止</string>
+    <string name="dialog_shutdown_close">关闭应用</string>
+    <string name="dialog_handover_title">在接口 %1$s 上检测到活动的 VPN</string>
+    <string name="dialog_handover_owner">（所有者：%1$s）</string>
+    <string name="dialog_handover_driver">（驱动程序：%1$s）</string>
+    <string name="dialog_handover_owner_unknown">（所有者未确认）</string>
+    <string name="dialog_handover_manual">请在其应用中断开冲突的 VPN（%1$s），然后重试连接。%2$s</string>
+    <string name="dialog_handover_policy_reason">按照当前路由规则，Ozero 无法安全地断开 VPN。</string>
+    <string name="dialog_handover_unconfirmed_reason">Ozero 不会断开未经确认的接口。</string>
+    <string name="dialog_handover_karing">经您同意，Ozero 可以向 Karing 发送断开 VPN 的命令。Karing 将继续运行。</string>
+    <string name="dialog_handover_automatic">已确认的 VPN 由 %1$s 管理。经您同意，Ozero 可以临时切换它。否则请在其应用或 %1$s 中断开它。</string>
+    <string name="dialog_handover_connecting">正在连接…</string>
+    <string name="dialog_handover_disconnect">断开并继续</string>
+    <string name="dialog_handover_retry">重试</string>
+    <string name="dialog_handover_cancelling">正在取消…</string>
+    <string name="dialog_handover_cancel">取消连接</string>
+    <string name="dialog_handover_leave">保持原样</string>
+    <string name="dialog_handover_engine_failed">无法启动所选引擎。</string>
+    <string name="dialog_handover_retry_failed">无法重试连接。</string>
+    <string name="dialog_handover_cancelled">连接已取消。</string>
+</resources>

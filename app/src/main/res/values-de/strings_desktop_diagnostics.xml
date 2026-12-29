@@ -1,0 +1,17 @@
+<resources>
+    <string name="diagnostic_route_conflict">Ein Netzwerkroutenkonflikt wurde erkannt. Trennen Sie das andere VPN und versuchen Sie es erneut.</string>
+    <string name="diagnostic_masque">MASQUE konnte nicht gestartet werden. Details und Ursache stehen im Protokoll.</string>
+    <string name="diagnostic_byedpi">ByeDPI konnte nicht gestartet werden. Prüfen Sie das Protokoll und die Systemabhängigkeiten.</string>
+    <string name="diagnostic_singbox_leased">sing-box wurde unerwartet beendet. Geschützte Routen bleiben bis zur Trennung reserviert.</string>
+    <string name="diagnostic_singbox">sing-box konnte nicht gestartet werden. Details und Ursache stehen im Protokoll.</string>
+    <string name="diagnostic_fptn">FPTN konnte nicht gestartet werden. Details stehen im Protokoll.</string>
+    <string name="diagnostic_opera">Opera konnte nicht gestartet werden. Details stehen im Protokoll.</string>
+    <string name="diagnostic_dependency">Eine erforderliche Systemkomponente ist nicht verfügbar. Installieren Sie sie und versuchen Sie es erneut.</string>
+    <string name="diagnostic_timeout">Zeitüberschreitung bei der Verbindung. Prüfen Sie Ihre Internetverbindung und versuchen Sie es erneut.</string>
+    <string name="diagnostic_generic">Der VPN-Vorgang konnte nicht abgeschlossen werden. Details und Ursache stehen im Protokoll.</string>
+    <string name="diagnostic_validation_timeout">Zeitüberschreitung bei der Prüfung der sing-box-Konfiguration. Prüfen Sie das Profil und versuchen Sie es erneut.</string>
+    <string name="diagnostic_start_timeout">sing-box wurde nicht rechtzeitig gestartet. Details stehen im Protokoll.</string>
+    <string name="diagnostic_config_rejected">sing-box hat die Konfiguration abgelehnt (Exitcode: %1$s). Prüfen Sie das Profil und das Protokoll.</string>
+    <string name="diagnostic_start_exit">sing-box wurde beim Start beendet (Exitcode: %1$s). Details stehen im Protokoll.</string>
+    <string name="diagnostic_process_exit">Der sing-box-Prozess wurde beendet (Exitcode: %1$s). Details stehen im Protokoll.</string>
+</resources>

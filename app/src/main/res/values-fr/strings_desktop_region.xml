@@ -1,0 +1,11 @@
+<resources>
+    <string name="routing_region_direct">Direct</string>
+    <string name="routing_region_vpn">Via VPN</string>
+    <string name="routing_region_default_effect">Les adresses du pays sélectionné passent directement. Le reste du trafic utilise le VPN. Les règles précédentes restent prioritaires.</string>
+    <string name="routing_region_same_fallback">L’action de la région correspond à l’action finale. Modifiez l’action finale si le choix du pays doit changer le routage.</string>
+    <string name="routing_region_windows_effect">Direct est indisponible sous Windows. La région utilise le VPN actif. Après la sélection, modifiez le groupe pour choisir un autre moteur disponible.</string>
+    <string name="routing_region_save_failed">Impossible d’enregistrer les règles de routage.</string>
+    <string name="routing_region_error_group_id">Un groupe utilisateur utilise déjà cet ID de région.</string>
+    <string name="routing_region_error_rule_set_id">Un autre groupe utilise déjà cet ID de jeu de règles.</string>
+    <string name="routing_region_error_limit">Impossible d’ajouter un autre groupe de routage.</string>
+</resources>

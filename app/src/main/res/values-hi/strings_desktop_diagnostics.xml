@@ -1,0 +1,17 @@
+<resources>
+    <string name="diagnostic_route_conflict">नेटवर्क रूट में टकराव मिला। दूसरे VPN को डिस्कनेक्ट करें और फिर प्रयास करें।</string>
+    <string name="diagnostic_masque">MASQUE शुरू नहीं हो सका। विवरण और कारण लॉग में हैं।</string>
+    <string name="diagnostic_byedpi">ByeDPI शुरू नहीं हो सका। लॉग देखें और सिस्टम की आवश्यक निर्भरताएँ जाँचें।</string>
+    <string name="diagnostic_singbox_leased">sing-box अप्रत्याशित रूप से बंद हो गया। डिस्कनेक्ट होने तक सुरक्षित रूट आरक्षित रहेंगे।</string>
+    <string name="diagnostic_singbox">sing-box शुरू नहीं हो सका। विवरण और कारण लॉग में हैं।</string>
+    <string name="diagnostic_fptn">FPTN शुरू नहीं हो सका। विवरण लॉग में हैं।</string>
+    <string name="diagnostic_opera">Opera शुरू नहीं हो सका। विवरण लॉग में हैं।</string>
+    <string name="diagnostic_dependency">आवश्यक सिस्टम घटक उपलब्ध नहीं है। उसे इंस्टॉल करें और फिर प्रयास करें।</string>
+    <string name="diagnostic_timeout">कनेक्शन का समय समाप्त हुआ। इंटरनेट कनेक्शन जाँचें और फिर प्रयास करें।</string>
+    <string name="diagnostic_generic">VPN कार्रवाई पूरी नहीं हो सकी। विवरण और कारण लॉग में हैं।</string>
+    <string name="diagnostic_validation_timeout">sing-box कॉन्फ़िगरेशन की जाँच का समय समाप्त हुआ। प्रोफ़ाइल जाँचें और फिर प्रयास करें।</string>
+    <string name="diagnostic_start_timeout">sing-box समय पर शुरू नहीं हुआ। विवरण लॉग में हैं।</string>
+    <string name="diagnostic_config_rejected">sing-box ने कॉन्फ़िगरेशन अस्वीकार किया (एग्ज़िट कोड: %1$s)। प्रोफ़ाइल और लॉग जाँचें।</string>
+    <string name="diagnostic_start_exit">sing-box शुरू होते समय बंद हो गया (एग्ज़िट कोड: %1$s)। विवरण के लिए लॉग देखें।</string>
+    <string name="diagnostic_process_exit">sing-box प्रक्रिया बंद हो गई (एग्ज़िट कोड: %1$s)। विवरण के लिए लॉग देखें।</string>
+</resources>

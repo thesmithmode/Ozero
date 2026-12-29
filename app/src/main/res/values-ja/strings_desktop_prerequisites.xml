@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="desktop_byedpi_linux_prerequisite">Linux で ByeDPI を実行するには、システムランタイムとネットワークヘルパーを含む Ozero パッケージをインストールしてください。</string>
+    <string name="desktop_warp_linux_package_prerequisite">ネットワークヘルパーを含む Debian/Ubuntu 用 Ozero パッケージをインストールしてください。</string>
+    <string name="desktop_warp_linux_dns_prerequisite">WARP の DNS には nftables をインストールするか、systemd-resolved でシステム DNS を管理するよう設定してください。</string>
+    <string name="desktop_warp_linux_runtime_prerequisite">Ozero パッケージに Linux x64 用の必要な AmneziaWG ランタイムファイルがありません。</string>
+    <string name="desktop_warp_linux_tun_prerequisite">Linux の TUN デバイスを使用できません。</string>
+</resources>

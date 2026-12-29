@@ -1,0 +1,11 @@
+<resources>
+    <string name="routing_region_direct">直接 (Direct)</string>
+    <string name="routing_region_vpn">VPN 経由</string>
+    <string name="routing_region_default_effect">選択した国のアドレスには直接接続します。その他の通信は VPN を使用します。先に設定したルールが優先されます。</string>
+    <string name="routing_region_same_fallback">地域の動作が最終動作と同じです。国の選択で経路を変更する場合は最終動作を変更してください。</string>
+    <string name="routing_region_windows_effect">Windows では Direct を使用できません。地域は有効な VPN を使用します。選択後、グループを編集して別の利用可能なエンジンを選べます。</string>
+    <string name="routing_region_save_failed">ルーティングルールを保存できませんでした。</string>
+    <string name="routing_region_error_group_id">ユーザーグループがこの地域 ID を既に使用しています。</string>
+    <string name="routing_region_error_rule_set_id">別のグループがこのルールセット ID を既に使用しています。</string>
+    <string name="routing_region_error_limit">ルーティンググループを追加できません。</string>
+</resources>

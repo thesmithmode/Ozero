@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="desktop_byedpi_linux_prerequisite">Linux पर ByeDPI चलाने के लिए सिस्टम रनटाइम और नेटवर्क सहायक वाला Ozero पैकेज इंस्टॉल करें।</string>
+    <string name="desktop_warp_linux_package_prerequisite">नेटवर्क सहायक सहित Debian/Ubuntu के लिए Ozero पैकेज इंस्टॉल करें।</string>
+    <string name="desktop_warp_linux_dns_prerequisite">WARP DNS के लिए nftables इंस्टॉल करें या सिस्टम DNS प्रबंधित करने हेतु systemd-resolved कॉन्फ़िगर करें।</string>
+    <string name="desktop_warp_linux_runtime_prerequisite">Ozero पैकेज में Linux x64 के लिए आवश्यक AmneziaWG रनटाइम फ़ाइलें नहीं हैं।</string>
+    <string name="desktop_warp_linux_tun_prerequisite">Linux TUN डिवाइस उपलब्ध नहीं है।</string>
+</resources>

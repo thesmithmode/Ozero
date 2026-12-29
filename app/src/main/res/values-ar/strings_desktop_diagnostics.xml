@@ -1,0 +1,17 @@
+<resources>
+    <string name="diagnostic_route_conflict">تم اكتشاف تعارض في مسارات الشبكة. افصل اتصال VPN الآخر وحاول مجددًا.</string>
+    <string name="diagnostic_masque">تعذر بدء MASQUE. التفاصيل والسبب في السجل.</string>
+    <string name="diagnostic_byedpi">تعذر بدء ByeDPI. راجع السجل وتأكد من توفر متطلبات النظام.</string>
+    <string name="diagnostic_singbox_leased">توقف sing-box بشكل غير متوقع. تظل المسارات المحمية محجوزة حتى قطع الاتصال.</string>
+    <string name="diagnostic_singbox">تعذر بدء sing-box. التفاصيل والسبب في السجل.</string>
+    <string name="diagnostic_fptn">تعذر بدء FPTN. التفاصيل في السجل.</string>
+    <string name="diagnostic_opera">تعذر بدء Opera. التفاصيل في السجل.</string>
+    <string name="diagnostic_dependency">أحد مكونات النظام المطلوبة غير متاح. ثبّته وحاول مجددًا.</string>
+    <string name="diagnostic_timeout">انتهت مهلة الاتصال. تحقق من اتصال الإنترنت وحاول مجددًا.</string>
+    <string name="diagnostic_generic">تعذر إكمال عملية VPN. التفاصيل والسبب في السجل.</string>
+    <string name="diagnostic_validation_timeout">انتهت مهلة التحقق من إعداد sing-box. تحقق من الملف الشخصي وحاول مجددًا.</string>
+    <string name="diagnostic_start_timeout">لم يبدأ sing-box في الوقت المحدد. التفاصيل في السجل.</string>
+    <string name="diagnostic_config_rejected">رفض sing-box الإعداد (رمز الخروج: %1$s). تحقق من الملف الشخصي والسجل.</string>
+    <string name="diagnostic_start_exit">توقف sing-box أثناء البدء (رمز الخروج: %1$s). راجع السجل للتفاصيل.</string>
+    <string name="diagnostic_process_exit">توقفت عملية sing-box (رمز الخروج: %1$s). راجع السجل للتفاصيل.</string>
+</resources>

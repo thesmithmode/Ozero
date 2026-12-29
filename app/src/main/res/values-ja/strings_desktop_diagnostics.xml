@@ -1,0 +1,17 @@
+<resources>
+    <string name="diagnostic_route_conflict">ネットワークルートの競合が検出されました。他の VPN を切断して再試行してください。</string>
+    <string name="diagnostic_masque">MASQUE を開始できませんでした。詳細と原因はログを確認してください。</string>
+    <string name="diagnostic_byedpi">ByeDPI を開始できませんでした。ログを確認し、システムの依存関係が利用可能か確認してください。</string>
+    <string name="diagnostic_singbox_leased">sing-box が予期せず終了しました。保護されたルートは切断まで確保されたままです。</string>
+    <string name="diagnostic_singbox">sing-box を開始できませんでした。詳細と原因はログを確認してください。</string>
+    <string name="diagnostic_fptn">FPTN を開始できませんでした。詳細はログを確認してください。</string>
+    <string name="diagnostic_opera">Opera を開始できませんでした。詳細はログを確認してください。</string>
+    <string name="diagnostic_dependency">必要なシステムコンポーネントを利用できません。インストールして再試行してください。</string>
+    <string name="diagnostic_timeout">接続がタイムアウトしました。インターネット接続を確認して再試行してください。</string>
+    <string name="diagnostic_generic">VPN 操作を完了できませんでした。詳細と原因はログを確認してください。</string>
+    <string name="diagnostic_validation_timeout">sing-box の設定検証がタイムアウトしました。プロファイルを確認して再試行してください。</string>
+    <string name="diagnostic_start_timeout">sing-box が時間内に開始しませんでした。詳細はログを確認してください。</string>
+    <string name="diagnostic_config_rejected">sing-box が設定を拒否しました（終了コード：%1$s）。プロファイルとログを確認してください。</string>
+    <string name="diagnostic_start_exit">sing-box が起動中に終了しました（終了コード：%1$s）。詳細はログを確認してください。</string>
+    <string name="diagnostic_process_exit">sing-box プロセスが終了しました（終了コード：%1$s）。詳細はログを確認してください。</string>
+</resources>

@@ -1,0 +1,26 @@
+<resources>
+    <string name="dialog_shutdown_stopping">कनेक्शन बंद किए जा रहे हैं</string>
+    <string name="dialog_shutdown_wait">Ozero के टनल डिस्कनेक्ट करने और नेटवर्क सेटिंग बहाल करने तक प्रतीक्षा करें।</string>
+    <string name="dialog_shutdown_failed">सभी कनेक्शन बंद नहीं हो सके</string>
+    <string name="dialog_shutdown_warning">बंद करने का पुनः प्रयास करें। अभी ऐप बंद करने पर सुरक्षात्मक नेटवर्क लीज़ सक्रिय रह सकती है और उसे मैन्युअल रूप से हटाने तक इंटरनेट रोक सकती है।</string>
+    <string name="dialog_shutdown_retry">बंद करने का पुनः प्रयास करें</string>
+    <string name="dialog_shutdown_close">ऐप बंद करें</string>
+    <string name="dialog_handover_title">इंटरफ़ेस %1$s पर सक्रिय VPN मिला</string>
+    <string name="dialog_handover_owner">(स्वामी: %1$s)</string>
+    <string name="dialog_handover_driver">(ड्राइवर: %1$s)</string>
+    <string name="dialog_handover_owner_unknown">(स्वामी की पुष्टि नहीं हुई)</string>
+    <string name="dialog_handover_manual">टकराव वाले VPN (%1$s) को उसके ऐप में डिस्कनेक्ट करें और फिर से कनेक्ट करने का प्रयास करें। %2$s</string>
+    <string name="dialog_handover_policy_reason">वर्तमान रूटिंग नियमों के तहत Ozero VPN को सुरक्षित रूप से डिस्कनेक्ट नहीं कर सकता।</string>
+    <string name="dialog_handover_unconfirmed_reason">Ozero अपुष्ट इंटरफ़ेस को डिस्कनेक्ट नहीं करेगा।</string>
+    <string name="dialog_handover_karing">आपकी सहमति से Ozero Karing को VPN डिस्कनेक्ट करने का आदेश भेज सकता है। Karing चलता रहेगा।</string>
+    <string name="dialog_handover_automatic">पुष्टि किया गया VPN %1$s द्वारा प्रबंधित है। आपकी सहमति से Ozero उसे अस्थायी रूप से बदल सकता है। अन्यथा उसे उसके ऐप या %1$s में डिस्कनेक्ट करें।</string>
+    <string name="dialog_handover_connecting">कनेक्ट हो रहा है…</string>
+    <string name="dialog_handover_disconnect">डिस्कनेक्ट करके आगे बढ़ें</string>
+    <string name="dialog_handover_retry">पुनः प्रयास करें</string>
+    <string name="dialog_handover_cancelling">रद्द किया जा रहा है…</string>
+    <string name="dialog_handover_cancel">कनेक्शन रद्द करें</string>
+    <string name="dialog_handover_leave">जैसा है वैसा रहने दें</string>
+    <string name="dialog_handover_engine_failed">चयनित इंजन शुरू नहीं हो सका।</string>
+    <string name="dialog_handover_retry_failed">कनेक्शन का पुनः प्रयास नहीं हो सका।</string>
+    <string name="dialog_handover_cancelled">कनेक्शन रद्द किया गया।</string>
+</resources>

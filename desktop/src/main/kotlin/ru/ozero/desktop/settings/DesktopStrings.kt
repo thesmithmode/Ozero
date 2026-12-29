@@ -47,21 +47,24 @@ internal object DesktopStrings {
         if (name.startsWith("routing_region_")) {
             routingEditorTextOrNull(name, languageTag)?.let { return it }
         }
-        routingRegionLabels[name]?.let { labels -> return labels[languageTag] ?: labels.getValue("en") }
-        val raw = qualifiers(languageTag).firstNotNullOfOrNull { table(it)[name] }
+        val raw = table(qualifier(languageTag))[name] ?: table(DEFAULT_QUALIFIER)[name]
             ?: error("Android string resource is missing: $name")
         return if (args.isEmpty()) raw else String.format(Locale.forLanguageTag(languageTag), raw, *args)
     }
 
     fun has(name: String): Boolean = table(DEFAULT_QUALIFIER).containsKey(name)
 
-    private fun qualifiers(languageTag: String): List<String> {
-        val specific = when (languageTag) {
-            "zh-CN" -> "values-zh-rCN"
-            "id" -> "values-in"
-            else -> "values-$languageTag"
-        }
-        return listOf(specific, DEFAULT_QUALIFIER)
+    /** For resources whose default XML is Russian and every translation is mandatory. */
+    fun getExact(name: String, languageTag: String): String {
+        val source = if (languageTag == "ru") DEFAULT_QUALIFIER else qualifier(languageTag)
+        return table(source)[name]?.takeIf(String::isNotBlank)
+            ?: error("Missing Android translation: $source/$name")
+    }
+
+    private fun qualifier(languageTag: String): String = when (languageTag) {
+        "zh-CN" -> "values-zh-rCN"
+        "id" -> "values-in"
+        else -> "values-$languageTag"
     }
 
     private fun table(qualifier: String): Map<String, String> = cache.getOrPut(qualifier) {
@@ -123,85 +126,6 @@ internal object DesktopStrings {
     }
 }
 
-private val routingRegionLabels = mapOf(
-    "routing_preset_title" to mapOf("ru" to "Заменить группы правил?", "en" to "Replace routing groups?"),
-    "routing_preset_russia_detail" to mapOf(
-        "ru" to "Группы будут заменены. Трафик вне групп пойдёт напрямую. DNS сохранится.",
-        "en" to "Groups will be replaced. Traffic outside the groups will go direct. DNS will be kept.",
-    ),
-    "routing_preset_full_detail" to mapOf(
-        "ru" to "Группы будут удалены. Трафик пойдёт через VPN. DNS сохранится.",
-        "en" to "Groups will be removed. Traffic will go through the VPN. DNS will be kept.",
-    ),
-    "routing_preset_confirm" to mapOf("ru" to "Заменить", "en" to "Replace"),
-    "routing_preset_cancel" to mapOf("ru" to "Отмена", "en" to "Cancel"),
-    "routing_preset_changed" to mapOf(
-        "ru" to "Правила изменились. Закройте окно и выберите пресет снова.",
-        "en" to "The rules changed. Close this dialog and choose the preset again.",
-    ),
-    "routing_current_default" to mapOf("ru" to "Сейчас", "en" to "Current"),
-    "routing_region_direct" to mapOf(
-        "ru" to "Напрямую (Direct)",
-        "en" to "Direct",
-    ),
-    "routing_region_vpn" to mapOf(
-        "ru" to "Через VPN",
-        "en" to "Via VPN",
-    ),
-    "routing_region_default_effect" to mapOf(
-        "ru" to (
-            "Адреса выбранной страны пойдут напрямую. " +
-                "Остальной трафик пойдёт через VPN. " +
-                "Ранее заданные правила сохранят приоритет."
-            ),
-        "en" to (
-            "Addresses in the selected country go direct. " +
-                "Other traffic uses the VPN. " +
-                "Earlier rules keep priority."
-            ),
-    ),
-    "routing_region_same_fallback" to mapOf(
-        "ru" to (
-            "Действие региона совпадает с финальным действием. " +
-                "Измените финальное действие, " +
-                "если выбор страны должен менять маршрут."
-            ),
-        "en" to (
-            "The region action matches the final action. " +
-                "Change the final action if selecting a country " +
-                "should change routing."
-            ),
-    ),
-    "routing_region_windows_effect" to mapOf(
-        "ru" to (
-            "В Windows Direct недоступен. Регион идёт через активный VPN. " +
-                "После выбора можно изменить группу и " +
-                "выбрать другой доступный движок."
-            ),
-        "en" to (
-            "Direct is unavailable on Windows. The region uses the active VPN. " +
-                "After selection, edit the group to choose " +
-                "another available engine."
-            ),
-    ),
-    "routing_region_save_failed" to mapOf(
-        "ru" to "Не удалось сохранить правила маршрутизации.",
-        "en" to "Could not save the routing rules.",
-    ),
-    "routing_region_error_group_id" to mapOf(
-        "ru" to "Группа пользователя уже использует этот ID региона.",
-        "en" to "A user group already uses this region ID.",
-    ),
-    "routing_region_error_rule_set_id" to mapOf(
-        "ru" to "Другая группа уже использует ID списка правил.",
-        "en" to "Another group already uses this rule-set ID.",
-    ),
-    "routing_region_error_limit" to mapOf(
-        "ru" to "Нельзя добавить ещё одну группу маршрутизации.",
-        "en" to "There is no room for another routing group.",
-    ),
-)
-
 private val desktopLabelLanguages = listOf("ru", "en", "zh-CN", "es", "ar", "fr", "hi", "pt", "de", "ja")
 
 private val desktopLabels: Map<String, Map<String, String>> = """
@@ -255,16 +179,9 @@ desktop_connect_wait|Это занимает больше времени. Для
 desktop_cancel_connect|Отменить подключение|Cancel connection|取消连接|Cancelar conexión|إلغاء الاتصال|Annuler la connexion|कनेक्शन रद्द करें|Cancelar conexão|Verbindung abbrechen|接続をキャンセル
 desktop_stop_byedpi|Остановить ByeDPI|Stop ByeDPI|停止 ByeDPI|Detener ByeDPI|إيقاف ByeDPI|Arrêter ByeDPI|ByeDPI रोकें|Parar ByeDPI|ByeDPI stoppen|ByeDPI を停止
 desktop_route_title|Маршрутизация|Routing|路由|Enrutamiento|التوجيه|Routage|रूटिंग|Roteamento|Routing|ルーティング
-desktop_route_default|Маршрут по умолчанию|Default route|默认路由|Ruta predeterminada|المسار الافتراضي|Route par défaut|डिफ़ॉल्ट मार्ग|Rota padrão|Standardroute|既定のルート
 desktop_route_groups|Группы|Groups|组|Grupos|المجموعات|Groupes|समूह|Grupos|Gruppen|グループ
-desktop_route_private|Приватные сети напрямую|Private networks directly|私有网络直连|Redes privadas directas|الشبكات الخاصة مباشرة|Réseaux privés en direct|निजी नेटवर्क सीधे|Redes privadas diretamente|Private Netze direkt|プライベートネットワークを直接接続
-desktop_route_russia|Пресет «Россия»|Russia preset|俄罗斯预设|Preajuste Rusia|إعداد روسيا المسبق|Préréglage Russie|रूस प्रीसेट|Predefinição Rússia|Russland-Voreinstellung|ロシアのプリセット
 desktop_route_russia_windows_unavailable|В Windows пресет недоступен: прямой трафик нельзя безопасно привязать к физическому адаптеру.|On Windows, this preset is unavailable until direct traffic can be safely bound to the physical adapter.|Windows 上的此预设暂不可用，直到直连流量能安全绑定到物理网卡。|Este ajuste no está disponible en Windows hasta que el tráfico directo pueda vincularse de forma segura al adaptador físico.|هذا الإعداد غير متاح في Windows حتى يمكن ربط حركة المرور المباشرة بأمان بالمحول الفعلي.|Ce préréglage est indisponible sous Windows tant que le trafic direct ne peut pas être lié en toute sécurité à l’adaptateur physique.|Windows में यह प्रीसेट तब तक उपलब्ध नहीं है जब तक सीधा ट्रैफ़िक सुरक्षित रूप से भौतिक अडैप्टर से न जुड़ सके।|Esta predefinição não está disponível no Windows até que o tráfego direto possa ser vinculado com segurança ao adaptador físico.|Unter Windows ist diese Voreinstellung erst verfügbar, wenn direkter Datenverkehr sicher an den physischen Adapter gebunden werden kann.|Windows では、直接通信を物理アダプターに安全にバインドできるまで、このプリセットは利用できません。
-desktop_route_full|Всё через VPN|All through VPN|全部通过 VPN|Todo por VPN|الكل عبر VPN|Tout via VPN|सब VPN से|Tudo pela VPN|Alles über VPN|すべて VPN 経由
-desktop_route_auto|Текущий движок|Current engine|当前引擎|Motor actual|المحرك الحالي|Moteur actuel|वर्तमान इंजन|Motor atual|Aktuelles Modul|現在のエンジン
 desktop_route_engine|Движок|Engine|引擎|Motor|المحرك|Moteur|इंजन|Motor|Modul|エンジン
-desktop_route_direct|Напрямую|Direct|直连|Directo|مباشر|Direct|सीधा|Direto|Direkt|直接
-desktop_route_block|Блокировать|Block|阻止|Bloquear|حظر|Bloquer|ब्लॉक करें|Bloquear|Blockieren|ブロック
 desktop_route_priority|Приоритет %s|Priority %s|优先级 %s|Prioridad %s|الأولوية %s|Priorité %s|प्राथमिकता %s|Prioridade %s|Priorität %s|優先度 %s
 desktop_route_add|Добавить группу|Add group|添加组|Añadir grupo|إضافة مجموعة|Ajouter un groupe|समूह जोड़ें|Adicionar grupo|Gruppe hinzufügen|グループを追加
 desktop_route_group|Группа|Group|组|Grupo|مجموعة|Groupe|समूह|Grupo|Gruppe|グループ
@@ -273,7 +190,6 @@ desktop_route_action|Действие|Action|操作|Acción|الإجراء|Actio
 desktop_route_edit|Изменить|Edit|编辑|Editar|تعديل|Modifier|बदलें|Editar|Bearbeiten|編集
 desktop_route_delete|Удалить|Delete|删除|Eliminar|حذف|Supprimer|हटाएँ|Excluir|Löschen|削除
 desktop_route_all_hint|Правила действуют для всех приложений. Если совпадений нет, используется маршрут по умолчанию.|Rules apply to all applications. Unmatched traffic uses the default route.|规则适用于所有应用。未匹配的流量使用默认路由。|Las reglas se aplican a todas las aplicaciones. El tráfico sin coincidencias usa la ruta predeterminada.|تنطبق القواعد على جميع التطبيقات. تستخدم الحركة غير المطابقة المسار الافتراضي.|Les règles concernent toutes les applications. Le trafic sans correspondance suit la route par défaut.|नियम सभी ऐप पर लागू होते हैं। बिना मिलान का ट्रैफ़िक डिफ़ॉल्ट मार्ग लेता है।|As regras valem para todos os aplicativos. O tráfego sem correspondência usa a rota padrão.|Regeln gelten für alle Anwendungen. Ohne Treffer gilt die Standardroute.|ルールはすべてのアプリに適用されます。一致しない通信は既定のルートを使用します。
-desktop_route_lan_hint|Локальные и специальные адреса обходят туннель. Для остальных действуют правила и маршрут по умолчанию.|Local and special addresses bypass the tunnel. Other traffic follows the rules and default route.|本地和特殊地址绕过隧道。其他流量遵循规则和默认路由。|Las direcciones locales y especiales evitan el túnel. El resto sigue las reglas y la ruta predeterminada.|تتجاوز العناوين المحلية والخاصة النفق. تتبع الحركة الأخرى القواعد والمسار الافتراضي.|Les adresses locales et spéciales contournent le tunnel. Le reste suit les règles et la route par défaut.|स्थानीय और विशेष पते टनल से बाहर जाते हैं। बाकी ट्रैफ़िक नियम और डिफ़ॉल्ट मार्ग का पालन करता है।|Endereços locais e especiais ignoram o túnel. O restante segue as regras e a rota padrão.|Lokale und spezielle Adressen umgehen den Tunnel. Sonst gelten Regeln und Standardroute.|ローカルおよび特殊なアドレスはトンネルを経由しません。他の通信にはルールと既定のルートが適用されます。
 desktop_route_allow_lan|Разрешить обход локальной сети|Allow LAN bypass|允许绕过局域网|Permitir la exclusión de la red local|السماح بتجاوز الشبكة المحلية|Autoriser le contournement du réseau local|स्थानीय नेटवर्क को बायपास करने दें|Permitir ignorar a rede local|LAN-Umgehung erlauben|LAN バイパスを許可
 desktop_route_lan_conflict|Обход локальной сети несовместим с запретом прямого доступа к ней.|LAN bypass conflicts with disabling direct access to private networks.|局域网绕过与禁止直接访问私有网络的设置冲突。|La exclusión de la red local es incompatible con desactivar el acceso directo a redes privadas.|يتعارض تجاوز الشبكة المحلية مع تعطيل الوصول المباشر إلى الشبكات الخاصة.|Le contournement du réseau local est incompatible avec la désactivation de l’accès direct aux réseaux privés.|स्थानीय नेटवर्क को बायपास करना निजी नेटवर्क तक सीधी पहुँच बंद करने के साथ असंगत है।|Ignorar a rede local é incompatível com desativar o acesso direto a redes privadas.|Die LAN-Umgehung ist mit deaktiviertem Direktzugriff auf private Netze unvereinbar.|LAN バイパスはプライベートネットワークへの直接アクセスを無効にする設定と併用できません。
 desktop_bye_strategy_site_limit|Выберите не более %d уникальных сайтов.|Select no more than %d unique sites.|最多选择 %d 个不同的网站。|Selecciona como máximo %d sitios distintos.|اختر ما لا يزيد على %d مواقع مختلفة.|Sélectionnez au maximum %d sites distincts.|अधिकतम %d अलग-अलग साइट चुनें।|Selecione no máximo %d sites distintos.|Wähle höchstens %d unterschiedliche Websites.|異なるサイトを最大 %d 件まで選択してください。
@@ -295,19 +211,11 @@ desktop_bye_strategy_start_failed|Не удалось запустить|Could n
 desktop_bye_strategy_score|Доступно: %1${'$'}d из %2${'$'}d|Reachable: %1${'$'}d of %2${'$'}d|可访问：%1${'$'}d / %2${'$'}d|Accesibles: %1${'$'}d de %2${'$'}d|يمكن الوصول إلى %1${'$'}d من %2${'$'}d|Accessibles : %1${'$'}d sur %2${'$'}d|पहुँच योग्य: %2${'$'}d में से %1${'$'}d|Acessíveis: %1${'$'}d de %2${'$'}d|Erreichbar: %1${'$'}d von %2${'$'}d|到達可能: %1${'$'}d / %2${'$'}d
 desktop_bye_strategy_hide|Скрыть детали|Hide details|隐藏详情|Ocultar detalles|إخفاء التفاصيل|Masquer les détails|विवरण छिपाएँ|Ocultar detalhes|Details ausblenden|詳細を隠す
 desktop_bye_strategy_details|Результаты по сайтам|Site results|网站结果|Resultados por sitio|نتائج المواقع|Résultats par site|साइट परिणाम|Resultados por site|Ergebnisse pro Website|サイト別の結果
-desktop_route_default_hint|Трафик, который не попал ни в одну группу.|Traffic that did not match any group.|未匹配任何组的流量。|Tráfico que no coincide con ningún grupo.|حركة البيانات التي لا تطابق أي مجموعة.|Trafic ne correspondant à aucun groupe.|किसी समूह से मेल न खाने वाला ट्रैफ़िक।|Tráfego sem correspondência em grupos.|Verkehr ohne passende Gruppe.|どのグループにも一致しない通信。
 desktop_route_groups_hint|Группы проверяются сверху вниз, срабатывает первая совпавшая.|Groups are checked from top to bottom. The first match applies.|从上到下检查各组，使用第一个匹配项。|Los grupos se comprueban de arriba abajo. Se aplica la primera coincidencia.|تُفحص المجموعات من الأعلى إلى الأسفل ويُطبق أول تطابق.|Les groupes sont vérifiés de haut en bas. Le premier correspondant est appliqué.|समूह ऊपर से नीचे जाँचे जाते हैं। पहला मिलान लागू होता है।|Os grupos são verificados de cima para baixo. Vale a primeira correspondência.|Gruppen werden von oben nach unten geprüft. Der erste Treffer gilt.|上から順に確認し、最初の一致を適用します。
 desktop_route_empty|Групп пока нет: весь трафик идёт по маршруту по умолчанию.|No groups yet. All traffic uses the default route.|暂无组，所有流量使用默认路由。|No hay grupos. Todo el tráfico usa la ruta predeterminada.|لا توجد مجموعات بعد. تستخدم كل الحركة المسار الافتراضي.|Aucun groupe. Tout le trafic utilise la route par défaut.|अभी कोई समूह नहीं है। सारा ट्रैफ़िक डिफ़ॉल्ट मार्ग लेता है।|Nenhum grupo. Todo o tráfego usa a rota padrão.|Keine Gruppen. Der gesamte Verkehr nutzt die Standardroute.|グループはありません。すべて既定のルートを使用します。
 desktop_route_apply|Сохранённые изменения правил применятся при следующем подключении.|Saved rule changes apply on the next connection.|保存的规则更改将在下次连接时生效。|Los cambios se aplicarán en la próxima conexión.|تُطبق التغييرات المحفوظة عند الاتصال التالي.|Les modifications seront appliquées à la prochaine connexion.|बदलाव अगले कनेक्शन पर लागू होंगे।|As alterações serão aplicadas na próxima conexão.|Änderungen gelten ab der nächsten Verbindung.|変更は次回の接続時に適用されます。
 desktop_route_logic|Условия AND должны выполниться все, OR — любое. Значения одного типа объединяются через OR.|AND requires all conditions, OR requires any. Values of the same type are combined with OR.|AND 要求全部条件匹配，OR 要求任一条件匹配。同类型值以 OR 组合。|AND requiere todas las condiciones, OR cualquiera. Los valores del mismo tipo se combinan con OR.|يتطلب AND جميع الشروط ويتطلب OR أي شرط. تُجمع القيم من النوع نفسه باستخدام OR.|AND exige toutes les conditions, OR une seule. Les valeurs de même type sont combinées avec OR.|AND में सभी शर्तें और OR में कोई एक शर्त चाहिए। समान प्रकार के मान OR से जुड़ते हैं।|AND exige todas as condições, OR qualquer uma. Valores do mesmo tipo são combinados com OR.|AND verlangt alle Bedingungen, OR eine beliebige. Werte desselben Typs werden mit OR kombiniert.|AND は全条件、OR はいずれかの条件を必要とします。同じ種類の値は OR で結合されます。
 desktop_route_linux|Linux: маршрутизация выполняется sing-box. Если правило нельзя собрать или движок не поддерживает SOCKS/Bridge, подключение завершится ошибкой.|Linux: sing-box handles routing. Connection fails if a rule cannot be built or the engine lacks SOCKS/Bridge support.|Linux 使用 sing-box 路由。无法构建规则或引擎不支持 SOCKS/Bridge 时连接失败。|Linux usa sing-box para enrutar. La conexión falla si no se puede crear una regla o falta soporte SOCKS/Bridge.|يستخدم Linux نظام sing-box للتوجيه. يفشل الاتصال إذا تعذر بناء قاعدة أو لم يدعم المحرك SOCKS/Bridge.|Linux utilise sing-box pour le routage. La connexion échoue si une règle ne peut être créée ou si SOCKS/Bridge est absent.|Linux में sing-box रूटिंग करता है। नियम न बनने या SOCKS/Bridge उपलब्ध न होने पर कनेक्शन विफल होगा।|No Linux, sing-box faz o roteamento. A conexão falha se uma regra não puder ser criada ou faltar suporte a SOCKS/Bridge.|Linux nutzt sing-box für Routing. Die Verbindung schlägt fehl, wenn eine Regel nicht erstellt werden kann oder SOCKS/Bridge fehlt.|Linux では sing-box がルーティングします。ルールを構築できない場合や SOCKS/Bridge 非対応の場合は接続に失敗します。
-desktop_route_sets|списков|lists|列表|listas|قوائم|listes|सूचियाँ|listas|Listen|リスト
-desktop_route_domains|доменов|domains|域名|dominios|نطاقات|domaines|डोमेन|domínios|Domains|ドメイン
-desktop_route_subnets|подсетей|subnets|子网|subredes|شبكات فرعية|sous-réseaux|सबनेट|sub-redes|Subnetze|サブネット
-desktop_route_ports|портов|ports|端口|puertos|منافذ|ports|पोर्ट|portas|Ports|ポート
-desktop_route_processes|процессов|processes|进程|procesos|عمليات|processus|प्रक्रियाएँ|processos|Prozesse|プロセス
-desktop_route_protocols|протоколов|protocols|协议|protocolos|بروتوكولات|protocoles|प्रोटोकॉल|protocolos|Protokolle|プロトコル
-desktop_route_empty_source|пусто|empty|空|vacío|فارغ|vide|खाली|vazio|leer|空
 desktop_dns_tun|DNS для TUN|DNS for TUN|TUN 的 DNS|DNS para TUN|DNS لـ TUN|DNS pour TUN|TUN के लिए DNS|DNS para TUN|DNS für TUN|TUN の DNS
 desktop_removed_engine|Этот способ подключения удалён. Выберите другой в настройках и правилах маршрутизации.|This connection method was removed. Choose another in settings and routing rules.|此连接方式已移除。请在设置和路由规则中选择其他连接方式。|Se ha eliminado este método de conexión. Elige otro en los ajustes y las reglas de enrutamiento.|تمت إزالة طريقة الاتصال هذه. اختر اتصالًا آخر في الإعدادات وقواعد التوجيه.|Ce mode de connexion a été supprimé. Choisissez-en un autre dans les paramètres et les règles de routage.|यह कनेक्शन विधि हटा दी गई है। सेटिंग और रूटिंग नियमों में दूसरी विधि चुनें।|Este método de conexão foi removido. Escolha outro nas configurações e regras de roteamento.|Diese Verbindungsmethode wurde entfernt. Wählen Sie eine andere in den Einstellungen und Routingregeln.|この接続方法は削除されました。設定とルーティングルールで別の接続方法を選択してください。
 desktop_gfvpn_notice|gfVPN v2 доступен в Linux x64 / Windows x64. Добавьте ссылки серверов или подписок в настройках gfVPN.|gfVPN v2 is available on Linux x64 / Windows x64. Add server or subscription links in gfVPN settings.|gfVPN v2 可在 Linux x64 / Windows x64 上使用。请在 gfVPN 设置中添加服务器或订阅链接。|gfVPN v2 está disponible en Linux x64 / Windows x64. Añade enlaces de servidores o suscripciones en los ajustes de gfVPN.|يتوفر gfVPN v2 على Linux x64 / Windows x64. أضف روابط الخوادم أو الاشتراكات في إعدادات gfVPN.|gfVPN v2 est disponible sous Linux x64 / Windows x64. Ajoutez des liens de serveurs ou d’abonnements dans les paramètres gfVPN.|gfVPN v2 Linux x64 / Windows x64 पर उपलब्ध है। gfVPN सेटिंग में सर्वर या सदस्यता लिंक जोड़ें।|gfVPN v2 está disponível no Linux x64 / Windows x64. Adicione links de servidores ou assinaturas nas configurações do gfVPN.|gfVPN v2 ist unter Linux x64 / Windows x64 verfügbar. Fügen Sie Server- oder Abonnementlinks in den gfVPN-Einstellungen hinzu.|gfVPN v2 は Linux x64 / Windows x64 で利用できます。gfVPN 設定でサーバーまたはサブスクリプションのリンクを追加してください。

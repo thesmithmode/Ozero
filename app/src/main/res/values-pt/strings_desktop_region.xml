@@ -1,0 +1,11 @@
+<resources>
+    <string name="routing_region_direct">Direto (Direct)</string>
+    <string name="routing_region_vpn">Pela VPN</string>
+    <string name="routing_region_default_effect">Os endereços do país selecionado serão acessados diretamente. O restante do tráfego usará a VPN. As regras anteriores manterão a prioridade.</string>
+    <string name="routing_region_same_fallback">A ação da região é igual à ação final. Altere a ação final se a escolha do país deve mudar a rota.</string>
+    <string name="routing_region_windows_effect">Direct não está disponível no Windows. A região usa a VPN ativa. Após a seleção, edite o grupo para escolher outro mecanismo disponível.</string>
+    <string name="routing_region_save_failed">Não foi possível salvar as regras de roteamento.</string>
+    <string name="routing_region_error_group_id">Um grupo de usuário já usa este ID de região.</string>
+    <string name="routing_region_error_rule_set_id">Outro grupo já usa este ID de conjunto de regras.</string>
+    <string name="routing_region_error_limit">Não é possível adicionar outro grupo de roteamento.</string>
+</resources>

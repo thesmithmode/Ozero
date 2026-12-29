@@ -1,0 +1,11 @@
+<resources>
+    <string name="routing_region_direct">مباشر (Direct)</string>
+    <string name="routing_region_vpn">عبر VPN</string>
+    <string name="routing_region_default_effect">تنتقل عناوين البلد المحدد مباشرة. تستخدم بقية الحركة VPN. تحتفظ القواعد السابقة بالأولوية.</string>
+    <string name="routing_region_same_fallback">إجراء المنطقة يطابق الإجراء النهائي. غيّر الإجراء النهائي إذا كان اختيار البلد يجب أن يغير المسار.</string>
+    <string name="routing_region_windows_effect">Direct غير متاح في Windows. تستخدم المنطقة VPN النشط. بعد الاختيار، عدّل المجموعة لاختيار محرك آخر متاح.</string>
+    <string name="routing_region_save_failed">تعذر حفظ قواعد التوجيه.</string>
+    <string name="routing_region_error_group_id">تستخدم مجموعة مستخدم معرّف المنطقة هذا بالفعل.</string>
+    <string name="routing_region_error_rule_set_id">تستخدم مجموعة أخرى معرّف مجموعة القواعد هذا بالفعل.</string>
+    <string name="routing_region_error_limit">لا يمكن إضافة مجموعة توجيه أخرى.</string>
+</resources>

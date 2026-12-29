@@ -1,0 +1,26 @@
+<resources>
+    <string name="dialog_shutdown_stopping">接続を停止しています</string>
+    <string name="dialog_shutdown_wait">Ozero がトンネルを切断し、ネットワーク設定を復元するまでお待ちください。</string>
+    <string name="dialog_shutdown_failed">すべての接続を停止できませんでした</string>
+    <string name="dialog_shutdown_warning">停止を再試行してください。今アプリを閉じると、保護用ネットワークリースが有効なまま残り、手動で解除するまでインターネットが遮断される場合があります。</string>
+    <string name="dialog_shutdown_retry">停止を再試行</string>
+    <string name="dialog_shutdown_close">アプリを閉じる</string>
+    <string name="dialog_handover_title">インターフェース %1$s で有効な VPN を検出しました</string>
+    <string name="dialog_handover_owner">（所有者: %1$s）</string>
+    <string name="dialog_handover_driver">（ドライバー: %1$s）</string>
+    <string name="dialog_handover_owner_unknown">（所有者未確認）</string>
+    <string name="dialog_handover_manual">競合する VPN（%1$s）をそのアプリで切断し、接続を再試行してください。%2$s</string>
+    <string name="dialog_handover_policy_reason">現在のルーティングルールでは Ozero は VPN を安全に切断できません。</string>
+    <string name="dialog_handover_unconfirmed_reason">Ozero は未確認のインターフェースを切断しません。</string>
+    <string name="dialog_handover_karing">同意いただければ、Ozero は Karing に VPN の切断を指示できます。Karing は実行されたままです。</string>
+    <string name="dialog_handover_automatic">確認済みの VPN は %1$s により管理されています。同意いただければ Ozero は一時的に切り替えることができます。それ以外の場合はアプリまたは %1$s で切断してください。</string>
+    <string name="dialog_handover_connecting">接続中…</string>
+    <string name="dialog_handover_disconnect">切断して続行</string>
+    <string name="dialog_handover_retry">再試行</string>
+    <string name="dialog_handover_cancelling">キャンセル中…</string>
+    <string name="dialog_handover_cancel">接続をキャンセル</string>
+    <string name="dialog_handover_leave">そのままにする</string>
+    <string name="dialog_handover_engine_failed">選択したエンジンを開始できませんでした。</string>
+    <string name="dialog_handover_retry_failed">接続を再試行できませんでした。</string>
+    <string name="dialog_handover_cancelled">接続をキャンセルしました。</string>
+</resources>

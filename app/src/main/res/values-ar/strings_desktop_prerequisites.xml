@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="desktop_byedpi_linux_prerequisite">لتشغيل ByeDPI على Linux، ثبّت حزمة Ozero التي تتضمن بيئة تشغيل النظام ومساعد الشبكة.</string>
+    <string name="desktop_warp_linux_package_prerequisite">ثبّت حزمة Ozero لـ Debian/Ubuntu التي تتضمن مساعد الشبكة.</string>
+    <string name="desktop_warp_linux_dns_prerequisite">لاستخدام DNS في WARP، ثبّت nftables أو اضبط systemd-resolved لإدارة DNS النظام.</string>
+    <string name="desktop_warp_linux_runtime_prerequisite">تفتقد حزمة Ozero ملفات بيئة تشغيل AmneziaWG المطلوبة لنظام Linux x64.</string>
+    <string name="desktop_warp_linux_tun_prerequisite">جهاز TUN في Linux غير متاح.</string>
+</resources>

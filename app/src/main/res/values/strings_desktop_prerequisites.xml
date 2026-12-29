@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="desktop_byedpi_linux_prerequisite">Для запуска ByeDPI в Linux необходимо установить пакет Ozero с системной средой выполнения и сетевым помощником.</string>
+    <string name="desktop_warp_linux_package_prerequisite">Установите пакет Ozero для Debian/Ubuntu, включающий сетевой помощник.</string>
+    <string name="desktop_warp_linux_dns_prerequisite">Для DNS в WARP установите nftables или настройте systemd-resolved для управления системным DNS.</string>
+    <string name="desktop_warp_linux_runtime_prerequisite">В пакете Ozero отсутствуют необходимые файлы среды выполнения AmneziaWG для Linux x64.</string>
+    <string name="desktop_warp_linux_tun_prerequisite">Устройство Linux TUN недоступно.</string>
+</resources>

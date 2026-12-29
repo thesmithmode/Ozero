@@ -1,0 +1,11 @@
+<resources>
+    <string name="routing_region_direct">सीधा (Direct)</string>
+    <string name="routing_region_vpn">VPN के माध्यम से</string>
+    <string name="routing_region_default_effect">चुने गए देश के पते सीधे जाएँगे। बाकी ट्रैफ़िक VPN से जाएगा। पहले के नियमों की प्राथमिकता बनी रहेगी।</string>
+    <string name="routing_region_same_fallback">क्षेत्र की कार्रवाई अंतिम कार्रवाई जैसी है। यदि देश चुनने से मार्ग बदलना चाहिए तो अंतिम कार्रवाई बदलें।</string>
+    <string name="routing_region_windows_effect">Windows पर Direct उपलब्ध नहीं है। क्षेत्र सक्रिय VPN का उपयोग करता है। चयन के बाद दूसरा उपलब्ध इंजन चुनने के लिए समूह संपादित करें।</string>
+    <string name="routing_region_save_failed">रूटिंग नियम सहेजे नहीं जा सके।</string>
+    <string name="routing_region_error_group_id">एक उपयोगकर्ता समूह पहले से इस क्षेत्र ID का उपयोग कर रहा है।</string>
+    <string name="routing_region_error_rule_set_id">दूसरा समूह पहले से इस नियम सेट ID का उपयोग कर रहा है।</string>
+    <string name="routing_region_error_limit">एक और रूटिंग समूह नहीं जोड़ा जा सकता।</string>
+</resources>

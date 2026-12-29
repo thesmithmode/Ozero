@@ -1,0 +1,17 @@
+<resources>
+    <string name="diagnostic_route_conflict">Обнаружен конфликт сетевых маршрутов. Отключите другой VPN и повторите подключение.</string>
+    <string name="diagnostic_masque">Не удалось запустить MASQUE. Подробности и причина ошибки доступны в журнале.</string>
+    <string name="diagnostic_byedpi">Не удалось запустить ByeDPI. Проверьте журнал и убедитесь, что системные зависимости доступны.</string>
+    <string name="diagnostic_singbox_leased">sing-box неожиданно завершил работу. Защищённые маршруты сохраняются до отключения.</string>
+    <string name="diagnostic_singbox">Не удалось запустить sing-box. Подробности и причина ошибки доступны в журнале.</string>
+    <string name="diagnostic_fptn">Не удалось запустить FPTN. Подробности доступны в журнале.</string>
+    <string name="diagnostic_opera">Не удалось запустить Opera. Подробности доступны в журнале.</string>
+    <string name="diagnostic_dependency">Необходимый системный компонент недоступен. Установите его и повторите попытку.</string>
+    <string name="diagnostic_timeout">Время ожидания подключения истекло. Проверьте интернет-соединение и повторите попытку.</string>
+    <string name="diagnostic_generic">Не удалось выполнить операцию VPN. Подробности и причина ошибки доступны в журнале.</string>
+    <string name="diagnostic_validation_timeout">Истекло время проверки конфигурации sing-box. Проверьте профиль и повторите попытку.</string>
+    <string name="diagnostic_start_timeout">sing-box не запустился за отведённое время. Подробности доступны в журнале.</string>
+    <string name="diagnostic_config_rejected">sing-box отклонил конфигурацию (код завершения: %1$s). Проверьте профиль и журнал.</string>
+    <string name="diagnostic_start_exit">sing-box завершил работу при запуске (код завершения: %1$s). Подробности в журнале.</string>
+    <string name="diagnostic_process_exit">Процесс sing-box завершил работу (код завершения: %1$s). Подробности в журнале.</string>
+</resources>

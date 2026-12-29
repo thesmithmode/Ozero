@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="desktop_byedpi_linux_prerequisite">要在 Linux 上运行 ByeDPI，请安装包含系统运行环境和网络助手的 Ozero 软件包。</string>
+    <string name="desktop_warp_linux_package_prerequisite">请安装包含网络助手的 Debian/Ubuntu 版 Ozero 软件包。</string>
+    <string name="desktop_warp_linux_dns_prerequisite">要使用 WARP DNS，请安装 nftables 或配置 systemd-resolved 管理系统 DNS。</string>
+    <string name="desktop_warp_linux_runtime_prerequisite">Ozero 软件包缺少 Linux x64 所需的 AmneziaWG 运行环境文件。</string>
+    <string name="desktop_warp_linux_tun_prerequisite">Linux TUN 设备不可用。</string>
+</resources>

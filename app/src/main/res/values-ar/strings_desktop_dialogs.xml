@@ -1,0 +1,26 @@
+<resources>
+    <string name="dialog_shutdown_stopping">جارٍ إيقاف الاتصالات</string>
+    <string name="dialog_shutdown_wait">انتظر حتى يفصل Ozero الأنفاق ويستعيد إعدادات الشبكة.</string>
+    <string name="dialog_shutdown_failed">تعذر إيقاف جميع الاتصالات</string>
+    <string name="dialog_shutdown_warning">أعد محاولة الإيقاف. إذا أغلقت التطبيق الآن، فقد يظل إيجار الشبكة الوقائي نشطًا ويحظر الإنترنت حتى تتم إزالته يدويًا.</string>
+    <string name="dialog_shutdown_retry">إعادة محاولة الإيقاف</string>
+    <string name="dialog_shutdown_close">إغلاق التطبيق</string>
+    <string name="dialog_handover_title">تم اكتشاف VPN نشط عبر الواجهة %1$s</string>
+    <string name="dialog_handover_owner">(المالك: %1$s)</string>
+    <string name="dialog_handover_driver">(برنامج التشغيل: %1$s)</string>
+    <string name="dialog_handover_owner_unknown">(المالك غير مؤكد)</string>
+    <string name="dialog_handover_manual">افصل VPN المتعارض (%1$s) من تطبيقه ثم أعد محاولة الاتصال. %2$s</string>
+    <string name="dialog_handover_policy_reason">لا يمكن لـ Ozero فصل VPN بأمان وفق قواعد التوجيه الحالية.</string>
+    <string name="dialog_handover_unconfirmed_reason">لن يفصل Ozero واجهة غير مؤكدة.</string>
+    <string name="dialog_handover_karing">بعد موافقتك، يمكن لـ Ozero إرسال أمر إلى Karing لفصل VPN. سيبقى Karing قيد التشغيل.</string>
+    <string name="dialog_handover_automatic">تتم إدارة VPN مؤكد بواسطة %1$s. بعد موافقتك، يمكن لـ Ozero تبديله مؤقتًا. وإلا فافصله من تطبيقه أو من %1$s.</string>
+    <string name="dialog_handover_connecting">جارٍ الاتصال…</string>
+    <string name="dialog_handover_disconnect">فصل ومتابعة</string>
+    <string name="dialog_handover_retry">إعادة المحاولة</string>
+    <string name="dialog_handover_cancelling">جارٍ الإلغاء…</string>
+    <string name="dialog_handover_cancel">إلغاء الاتصال</string>
+    <string name="dialog_handover_leave">الإبقاء كما هو</string>
+    <string name="dialog_handover_engine_failed">تعذر بدء المحرك المحدد.</string>
+    <string name="dialog_handover_retry_failed">تعذرت إعادة محاولة الاتصال.</string>
+    <string name="dialog_handover_cancelled">تم إلغاء الاتصال.</string>
+</resources>

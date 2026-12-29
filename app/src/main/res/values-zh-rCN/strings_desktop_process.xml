@@ -1,0 +1,6 @@
+<resources>
+    <string name="desktop_process_search_reset">重置搜索</string>
+    <string name="desktop_process_selection_clear">清除选择</string>
+    <string name="desktop_process_selected_count">已选择的进程名：%1$d</string>
+    <string name="desktop_process_no_results">未找到进程</string>
+</resources>

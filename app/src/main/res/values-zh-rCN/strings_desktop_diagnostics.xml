@@ -1,0 +1,17 @@
+<resources>
+    <string name="diagnostic_route_conflict">检测到网络路由冲突。请断开其他 VPN 并重试。</string>
+    <string name="diagnostic_masque">无法启动 MASQUE。详细信息和原因请参阅日志。</string>
+    <string name="diagnostic_byedpi">无法启动 ByeDPI。请查看日志并确保系统依赖项可用。</string>
+    <string name="diagnostic_singbox_leased">sing-box 意外退出。受保护的路由将保留至断开连接。</string>
+    <string name="diagnostic_singbox">无法启动 sing-box。详细信息和原因请参阅日志。</string>
+    <string name="diagnostic_fptn">无法启动 FPTN。详细信息请参阅日志。</string>
+    <string name="diagnostic_opera">无法启动 Opera。详细信息请参阅日志。</string>
+    <string name="diagnostic_dependency">所需的系统组件不可用。请安装后重试。</string>
+    <string name="diagnostic_timeout">连接超时。请检查网络连接并重试。</string>
+    <string name="diagnostic_generic">无法完成 VPN 操作。详细信息和原因请参阅日志。</string>
+    <string name="diagnostic_validation_timeout">sing-box 配置验证超时。请检查配置文件并重试。</string>
+    <string name="diagnostic_start_timeout">sing-box 未能及时启动。详细信息请参阅日志。</string>
+    <string name="diagnostic_config_rejected">sing-box 拒绝了配置（退出代码：%1$s）。请检查配置文件和日志。</string>
+    <string name="diagnostic_start_exit">sing-box 在启动时退出（退出代码：%1$s）。详细信息请参阅日志。</string>
+    <string name="diagnostic_process_exit">sing-box 进程已退出（退出代码：%1$s）。详细信息请参阅日志。</string>
+</resources>

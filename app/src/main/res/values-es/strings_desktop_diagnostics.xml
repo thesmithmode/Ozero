@@ -1,0 +1,17 @@
+<resources>
+    <string name="diagnostic_route_conflict">Se detectó un conflicto de rutas de red. Desconecta la otra VPN y vuelve a intentar la conexión.</string>
+    <string name="diagnostic_masque">No se pudo iniciar MASQUE. Los detalles y la causa están en el registro.</string>
+    <string name="diagnostic_byedpi">No se pudo iniciar ByeDPI. Comprueba el registro y las dependencias del sistema.</string>
+    <string name="diagnostic_singbox_leased">sing-box terminó inesperadamente. Las rutas protegidas se mantienen reservadas hasta la desconexión.</string>
+    <string name="diagnostic_singbox">No se pudo iniciar sing-box. Los detalles y la causa están en el registro.</string>
+    <string name="diagnostic_fptn">No se pudo iniciar FPTN. Los detalles están en el registro.</string>
+    <string name="diagnostic_opera">No se pudo iniciar Opera. Los detalles están en el registro.</string>
+    <string name="diagnostic_dependency">Un componente necesario del sistema no está disponible. Instálalo y vuelve a intentarlo.</string>
+    <string name="diagnostic_timeout">Se agotó el tiempo de conexión. Comprueba Internet y vuelve a intentarlo.</string>
+    <string name="diagnostic_generic">No se pudo completar la operación VPN. Los detalles y la causa están en el registro.</string>
+    <string name="diagnostic_validation_timeout">Se agotó el tiempo de validación de sing-box. Comprueba el perfil y vuelve a intentarlo.</string>
+    <string name="diagnostic_start_timeout">sing-box no se inició a tiempo. Consulta el registro para más detalles.</string>
+    <string name="diagnostic_config_rejected">sing-box rechazó la configuración (código de salida: %1$s). Comprueba el perfil y el registro.</string>
+    <string name="diagnostic_start_exit">sing-box terminó durante el inicio (código de salida: %1$s). Consulta el registro.</string>
+    <string name="diagnostic_process_exit">El proceso sing-box terminó (código de salida: %1$s). Consulta el registro.</string>
+</resources>

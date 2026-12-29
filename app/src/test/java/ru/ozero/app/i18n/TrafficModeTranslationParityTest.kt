@@ -45,6 +45,64 @@ class TrafficModeTranslationParityTest {
         }
     }
 
+    @Test
+    fun `process picker strings exist with compatible format arguments in every selectable language`() {
+        val baseline = strings("values", "strings_desktop_process.xml")
+        assertEquals(
+            setOf(
+                "desktop_process_search_reset", "desktop_process_selection_clear",
+                "desktop_process_selected_count", "desktop_process_no_results",
+            ),
+            baseline.keys,
+        )
+        qualifiers.filterKeys { it != "ru" }.forEach { (tag, qualifier) ->
+            assertTranslations(tag, baseline, strings(qualifier, "strings_desktop_process.xml"))
+        }
+    }
+
+    @Test
+    fun `region descriptions exist with compatible format arguments in every selectable language`() {
+        val baseline = strings("values", "strings_desktop_region.xml")
+        assertEquals(
+            setOf(
+                "routing_region_direct", "routing_region_vpn", "routing_region_default_effect",
+                "routing_region_same_fallback", "routing_region_windows_effect", "routing_region_save_failed",
+                "routing_region_error_group_id", "routing_region_error_rule_set_id", "routing_region_error_limit",
+            ),
+            baseline.keys,
+        )
+        qualifiers.filterKeys { it != "ru" }.forEach { (tag, qualifier) ->
+            assertTranslations(tag, baseline, strings(qualifier, "strings_desktop_region.xml"))
+        }
+    }
+
+    @Test
+    fun `profile action accessibility label exists in every selectable language`() {
+        val baseline = strings("values", "strings_desktop_profile_accessibility.xml")
+        assertEquals(setOf("desktop_profile_actions"), baseline.keys)
+        qualifiers.filterKeys { it != "ru" }.forEach { (tag, qualifier) ->
+            assertTranslations(tag, baseline, strings(qualifier, "strings_desktop_profile_accessibility.xml"))
+        }
+    }
+
+    @Test
+    fun `desktop dialog strings exist with compatible format arguments in every selectable language`() {
+        val baseline = strings("values", "strings_desktop_dialogs.xml")
+        assertEquals(24, baseline.size)
+        qualifiers.filterKeys { it != "ru" }.forEach { (tag, qualifier) ->
+            assertTranslations(tag, baseline, strings(qualifier, "strings_desktop_dialogs.xml"))
+        }
+    }
+
+    @Test
+    fun `desktop diagnostic strings exist with compatible format arguments in every selectable language`() {
+        val baseline = strings("values", "strings_desktop_diagnostics.xml")
+        assertEquals(15, baseline.size)
+        qualifiers.filterKeys { it != "ru" }.forEach { (tag, qualifier) ->
+            assertTranslations(tag, baseline, strings(qualifier, "strings_desktop_diagnostics.xml"))
+        }
+    }
+
     private fun assertTranslations(tag: String, baseline: Map<String, String>, actual: Map<String, String>) {
         val missing = baseline.keys - actual.keys
         assertTrue(missing.isEmpty(), "$tag missing translations: $missing")

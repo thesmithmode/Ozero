@@ -1,0 +1,26 @@
+<resources>
+    <string name="dialog_shutdown_stopping">Останавливаю подключения</string>
+    <string name="dialog_shutdown_wait">Подождите, пока Ozero отключит туннели и восстановит сетевые настройки.</string>
+    <string name="dialog_shutdown_failed">Не удалось полностью остановить подключения</string>
+    <string name="dialog_shutdown_warning">Повторите остановку. Если закрыть приложение сейчас, защитный сетевой lease может остаться активным и блокировать интернет до ручной очистки.</string>
+    <string name="dialog_shutdown_retry">Повторить остановку</string>
+    <string name="dialog_shutdown_close">Закрыть приложение</string>
+    <string name="dialog_handover_title">Обнаружен активный VPN через интерфейс %1$s</string>
+    <string name="dialog_handover_owner">(владелец: %1$s)</string>
+    <string name="dialog_handover_driver">(драйвер: %1$s)</string>
+    <string name="dialog_handover_owner_unknown">(владелец не подтверждён)</string>
+    <string name="dialog_handover_manual">Отключите конфликтующий VPN (%1$s) в его приложении и повторите подключение. %2$s</string>
+    <string name="dialog_handover_policy_reason">Ozero не может безопасно отключить VPN при текущих правилах маршрутизации.</string>
+    <string name="dialog_handover_unconfirmed_reason">Ozero не будет отключать неподтверждённый интерфейс.</string>
+    <string name="dialog_handover_karing">Ozero может отправить Karing команду отключения VPN после вашего согласия. Karing останется запущенным.</string>
+    <string name="dialog_handover_automatic">Подтверждённый VPN под управлением %1$s. Ozero может временно переключить его после вашего согласия. Иначе отключите его в приложении или %1$s.</string>
+    <string name="dialog_handover_connecting">Подключение…</string>
+    <string name="dialog_handover_disconnect">Отключить и продолжить</string>
+    <string name="dialog_handover_retry">Повторить</string>
+    <string name="dialog_handover_cancelling">Отмена…</string>
+    <string name="dialog_handover_cancel">Отменить подключение</string>
+    <string name="dialog_handover_leave">Оставить как есть</string>
+    <string name="dialog_handover_engine_failed">Не удалось запустить выбранный движок.</string>
+    <string name="dialog_handover_retry_failed">Не удалось повторить подключение.</string>
+    <string name="dialog_handover_cancelled">Подключение отменено.</string>
+</resources>

@@ -1,0 +1,11 @@
+<resources>
+    <string name="routing_region_direct">Напрямую (Direct)</string>
+    <string name="routing_region_vpn">Через VPN</string>
+    <string name="routing_region_default_effect">Адреса выбранной страны пойдут напрямую. Остальной трафик пойдёт через VPN. Ранее заданные правила сохранят приоритет.</string>
+    <string name="routing_region_same_fallback">Действие региона совпадает с финальным действием. Измените финальное действие, если выбор страны должен менять маршрут.</string>
+    <string name="routing_region_windows_effect">В Windows Direct недоступен. Регион идёт через активный VPN. После выбора можно изменить группу и выбрать другой доступный движок.</string>
+    <string name="routing_region_save_failed">Не удалось сохранить правила маршрутизации.</string>
+    <string name="routing_region_error_group_id">Группа пользователя уже использует этот ID региона.</string>
+    <string name="routing_region_error_rule_set_id">Другая группа уже использует ID списка правил.</string>
+    <string name="routing_region_error_limit">Нельзя добавить ещё одну группу маршрутизации.</string>
+</resources>

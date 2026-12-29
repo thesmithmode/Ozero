@@ -1,0 +1,26 @@
+<resources>
+    <string name="dialog_shutdown_stopping">Arrêt des connexions</string>
+    <string name="dialog_shutdown_wait">Patientez pendant que Ozero déconnecte les tunnels et restaure les paramètres réseau.</string>
+    <string name="dialog_shutdown_failed">Impossible de stopper toutes les connexions</string>
+    <string name="dialog_shutdown_warning">Réessayez. Si vous fermez maintenant, le bail réseau de protection peut rester actif et bloquer Internet jusqu’à sa suppression manuelle.</string>
+    <string name="dialog_shutdown_retry">Réessayer l’arrêt</string>
+    <string name="dialog_shutdown_close">Fermer l’application</string>
+    <string name="dialog_handover_title">Un VPN actif a été détecté sur l’interface %1$s</string>
+    <string name="dialog_handover_owner">(propriétaire : %1$s)</string>
+    <string name="dialog_handover_driver">(pilote : %1$s)</string>
+    <string name="dialog_handover_owner_unknown">(propriétaire non confirmé)</string>
+    <string name="dialog_handover_manual">Déconnectez le VPN en conflit (%1$s) dans son application et réessayez la connexion. %2$s</string>
+    <string name="dialog_handover_policy_reason">Ozero ne peut pas déconnecter le VPN en toute sécurité avec les règles de routage actuelles.</string>
+    <string name="dialog_handover_unconfirmed_reason">Ozero ne déconnectera pas une interface non confirmée.</string>
+    <string name="dialog_handover_karing">Avec votre accord, Ozero peut demander à Karing de déconnecter le VPN. Karing restera ouvert.</string>
+    <string name="dialog_handover_automatic">Un VPN confirmé est géré par %1$s. Avec votre accord, Ozero peut le basculer temporairement. Sinon, déconnectez-le dans son application ou dans %1$s.</string>
+    <string name="dialog_handover_connecting">Connexion…</string>
+    <string name="dialog_handover_disconnect">Déconnecter et continuer</string>
+    <string name="dialog_handover_retry">Réessayer</string>
+    <string name="dialog_handover_cancelling">Annulation…</string>
+    <string name="dialog_handover_cancel">Annuler la connexion</string>
+    <string name="dialog_handover_leave">Ne rien changer</string>
+    <string name="dialog_handover_engine_failed">Impossible de démarrer le moteur sélectionné.</string>
+    <string name="dialog_handover_retry_failed">Impossible de réessayer la connexion.</string>
+    <string name="dialog_handover_cancelled">Connexion annulée.</string>
+</resources>

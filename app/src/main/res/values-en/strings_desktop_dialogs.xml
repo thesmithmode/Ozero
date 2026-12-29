@@ -1,0 +1,26 @@
+<resources>
+    <string name="dialog_shutdown_stopping">Stopping connections</string>
+    <string name="dialog_shutdown_wait">Wait while Ozero disconnects tunnels and restores network settings.</string>
+    <string name="dialog_shutdown_failed">Could not stop all connections</string>
+    <string name="dialog_shutdown_warning">Retry stopping. If you close the application now, the protective network lease may remain active and block internet access until manually cleared.</string>
+    <string name="dialog_shutdown_retry">Retry stopping</string>
+    <string name="dialog_shutdown_close">Close application</string>
+    <string name="dialog_handover_title">An active VPN was detected on interface %1$s</string>
+    <string name="dialog_handover_owner">(owner: %1$s)</string>
+    <string name="dialog_handover_driver">(driver: %1$s)</string>
+    <string name="dialog_handover_owner_unknown">(owner unconfirmed)</string>
+    <string name="dialog_handover_manual">Disconnect the conflicting VPN (%1$s) in its application and retry the connection. %2$s</string>
+    <string name="dialog_handover_policy_reason">Ozero cannot safely disconnect the VPN under the current routing rules.</string>
+    <string name="dialog_handover_unconfirmed_reason">Ozero will not disconnect an unconfirmed interface.</string>
+    <string name="dialog_handover_karing">With your consent, Ozero can send Karing a command to disconnect the VPN. Karing will remain running.</string>
+    <string name="dialog_handover_automatic">A confirmed VPN is managed by %1$s. With your consent, Ozero can temporarily switch it. Otherwise, disconnect it in its application or %1$s.</string>
+    <string name="dialog_handover_connecting">Connecting…</string>
+    <string name="dialog_handover_disconnect">Disconnect and continue</string>
+    <string name="dialog_handover_retry">Retry</string>
+    <string name="dialog_handover_cancelling">Cancelling…</string>
+    <string name="dialog_handover_cancel">Cancel connection</string>
+    <string name="dialog_handover_leave">Leave as is</string>
+    <string name="dialog_handover_engine_failed">Could not start the selected engine.</string>
+    <string name="dialog_handover_retry_failed">Could not retry the connection.</string>
+    <string name="dialog_handover_cancelled">Connection cancelled.</string>
+</resources>

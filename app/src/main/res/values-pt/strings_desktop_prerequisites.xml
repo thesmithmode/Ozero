@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="desktop_byedpi_linux_prerequisite">Para executar o ByeDPI no Linux, instale o pacote Ozero com o ambiente de execução do sistema e o auxiliar de rede.</string>
+    <string name="desktop_warp_linux_package_prerequisite">Instale o pacote Ozero para Debian/Ubuntu, incluindo o auxiliar de rede.</string>
+    <string name="desktop_warp_linux_dns_prerequisite">Para o DNS do WARP, instale o nftables ou configure o systemd-resolved para gerir o DNS do sistema.</string>
+    <string name="desktop_warp_linux_runtime_prerequisite">Faltam no pacote Ozero os ficheiros de execução AmneziaWG necessários para Linux x64.</string>
+    <string name="desktop_warp_linux_tun_prerequisite">O dispositivo TUN do Linux não está disponível.</string>
+</resources>

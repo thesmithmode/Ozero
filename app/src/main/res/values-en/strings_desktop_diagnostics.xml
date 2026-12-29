@@ -1,0 +1,17 @@
+<resources>
+    <string name="diagnostic_route_conflict">A network route conflict was detected. Disconnect the other VPN and retry the connection.</string>
+    <string name="diagnostic_masque">Could not start MASQUE. Details and the reason are available in the log.</string>
+    <string name="diagnostic_byedpi">Could not start ByeDPI. Check the log and ensure system dependencies are available.</string>
+    <string name="diagnostic_singbox_leased">sing-box exited unexpectedly. Protected routes remain leased until disconnection.</string>
+    <string name="diagnostic_singbox">Could not start sing-box. Details and the reason are available in the log.</string>
+    <string name="diagnostic_fptn">Could not start FPTN. Details are available in the log.</string>
+    <string name="diagnostic_opera">Could not start Opera. Details are available in the log.</string>
+    <string name="diagnostic_dependency">A required system component is unavailable. Install it and try again.</string>
+    <string name="diagnostic_timeout">The connection timed out. Check your internet connection and try again.</string>
+    <string name="diagnostic_generic">Could not complete the VPN operation. Details and the reason are available in the log.</string>
+    <string name="diagnostic_validation_timeout">sing-box configuration validation timed out. Check the profile and try again.</string>
+    <string name="diagnostic_start_timeout">sing-box did not start in time. Details are available in the log.</string>
+    <string name="diagnostic_config_rejected">sing-box rejected the configuration (exit code: %1$s). Check the profile and log.</string>
+    <string name="diagnostic_start_exit">sing-box exited during startup (exit code: %1$s). See the log for details.</string>
+    <string name="diagnostic_process_exit">The sing-box process exited (exit code: %1$s). See the log for details.</string>
+</resources>

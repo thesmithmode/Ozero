@@ -1,0 +1,26 @@
+<resources>
+    <string name="dialog_shutdown_stopping">Verbindungen werden beendet</string>
+    <string name="dialog_shutdown_wait">Bitte warten, während Ozero die Tunnel trennt und die Netzwerkeinstellungen wiederherstellt.</string>
+    <string name="dialog_shutdown_failed">Nicht alle Verbindungen konnten beendet werden</string>
+    <string name="dialog_shutdown_warning">Erneut versuchen. Wird die Anwendung jetzt geschlossen, kann die schützende Netzwerk-Lease aktiv bleiben und den Internetzugang bis zur manuellen Bereinigung blockieren.</string>
+    <string name="dialog_shutdown_retry">Beenden erneut versuchen</string>
+    <string name="dialog_shutdown_close">Anwendung schließen</string>
+    <string name="dialog_handover_title">Ein aktives VPN auf Schnittstelle %1$s wurde erkannt</string>
+    <string name="dialog_handover_owner">(Eigentümer: %1$s)</string>
+    <string name="dialog_handover_driver">(Treiber: %1$s)</string>
+    <string name="dialog_handover_owner_unknown">(Eigentümer nicht bestätigt)</string>
+    <string name="dialog_handover_manual">Trenne das kollidierende VPN (%1$s) in seiner Anwendung und versuche die Verbindung erneut. %2$s</string>
+    <string name="dialog_handover_policy_reason">Ozero kann das VPN mit den aktuellen Routingregeln nicht sicher trennen.</string>
+    <string name="dialog_handover_unconfirmed_reason">Ozero trennt keine unbestätigte Schnittstelle.</string>
+    <string name="dialog_handover_karing">Mit deiner Zustimmung kann Ozero Karing anweisen, das VPN zu trennen. Karing bleibt geöffnet.</string>
+    <string name="dialog_handover_automatic">Ein bestätigtes VPN wird von %1$s verwaltet. Mit deiner Zustimmung kann Ozero es vorübergehend umschalten. Andernfalls trenne es in seiner Anwendung oder in %1$s.</string>
+    <string name="dialog_handover_connecting">Verbindung wird hergestellt…</string>
+    <string name="dialog_handover_disconnect">Trennen und fortfahren</string>
+    <string name="dialog_handover_retry">Erneut versuchen</string>
+    <string name="dialog_handover_cancelling">Abbruch läuft…</string>
+    <string name="dialog_handover_cancel">Verbindung abbrechen</string>
+    <string name="dialog_handover_leave">Unverändert lassen</string>
+    <string name="dialog_handover_engine_failed">Die ausgewählte Engine konnte nicht gestartet werden.</string>
+    <string name="dialog_handover_retry_failed">Die Verbindung konnte nicht erneut versucht werden.</string>
+    <string name="dialog_handover_cancelled">Verbindung abgebrochen.</string>
+</resources>
