@@ -9,10 +9,31 @@ import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
 
 /** Probe anonymous inheritable pipes in the already verified smoke process. */
 internal object WindowsPipeProbe {
+    enum class Point(val label: String) { EARLY("early"), LATE("late") }
+
     fun report(reportStage: (String) -> Unit) {
+        runCatching { reportStage("package:${probeNative(true)}") }
+    }
+
+    internal fun reportAt(
+        point: Point,
+        reportStage: (String) -> Unit,
+        probe: (Boolean) -> String = ::probeNative,
+    ) {
+        listOf(true, false).forEach { inherited ->
+            val result = runCatching { probe(inherited) }.getOrDefault("pipe-probe-unavailable")
+            val mode = if (inherited) "inherited" else "noninherited"
+            runCatching { reportStage("package:pipe-${point.label}-$mode-$result") }
+        }
+    }
+
+    private fun probeNative(inherited: Boolean): String {
         val stage = runCatching {
             val kernel = WindowsSystemLibraries.kernel32
-            val attributes = PipeSecurityAttributes().apply { write() }
+            val attributes = PipeSecurityAttributes().apply {
+                inheritHandle = if (inherited) 1 else 0
+                write()
+            }
             val create = kernel.getFunction("CreatePipe", Function.ALT_CONVENTION)
             val close = kernel.getFunction("CloseHandle", Function.ALT_CONVENTION)
             probe(
@@ -21,7 +42,7 @@ internal object WindowsPipeProbe {
                 close = { handle -> close.invokeInt(arrayOf(handle)) },
             )
         }.getOrDefault("pipe-probe-unavailable")
-        runCatching { reportStage("package:$stage") }
+        return stage
     }
 
     internal fun probe(

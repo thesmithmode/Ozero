@@ -32,6 +32,7 @@ function Get-SafeSmokeStages {
         return 'stage summary unavailable'
     }
     $safeStages = [System.Collections.Generic.List[string]]::new()
+    $earlyPipeStages = [ordered]@{}
     $packageLinePattern = '^package:([A-Za-z0-9_-]+)$'
     $mainLinePattern = '^main-entered$'
     $healthEnteredPattern = '^health-rpc-entered(?: request=[0-9a-fA-F-]{36} clientPid=[0-9]+)?$'
@@ -110,6 +111,7 @@ function Get-SafeSmokeStages {
         'hev-upstream-dns-response-sent'
     )
     $packagePatterns = @(
+        '^pipe-(early|late)-(inherited|noninherited)-pipe-probe-(ok|access-denied|other-error|invalid-handles|close-failed|unavailable)$',
         '^warp-rollback-phase-(profile-and-route-plan|initial-route-snapshot|start-and-inject-failure|active-lease-route-snapshot|stop-failed-start-lease|stopped-state-check|restored-route-snapshot|tunnel-service-absence|final-cleanup-failed)$',
         '^warp-rollback-failure-(NONE|ROUTE_CONFIGURATION|SECURITY|ILLEGAL_ARGUMENT|ILLEGAL_STATE|IO|UNSUPPORTED|NATIVE_LINKAGE|OTHER)$',
         '^warp-client-(native-handover-started|native-handover-completed|native-handover-failed|broker-pipe-open-started|broker-pipe-open-completed|broker-start-request-started|broker-start-response-accepted|broker-start-client-failed|broker-lease-publication-started|broker-lease-published|request-write-entered|request-write-complete|response-read-entered|response-decoded|response-correlated)$',
@@ -165,10 +167,15 @@ function Get-SafeSmokeStages {
             $safeStage = $line
         }
         if ($null -ne $safeStage) {
-            $safeStages.Add($safeStage)
-            if ($safeStages.Count -gt 40) { $safeStages.RemoveAt(0) }
+            if ($safeStage -cmatch '^package:pipe-early-(inherited|noninherited)-pipe-probe-(ok|access-denied|other-error|invalid-handles|close-failed|unavailable)$') {
+                $earlyPipeStages[$Matches[1]] = $safeStage
+            } else {
+                $safeStages.Add($safeStage)
+                if ($safeStages.Count -gt 40) { $safeStages.RemoveAt(0) }
+            }
         }
     }
-    if ($safeStages.Count -eq 0) { return 'no recognized stage marker' }
-    return $safeStages -join ', '
+    if ($safeStages.Count -eq 0 -and $earlyPipeStages.Count -eq 0) { return 'no recognized stage marker' }
+    while ($safeStages.Count + $earlyPipeStages.Count -gt 40) { $safeStages.RemoveAt(0) }
+    return (@($earlyPipeStages.Values) + @($safeStages)) -join ', '
 }

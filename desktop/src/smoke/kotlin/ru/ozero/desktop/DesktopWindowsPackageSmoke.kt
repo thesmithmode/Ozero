@@ -129,6 +129,7 @@ internal object DesktopWindowsPackageSmoke {
         override fun elevationStatus(): WindowsElevationStatus = WindowsElevationGate.currentStatus()
 
         override suspend fun verifyGeneratedWarp(reportStage: (String) -> Unit) {
+            WindowsPipeProbe.reportAt(WindowsPipeProbe.Point.EARLY, reportStage)
             DesktopWarpPackageSmoke.verifyGeneratedIpv4OnlyProfile(linux = false, reportStage = reportStage)
         }
 
@@ -144,6 +145,7 @@ internal object DesktopWindowsPackageSmoke {
         override fun verifyHevTraffic(reportStage: (String) -> Unit) {
             verifyInstalledHevTraffic(reportStage)
             InstalledWindowsPacketSmoke.run(reportStage)
+            WindowsPipeProbe.reportAt(WindowsPipeProbe.Point.LATE, reportStage)
             WindowsPipeProbe.report(reportStage)
             InstalledWindowsDirectSmoke.run(reportStage)
         }

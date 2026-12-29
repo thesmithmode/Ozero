@@ -7,6 +7,28 @@ import org.junit.jupiter.api.Test
 
 class WindowsPipeProbeTest {
     @Test
+    fun `reports early and late inherited and noninherited pipe results separately`() {
+        val stages = mutableListOf<String>()
+        val calls = mutableListOf<Boolean>()
+        for (point in WindowsPipeProbe.Point.entries) {
+            WindowsPipeProbe.reportAt(point, stages::add) { inherited ->
+                calls += inherited
+                if (inherited) "pipe-probe-access-denied" else "pipe-probe-ok"
+            }
+        }
+        assertEquals(listOf(true, false, true, false), calls)
+        assertEquals(
+            listOf(
+                "package:pipe-early-inherited-pipe-probe-access-denied",
+                "package:pipe-early-noninherited-pipe-probe-ok",
+                "package:pipe-late-inherited-pipe-probe-access-denied",
+                "package:pipe-late-noninherited-pipe-probe-ok",
+            ),
+            stages,
+        )
+    }
+
+    @Test
     fun `successful probe closes both handles and reports success`() {
         val closed = mutableListOf<Pointer>()
         val stage = WindowsPipeProbe.probe(

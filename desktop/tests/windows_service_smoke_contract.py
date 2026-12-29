@@ -177,6 +177,8 @@ class WindowsServiceSmokeChecks:
         accepted = self._stage_matcher(sanitizer)
 
         for line in (
+            "package:pipe-early-inherited-pipe-probe-access-denied",
+            "package:pipe-late-noninherited-pipe-probe-ok",
             "package:pipe-probe-ok",
             "package:pipe-probe-access-denied",
             "package:generated-warp-runtime-stop-started",
@@ -208,6 +210,7 @@ class WindowsServiceSmokeChecks:
         ):
             self.assertTrue(accepted(line), line)
         for line in (
+            "package:pipe-early-inherited-pipe-probe-ok-private-secret",
             "package:pipe-probe-access-denied-private-secret",
             r"C:\Users" r"\runner\secret.txt",
             "https://private.example/profile?token=secret",
@@ -289,6 +292,62 @@ class WindowsServiceSmokeChecks:
             )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_safe_stage_summary(result.stdout.strip())
+
+    def test_safe_stage_filter_keeps_early_pipe_results_after_later_stages(self):
+        powershell = shutil.which("pwsh")
+        if powershell is None:
+            self.skipTest("PowerShell is unavailable")
+        script = str(ROOT / "desktop/tests/Get-SafeSmokeStages.ps1").replace("'", "''")
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = pathlib.Path(directory) / "stages.txt"
+            fixture.write_text("\n".join([
+                "package:pipe-early-inherited-pipe-probe-access-denied",
+                "package:pipe-early-noninherited-pipe-probe-ok",
+                *(["package:hev-started"] * 50),
+                "package:pipe-late-inherited-pipe-probe-access-denied",
+            ]), encoding="utf-8")
+            path = str(fixture).replace("'", "''")
+            result = subprocess.run(
+                [powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                 f". '{script}'; Get-SafeSmokeStages -Path '{path}'"],
+                check=False, capture_output=True, text=True, timeout=30,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("package:pipe-early-inherited-pipe-probe-access-denied", result.stdout)
+        self.assertIn("package:pipe-early-noninherited-pipe-probe-ok", result.stdout)
+        self.assertIn("package:pipe-late-inherited-pipe-probe-access-denied", result.stdout)
+
+    def test_safe_stage_filter_bounds_total_history_and_rejects_forged_early_results(self):
+        powershell = shutil.which("pwsh")
+        if powershell is None:
+            self.skipTest("PowerShell is unavailable")
+        script = str(ROOT / "desktop/tests/Get-SafeSmokeStages.ps1").replace("'", "''")
+        early = [
+            "package:pipe-early-inherited-pipe-probe-access-denied",
+            "package:pipe-early-noninherited-pipe-probe-ok",
+        ]
+        late = "package:pipe-late-inherited-pipe-probe-access-denied"
+        for count in range(3):
+            with self.subTest(early_count=count), tempfile.TemporaryDirectory() as directory:
+                fixture = pathlib.Path(directory) / "stages.txt"
+                fixture.write_text("\n".join([
+                    *(["package:pipe-early-inherited-pipe-probe-ok"] if count else []),
+                    *early[:count],
+                    "main-entered",
+                    *(["package:hev-started"] * 50),
+                    late,
+                    "package:pipe-early-inherited-pipe-probe-ok-private-secret",
+                    "package:pipe-early-inherited-pipe-probe-private-secret",
+                ]), encoding="utf-8")
+                path = str(fixture).replace("'", "''")
+                result = subprocess.run(
+                    [powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                     f". '{script}'; Get-SafeSmokeStages -Path '{path}'"],
+                    check=False, capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                stages = result.stdout.strip().split(", ")
+                self.assertEqual(stages, early[:count] + ["package:hev-started"] * (39 - count) + [late])
 
     def assert_safe_stage_summary(self, summary):
         self.assertIn("health-rpc:wait-pipe-returned", summary)
