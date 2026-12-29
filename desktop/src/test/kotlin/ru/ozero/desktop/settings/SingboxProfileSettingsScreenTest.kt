@@ -369,7 +369,7 @@ class SingboxProfileSettingsScreenTest {
         dismissMenu()
         toggleSingboxGroup("a")
         onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("profile:a:node")
-        click("Alpha node")
+        singboxText("Alpha node").assertIsDisplayed().performClick()
         assertEquals(listOf("select:node"), events)
     }
 
@@ -1650,7 +1650,12 @@ internal fun ComposeUiTest.singboxNode(matcher: SemanticsMatcher): SemanticsNode
 
 @OptIn(ExperimentalTestApi::class)
 internal fun ComposeUiTest.toggleSingboxGroup(id: String) {
-    singboxNode(hasTestTag("singbox-group-toggle-$id")).performClick()
+    val header = hasTestTag("singbox-group-toggle-$id")
+    singboxNode(header).assertIsEnabled()
+    onAllNodes(
+        SemanticsMatcher.keyIsDefined(SemanticsProperties.Text) and hasAnyAncestor(header),
+        useUnmergedTree = true,
+    )[0].performClick()
     waitForIdle()
 }
 
