@@ -108,7 +108,8 @@ class EnginePluginRegistrationTest {
         assertTrue(src.contains(signature))
         val routeBlock = src.substringAfter(signature).substringBefore("private suspend fun startNativeTunnel")
         assertTrue(coordinator.contains("chainRuntime.routeTrafficForEngine("))
-        val routeCall = coordinator.substringAfter("chainRuntime.routeTrafficForEngine(").substringBefore("\n            )")
+        val routeCall = coordinator.substringAfter("chainRuntime.routeTrafficForEngine(")
+            .substringBefore("\n            )")
         assertTrue(routeCall.contains("routingEngineId = routingEngineId"))
         assertTrue(
             routeBlock.contains("deps.enginePlugins.firstOrNull { it.id == routingEngineId }") &&

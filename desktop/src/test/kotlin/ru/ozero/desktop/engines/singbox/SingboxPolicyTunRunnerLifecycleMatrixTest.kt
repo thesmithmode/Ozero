@@ -121,6 +121,7 @@ class SingboxPolicyTunRunnerLifecycleMatrixTest {
         val events = mutableListOf<String>()
         val target = target(events, "ready")
         val config = config(target)
+        val interfaceName = SingboxPolicyTunConfig.parse(config, target).interfaceName
         val probes = mutableListOf<String>()
         val runner = SingboxPolicyTunRunner(
             process = recordingProcess(events),
@@ -140,7 +141,7 @@ class SingboxPolicyTunRunnerLifecycleMatrixTest {
         )
 
         assertEquals(SingboxPolicyTunRunner.State.Active, runner.start(config, listOf(target)))
-        assertEquals(listOf(config.interfaceName, config.interfaceName), probes)
+        assertEquals(listOf(interfaceName, interfaceName), probes)
         assertEquals(1, events.count { it == "routes.activate" })
         assertEquals(SingboxPolicyTunRunner.State.Stopped, runner.stop())
     }
