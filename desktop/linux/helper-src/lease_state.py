@@ -12,10 +12,7 @@ def planned_bridge_return_guards(plan):
     return operations
 
 
-def planned_route_operations(plan, guard_bridge_returns=False, early_capture=False):
-    if plan.get("egressOnly"):
-        return []
-    fake_ip = ipaddress.ip_network(SINGBOX_FAKEIP_INET6_RANGE) if plan.get("policyFakeIpV6") else None
+def planned_route_bypasses(plan, fake_ip):
     bypasses = []
     for route in plan["bypassRoutes"]:
         parsed = ipaddress.ip_network(route)
@@ -29,6 +26,32 @@ def planned_route_operations(plan, guard_bridge_returns=False, early_capture=Fal
                                 for remaining in parsed.address_exclude(fake_ip))
             else:
                 bypasses.append({"kind": "bypass_rule", "family": parsed.version, "value": route})
+    return bypasses
+
+
+def append_early_capture_operations(operations, bypasses):
+    operations.append({"kind": "bound_egress"})
+    # The unreachable defaults already exist. Install jump targets first and
+    # capture before usable routes, so rollback removes capture only after
+    # the usable routes and keeps its unreachable defaults until the end.
+    for family in FAMILIES:
+        operations.append({"kind": "early_continue", "family": family})
+    for bypass in bypasses:
+        operations.append({"kind": "early_bypass", "family": bypass["family"], "value": bypass["value"]})
+    for family in FAMILIES:
+        operations.append({"kind": "early_mark", "family": family, "value": FWMARK})
+        operations.append({"kind": "early_mark", "family": family, "value": TGWSS_FWMARK})
+    for family in FAMILIES:
+        operations.append({"kind": "early_reject", "family": family})
+    for family in FAMILIES:
+        operations.append({"kind": "early_capture", "family": family})
+
+
+def planned_route_operations(plan, guard_bridge_returns=False, early_capture=False):
+    if plan.get("egressOnly"):
+        return []
+    fake_ip = ipaddress.ip_network(SINGBOX_FAKEIP_INET6_RANGE) if plan.get("policyFakeIpV6") else None
+    bypasses = planned_route_bypasses(plan, fake_ip)
     # Remove all Bridge rules before removing the return guards on rollback.
     operations = planned_bridge_return_guards(plan) if guard_bridge_returns else []
     for table_index in plan["bridgeRouteTables"]:
@@ -36,21 +59,7 @@ def planned_route_operations(plan, guard_bridge_returns=False, early_capture=Fal
     for family in FAMILIES:
         operations.append({"kind": "guard_route", "family": family})
     if early_capture:
-        operations.append({"kind": "bound_egress"})
-        # The unreachable defaults already exist. Install jump targets first and
-        # capture before usable routes, so rollback removes capture only after
-        # the usable routes and keeps its unreachable defaults until the end.
-        for family in FAMILIES:
-            operations.append({"kind": "early_continue", "family": family})
-        for bypass in bypasses:
-            operations.append({"kind": "early_bypass", "family": bypass["family"], "value": bypass["value"]})
-        for family in FAMILIES:
-            operations.append({"kind": "early_mark", "family": family, "value": FWMARK})
-            operations.append({"kind": "early_mark", "family": family, "value": TGWSS_FWMARK})
-        for family in FAMILIES:
-            operations.append({"kind": "early_reject", "family": family})
-        for family in FAMILIES:
-            operations.append({"kind": "early_capture", "family": family})
+        append_early_capture_operations(operations, bypasses)
     for route in plan["tunnelRoutes"]:
         parsed = ipaddress.ip_network(route)
         operations.append({"kind": "tunnel_route", "family": parsed.version, "value": route})
@@ -363,11 +372,7 @@ def policy_parent_ids(state):
     return state.get("parentUuids", [state["parentUuid"]] if state.get("parentUuid") is not None else [])
 
 
-def validate_singbox_tun_state(value, lease_id):
-    fields = {"version", "uuid", "uid", "mode", "phase", "interfaceName", "addresses", "mtu"}
-    optional = {"byeDpiUuid", "classifierUuid", "classifierAuxiliary"}
-    if not isinstance(value, dict) or set(value) - optional not in (fields | {"parentUuid"}, fields | {"parentUuids"}):
-        raise HelperError("The sing-box TUN lease state is invalid")
+def validate_singbox_tun_identities(value, lease_id):
     parents = policy_parent_journal(value, lease_id)
     byedpi = validate_uuid(value["byeDpiUuid"]) if "byeDpiUuid" in value else None
     if byedpi is not None and (byedpi == lease_id or byedpi in policy_parent_ids(parents)):
@@ -375,13 +380,10 @@ def validate_singbox_tun_state(value, lease_id):
     classifier = validate_uuid(value["classifierUuid"]) if "classifierUuid" in value else None
     if classifier is not None and classifier in {lease_id, byedpi, *policy_parent_ids(parents)}:
         raise HelperError("The sing-box classifier lease identity is invalid")
-    request = validate_singbox_tun_request({
-        "version": PLAN_VERSION,
-        "mode": "singbox-tun",
-        "interfaceName": value.get("interfaceName"),
-        "addresses": value.get("addresses"),
-        "mtu": value.get("mtu"),
-    })
+    return parents, byedpi, classifier
+
+
+def validate_classifier_auxiliary(value, classifier, request):
     auxiliary = value.get("classifierAuxiliary")
     if "classifierAuxiliary" in value and (
         classifier is None or request["addresses"] != POLICY_TUN_ADDRESSES
@@ -390,6 +392,23 @@ def validate_singbox_tun_state(value, lease_id):
         or type(auxiliary["linkIndex"]) is not int or not 0 < auxiliary["linkIndex"] <= 0x7fffffff
     ):
         raise HelperError("The sing-box classifier auxiliary route lease is invalid")
+    return auxiliary
+
+
+def validate_singbox_tun_state(value, lease_id):
+    fields = {"version", "uuid", "uid", "mode", "phase", "interfaceName", "addresses", "mtu"}
+    optional = {"byeDpiUuid", "classifierUuid", "classifierAuxiliary"}
+    if not isinstance(value, dict) or set(value) - optional not in (fields | {"parentUuid"}, fields | {"parentUuids"}):
+        raise HelperError("The sing-box TUN lease state is invalid")
+    parents, byedpi, classifier = validate_singbox_tun_identities(value, lease_id)
+    request = validate_singbox_tun_request({
+        "version": PLAN_VERSION,
+        "mode": "singbox-tun",
+        "interfaceName": value.get("interfaceName"),
+        "addresses": value.get("addresses"),
+        "mtu": value.get("mtu"),
+    })
+    auxiliary = validate_classifier_auxiliary(value, classifier, request)
     if (
         type(value["version"]) is not int
         or value["version"] != STATE_VERSION
@@ -414,6 +433,23 @@ def validate_singbox_tun_state(value, lease_id):
         **({"classifierUuid": classifier} if classifier is not None else {}),
         **({"classifierAuxiliary": auxiliary} if auxiliary is not None else {}),
     }
+
+
+def validate_managed_child_journal(value, error):
+    pid = value["pid"]
+    start_ticks = value["startTicks"]
+    if pid is not None and (type(pid) is not int or pid <= 1):
+        raise HelperError(error)
+    if start_ticks is not None and (type(start_ticks) is not int or start_ticks < 0):
+        raise HelperError(error)
+    if value["phase"] == "untracked":
+        if pid is None or start_ticks is not None:
+            raise HelperError("An untracked lease must contain only the child PID")
+    elif (pid is None) != (start_ticks is None):
+        raise HelperError(error)
+    if value["phase"] in {"active", "failed"} and pid is None:
+        raise HelperError(error)
+    return pid, start_ticks
 
 
 def validate_hev_state(value, lease_id):
@@ -443,19 +479,7 @@ def validate_hev_state(value, lease_id):
     interface_name = validate_interface_name(value["interfaceName"])
     if value["configName"] != "hev-" + lease_id + ".yaml":
         raise HelperError("The HEV lease state is invalid")
-    pid = value["pid"]
-    start_ticks = value["startTicks"]
-    if pid is not None and (type(pid) is not int or pid <= 1):
-        raise HelperError("The HEV lease state is invalid")
-    if start_ticks is not None and (type(start_ticks) is not int or start_ticks < 0):
-        raise HelperError("The HEV lease state is invalid")
-    if value["phase"] == "untracked":
-        if pid is None or start_ticks is not None:
-            raise HelperError("An untracked lease must contain only the child PID")
-    elif (pid is None) != (start_ticks is None):
-        raise HelperError("The HEV lease state is invalid")
-    if value["phase"] in {"active", "failed"} and pid is None:
-        raise HelperError("The HEV lease state is invalid")
+    pid, start_ticks = validate_managed_child_journal(value, "The HEV lease state is invalid")
     return {
         "version": STATE_VERSION,
         "uuid": lease_id,
@@ -623,19 +647,7 @@ def validate_bydpi_state(value, lease_id):
         or not 1024 <= value["listenPort"] <= 65535
     ):
         raise HelperError("The ByeDPI lease state is invalid")
-    pid = value["pid"]
-    start_ticks = value["startTicks"]
-    if pid is not None and (type(pid) is not int or pid <= 1):
-        raise HelperError("The ByeDPI lease state is invalid")
-    if start_ticks is not None and (type(start_ticks) is not int or start_ticks < 0):
-        raise HelperError("The ByeDPI lease state is invalid")
-    if value["phase"] == "untracked":
-        if pid is None or start_ticks is not None:
-            raise HelperError("An untracked lease must contain only the child PID")
-    elif (pid is None) != (start_ticks is None):
-        raise HelperError("The ByeDPI lease state is invalid")
-    if value["phase"] in {"active", "failed"} and pid is None:
-        raise HelperError("The ByeDPI lease state is invalid")
+    pid, start_ticks = validate_managed_child_journal(value, "The ByeDPI lease state is invalid")
     return {
         "version": STATE_VERSION,
         "uuid": lease_id,
@@ -648,14 +660,24 @@ def validate_bydpi_state(value, lease_id):
     }
 
 
-def validate_tgwss_underlay_state(value, lease_id):
-    if isinstance(value, dict) and "linkIndex" in value:
-        index = value["linkIndex"]
-        if type(index) is not int or not 0 < index <= 2147483647:
-            raise HelperError("The WARP relay route lease is invalid")
-        state = validate_tgwss_underlay_state({key: item for key, item in value.items() if key != "linkIndex"}, lease_id)
-        state["linkIndex"] = index
-        return state
+def validate_tgwss_applied(value, interface_name, full_fallback, ipv6_enabled, pid):
+    expected = planned_tgwss_route_operations(interface_name, full_fallback, ipv6_enabled)
+    legacy = [
+        operation for operation in expected
+        if not (operation["kind"] == "tgwss_target_route" and operation["value"] == TGWSS_WARP_DOH_IP + "/32")
+    ]
+    applied = value["applied"]
+    if not isinstance(applied, list):
+        raise HelperError("The WARP relay route lease is invalid")
+    plans = (expected,) if full_fallback else (expected, legacy)
+    if not any(len(applied) <= len(plan) and applied == plan[: len(applied)] for plan in plans):
+        raise HelperError("The WARP relay route lease is invalid")
+    if value["phase"] == "active" and (pid is None or applied not in plans):
+        raise HelperError("The WARP relay route lease is invalid")
+    return applied
+
+
+def validate_tgwss_underlay_header(value, lease_id):
     fields = {
         "version", "uuid", "uid", "mode", "phase", "interfaceName", "parentUuid", "pid", "startTicks", "applied",
     }
@@ -675,6 +697,18 @@ def validate_tgwss_underlay_state(value, lease_id):
         or value["phase"] not in {"starting", "active", "stopping"}
     ):
         raise HelperError("The WARP relay route lease is invalid")
+    return full_fallback, ipv6_enabled
+
+
+def validate_tgwss_underlay_state(value, lease_id):
+    if isinstance(value, dict) and "linkIndex" in value:
+        index = value["linkIndex"]
+        if type(index) is not int or not 0 < index <= 2147483647:
+            raise HelperError("The WARP relay route lease is invalid")
+        state = validate_tgwss_underlay_state({key: item for key, item in value.items() if key != "linkIndex"}, lease_id)
+        state["linkIndex"] = index
+        return state
+    full_fallback, ipv6_enabled = validate_tgwss_underlay_header(value, lease_id)
     interface_name = validate_interface_name(value["interfaceName"])
     parent_uuid = validate_uuid(value["parentUuid"])
     pid = value["pid"]
@@ -685,19 +719,7 @@ def validate_tgwss_underlay_state(value, lease_id):
         raise HelperError("The WARP relay route lease is invalid")
     if (pid is None) != (start_ticks is None):
         raise HelperError("The WARP relay route lease is invalid")
-    expected = planned_tgwss_route_operations(interface_name, full_fallback, ipv6_enabled)
-    legacy = [
-        operation for operation in expected
-        if not (operation["kind"] == "tgwss_target_route" and operation["value"] == TGWSS_WARP_DOH_IP + "/32")
-    ]
-    applied = value["applied"]
-    if not isinstance(applied, list):
-        raise HelperError("The WARP relay route lease is invalid")
-    plans = (expected,) if full_fallback else (expected, legacy)
-    if not any(len(applied) <= len(plan) and applied == plan[: len(applied)] for plan in plans):
-        raise HelperError("The WARP relay route lease is invalid")
-    if value["phase"] == "active" and (pid is None or applied not in plans):
-        raise HelperError("The WARP relay route lease is invalid")
+    applied = validate_tgwss_applied(value, interface_name, full_fallback, ipv6_enabled, pid)
     return {
         "version": STATE_VERSION,
         "uuid": lease_id,
