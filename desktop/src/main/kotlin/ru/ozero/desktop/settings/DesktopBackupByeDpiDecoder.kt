@@ -78,7 +78,8 @@ internal object DesktopBackupByeDpiDecoder {
 
     private fun validateFields(value: JSONObject, savedLibrary: Boolean, uiFormat: Boolean, dnsFormat: Boolean) {
         if (dnsFormat && !uiFormat) invalidBackup()
-        val fields = setOf("args", "hostsMode", "hosts") + (if (savedLibrary) setOf("savedStrategies") else emptySet()) +
+        val fields =
+            setOf("args", "hostsMode", "hosts") + (if (savedLibrary) setOf("savedStrategies") else emptySet()) +
             (if (uiFormat) setOf("useUiMode", "uiSettings") else emptySet()) +
             (if (dnsFormat) setOf("dnsServers") else emptySet())
         val validTypes =

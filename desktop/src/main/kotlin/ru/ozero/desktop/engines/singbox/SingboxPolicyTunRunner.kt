@@ -275,16 +275,15 @@ internal class SingboxPolicyTunRunner(
         interfaceProbe = interfaceProbe,
         windowsPolicyHev = windowsPolicyHev,
         startupTimeoutMillis = startupTimeoutMillis,
-        awaitInterface = ::awaitInterface,
+        awaitInterface = { name ->
+            PolicyTunReadiness.awaitInterface(name, process, interfaceProbe, startupTimeoutMillis, pollIntervalMillis)
+        },
         awaitWindowsPolicyHev = { bridge, pid ->
             awaitWindowsPolicyHev(bridge, pid, startupTimeoutMillis, pollIntervalMillis, ::checkStartupInterrupted)
         },
         checkInterrupted = ::checkStartupInterrupted,
         consentHandover = consentHandover,
     )
-
-    private fun awaitInterface(name: String): Boolean =
-        PolicyTunReadiness.awaitInterface(name, process, interfaceProbe, startupTimeoutMillis, pollIntervalMillis)
 
     /** On process failure, leave routes/guard active. Explicit stop removes process → routes → device. */
     fun stop(): State = lock.withLock {
