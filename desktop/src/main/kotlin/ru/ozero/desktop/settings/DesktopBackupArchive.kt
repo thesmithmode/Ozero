@@ -1,19 +1,19 @@
 package ru.ozero.desktop.settings
 
-import ru.ozero.desktop.vpn.routing.DesktopRoutingConfigJson
-import ru.ozero.shared.routingui.RoutingConfig
-import ru.ozero.enginescore.settings.ByeDpiUiSettings
-import ru.ozero.enginefptn.FptnBypassMethod
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
-import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
-import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
-import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopProvideNetwork
-import ru.ozero.desktop.engines.masque.MasqueProfile
-import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
 import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
+import ru.ozero.desktop.engines.masque.MasqueProfile
+import ru.ozero.desktop.engines.masque.MasqueTransport
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopProvideNetwork
+import ru.ozero.desktop.vpn.routing.DesktopRoutingConfigJson
+import ru.ozero.enginefptn.FptnBypassMethod
+import ru.ozero.enginescore.settings.ByeDpiUiSettings
+import ru.ozero.shared.routingui.RoutingConfig
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.file.Path
@@ -351,108 +351,12 @@ internal object DesktopBackupArchive {
         val preferencesJson = root.optJSONObject("preferences")
             ?: throw IOException("Backup preferences are invalid")
         validateBackupPreferences(preferencesJson, version)
-        val preferences = try {
-            val removedLast = removedDesktopEngine(preferencesJson.optString("lastEngineId"))
-            val priority = parseDesktopPriority(
-                preferencesJson.optString("engineAutoPriority").takeIf { preferencesJson.has("engineAutoPriority") },
-            )
-            require(priority.valid) { "Unsupported desktop engine priority" }
-            val allowAutoConnect = priority.allowsAutoConnect(
-                preferencesJson.optString("manualEngineId"),
-                preferencesJson.optString("lastEngineId"),
-            )
-            val manualEngineId = preferencesJson.optString("manualEngineId")
-                .takeIf { preferencesJson.has("manualEngineId") }
-                ?.let { engineId ->
-                    when {
-                        removedDesktopEngine(engineId) -> null
-                        engineId in DESKTOP_SELECTABLE_ENGINE_IDS -> engineId
-                        else -> throw IllegalArgumentException("Unsupported desktop engine")
-                    }
-                }
-            DesktopUserPreferences(
-                languageTag = preferencesJson.optString("languageTag").takeIf { preferencesJson.has("languageTag") },
-                lastTabId = preferencesJson.optString("lastTabId").takeIf { preferencesJson.has("lastTabId") },
-                lastEngineId = preferencesJson.optString("lastEngineId")
-                    .takeIf { !removedLast && preferencesJson.has("lastEngineId") },
-                selectedServerId = preferencesJson.optString("selectedServerId")
-                    .takeIf { !removedLast && preferencesJson.has("selectedServerId") },
-                fptnServerId = preferencesJson.optString("fptnServerId")
-                    .takeIf { preferencesJson.has("fptnServerId") },
-                fptnSniDomain = preferencesJson.optString("fptnSniDomain", DEFAULT_FPTN_SNI_DOMAIN),
-                fptnBypassMethod = if (version >= FPTN_SETTINGS_VERSION) {
-                    FptnBypassMethod.valueOf(preferencesJson.getString("fptnBypassMethod"))
-                } else {
-                    FptnBypassMethod.DEFAULT
-                },
-                fptnReconnectOnNetworkChange = preferencesJson.optBoolean("fptnReconnectOnNetworkChange", true),
-                fptnReconnectOnIpChange = preferencesJson.optBoolean("fptnReconnectOnIpChange", false),
-                fptnMaxReconnectAttempts = preferencesJson.optString("fptnMaxReconnectAttempts", "5").toInt(),
-                fptnReconnectPauseSeconds = preferencesJson.optString("fptnReconnectPauseSeconds", "2").toInt(),
-                fptnResetServerOnDisconnect = preferencesJson.optBoolean("fptnResetServerOnDisconnect", true),
-                autoConnect = allowAutoConnect && preferencesJson.optBoolean("autoConnect", false),
-                ipv6Enabled = preferencesJson.optBoolean("ipv6Enabled", false),
-                dnsPresetId = preferencesJson.optString("dnsPresetId", "cf"),
-                splitTunnelMode = runCatching {
-                    DesktopSplitTunnelMode.valueOf(preferencesJson.optString("splitTunnelMode", "ALL"))
-                }.getOrDefault(DesktopSplitTunnelMode.ALL),
-                manualEngineId = manualEngineId,
-                warpTransportId = if (version >= WARP_TRANSPORT_CHOICE_VERSION) {
-                    preferencesJson.getString("warpTransportId")
-                } else if (manualEngineId == "MASQUE") {
-                    "MASQUE"
-                } else {
-                    "WARP"
-                },
-                engineAutoPriority = priority.order,
-                desktopProxyChainEnabled = preferencesJson.optBoolean("desktopProxyChainEnabled", false),
-                singboxChainProfileIds = preferencesJson.optString("singboxChainProfileIds")
-                    .takeIf { preferencesJson.has("singboxChainProfileIds") }
-                    ?.split(',') ?: emptyList(),
-                operaRegion = preferencesJson.optString("operaRegion", "EU"),
-                operaSelection = preferencesJson.optString("operaSelection", "FASTEST"),
-                operaServerAddress = preferencesJson.optString("operaServerAddress")
-                    .takeIf { preferencesJson.has("operaServerAddress") },
-                singboxSortByName = preferencesJson.optBoolean("singboxSortByName", false),
-                singboxProbeTimeoutSeconds = preferencesJson.optString("singboxProbeTimeoutSeconds", "3").toInt(),
-                singboxAutoSelect = preferencesJson.optBoolean("singboxAutoSelect", false),
-                singboxSelectionId = if (version >= SINGBOX_POLICY_VERSION) {
-                    preferencesJson.getString("singboxSelectionId").takeUnless { it.isEmpty() }
-                } else {
-                    preferencesJson.optString("selectedServerId").takeIf {
-                        preferencesJson.optString("lastEngineId") == "singbox" &&
-                            preferencesJson.has("selectedServerId")
-                    }
-                },
-                singboxAutoGroupId = preferencesJson.optString("singboxAutoGroupId").takeIf {
-                    preferencesJson.has("singboxAutoGroupId")
-                },
-                singboxPinnedProfileId = preferencesJson.optString("singboxPinnedProfileId").takeIf {
-                    preferencesJson.has("singboxPinnedProfileId")
-                },
-                singboxExcludedCountriesByGroup = decodeSingboxCountryExclusions(
-                    preferencesJson.optString("singboxExcludedCountries", "{}"),
-                ),
-                urNetworkTermsAccepted = preferencesJson.optBoolean("urNetworkTermsAccepted", false),
-                urNetworkPerformance = preferencesJson.optString("urNetworkPerformance").takeIf {
-                    preferencesJson.has("urNetworkPerformance")
-                }?.let(ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopPerformanceSettings::decode),
-                urNetworkLocation = preferencesJson.optString("urNetworkLocation").takeIf {
-                    preferencesJson.has("urNetworkLocation")
-                }?.let(ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationChoice::decode),
-                urNetworkProvideNetwork = preferencesJson.optString("urNetworkProvideNetwork").takeIf {
-                    preferencesJson.has("urNetworkProvideNetwork")
-                }?.let(ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopProvideNetwork::valueOf)
-                    ?: UrnetworkDesktopProvideNetwork.WIFI,
-                colorMode = if (preferencesJson.has("colorMode")) {
-                    DesktopColorMode.valueOf(preferencesJson.getString("colorMode"))
-                } else {
-                    DesktopColorMode.DARK
-                },
-            )
-        } catch (_: IllegalArgumentException) {
-            throw IOException("Backup preferences are invalid")
-        }
+        val preferences = DesktopBackupPreferencesDecoder.decode(
+            preferencesJson,
+            version >= FPTN_SETTINGS_VERSION,
+            version >= WARP_TRANSPORT_CHOICE_VERSION,
+            version >= SINGBOX_POLICY_VERSION,
+        )
         val profiles = DesktopBackupWarpProfiles.decode(
             root, version >= WARP_METADATA_VERSION, MAX_PROFILES, MAX_PROFILE_BYTES,
         )
@@ -480,32 +384,13 @@ internal object DesktopBackupArchive {
                     ?: throw IOException("Backup subscription list is invalid")
             )
         }
-        val byeDpiObject = root.optJSONObject("byeDpiSettings")
-        val hasSavedStrategies = version == SAVED_BYEDPI_VERSION ||
-            (version >= WARP_METADATA_VERSION && byeDpiObject?.has("savedStrategies") == true)
-        val hasUiState = version == BYEDPI_UI_VERSION ||
-            (version >= WARP_TRANSPORT_CHOICE_VERSION && byeDpiObject?.has("useUiMode") == true)
-        val hasDns = version == BYEDPI_DNS_VERSION ||
-            (version >= SINGBOX_POLICY_VERSION && byeDpiObject?.has("dnsServers") == true)
-        if (hasUiState && !hasSavedStrategies) {
-            throw IOException("Backup ByeDPI settings are invalid")
-        }
-        val byeDpiSettings = if (version < BYEDPI_FORMAT_VERSION) {
-            DesktopByeDpiSettings()
-        } else {
-            decodeByeDpiSettings(
-                byeDpiObject ?: throw IOException("Backup ByeDPI settings are invalid"),
-                hasSavedStrategies,
-                hasUiState,
-                hasDns,
-            )
-        }
+        val byeDpi = DesktopBackupByeDpiDecoder.decodeSection(root, version)
         val categories = decodeBackupCategories(
             root,
             version == PARTIAL_VERSION || version >= LOCAL_PROFILE_PARTIAL_VERSION,
             version >= GFVPN_VERSION,
         )
-        if (hasSavedStrategies && BackupCategory.BYEDPI !in categories) {
+        if (byeDpi.hasSavedStrategies && BackupCategory.BYEDPI !in categories) {
             throw IOException("Missing ByeDPI category for saved strategies")
         }
         if (preferences.singboxAutoSelect && BackupCategory.CORE !in categories) {
@@ -533,22 +418,10 @@ internal object DesktopBackupArchive {
                 null
             },
             masqueProfileJson = masqueFields?.getString("profileJson"),
-            masqueTransport = if (version >= ROUTING_VERSION) {
-                val value = root.opt("masqueTransport") as? String
-                    ?: throw IOException("Backup MASQUE transport is invalid")
-                when {
-                    masqueFields != null && value == masqueFields.getString("transport") -> value
-                    masqueFields == null && value == MasqueTransport.AUTO.name -> value
-                    else -> standaloneMasqueTransport(root, categories)
-                }
-            } else if (version == STANDALONE_TRANSPORT_VERSION) {
-                standaloneMasqueTransport(root, categories)
-            } else {
-                masqueFields?.getString("transport") ?: MasqueTransport.AUTO.name
-            },
+            masqueTransport = DesktopBackupMasqueTransportDecoder.decode(root, version, masqueFields, categories),
             fptnToken = fptnToken,
             subscriptionGroups = subscriptionGroups,
-            byeDpiSettings = byeDpiSettings,
+            byeDpiSettings = byeDpi.settings,
         )
     }
 
@@ -566,26 +439,34 @@ internal object DesktopBackupArchive {
     private fun validateBackupRootFormat(root: JSONObject, version: Int, archiveVersion: Int) {
         val rootFields = root.keys().asSequence().toSet()
         val schema = FORMAT_SCHEMAS[version] ?: throw IOException("Backup data format is not supported")
-        if (rootFields !in schema || version != archiveVersion || root.opt("version") !is Number ||
-            (version < FORMAT_VERSION &&
-                (root.optString("appMode") !in APP_MODES || root.opt("appMode") !is String))
+        val invalidSchema = rootFields !in schema || version != archiveVersion
+        if (invalidSchema ||
+            root.opt("version") !is Number ||
+            invalidLegacyAppMode(root, version)
         ) {
             throw IOException("Backup data format is not supported")
         }
     }
 
+    private fun invalidLegacyAppMode(root: JSONObject, version: Int): Boolean =
+        version < FORMAT_VERSION && (root.optString("appMode") !in APP_MODES || root.opt("appMode") !is String)
+
     private fun validateBackupPreferences(preferencesJson: JSONObject, version: Int) {
         val fields = preferencesJson.keys().asSequence().toSet()
         val fptnFieldsPresent = fields.filter { it in FPTN_SETTINGS_FIELDS }.toSet()
         val expectedFptnFields = if (version >= FPTN_SETTINGS_VERSION) FPTN_SETTINGS_FIELDS else emptySet()
-        if (!PREFERENCE_FIELDS.containsAll(fields) || fptnFieldsPresent != expectedFptnFields ||
+        val invalidFields = !PREFERENCE_FIELDS.containsAll(fields) || fptnFieldsPresent != expectedFptnFields
+        if (invalidFields ||
             preferencesJson.has("warpTransportId") != (version >= WARP_TRANSPORT_CHOICE_VERSION) ||
-            (version < URNETWORK_PROVIDE_NETWORK_VERSION && preferencesJson.has("urNetworkProvideNetwork"))
+            hasPrematureProvideNetwork(preferencesJson, version)
         ) {
             throw IOException("Backup preferences contain unsupported fields")
         }
         validateBackupPreferencePolicy(preferencesJson, version)
     }
+
+    private fun hasPrematureProvideNetwork(preferencesJson: JSONObject, version: Int): Boolean =
+        version < URNETWORK_PROVIDE_NETWORK_VERSION && preferencesJson.has("urNetworkProvideNetwork")
 
     private fun validateBackupPreferencePolicy(preferencesJson: JSONObject, version: Int) {
         val policyFields = setOf(
@@ -593,8 +474,9 @@ internal object DesktopBackupArchive {
         )
         val hasUnexpectedPolicyFields = version < SINGBOX_POLICY_VERSION && policyFields.any(preferencesJson::has)
         val missingPolicySelection = version >= SINGBOX_POLICY_VERSION && !preferencesJson.has("singboxSelectionId")
-        if (hasUnexpectedPolicyFields || missingPolicySelection ||
-            (version < AUTOMATIC_SELECTION_VERSION && preferencesJson.has("singboxAutoSelect"))
+        if (hasUnexpectedPolicyFields ||
+            missingPolicySelection ||
+            hasPrematureAutoSelect(preferencesJson, version)
         ) {
             throw IOException("Backup preferences contain unsupported fields")
         }
@@ -603,6 +485,9 @@ internal object DesktopBackupArchive {
         }
         validateBackupPreferenceTypes(preferencesJson)
     }
+
+    private fun hasPrematureAutoSelect(preferencesJson: JSONObject, version: Int): Boolean =
+        version < AUTOMATIC_SELECTION_VERSION && preferencesJson.has("singboxAutoSelect")
 
     private fun validateBackupPreferenceTypes(preferencesJson: JSONObject) {
         for (key in preferencesJson.keys()) {
@@ -613,17 +498,6 @@ internal object DesktopBackupArchive {
                 throw IOException("Backup preferences are invalid")
             }
         }
-    }
-
-    private fun standaloneMasqueTransport(root: JSONObject, categories: Set<BackupCategory>): String {
-        val raw = root.opt("masqueTransport") as? String
-        if (!root.isNull("masqueProfile") ||
-            BackupCategory.MASQUE !in categories ||
-            raw !in setOf(MasqueTransport.H2.name, MasqueTransport.H3.name)
-        ) {
-            throw IOException("Backup standalone MASQUE transport is invalid")
-        }
-        return requireNotNull(raw)
     }
 
     private fun validateLegacyMasterDnsField(raw: Any) {
@@ -639,66 +513,6 @@ internal object DesktopBackupArchive {
             throw IOException("Backup legacy settings are invalid")
         }
     }
-
-    private fun decodeByeDpiSettings(
-        value: JSONObject,
-        savedLibrary: Boolean,
-        uiFormat: Boolean,
-        dnsFormat: Boolean,
-    ): DesktopByeDpiSettings {
-        validateByeDpiBackupFields(value, savedLibrary, uiFormat, dnsFormat)
-        val hostsJson = value.getJSONArray("hosts")
-        val hosts = (0 until hostsJson.length()).map { index ->
-            hostsJson.opt(index) as? String ?: invalidByeDpiBackup()
-        }
-        return try {
-            DesktopByeDpiSettings(
-                args = value.getString("args"),
-                hostsMode = DesktopByeDpiHostsMode.valueOf(value.getString("hostsMode")),
-                dnsServers = if (dnsFormat) DesktopByeDpiSettings.decodeDnsServers(value) else emptyList(),
-                hosts = hosts,
-                savedStrategies = if (savedLibrary) {
-                    DesktopSavedByeDpiStrategies.decode(value.getJSONArray("savedStrategies")).also {
-                        require(uiFormat || it.isNotEmpty())
-                    }
-                } else {
-                    emptyList()
-                },
-                useUiMode = if (uiFormat) {
-                    requireNotNull(value.get("useUiMode") as? Boolean) { "Invalid ByeDPI UI mode" }
-                } else {
-                    false
-                },
-                uiSettings = if (uiFormat) {
-                    val json = value.getJSONObject("uiSettings")
-                    ByeDpiUiSettings.fromJson(json.toString()).also {
-                        require(json.similar(JSONObject(it.toJson())))
-                    }
-                } else {
-                    ByeDpiUiSettings.DEFAULT
-                },
-            ).also { it.portableJson() }
-        } catch (_: Exception) {
-            throw IOException("Backup ByeDPI settings are invalid")
-        }
-    }
-
-    private fun validateByeDpiBackupFields(
-        value: JSONObject,
-        savedLibrary: Boolean,
-        uiFormat: Boolean,
-        dnsFormat: Boolean,
-    ) {
-        if (dnsFormat && !uiFormat) invalidByeDpiBackup()
-        val fields = BYEDPI_SETTINGS_FIELDS + (if (savedLibrary) setOf("savedStrategies") else emptySet()) +
-            (if (uiFormat) setOf("useUiMode", "uiSettings") else emptySet()) +
-            (if (dnsFormat) setOf("dnsServers") else emptySet())
-        val validTypes =
-            value.opt("args") is String && value.opt("hostsMode") is String && value.opt("hosts") is JSONArray
-        if (value.keys().asSequence().toSet() != fields || !validTypes) invalidByeDpiBackup()
-    }
-
-    private fun invalidByeDpiBackup(): Nothing = throw IOException("Backup ByeDPI settings are invalid")
 
     private fun validateFptnToken(rawToken: String): String {
         if (rawToken.toByteArray(Charsets.UTF_8).size > MAX_FPTN_TOKEN_BYTES) {
@@ -734,23 +548,14 @@ internal object DesktopBackupArchive {
     private const val EXTENDED_FORMAT_VERSION = 3
     private const val PREVIOUS_FORMAT_VERSION = 4
     private const val SUBSCRIPTION_FORMAT_VERSION = 5
-    private const val BYEDPI_FORMAT_VERSION = 6
     private const val FORMAT_VERSION = 7
     private const val PARTIAL_VERSION = 8
     private const val LOCAL_PROFILE_VERSION = 9
     private const val LOCAL_PROFILE_PARTIAL_VERSION = 10
-    private const val STANDALONE_TRANSPORT_VERSION = 11
-    private const val ROUTING_VERSION = 12
     private const val GFVPN_VERSION = 13
     private const val AUTOMATIC_SELECTION_VERSION = 14
-    private const val SAVED_BYEDPI_VERSION = 15
-    private const val WARP_METADATA_VERSION = 16
-    private const val BYEDPI_UI_VERSION = 17
-    private const val WARP_TRANSPORT_CHOICE_VERSION = 18
     private const val URNETWORK_PROVIDE_NETWORK_VERSION = 19
     private const val FPTN_SETTINGS_VERSION = 20
-    private const val BYEDPI_DNS_VERSION = 21
-    private const val SINGBOX_POLICY_VERSION = 22
     private const val SALT_BYTES = 16
     private const val NONCE_BYTES = 12
     private const val TAG_BYTES = 16
@@ -809,7 +614,6 @@ internal object DesktopBackupArchive {
             SINGBOX_POLICY_VERSION to setOf(gfVpn),
         )
     }
-    private val BYEDPI_SETTINGS_FIELDS = setOf("args", "hostsMode", "hosts")
     private val MASTER_DNS_FIELDS = setOf("configToml", "resolvers")
     private val APP_MODES = setOf("SIMPLE", "EXPERT")
     private val FPTN_SETTINGS_FIELDS = setOf(
