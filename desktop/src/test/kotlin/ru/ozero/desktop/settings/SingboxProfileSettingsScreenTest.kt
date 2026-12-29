@@ -977,8 +977,14 @@ class SingboxSubscriptionSettingsScreenTest {
         update(initial.copy(backgroundRefreshError = "Background failure"))
         onNodeWithText("Background failure").assertDoesNotExist()
         onNodeWithText("Отмена").assertDoesNotExist()
+        mainClock.autoAdvance = false
         update(initial.copy(subscriptionError = "Manual failure"))
+        waitUntil(timeoutMillis = 5_000) {
+            mainClock.advanceTimeByFrame()
+            onAllNodesWithText("Manual failure").fetchSemanticsNodes().isNotEmpty()
+        }
         onNodeWithText("Manual failure").assertIsDisplayed()
+        mainClock.autoAdvance = true
         update(initial)
         addAction("Добавить подписку").performClick()
         update(
