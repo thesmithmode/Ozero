@@ -693,12 +693,15 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
                 scenario == "auto-karing-fallback"
         val helperConsent = scenario != "manual-retry" && !karing
         val blocked = scenario == "changed-route" || scenario == "new-owner"
+        val requests = events.filter { it.startsWith("request:") }
         assertEquals(
             if (blocked) listOf("request:false") else listOf("request:false", "request:$helperConsent"),
-            events.filter { it.startsWith("request:") },
+            requests,
+            handoverCounts(requests, "request"),
         )
         val expectedCommands = if (karing) listOf("karing:false") else emptyList()
-        assertEquals(expectedCommands, events.filter { it.startsWith("karing:") })
+        val commands = events.filter { it.startsWith("karing:") }
+        assertEquals(expectedCommands, commands, handoverCounts(commands, "karing"))
         when (scenario) {
             "last-candidate" -> {
                 assertEquals(listOf("probe:warp"), probes)
@@ -781,6 +784,13 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
                 assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
             }
         }
+    }
+
+    private fun handoverCounts(events: List<String>, group: String): String {
+        val falseCount = events.count { it == "$group:false" }.coerceAtMost(99)
+        val trueCount = events.count { it == "$group:true" }.coerceAtMost(99)
+        val otherCount = events.count { it != "$group:false" && it != "$group:true" }.coerceAtMost(99)
+        return "OZERO_HANDOVER_COUNTS group=$group false=$falseCount true=$trueCount other=$otherCount"
     }
 }
 

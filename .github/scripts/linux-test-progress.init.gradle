@@ -70,7 +70,8 @@ gradle.rootProject { root ->
                             ['class': it.className, file: it.fileName, line: it.lineNumber]
                         },
                     ]
-                    if (owner == 'ru.ozero.desktop.DesktopWindowIconEvidenceTest') {
+                    if (owner in ['ru.ozero.desktop.DesktopWindowIconEvidenceTest',
+                                  'ru.ozero.desktop.MainIsolatedHandoverPolicyTest']) {
                         event.message = (failure?.message ?: '').take(8192)
                     }
                     try {

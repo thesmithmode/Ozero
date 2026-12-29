@@ -84,6 +84,21 @@ def icon_metrics(owner, event):
     return output
 
 
+def handover_counts(owner, event):
+    if owner != 'ru.ozero.desktop.MainIsolatedHandoverPolicyTest' or not isinstance(event.get('message'), str):
+        return []
+    pattern = (r'OZERO_HANDOVER_COUNTS group=(request|karing) false=([0-9]{1,2}) '
+               r'true=([0-9]{1,2}) other=([0-9]{1,2})(?: ==> expected: <[^\n]*> but was: <[^\n]*>)?')
+    output = []
+    for line in event['message'].splitlines()[:30]:
+        match = re.fullmatch(pattern, line)
+        if match:
+            group, false_count, true_count, other_count = match.groups()
+            output.append(f'LINUX_HANDOVER_COUNTS group={group} false={int(false_count)} '
+                          f'true={int(true_count)} other={int(other_count)}')
+    return output
+
+
 def format_failure(event, project_files):
     owner = event.get('class')
     owner = owner if isinstance(owner, str) and len(owner) <= 240 and IDENTIFIER.fullmatch(owner) else 'unknown'
@@ -96,7 +111,7 @@ def format_failure(event, project_files):
     frames = project_frames(event, project_files)
     output = [f'LINUX_TEST_FAILURE class={owner} method_id={method} exception={exception} '
               f'duration_ms={duration} frames={frames}']
-    return '\n'.join(output + icon_metrics(owner, event))
+    return '\n'.join(output + icon_metrics(owner, event) + handover_counts(owner, event))
 
 
 def main():

@@ -130,6 +130,21 @@ class LinuxThreadDiagnosticsTest(unittest.TestCase):
 
 
 class LinuxTestDiagnosticsTest(unittest.TestCase):
+    def test_handover_counts_are_bounded_class_scoped_and_do_not_leak(self):
+        event = {'class': 'ru.ozero.desktop.MainIsolatedHandoverPolicyTest',
+                 'message': 'OZERO_HANDOVER_COUNTS group=request false=1 true=2 other=0 '
+                            '==> expected: <private> but was: <secret>\n'
+                            'OZERO_HANDOVER_COUNTS group=karing false=1 true=0 other=99\n'
+                            'OZERO_HANDOVER_COUNTS group=request false=123 true=0 other=0\n'
+                            'OZERO_HANDOVER_COUNTS group=request false=1 true=2 other=0 secret'}
+        result = diagnostics.format_failure(event, set())
+        self.assertIn('LINUX_HANDOVER_COUNTS group=request false=1 true=2 other=0', result)
+        self.assertIn('LINUX_HANDOVER_COUNTS group=karing false=1 true=0 other=99', result)
+        self.assertEqual(2, result.count('LINUX_HANDOVER_COUNTS'))
+        self.assertNotIn('secret', result)
+        event['class'] = 'ru.ozero.desktop.OtherTest'
+        self.assertNotIn('LINUX_HANDOVER_COUNTS', diagnostics.format_failure(event, set()))
+
     def test_stdin_process_does_not_publish_exception_message(self):
         event = {'class': 'ru.ozero.desktop.DesktopWindowIconEvidenceTest',
                  'method_id': '012345abcdef', 'exception': 'java.lang.AssertionError',
