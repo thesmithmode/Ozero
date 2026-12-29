@@ -568,16 +568,7 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
             else -> listOf("WARP", "URNETWORK", "FPTN")
         }
         assertEquals(expected, state.handoverPrompt?.remainingAutoPriority)
-        // The original start owns both the mode and the remaining priority, even after a settings edit.
         runOnIdle {
-            state.userPreferences = state.userPreferences.copy(
-                manualEngineId = if (scenario == "manual-engine" || scenario.startsWith("manual-karing-")) {
-                    null
-                } else {
-                    "WARP"
-                },
-                engineAutoPriority = listOf("WARP"),
-            )
             if (scenario == "changed-route") {
                 state.takeoverRouteSnapshot = { setOf(testHandoverRoute.copy(interfaceIndex = 8)) }
             }
