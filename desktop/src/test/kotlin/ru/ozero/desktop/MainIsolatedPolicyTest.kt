@@ -687,21 +687,7 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
     private fun assertHandoverResult(state: DesktopAppState, events: List<String>, scenario: String) {
         val runtime = state.policyRuntime
         val probes = events.filter { it.startsWith("probe:") }
-        val karing =
-            scenario.startsWith("restore-") ||
-                scenario.startsWith("manual-karing-") ||
-                scenario == "auto-karing-fallback"
-        val helperConsent = scenario != "manual-retry" && !karing
-        val blocked = scenario == "changed-route" || scenario == "new-owner"
-        val requests = events.filter { it.startsWith("request:") }
-        assertEquals(
-            if (blocked) listOf("request:false") else listOf("request:false", "request:$helperConsent"),
-            requests,
-            handoverCounts(requests, "request"),
-        )
-        val expectedCommands = if (karing) listOf("karing:false") else emptyList()
-        val commands = events.filter { it.startsWith("karing:") }
-        assertEquals(expectedCommands, commands, handoverCounts(commands, "karing"))
+        assertHandoverCommands(events, scenario)
         when (scenario) {
             "last-candidate" -> {
                 assertEquals(listOf("probe:warp"), probes)
@@ -721,19 +707,7 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
                 assertEquals(listOf("FPTN"), state.handoverPrompt?.remainingAutoPriority)
             }
             "restore-start", "restore-probe", "restore-unknown" -> {
-                assertEquals("FPTN unreachable", state.handoverRetryError)
-                assertNull(runtime.currentPolicySession)
-                assertTrue(state.homeFailureCleanupComplete)
-                assertEquals(
-                    if (scenario == "restore-start") listOf("probe:fptn") else listOf("probe:warp", "probe:fptn"),
-                    probes,
-                )
-                assertTrue("egress:routes" in events)
-                assertTrue("egress:tun" in events)
-                if (scenario != "restore-start") {
-                    assertTrue(events.indexOf("routes:close") in 0 until events.indexOf("warp:close"))
-                    assertTrue(events.indexOf("warp:close") < events.indexOf("probe:fptn"))
-                }
+                assertRestoreFailure(state, events, probes, scenario)
             }
             "manual-karing-unreachable", "manual-karing-cancel" -> {
                 assertEquals(listOf("probe:warp"), probes)
@@ -783,6 +757,45 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
                 assertEquals("fptn", runtime.currentPolicySession?.engineId)
                 assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
             }
+        }
+    }
+
+    private fun assertHandoverCommands(events: List<String>, scenario: String) {
+        val karing =
+            scenario.startsWith("restore-") ||
+                scenario.startsWith("manual-karing-") ||
+                scenario == "auto-karing-fallback"
+        val helperConsent = scenario != "manual-retry" && !karing
+        val blocked = scenario == "changed-route" || scenario == "new-owner"
+        val requests = events.filter { it.startsWith("request:") }
+        assertEquals(
+            if (blocked) listOf("request:false") else listOf("request:false", "request:$helperConsent"),
+            requests,
+            handoverCounts(requests, "request"),
+        )
+        val expectedCommands = if (karing) listOf("karing:false") else emptyList()
+        val commands = events.filter { it.startsWith("karing:") }
+        assertEquals(expectedCommands, commands, handoverCounts(commands, "karing"))
+    }
+
+    private fun assertRestoreFailure(
+        state: DesktopAppState,
+        events: List<String>,
+        probes: List<String>,
+        scenario: String,
+    ) {
+        assertEquals("FPTN unreachable", state.handoverRetryError)
+        assertNull(state.policyRuntime.currentPolicySession)
+        assertTrue(state.homeFailureCleanupComplete)
+        assertEquals(
+            if (scenario == "restore-start") listOf("probe:fptn") else listOf("probe:warp", "probe:fptn"),
+            probes,
+        )
+        assertTrue("egress:routes" in events)
+        assertTrue("egress:tun" in events)
+        if (scenario != "restore-start") {
+            assertTrue(events.indexOf("routes:close") in 0 until events.indexOf("warp:close"))
+            assertTrue(events.indexOf("warp:close") < events.indexOf("probe:fptn"))
         }
     }
 
