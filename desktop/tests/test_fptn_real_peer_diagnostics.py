@@ -23,3 +23,26 @@ class FptnRealPeerDiagnosticsTest(unittest.TestCase):
         message = lab.handshake_failure(event, Mock(poll=Mock(return_value=None)))
         self.assertEqual(message, "FPTN handshake failed (code unknown; upstream running)")
         self.assertNotIn("secret", message)
+
+    def test_known_termination_stages_and_untrusted_messages(self):
+        server = Mock(poll=Mock(return_value=None))
+        for detail, stage in (
+            ("FPTN authentication was not accepted", "authentication not accepted"),
+            ("FPTN stopped before the connection became ready", "stopped before ready"),
+        ):
+            with self.subTest(detail=detail):
+                self.assertEqual(
+                    lab.handshake_failure({"event": "ERROR", "code": 7, "message": detail}, server),
+                    f"FPTN handshake failed (code 7; upstream running; {stage})",
+                )
+        for detail in ("secret-endpoint-key", ["FPTN stopped before the connection became ready"]):
+            with self.subTest(detail=detail):
+                self.assertEqual(
+                    lab.handshake_failure({"event": "ERROR", "code": 7, "message": detail}, server),
+                    "FPTN handshake failed (code 7; upstream running)",
+                )
+        self.assertEqual(
+            lab.handshake_failure({"event": "ERROR", "code": 3,
+                                   "message": "FPTN stopped before the connection became ready"}, server),
+            "FPTN handshake failed (code 3; upstream running)",
+        )

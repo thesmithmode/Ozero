@@ -272,7 +272,14 @@ def handshake_failure(event, server_process):
     if event.get("event") != "ERROR" or type(code) is not int or code not in range(1, 11):
         code = "unknown"
     upstream = "running" if server_process.poll() is None else "exited"
-    return f"FPTN handshake failed (code {code}; upstream {upstream})"
+    detail = event.get("message")
+    stages = {
+        "FPTN authentication was not accepted": "authentication not accepted",
+        "FPTN stopped before the connection became ready": "stopped before ready",
+    }
+    stage = stages.get(detail) if code == 7 and isinstance(detail, str) else None
+    suffix = f"; {stage}" if stage else ""
+    return f"FPTN handshake failed (code {code}; upstream {upstream}{suffix})"
 
 
 def run_session(namespace, runner, user, username, password, fingerprint, expected, processes, server_process):
