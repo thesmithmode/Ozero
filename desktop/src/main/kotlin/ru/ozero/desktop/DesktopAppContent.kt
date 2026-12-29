@@ -31,6 +31,7 @@ import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.desktopString
 import ru.ozero.desktop.settings.resolveDesktopWarpProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.core.cancelCurrentKaringHandover
 
@@ -74,37 +75,34 @@ internal fun DesktopAppState.disconnectHomeOther() {
     // The monitor may still show a previous owner after a completed rollback.
     val policy = policyRuntime.snapshot()
     val owner = policy.engineId
-    if (manualProxyOwner.snapshot().state != DesktopVpnController.State.STOPPED) {
-        coroutineScope.launch {
-            val stopped = withContext(Dispatchers.IO) { manualProxyOwner.stop() }
-            manualProxySnapshot = manualProxyOwner.snapshot()
-            if (!stopped) profileErrorMessage.setResource("desktop_action_proxy_stop_failed")
+    when {
+        manualProxyOwner.snapshot().state != DesktopVpnController.State.STOPPED -> disconnectHomeManualProxy()
+        owner == "fptn" -> disconnectFptn()
+        owner != null -> policyRuntime.disconnectIfOwnedBy(owner)
+        urNetworkSnapshot.state != UrnetworkDesktopConnection.State.STOPPED -> disconnectHomeUrnetwork()
+        fptnSnapshot.state != DesktopVpnController.State.STOPPED || fptnSnapshot.operationPending -> disconnectFptn()
+        byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending -> disconnectByeDpi()
+        policy.state != DesktopVpnController.State.STOPPED || policy.operationPending -> policyRuntime.disconnect()
+        else -> warpConnection.disconnect()
+    }
+}
+
+private fun DesktopAppState.disconnectHomeManualProxy() {
+    coroutineScope.launch {
+        val stopped = withContext(Dispatchers.IO) { manualProxyOwner.stop() }
+        manualProxySnapshot = manualProxyOwner.snapshot()
+        if (!stopped) profileErrorMessage.setResource("desktop_action_proxy_stop_failed")
+    }
+}
+
+private fun DesktopAppState.disconnectHomeUrnetwork() {
+    coroutineScope.launch {
+        runCatching {
+            withContext(Dispatchers.IO) { urNetworkConnection.disconnect() }
+        }.onFailure {
+            reportUrnetworkDisconnectFailure(it)
         }
-    } else if (owner == "fptn") {
-        disconnectFptn()
-    } else if (owner != null) {
-        policyRuntime.disconnectIfOwnedBy(owner)
-    } else if (urNetworkSnapshot.state != UrnetworkDesktopConnection.State.STOPPED) {
-        coroutineScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) { urNetworkConnection.disconnect() }
-            }.onFailure {
-                reportUrnetworkDisconnectFailure(it)
-            }
-            urNetworkSnapshot = urNetworkConnection.snapshot()
-        }
-    } else if (fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
-        fptnSnapshot.operationPending
-    ) {
-        disconnectFptn()
-    } else if (byeDpiState != DesktopVpnController.State.STOPPED ||
-        byeDpiOperationPending
-    ) {
-        disconnectByeDpi()
-    } else if (policy.state != DesktopVpnController.State.STOPPED || policy.operationPending) {
-        policyRuntime.disconnect()
-    } else {
-        warpConnection.disconnect()
+        urNetworkSnapshot = urNetworkConnection.snapshot()
     }
 }
 
@@ -115,16 +113,7 @@ internal fun DesktopAppState.reportUrnetworkDisconnectFailure(failure: Throwable
 
 internal fun DesktopAppState.homeOtherSession(): DesktopHomeOtherSession {
     val proxy = proxyConnectionSnapshot
-    val pending = manualProxySnapshot.state == DesktopVpnController.State.STARTING ||
-        fptnSnapshot.operationPending ||
-        byeDpiOperationPending ||
-        warpConnectionSnapshot.operationPending ||
-        proxy.operationPending ||
-        autoConnectPending ||
-        urNetworkSnapshot.state in setOf(
-            UrnetworkDesktopConnection.State.STARTING,
-            UrnetworkDesktopConnection.State.STOPPING,
-        )
+    val pending = homeOtherOperationPending(proxy.operationPending)
     fun session(label: String, state: DesktopVpnController.State) = DesktopHomeOtherSession(
         active = true,
         label = label,
@@ -157,6 +146,18 @@ internal fun DesktopAppState.homeOtherSession(): DesktopHomeOtherSession {
         else -> DesktopHomeOtherSession(false, null, DesktopVpnController.State.STOPPED, pending)
     }
 }
+
+private fun DesktopAppState.homeOtherOperationPending(proxyOperationPending: Boolean): Boolean =
+    manualProxySnapshot.state == DesktopVpnController.State.STARTING ||
+        fptnSnapshot.operationPending ||
+        byeDpiOperationPending ||
+        warpConnectionSnapshot.operationPending ||
+        proxyOperationPending ||
+        autoConnectPending ||
+        urNetworkSnapshot.state in setOf(
+            UrnetworkDesktopConnection.State.STARTING,
+            UrnetworkDesktopConnection.State.STOPPING,
+        )
 
 internal val DesktopAppState.preferenceGenerationBlocked: Boolean get() =
     desktopBackupRestoring || desktopBackupRecoveryRequired || subscriptionCatalogCommitting
@@ -323,10 +324,7 @@ private fun DesktopAppState.homeRetryCleanupComplete(): Boolean {
     // A failed URnetwork startup can release its last target after the attempt result has been
     // published. The next selection may proceed only after both the target and policy are free.
     val policy = proxyConnectionSnapshot
-    val policyReleased = policy.state == DesktopVpnController.State.STOPPED &&
-        !policy.operationPending &&
-        policy.engineId == null &&
-        policy.reservedEngineIds.isEmpty()
+    val policyReleased = policy.homeRetryPolicyReleased()
     val noPendingOperation = homeRetryHasNoPendingOperation(policy.disconnecting)
     val othersStopped = homeRetryOtherSessionsStopped()
     val cancelledAndIdle = homeCancelledAttempt && noPendingOperation && othersStopped
@@ -336,6 +334,12 @@ private fun DesktopAppState.homeRetryCleanupComplete(): Boolean {
         !urNetworkSnapshot.cleanupPending &&
         !urNetworkConnection.snapshot().cleanupPending
 }
+
+private fun DesktopProxyConnection.Snapshot.homeRetryPolicyReleased(): Boolean =
+    state == DesktopVpnController.State.STOPPED &&
+        !operationPending &&
+        engineId == null &&
+        reservedEngineIds.isEmpty()
 
 private fun DesktopAppState.homeRetryHasNoPendingOperation(policyDisconnecting: Boolean): Boolean =
     !connectionSnapshot.operationPending &&
