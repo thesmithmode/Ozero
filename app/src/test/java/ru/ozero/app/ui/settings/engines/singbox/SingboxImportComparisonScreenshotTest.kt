@@ -8,6 +8,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -18,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import io.mockk.every
 import io.mockk.mockk
@@ -30,7 +34,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
-import org.robolectric.shadows.ShadowLegacyChoreographer
 import ru.ozero.app.ui.saveComparisonScreenshot
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.singboxroom.entity.SubscriptionGroup
@@ -43,7 +46,7 @@ class SingboxImportComparisonScreenshotTest {
     private lateinit var view: View
 
     @Test
-    @LooperMode(LooperMode.Mode.LEGACY)
+    @LooperMode(LooperMode.Mode.PAUSED)
     fun emptyScreenAndImportDialogs() {
         val state = MutableStateFlow(SingboxSettingsUiState(isAutoSelectMode = true))
         val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
@@ -78,27 +81,37 @@ class SingboxImportComparisonScreenshotTest {
         compose.onNodeWithTag("singbox_add_button").performClick()
         compose.onNodeWithText("Import from file").assertIsDisplayed()
         saveSingboxStateScreenshot(compose, compose.onNode(isPopup()), "import-menu")
+        compose.mainClock.autoAdvance = false
         compose.onNodeWithText("Add subscription").performClick()
+        compose.mainClock.advanceTimeBy(300)
         compose.onNodeWithText("New subscription").assertIsDisplayed()
         compose.onNodeWithTag("singbox_add_group_confirm").assertIsEnabled()
         saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "subscription-empty-dialog")
-        // Avoid reentrant ViewRoot traversal while Compose attaches nodes in LEGACY mode.
-        ShadowLegacyChoreographer.setPostCallbackDelay(1)
-        try {
-            compose.onNodeWithTag("singbox_add_group_name").performTextInput("Fixture")
-            compose.onNodeWithTag("singbox_add_group_url").performTextInput("https://example.org/sub")
-            saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "subscription-dialog")
-            compose.onNodeWithText("Cancel").performClick()
-            verify(exactly = 1) { model.onAddGroupDialog(false) }
-            compose.onNodeWithTag("singbox_add_button").performClick()
-            compose.onNodeWithText("Add links manually").performClick()
-            compose.onNodeWithText("Add links manually").assertIsDisplayed()
-            saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "manual-links-dialog")
-            compose.onNodeWithText("Cancel").performClick()
-            verify(exactly = 1) { model.onShowAddManualLinksDialog(false) }
-        } finally {
-            ShadowLegacyChoreographer.setPostCallbackDelay(0)
-        }
+        compose.onNodeWithTag("singbox_add_group_name").performTextInput("Fixture")
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithTag("singbox_add_group_url").performTextInput("https://example.org/sub")
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithTag("singbox_add_group_name")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("Fixture")))
+        compose.onNodeWithTag("singbox_add_group_url")
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.EditableText,
+                    AnnotatedString("https://example.org/sub"),
+                ),
+            )
+        saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "subscription-dialog")
+        compose.onNodeWithText("Cancel").performClick()
+        compose.mainClock.advanceTimeBy(300)
+        verify(exactly = 1) { model.onAddGroupDialog(false) }
+        compose.onNodeWithTag("singbox_add_button").performClick()
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithText("Add links manually").performClick()
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithText("Add links manually").assertIsDisplayed()
+        saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "manual-links-dialog")
+        compose.onNodeWithText("Cancel").performClick()
+        verify(exactly = 1) { model.onShowAddManualLinksDialog(false) }
     }
 
     @Test
