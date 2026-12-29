@@ -485,10 +485,10 @@ internal class LinuxHelperSessionBrokerClient(
         } catch (stageFailure: LinuxHelperBrokerException) {
             checkStartupCancellation(leaseState)
             if (received()) throw stageFailure
-            val noLeaseFailure = stageFailure.withNoLease(action)
-            failBroker(noLeaseFailure)
-            processShutdown.terminateUnready()
-            throw noLeaseFailure
+            throw stageFailure.withNoLease(action).also {
+                failBroker(it)
+                processShutdown.terminateUnready()
+            }
         }
         checkStartupCancellation(leaseState)
     }

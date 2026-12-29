@@ -13,7 +13,8 @@ internal class LinuxHelperBrokerRequestExchange(
     private val process: () -> Process?,
     private val checkAvailable: () -> Unit,
     private val awaitWrite: (CompletableFuture<Unit>, Long, String) -> Unit,
-    private val awaitResponse: (CompletableFuture<LinuxHelperBrokerResponse>, Long, String) -> LinuxHelperBrokerResponse,
+    private val awaitResponse:
+        (CompletableFuture<LinuxHelperBrokerResponse>, Long, String) -> LinuxHelperBrokerResponse,
     private val nanoTime: () -> Long,
     private val isClosed: () -> Boolean,
     private val failBroker: (Throwable) -> Unit,
@@ -68,24 +69,15 @@ internal class LinuxHelperBrokerRequestExchange(
                 minOf(timeoutMillis, MAX_REQUEST_WRITE_TIMEOUT_MILLIS),
                 "Linux helper $operation request write",
             )
+        } catch (writeFailure: LinuxHelperBrokerException) {
+            pending.remove(requestId, responseFuture)
+            if (writeFailure.helperDidNotRun) throw writeFailure
+            requestWriter?.interrupt()
+            throw handleWriteFailure(writeFailure)
         } catch (writeFailure: Throwable) {
             pending.remove(requestId, responseFuture)
-            if (writeFailure is LinuxHelperBrokerException && writeFailure.helperDidNotRun) throw writeFailure
             requestWriter?.interrupt()
-            val timedOut = writeFailure is LinuxHelperBrokerException &&
-                writeFailure.cause is TimeoutException
-            val brokerFailure = if (timedOut) {
-                writeFailure
-            } else {
-                LinuxHelperBrokerException("Could not write to the Linux helper session broker", writeFailure)
-            }
-            if (!isClosed()) {
-                failBroker(brokerFailure)
-                signalShutdown()
-            }
-            // A response can fail validation before flush returns. Closing the failed
-            // helper's stdin must not replace the first protocol error with a write error.
-            throw (failure() as? LinuxHelperBrokerException ?: brokerFailure)
+            throw handleWriteFailure(writeFailure)
         }
         return try {
             val remainingNanos = remainingResponseTime(operation, timeoutMillis, requestStartedAtNanos)
@@ -96,6 +88,21 @@ internal class LinuxHelperBrokerRequestExchange(
         } finally {
             pending.remove(requestId, responseFuture)
         }
+    }
+
+    private fun handleWriteFailure(writeFailure: Throwable): Throwable {
+        val brokerFailure = if (writeFailure is LinuxHelperBrokerException && writeFailure.cause is TimeoutException) {
+            writeFailure
+        } else {
+            LinuxHelperBrokerException("Could not write to the Linux helper session broker", writeFailure)
+        }
+        if (!isClosed()) {
+            failBroker(brokerFailure)
+            signalShutdown()
+        }
+        // A response can fail validation before flush returns. Closing the failed
+        // helper's stdin must not replace the first protocol error with a write error.
+        return failure() as? LinuxHelperBrokerException ?: brokerFailure
     }
 
     private fun remainingResponseTime(operation: String, timeoutMillis: Long, startedAtNanos: Long): Long {

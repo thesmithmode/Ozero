@@ -30,25 +30,31 @@ internal class LinuxHelperBrokerResponseReader(
                 }
                 if (frame.has("event")) handleEvent(frame) else handleLinuxHelperResponse(frame, ready, pending)
             }
-        } catch (readFailure: Throwable) {
-            val exitCode = if (!readyReceived() && readFailure is EOFException) {
+        } catch (readFailure: EOFException) {
+            val exitCode = if (!readyReceived()) {
                 runCatching {
                     if (launched.waitFor(EXIT_STATUS_WAIT_MILLIS, TimeUnit.MILLISECONDS)) launched.exitValue() else null
                 }.getOrNull()
             } else {
                 null
             }
-            val brokerFailure = if (exitCode != null && isLinuxHelperAuthorizationExit(exitCode)) {
-                brokerExitFailure(exitCode, readFailure)
-            } else {
-                readFailure
-            }
-            if (!isClosed()) {
-                failBroker(brokerFailure)
-                // The failed client is discarded. A helper still reading stdin would otherwise
-                // keep its leases alive indefinitely, blocking the next connection.
-                if (readyReceived() && launched.isAlive) signalShutdown()
-            }
+            handleReadFailure(launched, readFailure, exitCode)
+        } catch (readFailure: Throwable) {
+            handleReadFailure(launched, readFailure, null)
+        }
+    }
+
+    private fun handleReadFailure(launched: Process, readFailure: Throwable, exitCode: Int?) {
+        val brokerFailure = if (exitCode != null && isLinuxHelperAuthorizationExit(exitCode)) {
+            brokerExitFailure(exitCode, readFailure)
+        } else {
+            readFailure
+        }
+        if (!isClosed()) {
+            failBroker(brokerFailure)
+            // The failed client is discarded. A helper still reading stdin would otherwise
+            // keep its leases alive indefinitely, blocking the next connection.
+            if (readyReceived() && launched.isAlive) signalShutdown()
         }
     }
 
