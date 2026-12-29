@@ -177,15 +177,7 @@ class SingboxSelectionComparisonScreenshotTest {
         compose.onNodeWithTag("singbox_auto_mode_item").assertIsDisplayed()
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-screen-360.png") }
-        compose.onNode(hasScrollToIndexAction()).performScrollToKey("chain")
-        compose.onNode(hasText("Berlin") and !hasClickAction()).assertIsDisplayed()
-        compose.onNodeWithTag("android-singbox-chain-2-down").assertIsDisplayed()
-        compose.onNode(hasScrollToIndexAction()).performScrollToKey("subscription:8")
-        compose.onNodeWithText("Primary").assertIsSelected()
-        compose.onNode(hasText("Berlin") and hasClickAction()).assertIsDisplayed()
-        compose.onNodeWithTag("singbox-profile-menu-2").assertIsDisplayed()
-        compose.onNode(hasScrollToIndexAction()).performScrollToKey("chain")
-        compose.checkSingboxToolbar()
+        checkAndroidChainInitialState()
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-scrolled-360.png") }
         checkMissingChain(screenState, state, bounds)
         checkPinnedProfile(screenState, state, profiles, model)
@@ -208,6 +200,18 @@ class SingboxSelectionComparisonScreenshotTest {
         compose.onNodeWithTag("singbox_auto_mode_item").assertIsSelected().assertIsDisplayed()
         compose.onNodeWithTag("singbox_auto_mode_item").performClick()
         verify(exactly = 1) { model.onSetAutoSelect(true) }
+    }
+
+    private fun checkAndroidChainInitialState() {
+        compose.onNode(hasScrollToIndexAction()).performScrollToKey("chain")
+        compose.onNode(hasText("Berlin") and !hasClickAction()).assertIsDisplayed()
+        compose.onNodeWithTag("android-singbox-chain-2-down").assertIsDisplayed()
+        compose.onNode(hasScrollToIndexAction()).performScrollToKey("subscription:8")
+        compose.onNodeWithText("Primary").assertIsSelected()
+        compose.onNode(hasText("Berlin") and hasClickAction()).assertIsDisplayed()
+        compose.onNodeWithTag("singbox-profile-menu-2").assertIsDisplayed()
+        compose.onNode(hasScrollToIndexAction()).performScrollToKey("chain")
+        compose.checkSingboxToolbar()
     }
 
     private fun checkMissingChain(

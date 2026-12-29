@@ -867,6 +867,8 @@ class SharedRoutes(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertNotRegex(read(DESKTOP + path), forbidden)
 
+
+class SharedScreenOwnership(unittest.TestCase):
     def test_whole_screen_adapters_render_once_at_root(self):
         for path, function, renderer, allowed in [
             (ANDROID + 'settings/engines/UrnetworkEngineSettingsScreen.kt', 'UrnetworkEngineSettingsScreen', 'UrnetworkSettingsScreen', ('BackHandler',)),
@@ -1083,6 +1085,8 @@ class SharedRoutes(unittest.TestCase):
                 self.assertNotRegex(code, r'\bfun\s+WarpEditScreen\s*\(')
                 self.assertNotRegex(code, r'(?<![\w.])WarpEditorFields\s*\(')
 
+
+class SharedSingboxAndSettingsRoutes(unittest.TestCase):
     def test_singbox_main_branch(self):
         android = read(ANDROID + 'settings/engines/singbox/SingboxEngineSettingsScreen.kt')
         desktop = read(DESKTOP + 'settings/SingboxProfileSettingsScreen.kt')

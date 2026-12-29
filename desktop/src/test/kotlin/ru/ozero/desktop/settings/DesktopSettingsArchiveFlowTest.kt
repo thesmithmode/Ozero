@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -50,10 +51,7 @@ class DesktopSettingsArchiveFlowTest {
             val archive = directory.resolve("settings.ozbk")
             val file = directory.resolve("masque.json")
             val store = DesktopMasqueProfileStore(file)
-            val profile = MasqueProfile.parse(
-                """{"private_key":"test","endpoint_pub_key":"test","endpoint_v4":"192.0.2.1","ipv4":"172.16.0.2",""" +
-                    """"ipv6":"2001:db8::2","id":"test-account","access_token":"fake-token"}""",
-            )
+            val profile = archiveMasqueProfile()
             store.save(DesktopMasqueSettings(profile))
             var settings by mutableStateOf(store.load())
             var showBackup by mutableStateOf(false)
@@ -119,50 +117,81 @@ class DesktopSettingsArchiveFlowTest {
                     }
                 }
             }
-            onNodeWithText("HTTP/2").performScrollTo().performClick()
-            onNodeWithText("HTTP/2").assertIsSelected()
-            showBackup = true
-            busy = true
-            onNodeWithTag("backup-progress").assertIsDisplayed()
-            onNodeWithText("Обработка резервной копии…").assertDoesNotExist()
-            onNodeWithText(restore).assertDoesNotExist()
-            busy = false
-            onNodeWithText(export).performScrollTo().performClick()
-            mainClock.autoAdvance = false
-            onNodeWithText("Продолжить").performClick()
-            mainClock.advanceTimeBy(300)
-            onNodeWithText("Копия сохранена").assertIsDisplayed()
-            mainClock.advanceTimeBy(6000)
-            mainClock.autoAdvance = true
-            waitForIdle()
-            assertTrue(Files.size(archive) > 0)
+            exportMasqueArchive(archive, export, restore, { showBackup = it }, { busy = it })
             showBackup = false
-            onNodeWithText("HTTP/3").performScrollTo().performClick()
-            onNodeWithText("HTTP/3").assertIsSelected()
+            selectHttp3()
             showBackup = true
-            mainClock.autoAdvance = false
-            onNodeWithText(restore).performScrollTo().performClick()
-            mainClock.advanceTimeBy(300)
-            onNodeWithText("Что восстановить?").assertDoesNotExist()
-            onNodeWithText("Не удалось открыть копию").assertIsDisplayed()
-            mainClock.advanceTimeBy(6000)
-            mainClock.autoAdvance = true
-            waitForIdle()
-            assertEquals(MasqueTransport.H3, store.load().transport)
-            attempt = password
-            onNodeWithText(restore).performScrollTo().performClick()
-            onNodeWithText("Что восстановить?").assertIsDisplayed()
-            mainClock.autoAdvance = false
-            onNodeWithText("Продолжить").performClick()
-            mainClock.advanceTimeBy(300)
-            onNodeWithText("Настройки восстановлены").assertIsDisplayed()
-            mainClock.autoAdvance = true
+            restoreMasqueArchive(restore, store) { attempt = password }
             showBackup = false
-            onNodeWithText("HTTP/2").performScrollTo().assertIsSelected()
-            val restored = DesktopMasqueProfileStore(file).load()
-            assertEquals(MasqueTransport.H2, restored.transport)
-            assertEquals(profile.exportJson(), restored.profile?.exportJson())
+            assertMasqueRestored(file, profile)
         }
+
+    private fun ComposeUiTest.selectHttp3() {
+        onNodeWithText("HTTP/3").performScrollTo().performClick()
+        onNodeWithText("HTTP/3").assertIsSelected()
+    }
+
+    private fun ComposeUiTest.assertMasqueRestored(file: Path, profile: MasqueProfile) {
+        onNodeWithText("HTTP/2").performScrollTo().assertIsSelected()
+        val restored = DesktopMasqueProfileStore(file).load()
+        assertEquals(MasqueTransport.H2, restored.transport)
+        assertEquals(profile.exportJson(), restored.profile?.exportJson())
+    }
+
+    private fun archiveMasqueProfile(): MasqueProfile = MasqueProfile.parse(
+        """{"private_key":"test","endpoint_pub_key":"test","endpoint_v4":"192.0.2.1","ipv4":"172.16.0.2",""" +
+            """"ipv6":"2001:db8::2","id":"test-account","access_token":"fake-token"}""",
+    )
+
+    private fun ComposeUiTest.exportMasqueArchive(
+        archive: Path,
+        export: String,
+        restore: String,
+        showBackup: (Boolean) -> Unit,
+        setBusy: (Boolean) -> Unit,
+    ) {
+        onNodeWithText("HTTP/2").performScrollTo().performClick()
+        onNodeWithText("HTTP/2").assertIsSelected()
+        showBackup(true)
+        setBusy(true)
+        onNodeWithTag("backup-progress").assertIsDisplayed()
+        onNodeWithText("Обработка резервной копии…").assertDoesNotExist()
+        onNodeWithText(restore).assertDoesNotExist()
+        setBusy(false)
+        onNodeWithText(export).performScrollTo().performClick()
+        mainClock.autoAdvance = false
+        onNodeWithText("Продолжить").performClick()
+        mainClock.advanceTimeBy(300)
+        onNodeWithText("Копия сохранена").assertIsDisplayed()
+        mainClock.advanceTimeBy(6000)
+        mainClock.autoAdvance = true
+        waitForIdle()
+        assertTrue(Files.size(archive) > 0)
+    }
+
+    private fun ComposeUiTest.restoreMasqueArchive(
+        restore: String,
+        store: DesktopMasqueProfileStore,
+        useCorrectPassword: () -> Unit,
+    ) {
+        mainClock.autoAdvance = false
+        onNodeWithText(restore).performScrollTo().performClick()
+        mainClock.advanceTimeBy(300)
+        onNodeWithText("Что восстановить?").assertDoesNotExist()
+        onNodeWithText("Не удалось открыть копию").assertIsDisplayed()
+        mainClock.advanceTimeBy(6000)
+        mainClock.autoAdvance = true
+        waitForIdle()
+        assertEquals(MasqueTransport.H3, store.load().transport)
+        useCorrectPassword()
+        onNodeWithText(restore).performScrollTo().performClick()
+        onNodeWithText("Что восстановить?").assertIsDisplayed()
+        mainClock.autoAdvance = false
+        onNodeWithText("Продолжить").performClick()
+        mainClock.advanceTimeBy(300)
+        onNodeWithText("Настройки восстановлены").assertIsDisplayed()
+        mainClock.autoAdvance = true
+    }
 
     @Test
     fun `editing a subscription survives unavailable storage and persists only the confirmed source`() =

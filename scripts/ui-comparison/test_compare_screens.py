@@ -126,6 +126,9 @@ class PairedScreenTest(unittest.TestCase):
         for pair in pairs:
             self.capture_singbox_pair(self.android, pair).unlink()
         self.assertEqual({f"android/{name}" for name in names}, {e.split(":")[0] for e in run()})
+        self.assert_singbox_desktop_captures_rejected(pairs, keys, run)
+
+    def assert_singbox_desktop_captures_rejected(self, pairs, keys, run):
         for pair in pairs:
             self.capture_singbox_pair(self.android, pair)
             for root in self.singbox_pair_roots(pair)[1:]:

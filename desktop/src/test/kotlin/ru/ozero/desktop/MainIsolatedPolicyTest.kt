@@ -306,32 +306,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                 assertFalse(answer.isCompleted)
                 onNodeWithText("Подключено").assertDoesNotExist()
                 val info = DesktopIpInfo("192.0.2.7", null, null, null)
-                when (expected) {
-                    "verified" -> {
-                        answer.complete(LinuxPolicyProbeResult.Verified(info))
-                        awaitMessage("192.0.2.7")
-                        settle()
-                        onNodeWithText("Подключено").assertExists()
-                        onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertTextEquals("FPTN")
-                        click(onNodeWithContentDescription("Отключить VPN"))
-                    }
-                    "unavailable" -> {
-                        answer.complete(LinuxPolicyProbeResult.Unavailable("Сервис временно недоступен."))
-                        awaitMessage("Доступ в интернет не подтверждён")
-                        settle()
-                        onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertTextEquals("FPTN")
-                        onNodeWithText("Подключено").assertDoesNotExist()
-                        assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
-                        click(onNodeWithContentDescription("Отключить VPN"))
-                    }
-                    "failed" -> {
-                        answer.complete(LinuxPolicyProbeResult.Failed("Сбой проверки DNS"))
-                        awaitState {
-                            fixture.logStore.readRecent().any { "Не удалось подключиться: Сбой проверки DNS" in it }
-                        }
-                    }
-                    "cancelled" -> click(onNodeWithContentDescription("Отменить подключение"))
-                }
+                finishLinuxAutoProbe(expected, answer, info, runtime, fixture)
                 awaitState { runtime.snapshot().state == DesktopVpnController.State.STOPPED }
                 assertNull(runtime.currentPolicySession)
                 answer.complete(LinuxPolicyProbeResult.Verified(info))
@@ -348,6 +323,41 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         }
         assertEquals(1, events.count { it == "routes:close" })
         assertEquals(1, events.count { it == "egress:tun" })
+    }
+
+    private fun ComposeUiTest.finishLinuxAutoProbe(
+        expected: String,
+        answer: CompletableDeferred<LinuxPolicyProbeResult>,
+        info: DesktopIpInfo,
+        runtime: DesktopPolicyRuntime,
+        fixture: DesktopAppTestFixture,
+    ) {
+        when (expected) {
+            "verified" -> {
+                answer.complete(LinuxPolicyProbeResult.Verified(info))
+                awaitMessage("192.0.2.7")
+                settle()
+                onNodeWithText("Подключено").assertExists()
+                onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertTextEquals("FPTN")
+                click(onNodeWithContentDescription("Отключить VPN"))
+            }
+            "unavailable" -> {
+                answer.complete(LinuxPolicyProbeResult.Unavailable("Сервис временно недоступен."))
+                awaitMessage("Доступ в интернет не подтверждён")
+                settle()
+                onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertTextEquals("FPTN")
+                onNodeWithText("Подключено").assertDoesNotExist()
+                assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+                click(onNodeWithContentDescription("Отключить VPN"))
+            }
+            "failed" -> {
+                answer.complete(LinuxPolicyProbeResult.Failed("Сбой проверки DNS"))
+                awaitState {
+                    fixture.logStore.readRecent().any { "Не удалось подключиться: Сбой проверки DNS" in it }
+                }
+            }
+            "cancelled" -> click(onNodeWithContentDescription("Отменить подключение"))
+        }
     }
 
     @Test
