@@ -6,15 +6,15 @@ import com.bringyour.sdk.Subscription
 import com.bringyour.sdk.SubscriptionBalanceResult
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
+import org.junit.jupiter.api.Test
 import ru.ozero.enginescore.PersistentLogger
 import ru.ozero.enginescore.PersistentLoggers
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class UrnetworkSubscriptionBalancePrivacyTest {
     @Test
@@ -81,7 +81,7 @@ class UrnetworkSubscriptionBalancePrivacyTest {
             assertTrue(errors.isEmpty())
             val logs = messages.joinToString("\n")
             listOf("sdk-secret-throw", "sdk-secret-callback", "62345678901", "62.3").forEach {
-                assertTrue("Sensitive value in logs: $it", !logs.contains(it))
+                assertTrue(!logs.contains(it), "Sensitive value in logs: $it")
             }
         } finally {
             PersistentLoggers.instance = previous

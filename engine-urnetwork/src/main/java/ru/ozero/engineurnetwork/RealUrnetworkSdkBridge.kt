@@ -10,11 +10,9 @@ import com.bringyour.sdk.IoLoop
 import com.bringyour.sdk.IoLoopDoneCallback
 import com.bringyour.sdk.LocalState
 import com.bringyour.sdk.LocationsViewController
-import com.bringyour.sdk.PerformanceProfile
 import com.bringyour.sdk.Sdk
 import com.bringyour.sdk.Sub
 import com.bringyour.sdk.WalletViewController
-import com.bringyour.sdk.WindowSizeSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -64,10 +62,6 @@ class RealUrnetworkSdkBridge(
     private val controllerGeneration = AtomicLong(0L)
     private val connectionStatusSubRef = AtomicReference<Sub?>(null)
     private val selectedLocationSubRef = AtomicReference<Sub?>(null)
-    private val jwtRefreshSubRef = AtomicReference<Sub?>(null)
-    private val jwtRefreshGeneration = AtomicLong(0L)
-    private val jwtRefreshValueRef = AtomicReference<String?>(null)
-    private val jwtRefreshPersistMutex = Mutex()
     private val connectionStatusRef = AtomicReference<String?>(null)
     private val tunnelStartedRef = AtomicBoolean(false)
     private val connectIssuedRef = AtomicBoolean(false)
@@ -80,6 +74,7 @@ class RealUrnetworkSdkBridge(
     private val pendingLoopCompletion = AtomicInteger(0)
     private val preferredLocationRef = AtomicReference<UrnetworkLocationSelection?>(null)
     private val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val jwtRefresh = UrnetworkJwtRefresh(bridgeScope, configStore)
     private val contractStatusListener = UrnetworkContractStatusListener()
     private val payoutWalletSetup = UrnetworkPayoutWalletSetup()
     private val preferredLocationConnector = UrnetworkPreferredLocationConnector(bridgeScope)
@@ -201,7 +196,7 @@ class RealUrnetworkSdkBridge(
             }.onFailure {
                 PersistentLoggers.warn(TAG, "node start: session keys init threw: ${it.message}")
             }
-            attachJwtRefreshListener(d, byClientJwt, "node")
+            jwtRefresh.attachJwtRefreshListener(d, byClientJwt, "node")
             applyDeviceFields(d, localState, DeviceInitMode.FULL_START)
             PersistentLoggers.debug(TAG, "node start: instance created - fields applied")
             deviceRef.set(d)
@@ -333,7 +328,7 @@ class RealUrnetworkSdkBridge(
             // Its cancellation finalizer may still own a native listener.
             walletSetupJob?.cancelAndJoin()
             walletSetupJob = null
-            val jwtRefreshSub = invalidateJwtRefreshListener()
+            val jwtRefreshSub = jwtRefresh.invalidateJwtRefreshListener()
             tunnelStartedRef.set(false)
             connectIssuedRef.set(false)
             sharingTrafficLogged.set(false)
@@ -342,7 +337,7 @@ class RealUrnetworkSdkBridge(
                     contractStatusListener.detach()
                     detachConnectionStatusListener()
                     detachSelectedLocationListener()
-                    closeJwtRefreshListener(jwtRefreshSub)
+                    jwtRefresh.closeJwtRefreshListener(jwtRefreshSub)
                     walletVcRef.getAndSet(null)?.also { vc ->
                         runCatching { vc.close() }
                             .onFailure {
@@ -592,7 +587,7 @@ class RealUrnetworkSdkBridge(
                 Log.i(TAG, "ensureDevice: provideSecretKeys not found - generating new keys")
             }
         }
-        attachJwtRefreshListener(device, byClientJwt, "ensureDevice")
+        jwtRefresh.attachJwtRefreshListener(device, byClientJwt, "ensureDevice")
         applyDeviceFields(device, localState, DeviceInitMode.LOCATION_BROWSE)
         deviceRef.set(device)
         Log.i(TAG, "initDeviceForLocations: device ready for location browse - applyDeviceFields done")
@@ -742,27 +737,7 @@ class RealUrnetworkSdkBridge(
             Log.i(TAG, "applyPerformanceProfile reset - AUTO+allowDirect uses SDK defaults")
             return
         }
-        runCatching {
-            val profile = PerformanceProfile()
-            profile.windowType = when (windowType) {
-                UrnetworkWindowType.QUALITY -> Sdk.WindowTypeQuality
-                UrnetworkWindowType.SPEED -> Sdk.WindowTypeSpeed
-                UrnetworkWindowType.AUTO -> Sdk.WindowTypeQuality
-            }
-            val sizes = WindowSizeSettings()
-            sizes.windowSizeMin = if (fixedIpSize) 1 else 2
-            sizes.windowSizeMax = if (fixedIpSize) 1L else WINDOW_SIZE_MAX_EXPERIMENTAL
-            profile.windowSize = sizes
-            profile.allowDirect = allowDirect
-            device.performanceProfile = profile
-            Log.i(
-                TAG,
-                "applyPerformanceProfile windowType=${windowType.rawValue} fixedIp=$fixedIpSize " +
-                    "allowDirect=$allowDirect OK",
-            )
-        }.onFailure {
-            PersistentLoggers.warn(TAG, "applyPerformanceProfile threw: ${it.message}")
-        }
+        applyUrnetworkPerformanceProfile(device, windowType, fixedIpSize, allowDirect)
     }
 
     override fun peerCount(): Int {
@@ -820,52 +795,6 @@ class RealUrnetworkSdkBridge(
         selectedLocationSubRef.getAndSet(null)?.also { sub ->
             runCatching { sub.close() }
                 .onFailure { PersistentLoggers.warn(TAG, "selectedLocation sub.close threw: ${it.message}") }
-        }
-    }
-
-    private fun attachJwtRefreshListener(
-        device: DeviceLocal,
-        currentJwt: String,
-        source: String,
-    ) {
-        val generation = jwtRefreshGeneration.incrementAndGet()
-        jwtRefreshValueRef.set(currentJwt)
-        closeJwtRefreshListener(jwtRefreshSubRef.getAndSet(null))
-        val sub = runCatching {
-            device.addJwtRefreshListener { newJwt ->
-                if (jwtRefreshGeneration.get() != generation) return@addJwtRefreshListener
-                if (newJwt.isBlank()) return@addJwtRefreshListener
-                val previous = jwtRefreshValueRef.getAndSet(newJwt)
-                if (previous == newJwt) return@addJwtRefreshListener
-                bridgeScope.launch(NonCancellable) {
-                    jwtRefreshPersistMutex.withLock {
-                        if (jwtRefreshGeneration.get() != generation || jwtRefreshValueRef.get() != newJwt) {
-                            return@withLock
-                        }
-                        runCatching { configStore?.setByClientJwt(newJwt) }
-                            .onFailure {
-                                jwtRefreshValueRef.compareAndSet(newJwt, previous)
-                                PersistentLoggers.warn(TAG, "$source: credential refresh persist threw: ${it.message}")
-                            }
-                    }
-                }
-            }
-        }.getOrElse {
-            PersistentLoggers.warn(TAG, "$source: credential refresh listener threw: ${it.message}")
-            return
-        }
-        jwtRefreshSubRef.getAndSet(sub)?.also { previous -> runCatching { previous.close() } }
-    }
-
-    private fun invalidateJwtRefreshListener(): Sub? {
-        jwtRefreshGeneration.incrementAndGet()
-        return jwtRefreshSubRef.getAndSet(null)
-    }
-
-    private fun closeJwtRefreshListener(sub: Sub?) {
-        sub?.also { owned ->
-            runCatching { owned.close() }
-                .onFailure { PersistentLoggers.warn(TAG, "credential refresh listener close threw: ${it.message}") }
         }
     }
 
@@ -1006,9 +935,9 @@ class RealUrnetworkSdkBridge(
         if (running.get()) return
         tunnelStartedRef.set(false)
         connectIssuedRef.set(false)
-        val jwtRefreshSub = invalidateJwtRefreshListener()
+        val jwtRefreshSub = jwtRefresh.invalidateJwtRefreshListener()
         withContext(Dispatchers.Main.immediate) {
-            closeJwtRefreshListener(jwtRefreshSub)
+            jwtRefresh.closeJwtRefreshListener(jwtRefreshSub)
             deviceRef.getAndSet(null)?.also { device ->
                 runCatching { device.close() }.onFailure { cleanupUncertain.set(true) }
             }
@@ -1021,7 +950,6 @@ class RealUrnetworkSdkBridge(
         const val STOP_TIMEOUT_MS = 3_000L
         const val RUNTIME_RELEASE_TIMEOUT_MS = 2_000L
         const val DEFAULT_APP_VERSION = "0.0.2"
-        const val WINDOW_SIZE_MAX_EXPERIMENTAL = 6L
 
         fun bestAvailableConnectLocation(): ConnectLocation {
             val id = ConnectLocationId()
