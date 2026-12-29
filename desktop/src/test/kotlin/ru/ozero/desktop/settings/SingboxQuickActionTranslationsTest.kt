@@ -17,9 +17,13 @@ class SingboxQuickActionTranslationsTest {
         assertEquals("操作", DesktopStrings.get("singbox_actions_section", "zh-CN"))
         assertEquals("すべて更新", DesktopStrings.get("singbox_refresh_all_button", "ja"))
     }
+
     @Test
     fun `region controls use the selected language`() {
-        val keys = listOf("routing_region_title", "routing_region_none", "routing_region_choose", "routing_region_dialog_title", "routing_region_search_hint", "routing_region_no_results", "routing_region_cancel")
+        val keys = listOf(
+            "routing_region_title", "routing_region_none", "routing_region_choose", "routing_region_dialog_title",
+            "routing_region_search_hint", "routing_region_no_results", "routing_region_cancel",
+        )
         for (key in keys) {
             val russian = DesktopStrings.get(key, "ru")
             for (tag in DesktopStrings.SUPPORTED_TAGS.filter { it.isNotEmpty() && it != "ru" }) {

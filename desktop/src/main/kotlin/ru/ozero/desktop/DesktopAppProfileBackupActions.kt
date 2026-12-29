@@ -281,10 +281,15 @@ private fun DesktopAppState.backupSettingsOperationPending(
     includeLive: Boolean,
     includeSubscriptionRefresh: Boolean,
 ): Boolean =
-    desktopBackupBusy || gfVpnBusy || gfVpnAutoRefreshPending || masqueBusy || autoConnectPending ||
+    desktopBackupBusy ||
+        gfVpnBusy ||
+        gfVpnAutoRefreshPending ||
+        masqueBusy ||
+        autoConnectPending ||
         (includeLive && autoConnectCoordinator.isClosing) ||
         (includeSubscriptionRefresh && refreshingSubscriptionId != null) ||
-        warpRegistrationJob?.isActive == true || observedBackupOperationPending()
+        warpRegistrationJob?.isActive == true ||
+        observedBackupOperationPending()
 
 private fun DesktopAppState.backupImportBlocked(
     includeLive: Boolean,

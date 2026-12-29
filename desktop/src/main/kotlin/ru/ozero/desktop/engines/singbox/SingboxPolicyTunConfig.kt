@@ -214,62 +214,6 @@ internal class SingboxPolicyTunConfig private constructor(
                 .toString()
         }
 
-        private fun buildLegacyDns(
-            activeTarget: DesktopPolicyTunOutboundTarget,
-            dnsServerAddress: String,
-            realDnsTag: String,
-            tagsByEngineId: Map<String, String>,
-            effectiveIpv6Enabled: Boolean,
-        ): JSONObject {
-            val dns = JSONObject()
-                .put(
-                    "servers",
-                    JSONArray()
-                        .put(
-                            JSONObject()
-                                .put("type", "fakeip")
-                                .put("tag", "ozero-fakeip")
-                                // sing-box 1.12+ rejects a fakeip server without a range.
-                                .put("inet4_range", FAKEIP_INET4_RANGE)
-                                .put("inet6_range", FAKEIP_INET6_RANGE),
-                        )
-                )
-                .put(
-                    "rules",
-                    JSONArray()
-                        .put(JSONObject().put("action", "route").put("server", "ozero-fakeip"))
-                )
-            // sing-box 1.14 needs a real (non-fakeip) default DNS server and an explicit
-            // domain resolver. Both go through the active engine, never physical egress.
-            val realDns = if (activeTarget.enterpriseDns) {
-                enterpriseDns(realDnsTag)
-            } else if (usesOperaEngineDns(activeTarget) && dnsServerAddress == RESOLVE_DNS_ADDRESS) {
-                operaEngineDns(realDnsTag)
-            } else {
-                JSONObject()
-                    .put("type", "udp")
-                    .put("tag", realDnsTag)
-                    .put("server", dnsServerAddress)
-                    .put("server_port", 53)
-                    .apply {
-                        // A Bridge outbound carries only L3 packets and cannot dial DNS sockets;
-                        // pin the resolver socket to the active tunnel interface instead.
-                        val bridgeInterface = activeTarget.interfaceName
-                        if (activeTarget.isBridge && bridgeInterface != null) {
-                            put("bind_interface", bridgeInterface)
-                        } else {
-                            put("detour", tagsByEngineId.getValue(activeTarget.engineId))
-                        }
-                    }
-            }
-            dns.getJSONArray("servers").put(realDns)
-            dns.put("final", realDnsTag)
-            dns.put("reverse_mapping", true)
-            dns.put("rules", SingboxPolicyDnsRules.withQueryTypeGuards(dns.getJSONArray("rules"), realDnsTag))
-            configureIpv4Dns(dns, effectiveIpv6Enabled)
-            return dns
-        }
-
         private data class PolicyOutboundAdmission(
             val targets: List<DesktopPolicyTunOutboundTarget>,
             val expectedTargets: Map<String, DesktopPolicyTunOutboundTarget>,
@@ -539,9 +483,8 @@ internal class SingboxPolicyTunConfig private constructor(
                 dnsServerAddress == ENTERPRISE_DNS_ADDRESS &&
                 resolveServer.policyInt("server_port") == 53 &&
                 resolveServer.optString("detour") == "engine"
-            val validProtectedDoh = !target.enterpriseDns && DnsProvider.entries.any {
-                it.matchesSingboxServer(resolveServer)
-            }
+            val validProtectedDoh = !target.enterpriseDns &&
+                DnsProvider.entries.any { it.matchesSingboxServer(resolveServer) }
             require(
                 (validEnterpriseDns || validLegacyDns || validProtectedDoh) && dns.optString("final") == realDnsTag,
             ) {
@@ -550,7 +493,7 @@ internal class SingboxPolicyTunConfig private constructor(
             val directDns = serverObjects.singleOrNull { it.optString("tag") == DIRECT_DNS_TAG }
             val operaDefaultDns = usesOperaEngineDns(target) &&
                 DnsProvider.CLOUDFLARE.matchesSingboxServer(resolveServer)
-            require(!target.enterpriseDns || directDns == null && !hasDirectDns(dns)) {
+            require(!target.enterpriseDns || (directDns == null && !hasDirectDns(dns))) {
                 "Enterprise DNS cannot use direct resolvers."
             }
             if (directDns != null) {
@@ -762,6 +705,60 @@ internal class SingboxPolicyTunConfig private constructor(
         root.put("inbounds", JSONArray().put(inbound))
         return root.toString()
     }
+}
+
+private fun buildLegacyDns(
+    activeTarget: DesktopPolicyTunOutboundTarget,
+    dnsServerAddress: String,
+    realDnsTag: String,
+    tagsByEngineId: Map<String, String>,
+    effectiveIpv6Enabled: Boolean,
+): JSONObject {
+    val dns = JSONObject()
+        .put(
+            "servers",
+            JSONArray()
+                .put(
+                    JSONObject()
+                        .put("type", "fakeip")
+                        .put("tag", "ozero-fakeip")
+                        // sing-box 1.12+ rejects a fakeip server without a range.
+                        .put("inet4_range", SingboxPolicyTunConfig.FAKEIP_INET4_RANGE)
+                        .put("inet6_range", SingboxPolicyTunConfig.FAKEIP_INET6_RANGE),
+                )
+        )
+        .put(
+            "rules",
+            JSONArray()
+                .put(JSONObject().put("action", "route").put("server", "ozero-fakeip"))
+        )
+    // Both the default DNS server and domain resolver use the active engine.
+    val realDns = if (activeTarget.enterpriseDns) {
+        enterpriseDns(realDnsTag)
+    } else if (usesOperaEngineDns(activeTarget) && dnsServerAddress == SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS) {
+        operaEngineDns(realDnsTag)
+    } else {
+        JSONObject()
+            .put("type", "udp")
+            .put("tag", realDnsTag)
+            .put("server", dnsServerAddress)
+            .put("server_port", 53)
+            .apply {
+                // A Bridge outbound cannot dial DNS sockets; bind the active tunnel interface.
+                val bridgeInterface = activeTarget.interfaceName
+                if (activeTarget.isBridge && bridgeInterface != null) {
+                    put("bind_interface", bridgeInterface)
+                } else {
+                    put("detour", tagsByEngineId.getValue(activeTarget.engineId))
+                }
+            }
+    }
+    dns.getJSONArray("servers").put(realDns)
+    dns.put("final", realDnsTag)
+    dns.put("reverse_mapping", true)
+    dns.put("rules", SingboxPolicyDnsRules.withQueryTypeGuards(dns.getJSONArray("rules"), realDnsTag))
+    configureIpv4Dns(dns, effectiveIpv6Enabled)
+    return dns
 }
 
 private fun buildRoutingConfig(

@@ -59,7 +59,8 @@ class SingboxSettingsAccessMatrixTest {
             assertFalse(access.canProbe)
             assertFalse(access.canImport)
             assertFalse(
-                SingboxSettingsAccess.from(snapshot.copy(operationPending = true), SingboxSubscriptionState()).canEditChain,
+                SingboxSettingsAccess.from(snapshot.copy(operationPending = true), SingboxSubscriptionState())
+                    .canEditChain,
             )
             assertFalse(
                 SingboxSettingsAccess.from(snapshot, SingboxSubscriptionState(profileChoicesBlocked = true))

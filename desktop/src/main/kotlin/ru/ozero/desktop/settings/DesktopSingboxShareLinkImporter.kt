@@ -3,6 +3,7 @@ package ru.ozero.desktop.settings
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.singboxconfig.ConfigBuilder
 import ru.ozero.singboxconfig.EnterpriseVpnConfig
+import ru.ozero.singboxfmt.AbstractBean
 import ru.ozero.singboxfmt.EnterpriseVpnBean
 import ru.ozero.singboxfmt.LocalProxyBean
 import ru.ozero.singboxfmt.ManualProfileBean
@@ -56,11 +57,7 @@ internal object DesktopSingboxShareLinkImporter {
         if (beans.any { it is ManualProfileBean }) {
             val imported = try {
                 val bean = beans.single()
-                val (label, json) = when (bean) {
-                    is EnterpriseVpnBean -> bean.serverName to EnterpriseVpnConfig.profile(bean)
-                    is LocalProxyBean -> (if (bean.protocol == "tor") "Tor" else "Psiphon") to bean.toJson()
-                    else -> error("Unsupported manual profile")
-                }
+                val (label, json) = manualProfile(bean)
                 val profile = SingboxDesktopProfile.parse(json)
                 DesktopImportedSingboxProfile(label, profile)
             } catch (_: Exception) {
@@ -114,6 +111,12 @@ internal object DesktopSingboxShareLinkImporter {
             )
         }
         return DesktopSingboxShareImportResult(profiles, skippedUnsupportedCount)
+    }
+
+    private fun manualProfile(bean: AbstractBean): Pair<String, String> = when (bean) {
+        is EnterpriseVpnBean -> bean.serverName to EnterpriseVpnConfig.profile(bean)
+        is LocalProxyBean -> (if (bean.protocol == "tor") "Tor" else "Psiphon") to bean.toJson()
+        else -> error("Unsupported manual profile")
     }
 
     private fun parseDesktopProfile(config: String): SingboxDesktopProfile =

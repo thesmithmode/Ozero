@@ -13,6 +13,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -157,7 +158,8 @@ class SingboxProfileSettingsScreenTest {
     @Test
     fun `automatic selection does not claim cached servers are available`() = runComposeUiTest {
         val events = mutableListOf<String>()
-        val initial = Model(snapshot = stopped, automaticSelected = true, subscriptions = listOf(group("one", "One", 0)))
+        val initial =
+            Model(snapshot = stopped, automaticSelected = true, subscriptions = listOf(group("one", "One", 0)))
         val update = render(initial, events)
 
         onNodeWithTag("singbox_auto_mode_item").assertIsSelected()

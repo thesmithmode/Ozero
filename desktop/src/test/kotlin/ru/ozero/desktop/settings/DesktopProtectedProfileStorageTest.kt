@@ -27,8 +27,8 @@ class DesktopProtectedProfileStorageTest {
         override fun unprotect(value: ByteArray): ByteArray = throw IOException("unavailable")
     }
     private val profile = """{"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":1080}],""" +
-            """"outbounds":[{"type":"shadowsocks","server":"host.example","server_port":443,""" +
-            """"password":"profile-secret"}]}"""
+        """"outbounds":[{"type":"shadowsocks","server":"host.example","server_port":443,""" +
+        """"password":"profile-secret"}]}"""
 
     @Test
     fun `legacy local profile migrates and snapshots do not expose credentials`() {

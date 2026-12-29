@@ -634,7 +634,8 @@ internal fun DesktopAppState.resolveConfiguredSingbox(
     if (selected.isEnterpriseVpn) {
         require(
             userPreferences.effectiveManualEngineId() == DesktopEngineOption.SINGBOX.name &&
-                !requireChainConfig && !userPreferences.desktopProxyChainEnabled &&
+                !requireChainConfig &&
+                !userPreferences.desktopProxyChainEnabled &&
                 userPreferences.singboxChainProfileIds.isEmpty(),
         ) { "Выберите sing-box вручную и отключите цепочку для подключения к VPN-серверу." }
         return@runCatching selected

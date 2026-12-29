@@ -98,8 +98,7 @@ internal class MainPolicyStartOutcomeMatrixTest : MainOrchestrationFixture() {
             DesktopLogStore(),
             DesktopAppNavigationState(),
             false,
-            capabilities,
-            routing,
+            DesktopAppSetup(byeDpiCapabilities = capabilities, routingEditor = routing),
         ).apply {
             takeoverRouteSnapshot = { emptySet() }
             karingHandover = offlineKaringHandover()

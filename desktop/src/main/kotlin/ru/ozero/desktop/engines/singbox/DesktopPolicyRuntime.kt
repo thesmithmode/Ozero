@@ -367,8 +367,11 @@ internal class DesktopPolicyRuntime(
         checkNotNull(beginDisconnect(expected, null))
 
     fun disconnectForAutoLoss(expected: PolicySession, cancelled: Boolean = false): CompletableFuture<Boolean> =
-        if (cancelled) checkNotNull(beginDisconnect(null, null, cancelledTransfer = expected))
-        else checkNotNull(beginDisconnect(expected, null, transfer = true))
+        if (cancelled) {
+            checkNotNull(beginDisconnect(null, null, cancelledTransfer = expected))
+        } else {
+            checkNotNull(beginDisconnect(expected, null, transfer = true))
+        }
 
     /** Claims this exact session before marking its leases for takeover. The callback must not perform IO. */
     fun disconnectSessionForTakeover(
@@ -428,27 +431,32 @@ internal class DesktopPolicyRuntime(
         // Stop is explicit authorization to cancel the retained classifier retry.
         // The executor still serializes final cleanup behind the retry worker.
         if (cancelRecovery) runCatching { cancelPendingStarts(setOf("singbox-run")) }.onFailure(diagnostics::record)
-        // Keep the protected routes in place until the bound probe has stopped using them.
-        if (pendingProbe != null && !pendingProbe.isCompleted) {
-            pendingProbe.cancel()
-            pendingProbe.invokeOnCompletion { scheduleDisconnect(result, expected.takeIf { transfer }, retainGuard) }
-        } else {
-            scheduleDisconnect(result, expected.takeIf { transfer }, retainGuard)
-        }
+        scheduleDisconnectAfterProbe(this, pendingProbe, result, expected.takeIf { transfer }, retainGuard)
         // Timed-out callers can abandon this view while cleanup continues to own the leases.
         return result.copy()
     }
-
-    private fun scheduleDisconnect(
-        result: CompletableFuture<Boolean>,
-        transferFrom: PolicySession?,
-        retainGuard: Boolean,
-    ) = PolicyRuntimeDisconnect(this, result, transferFrom, retainGuard).schedule()
 
     fun stopAndClose(timeoutSeconds: Long = 20): Boolean = shutdown.stopAndClose(timeoutSeconds)
 
     override fun close() {
         stopAndClose()
+    }
+}
+
+private fun scheduleDisconnectAfterProbe(
+    runtime: DesktopPolicyRuntime,
+    probe: Job?,
+    result: CompletableFuture<Boolean>,
+    transferFrom: DesktopPolicyRuntime.PolicySession?,
+    retainGuard: Boolean,
+) {
+    val schedule = { PolicyRuntimeDisconnect(runtime, result, transferFrom, retainGuard).schedule() }
+    // Keep protected routes until the bound probe has stopped using them.
+    if (probe != null && !probe.isCompleted) {
+        probe.cancel()
+        probe.invokeOnCompletion { schedule() }
+    } else {
+        schedule()
     }
 }
 
@@ -464,8 +472,10 @@ internal fun prepareStartupRouting(
     prepareGuard: (ProtectedAutoStart) -> Unit,
 ) = run {
     val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
-    val planned = (liveTargets.map(PolicyTunTarget::engineId) +
-        targetFactories.map(PolicyTunTargetFactory::engineId)).toSet()
+    val planned = (
+        liveTargets.map(PolicyTunTarget::engineId) +
+        targetFactories.map(PolicyTunTargetFactory::engineId)
+    ).toSet()
     require(!consentHandover || handoverIdentity == null || desktopIdentityBoundPolicySupported(linux, planned)) {
         "The routing policy requires manual VPN handover before native targets start."
     }

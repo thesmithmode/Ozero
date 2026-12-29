@@ -231,6 +231,7 @@ internal class DesktopManualProxyIntegrationTest {
 
     private class WaitingChild : Process() {
         val written = java.util.concurrent.CountDownLatch(1)
+
         @Volatile
         var running = true
         var blockDestroy: java.util.concurrent.CountDownLatch? = null

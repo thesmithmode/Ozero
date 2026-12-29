@@ -58,7 +58,8 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
             DesktopTrafficStatsStore(), DesktopAutoConnectCoordinator(),
             UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(home.resolve("urnetwork"), "desktop-test")),
             DesktopPolicyRuntime(policy) { error("Unexpected policy start") }, policy, DesktopLogStore(),
-            DesktopAppNavigationState(), false, ByeDpiDesktopCapabilities(false, false, false, "Offline"),
+            DesktopAppNavigationState(), false,
+            DesktopAppSetup(byeDpiCapabilities = ByeDpiDesktopCapabilities(false, false, false, "Offline")),
         ).apply {
             takeoverRouteSnapshot = { setOf(route) }
             warpRuntimeSupport = windowsWarpSupport(serviceAvailable = false)

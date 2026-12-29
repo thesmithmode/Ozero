@@ -39,7 +39,7 @@ class DesktopPolicyRecheckTest {
         val started = startTargets(emptyList(), false, listOf(PolicyTunTargetFactory("masque") { target }))
         assertEquals(DesktopProxyConnection.StartOutcome.Started, started.get(5, TimeUnit.SECONDS))
         val session = checkNotNull(currentPolicySession)
-        assertTrue(markVerified(session, verified))
+        assertTrue(markVerified(session, this@DesktopPolicyRecheckTest.verified))
         return session
     }
 

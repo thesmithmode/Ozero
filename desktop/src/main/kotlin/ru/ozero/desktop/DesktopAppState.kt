@@ -491,9 +491,9 @@ internal class DesktopAppState(
                 readState = { manualProxyOwner.snapshot().state },
                 cancelStart = { manualProxyOwner.cancelStart() },
                 stop = {
-                withContext(Dispatchers.IO) { manualProxyOwner.stop() }
-                Unit
-            },
+                    withContext(Dispatchers.IO) { manualProxyOwner.stop() }
+                    Unit
+                },
             ),
             "POLICY" to DesktopEngineSwitch.Session(
                 readState = { policyRuntime.snapshot().state },

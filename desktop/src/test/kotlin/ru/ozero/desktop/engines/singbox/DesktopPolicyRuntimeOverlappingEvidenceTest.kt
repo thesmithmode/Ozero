@@ -36,7 +36,7 @@ class DesktopPolicyRuntimeOverlappingEvidenceTest {
         val startup = Job()
         assertTrue(attachProbe(session, startup))
         startup.complete()
-        assertTrue(markVerified(session, verified))
+        assertTrue(markVerified(session, this@DesktopPolicyRuntimeOverlappingEvidenceTest.verified))
         assertEquals(DesktopVpnController.State.VERIFIED, snapshot().state)
         return session
     }

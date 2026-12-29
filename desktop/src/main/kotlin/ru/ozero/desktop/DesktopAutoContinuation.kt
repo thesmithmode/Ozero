@@ -131,8 +131,10 @@ internal fun AtomicReference<DesktopAutoContinuation?>.scheduleAutoLoss(
     val target = runCatching { next(previous) }.getOrNull() ?: return
     val recovery = DesktopAutoRecovery(previous, target, loss)
     fun valid(): Boolean =
-        get() === previous && previous.history.isCurrent() &&
-            runtime.currentPolicySession === previous.session && runtime.confirmedAutoLoss(previous.session) == loss &&
+        get() === previous &&
+            previous.history.isCurrent() &&
+            runtime.currentPolicySession === previous.session &&
+            runtime.confirmedAutoLoss(previous.session) == loss &&
             current(recovery)
     dispatch first@{
         if (!valid()) return@first
@@ -161,8 +163,10 @@ internal class DesktopAutoRecovery(
     fun current(state: DesktopAppState): Boolean =
         previous.history.isCurrent() &&
             state.userPreferences.effectiveManualEngineId() == null &&
-            !state.desktopBackupRestoring && !state.desktopProbeBlocksConnection &&
-            state.handoverPrompt == null && !state.autoConnectCoordinator.isClosing &&
+            !state.desktopBackupRestoring &&
+            !state.desktopProbeBlocksConnection &&
+            state.handoverPrompt == null &&
+            !state.autoConnectCoordinator.isClosing &&
             state.switchSessionsByOwner.all { (name, session) ->
                 name == "POLICY" || session.readState() == State.STOPPED
             }

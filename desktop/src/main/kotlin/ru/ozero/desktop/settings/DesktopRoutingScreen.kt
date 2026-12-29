@@ -749,9 +749,15 @@ private fun GroupEditor(
         actionText = { routingActionLabel(it, languageTag) },
         languageTag = languageTag,
     ) {
-        RoutingListField(routingEditorText("process_name", languageTag), draft.processNames) { onDraftChange(draft.copy(processNames = it)) }
-        RoutingListField(routingEditorText("process_path", languageTag), draft.processPaths) { onDraftChange(draft.copy(processPaths = it)) }
-        RoutingListField(routingEditorText("process_uid", languageTag), draft.userIds) { onDraftChange(draft.copy(userIds = it)) }
+        RoutingListField(routingEditorText("process_name", languageTag), draft.processNames) {
+            onDraftChange(draft.copy(processNames = it))
+        }
+        RoutingListField(routingEditorText("process_path", languageTag), draft.processPaths) {
+            onDraftChange(draft.copy(processPaths = it))
+        }
+        RoutingListField(routingEditorText("process_uid", languageTag), draft.userIds) {
+            onDraftChange(draft.copy(userIds = it))
+        }
         ProcessPicker(draft, runningProcesses, onDraftChange)
         Text(
             routingEditorText("process_help", languageTag),

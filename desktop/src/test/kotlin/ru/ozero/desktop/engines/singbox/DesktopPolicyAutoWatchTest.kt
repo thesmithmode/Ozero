@@ -119,12 +119,15 @@ class DesktopPolicyAutoWatchTest {
                 runtime.networkChanged()
                 val base = PolicyTime.now()
                 for ((index, seconds) in listOf(0L, 2L, 7L).withIndex()) {
-                    val now = PolicyTime(base.nano + TimeUnit.SECONDS.toNanos(seconds), base.wallMillis + seconds * 1000)
+                    val now = PolicyTime(
+                        base.nano + TimeUnit.SECONDS.toNanos(seconds),
+                        base.wallMillis + seconds * 1000,
+                    )
                     val job = Job()
                     assertTrue(runtime.recheck(session, job, now = now))
                     runtime.completeRecheck(session, job, results[index], now)
                     job.complete()
-                    if (index < 2) assertNull(runtime.confirmedAutoLoss(session))
+                    assertTrue(index == 2 || runtime.confirmedAutoLoss(session) == null)
                 }
                 assertEquals(
                     if (results[0] == offline) AutoPolicyLoss.EGRESS_UNREACHABLE else null,

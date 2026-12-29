@@ -34,16 +34,8 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.core.desktopIdentityBoundHandoverSupported
 import ru.ozero.desktop.vpn.core.cancelKaringHandover
-import ru.ozero.desktop.vpn.core.desktopRouteConflictPrompt
 import ru.ozero.desktop.vpn.core.finishKaringHandover
 import ru.ozero.desktop.vpn.core.startWithKaringHandover
-
-internal fun desktopHandoverCleanupComplete(
-    outcome: DesktopEngineStartOutcome,
-    ownedCleanupComplete: Boolean,
-): Boolean =
-    (outcome as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true ||
-        (outcome == DesktopEngineStartOutcome.Cancelled && ownedCleanupComplete)
 
 internal fun publishWarpRegistration(
     job: Job,
@@ -82,44 +74,6 @@ internal fun publishDesktopIpLookup(
     val started = lookup.job.start()
     if (!started) published.compareAndSet(lookup, null)
     return started
-}
-
-internal fun desktopConsentAfterRegistration(
-    requested: Boolean,
-    registrationRequired: Boolean,
-    before: Set<DesktopVpnRouteOwner>?,
-    after: Set<DesktopVpnRouteOwner>?,
-): Boolean {
-    if (!requested || !registrationRequired) return requested
-    if (before == null || before.isEmpty() || before != after) return false
-    return before.all { it.interfaceIndex != null }
-}
-
-internal fun desktopObservedHandoverRoute(
-    interfaceName: String,
-    observed: Set<DesktopVpnRouteOwner>?,
-): DesktopVpnRouteOwner? = observed?.singleOrNull { it.interfaceName == interfaceName && it.interfaceIndex != null }
-
-internal fun desktopConfirmedHandoverRoute(
-    original: DesktopVpnRouteOwner,
-    observed: Set<DesktopVpnRouteOwner>?,
-): DesktopVpnRouteOwner? = desktopObservedHandoverRoute(original.interfaceName, observed)
-    ?.takeIf { it == original.copy(handoverManager = null) }
-    ?.copy(handoverManager = original.handoverManager)
-
-internal fun desktopObservedHandoverPrompt(
-    engineId: String,
-    failure: DesktopEngineStartOutcome.Failed,
-    observed: Set<DesktopVpnRouteOwner>?,
-    autoPriority: List<String>? = null,
-): DesktopRouteConflictPrompt? {
-    if (!failure.cleanupComplete) return null
-    val prompt = desktopRouteConflictPrompt(engineId, failure) ?: return null
-    return prompt.copy(
-        observedRoute = desktopObservedHandoverRoute(prompt.interfaceName, observed),
-        observedRouteCount = observed?.size ?: 0,
-        remainingAutoPriority = autoPriority?.dropWhile { it != engineId },
-    )
 }
 
 private const val HANDOVER_ROUTE_CHANGED = "VPN изменился или его маршрут не удалось определить. Повторите подключение."
@@ -190,7 +144,8 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
         // Do not treat a failed catalogue read as first use and silently replace the user's profiles.
         return@attempt failedBeforeStart(WARP_CATALOG_RECOVERY)
     }
-    if (engineId == DesktopEngineOption.SINGBOX.name && !singboxAutomaticSelected &&
+    if (engineId == DesktopEngineOption.SINGBOX.name &&
+        !singboxAutomaticSelected &&
         manualSingboxProfileForStart?.isLocalProxy == true
     ) {
         if (selection.autoPriority != null) {
@@ -340,8 +295,8 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                             }
                             initialRoute.set(routesBeforeRegistration)
                             if (cancellation.isCancelled) {
-                    return@connect DesktopEngineStartOutcome.Cancelled
-                }
+                                return@connect DesktopEngineStartOutcome.Cancelled
+                            }
                             registrationRequired = consentHandover || selection.allowVerifiedKaring
                         }
                         if (confirmedOriginalRoute != null &&
@@ -350,8 +305,8 @@ private val DesktopAppState.prepareDesktopAttempt: RegisteredDesktopAttempt get(
                             return@connect handoverRouteChanged(autoPriority)
                         }
                         if (cancellation.isCancelled) {
-                    return@connect DesktopEngineStartOutcome.Cancelled
-                }
+                            return@connect DesktopEngineStartOutcome.Cancelled
+                        }
                         if (systemVpn) progress.advance(DesktopConnectPhase.PREPARING)
                         withContext(Dispatchers.Main) {
                             beginWarpRegistration()

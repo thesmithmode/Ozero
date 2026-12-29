@@ -137,11 +137,15 @@ internal data class SingboxSettingsAccess(
 }
 
 private fun choicesAvailable(snapshot: SingboxDesktopConnection.Snapshot, state: SingboxSubscriptionState): Boolean =
-    !state.profileChoicesBlocked && !state.probe.running && !state.probe.cleanupPending &&
+    !state.profileChoicesBlocked &&
+        !state.probe.running &&
+        !state.probe.cleanupPending &&
         snapshot.state in setOf(
             DesktopVpnController.State.STOPPED, DesktopVpnController.State.ACTIVE_UNVERIFIED,
             DesktopVpnController.State.VERIFIED,
-        ) && !snapshot.operationPending && !snapshot.disconnecting
+        ) &&
+        !snapshot.operationPending &&
+        !snapshot.disconnecting
 
 internal fun canToggleChainProfile(
     profileId: String,
