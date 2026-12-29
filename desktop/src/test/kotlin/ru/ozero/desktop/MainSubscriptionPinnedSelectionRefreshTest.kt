@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import java.util.Base64
 import javax.swing.SwingUtilities
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -13,6 +14,37 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopPaths
 
 internal class MainSubscriptionPinnedSelectionRefreshTest : MainSubscriptionRefreshFixture() {
+    @Test
+    fun `refresh never substitutes a same named server and restores the original pin when it returns`() {
+        with(desktop) {
+            fun refresh() {
+                SwingUtilities.invokeAndWait { refreshSubscription(source.id, null) }
+                awaitUi { refreshingSubscriptionId == null }
+            }
+            refresh()
+            val originalResponse = responseBody
+            val pinned = subscriptionGroups.first().profiles.single()
+            val sameName = other.profiles.first().copy(name = pinned.name)
+            subscriptionGroups = listOf(subscriptionGroups.first(), other.copy(profiles = listOf(sameName)))
+            subscriptionStore.save(subscriptionGroups)
+            SwingUtilities.invokeAndWait { pinSingboxProfile(pinned, true) }
+            val link = Base64.getDecoder().decode(originalResponse).decodeToString()
+            responseBody = Base64.getEncoder().encode(link.replace("00000000-", "11111111-").toByteArray())
+            refresh()
+            assertEquals(pinned.name, subscriptionGroups.first().profiles.single().name)
+            assertTrue(subscriptionGroups.first().profiles.single().id != pinned.id)
+            assertEquals(pinned.id, preferencesStore.load().singboxPinnedProfileId)
+            assertEquals("sb-${pinned.id}", preferencesStore.load().singboxSelectionId)
+            assertTrue(resolveConfiguredSingbox().isFailure)
+            responseBody = originalResponse
+            refresh()
+            assertEquals(pinned.id, subscriptionGroups.first().profiles.single().id)
+            assertEquals(pinned.id, preferencesStore.load().singboxPinnedProfileId)
+            assertEquals("sb-${pinned.id}", preferencesStore.load().singboxSelectionId)
+            assertEquals(pinned.profileJson, resolveConfiguredSingbox().getOrThrow().sourceJson)
+        }
+    }
+
     @Test
     fun `an unsaved preview cannot override the pin even while the server is available`() {
         with(desktop) {
