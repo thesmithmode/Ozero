@@ -20,6 +20,52 @@ import ru.ozero.shared.routingui.RoutingGroupSources
 
 /** Runs only in the isolated acceptance package; the normal service has no Direct registry. */
 internal object InstalledWindowsDirectSmoke {
+    private val fixedStages = mapOf(
+        "sing-box validation timed out." to "config-timeout",
+        "sing-box executable is not installed or bundled." to "executable-unavailable",
+        "sing-box executable is not executable." to "executable-not-executable",
+        "sing-box configuration is empty." to "config-empty",
+        "Could not validate config (IOException)." to "validation-io",
+        "Could not launch config validation (IOException)." to "validation-launch-io",
+        "Could not launch config validation (AccessDeniedException)." to "validation-launch-other-io",
+        "Could not launch config validation (NoSuchFileException)." to "validation-launch-other-io",
+        "Could not launch config validation (FileSystemException)." to "validation-launch-other-io",
+        "Could not validate config (output; IOException)." to "validation-output-io",
+        "Could not validate config (stdin-open; IOException)." to "validation-stdin-open-io",
+        "Could not validate config (stdin-write; IOException)." to "validation-stdin-write-io",
+        "Could not validate config (stdin-close; IOException)." to "validation-stdin-close-io",
+        "Could not validate config (wait; IOException)." to "validation-wait-io",
+        "Could not validate config (SecurityException)." to "validation-security",
+        "Could not validate config (IllegalStateException)." to "validation-state",
+        "Could not validate config (IllegalArgumentException)." to "validation-argument",
+        "Could not validate config (UnsupportedOperationException)." to "validation-unsupported",
+        "Could not validate config (NullPointerException)." to "validation-null",
+        "Could not validate config (UncheckedIOException)." to "validation-unchecked-io",
+        "Could not validate config (AccessDeniedException)." to "validation-path-denied",
+        "Could not validate config (NoSuchFileException)." to "validation-file-absent",
+        "Could not validate config (FileSystemException)." to "validation-filesystem",
+        "Could not validate config (IllegalThreadStateException)." to "validation-thread-state",
+        "Could not validate config (CancellationException)." to "validation-cancelled",
+        "Could not validate config (RejectedExecutionException)." to "validation-executor",
+        "Sing-box validation failed (InterruptedException)." to "validation-interrupted",
+        "Sing-box startup failed (InterruptedException)." to "process-interrupted",
+        "sing-box did not start." to "process-not-started",
+        "sing-box did not become ready before startup timed out." to "process-timeout",
+        "An engine target exited before sing-box started." to "target-before-start",
+        "An engine target exited before sing-box became active." to "target-before-active",
+        "Classifier service request failed" to "classifier-rpc",
+        "Classifier service request was rejected" to "classifier-rejected",
+        "Classifier service preparation failed" to "classifier-prepare",
+        "Classifier service preparation timed out" to "classifier-timeout",
+        "Classifier service state is invalid" to "classifier-state",
+        "Windows classifier preparation failed" to "classifier-start",
+        "Windows classifier cleanup is incomplete" to "classifier-cleanup",
+        "Windows network service could not start HEV" to "hev-start",
+        "Windows broker is already in use" to "broker-busy",
+        "The Windows policy SOCKS listener did not match the sing-box process." to "listener",
+        "sing-box or an engine target exited before protected routes were installed." to "early-exit",
+    )
+
     fun run(reportStage: (String) -> Unit) {
         val prefixes = setOf("0.0.0.0/1", "128.0.0.0/1", "8.8.8.8/32")
         val before = DesktopWindowsPackageSmoke.routeSnapshot(prefixes)
@@ -107,66 +153,24 @@ internal object InstalledWindowsDirectSmoke {
         }
     }
 
-    private fun stageForMessage(message: String?): String? = when (message) {
-        "sing-box validation timed out." -> "config-timeout"
-        "sing-box executable is not installed or bundled." -> "executable-unavailable"
-        "sing-box executable is not executable." -> "executable-not-executable"
-        "sing-box configuration is empty." -> "config-empty"
-        "Could not validate config (IOException)." -> "validation-io"
-        "Could not launch config validation (IOException)." -> "validation-launch-io"
-        "Could not launch config validation (AccessDeniedException)." -> "validation-launch-other-io"
-        "Could not launch config validation (NoSuchFileException)." -> "validation-launch-other-io"
-        "Could not launch config validation (FileSystemException)." -> "validation-launch-other-io"
-        "Could not validate config (output; IOException)." -> "validation-output-io"
-        "Could not validate config (stdin-open; IOException)." -> "validation-stdin-open-io"
-        "Could not validate config (stdin-write; IOException)." -> "validation-stdin-write-io"
-        "Could not validate config (stdin-close; IOException)." -> "validation-stdin-close-io"
-        "Could not validate config (wait; IOException)." -> "validation-wait-io"
-        "Could not validate config (SecurityException)." -> "validation-security"
-        "Could not validate config (IllegalStateException)." -> "validation-state"
-        "Could not validate config (IllegalArgumentException)." -> "validation-argument"
-        "Could not validate config (UnsupportedOperationException)." -> "validation-unsupported"
-        "Could not validate config (NullPointerException)." -> "validation-null"
-        "Could not validate config (UncheckedIOException)." -> "validation-unchecked-io"
-        "Could not validate config (AccessDeniedException)." -> "validation-path-denied"
-        "Could not validate config (NoSuchFileException)." -> "validation-file-absent"
-        "Could not validate config (FileSystemException)." -> "validation-filesystem"
-        "Could not validate config (IllegalThreadStateException)." -> "validation-thread-state"
-        "Could not validate config (CancellationException)." -> "validation-cancelled"
-        "Could not validate config (RejectedExecutionException)." -> "validation-executor"
-        "Sing-box validation failed (InterruptedException)." -> "validation-interrupted"
-        "Sing-box startup failed (InterruptedException)." -> "process-interrupted"
-        "sing-box did not start." -> "process-not-started"
-        "sing-box did not become ready before startup timed out." -> "process-timeout"
-        "An engine target exited before sing-box started." -> "target-before-start"
-        "An engine target exited before sing-box became active." -> "target-before-active"
-        "Classifier service request failed" -> "classifier-rpc"
-        "Classifier service request was rejected" -> "classifier-rejected"
-        "Classifier service preparation failed" -> "classifier-prepare"
-        "Classifier service preparation timed out" -> "classifier-timeout"
-        "Classifier service state is invalid" -> "classifier-state"
-        "Windows classifier preparation failed" -> "classifier-start"
-        "Windows classifier cleanup is incomplete" -> "classifier-cleanup"
-        "Windows network service could not start HEV" -> "hev-start"
-        "Windows broker is already in use" -> "broker-busy"
-        "The Windows policy SOCKS listener did not match the sing-box process." -> "listener"
-        "sing-box or an engine target exited before protected routes were installed." -> "early-exit"
-        else -> validationWin32Category(message) ?: when {
-            message?.matches(Regex("sing-box config rejected \\(exit -?[0-9]+\\)\\.")) == true -> "config-rejected"
-            message?.matches(Regex("sing-box exited during startup \\(exit -?[0-9]+\\)\\.")) == true -> "process-exit"
-            message?.matches(Regex("Could not validate config \\([A-Za-z0-9_]+\\)\\.")) == true -> "validation-error"
-            message?.matches(Regex("Could not create config \\([A-Za-z0-9_]+\\)\\.")) == true -> "config-create-error"
-            message?.matches(Regex("Could not start sing-box \\([A-Za-z0-9_]+\\)\\.")) == true -> "process-start-error"
-            message?.matches(Regex("Could not start sing-box \\(IOException; win32=[0-9]{1,5}\\)\\.")) == true ->
+    private fun stageForMessage(message: String?): String? {
+        if (message == null) return null
+        return fixedStages[message] ?: validationWin32Category(message) ?: when {
+            message.matches(Regex("sing-box config rejected \\(exit -?[0-9]+\\)\\.")) -> "config-rejected"
+            message.matches(Regex("sing-box exited during startup \\(exit -?[0-9]+\\)\\.")) -> "process-exit"
+            message.matches(Regex("Could not validate config \\([A-Za-z0-9_]+\\)\\.")) -> "validation-error"
+            message.matches(Regex("Could not create config \\([A-Za-z0-9_]+\\)\\.")) -> "config-create-error"
+            message.matches(Regex("Could not start sing-box \\([A-Za-z0-9_]+\\)\\.")) -> "process-start-error"
+            message.matches(Regex("Could not start sing-box \\(IOException; win32=[0-9]{1,5}\\)\\.")) ->
                 "process-start-error"
             else -> null
         }
     }
 
-    private fun validationWin32Category(message: String?): String? {
+    private fun validationWin32Category(message: String): String? {
         val match = Regex(
             "Could not (validate config|launch config validation) \\(IOException; win32=([0-9]{1,5})\\)\\.",
-        ).matchEntire(message ?: return null) ?: return null
+        ).matchEntire(message) ?: return null
         val prefix = if (match.groupValues[1] == "validate config") "validation" else "validation-launch"
         val reason = when (match.groupValues[2]) {
             "2" -> "file-missing"
