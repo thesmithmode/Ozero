@@ -10,6 +10,8 @@ gradle.rootProject { root ->
     def directory = System.getenv('OZERO_LINUX_TEST_PROGRESS_DIR')
     if (!directory) throw new GradleException('Missing Linux test progress directory')
     def progressDir = new File(directory)
+    def attempt = System.getenv('OZERO_LINUX_TEST_ATTEMPT') ?: '1'
+    if (!(attempt ==~ /[1-9][0-9]*/)) throw new GradleException('Invalid Linux test attempt')
     if (!progressDir.mkdirs() && !progressDir.isDirectory()) {
         throw new GradleException('Cannot create Linux test progress directory')
     }
@@ -34,7 +36,7 @@ gradle.rootProject { root ->
             def active = [:]
             long sequence = 0
             def record = { String state, String owner, String method ->
-                writeAtomically(progress, "${state} class=${owner} method_id=${method} sequence=${sequence}\n")
+                writeAtomically(progress, "${state} class=${owner} method_id=${method} sequence=${sequence} attempt=${attempt}\n")
             }
             task.maxParallelForks = 1
             task.systemProperty('junit.jupiter.execution.timeout.default', '120 s')

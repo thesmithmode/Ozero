@@ -1,7 +1,9 @@
 import importlib.util
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -18,6 +20,34 @@ watchdog_spec.loader.exec_module(watchdog)
 
 
 class LinuxThreadDiagnosticsTest(unittest.TestCase):
+    def test_watchdog_captures_each_retry_with_same_sequence_and_timestamp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            progress = directory / 'desktop.progress'
+
+            def write_progress(attempt):
+                progress.write_text('RUNNING class=ru.ozero.Test method_id=012345abcdef '
+                                    f'sequence=1 attempt={attempt}\n')
+                os.utime(progress, (100, 100))
+
+            write_progress(1)
+
+            polls = iter((1, 2))
+
+            def next_poll(_):
+                if next(polls) == 1:
+                    write_progress(2)
+                else:
+                    raise StopIteration
+
+            with patch.object(watchdog.time, 'time', return_value=200), \
+                 patch.object(watchdog.time, 'sleep', side_effect=next_poll), \
+                 patch.object(watchdog, 'capture', side_effect=['first\n', 'second\n']):
+                with self.assertRaises(StopIteration):
+                    watchdog.watch(1, directory)
+            self.assertEqual('first\n', (directory / 'desktop-threads-1-1.txt').read_text())
+            self.assertEqual('second\n', (directory / 'desktop-threads-2-1.txt').read_text())
+
     def test_worker_selection_requires_both_gradle_worker_identity_and_descendant(self):
         listing = ('11 worker.org.gradle.process.internal.worker.GradleWorkerMain Gradle Test Executor 1\n'
                    '12 worker.org.gradle.process.internal.worker.GradleWorkerMain Gradle Test Executor 2\n'

@@ -13,7 +13,8 @@ spec = importlib.util.spec_from_file_location('diagnostics', Path(__file__).with
 diagnostics = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(diagnostics)
 WORKER = re.compile(r'^(\d+) (?:[\w.]+\.)?GradleWorkerMain\b.*\bGradle Test Executor\b')
-PROGRESS = re.compile(r'RUNNING class=[A-Za-z0-9_$.]+ method_id=[a-f0-9]{12} sequence=([0-9]+)')
+PROGRESS = re.compile(r'RUNNING class=[A-Za-z0-9_$.]+ method_id=[a-f0-9]{12} '
+                      r'sequence=([0-9]+) attempt=([1-9][0-9]*)')
 
 
 def select_workers(listing, descendants):
@@ -53,21 +54,25 @@ def capture(root):
         return 'Thread dump unavailable\n'
 
 
+def capture_stalled_test(root, directory, label, captured):
+    progress = directory / f'{label}.progress'
+    try:
+        value = progress.read_text().strip()
+        match = PROGRESS.fullmatch(value)
+        if match and time.time() - progress.stat().st_mtime >= 85:
+            key = (label, match[2], match[1])
+            if key not in captured:
+                captured.add(key)
+                (directory / f'{label}-threads-{match[2]}-{match[1]}.txt').write_text(capture(root))
+    except OSError:
+        return
+
+
 def watch(root, directory):
     captured = set()
     while True:
         for label in ('desktop', 'shared-routing'):
-            progress = directory / f'{label}.progress'
-            try:
-                value = progress.read_text().strip()
-                match = PROGRESS.fullmatch(value)
-                if match and time.time() - progress.stat().st_mtime >= 85:
-                    key = (label, match[1])
-                    if key not in captured:
-                        captured.add(key)
-                        (directory / f'{label}-threads-{match[1]}.txt').write_text(capture(root))
-            except OSError:
-                continue
+            capture_stalled_test(root, directory, label, captured)
         time.sleep(2)
 
 

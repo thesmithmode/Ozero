@@ -11,7 +11,7 @@ max_attempts=5
 attempt=1
 while true; do
   log_file=$(mktemp)
-  "$@" 2>&1 | tee "$log_file"
+  OZERO_LINUX_TEST_ATTEMPT="$attempt" "$@" 2>&1 | tee "$log_file"
   command_status=${PIPESTATUS[0]}
 
   if [[ $command_status -eq 0 ]]; then
