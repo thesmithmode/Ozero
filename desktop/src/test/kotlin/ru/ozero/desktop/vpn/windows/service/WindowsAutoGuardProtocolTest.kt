@@ -27,7 +27,7 @@ class WindowsAutoGuardProtocolTest {
             interfaceName = "ozero",
             fwmark = null,
             tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1"),
-            bypassRoutes = emptyList(),
+            bypassRoutes = listOf("198.51.100.8/32"),
         ),
         guardToken = token,
         autoProtected = token != null,

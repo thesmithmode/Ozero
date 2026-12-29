@@ -175,6 +175,9 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
             awaitState { connection.snapshot().state == DesktopWarpConnection.State.FAILED }
             onNodeWithText(title).assertDoesNotExist()
             assertTrue(connection.snapshot().sessionPresent)
+            awaitState {
+                onAllNodesWithContentDescription("Отключить VPN").fetchSemanticsNodes().size == 1
+            }
             click(onNodeWithContentDescription("Отключить VPN"))
             awaitState { connection.snapshot().state == DesktopWarpConnection.State.STOPPED }
             assertFalse(connection.snapshot().sessionPresent)
@@ -326,6 +329,7 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
                 mainClock.autoAdvance = false
                 setContent {
                     state.coroutineScope = rememberCoroutineScope()
+                    state.MonitorDesktopConnections()
                     state.DesktopAppContent()
                 }
                 settle()

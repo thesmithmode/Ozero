@@ -192,7 +192,7 @@ class DesktopAutoTransferCancellationTest {
             assertEquals(
                 StartOutcome.Started,
                 runtime.startTargets(
-                    listOf(DesktopPolicyRuntimeTestTarget("byedpi", 24002, events)), false,
+                    listOf(DesktopPolicyRuntimeTestTarget("fptn", 24002, events)), false,
                     autoStart = ProtectedAutoStart(previous) { guard },
                 ).get(5, TimeUnit.SECONDS),
             )

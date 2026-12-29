@@ -22,7 +22,7 @@ import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 @OptIn(ExperimentalTestApi::class, InternalComposeApi::class)
 internal class MainRootSessionEffectsTest : MainOrchestrationFixture() {
     @ParameterizedTest
-    @ValueSource(strings = ["warp", "ByEdPi"])
+    @ValueSource(strings = ["warp", "SiNgBoX"])
     fun `metadata follows the chain owner and is released on external shutdown`(owner: String) {
         val events = CopyOnWriteArrayList<String>()
         val policy = desktopPolicyTestStore()
@@ -45,8 +45,8 @@ internal class MainRootSessionEffectsTest : MainOrchestrationFixture() {
                     val outcome = runtime.startTargets(listOf(target), false).get(5, TimeUnit.SECONDS)
                     assertEquals(DesktopProxyConnection.StartOutcome.Started, outcome)
                     assertTrue(runtime.markVerified())
-                    awaitState { state.previousActiveEngineId == "BYEDPI" }
-                    val sameOwner = owner.equals("BYEDPI", ignoreCase = true)
+                    awaitState { state.previousActiveEngineId == "SINGBOX" }
+                    val sameOwner = owner.equals("SINGBOX", ignoreCase = true)
                     if (sameOwner) {
                         assertTrue(lookup.isActive)
                         assertSame(lookup, state.desktopIpMetadataLookup.get()?.job)

@@ -270,7 +270,7 @@ internal abstract class MainOrchestrationFixture {
                 val add = onNodeWithTag("singbox_chain_add")
                 if (runCatching { add.assertIsEnabled() }.isFailure) return add
                 click(add)
-                onNode(hasText(profile.name) and hasClickAction())
+                onNodeWithTag("singbox_chain_choice_${profile.id}")
             }
             text.startsWith("Узел ") -> {
                 scrollLazy("chain")

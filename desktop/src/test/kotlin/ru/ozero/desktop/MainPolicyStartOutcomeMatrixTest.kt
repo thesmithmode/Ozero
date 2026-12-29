@@ -277,7 +277,13 @@ internal class MainPolicyStartOutcomeMatrixTest : MainOrchestrationFixture() {
                 assertEquals("Office", outcome.conflictOwner)
                 assertEquals("network-manager", outcome.handoverManager)
             } else {
-                assertEquals(DesktopEngineStartOutcome.Failed(true, reason), outcome)
+                assertEquals(
+                    DesktopEngineStartOutcome.Failed(
+                        true,
+                        "Не удалось выполнить операцию VPN. Подробности и причина ошибки доступны в журнале.",
+                    ),
+                    outcome,
+                )
             }
             assertEquals(listOf("start:$POLICY_TEST_SINGBOX_PROFILE", "session:close", "engine:close"), events.toList())
         }

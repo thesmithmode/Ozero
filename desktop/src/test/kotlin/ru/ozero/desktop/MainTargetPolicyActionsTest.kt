@@ -82,6 +82,7 @@ internal class MainTargetPolicyActionsTest : MainDesktopActionFixture() {
             userPreferences = userPreferences.copy(
                 lastEngineId = "singbox",
                 selectedServerId = "sb-${primary.id}",
+                singboxSelectionId = "sb-${primary.id}",
                 singboxChainProfileIds = listOf(missing.id),
             )
             val reason = assertThrows(IllegalStateException::class.java) {

@@ -41,7 +41,7 @@ internal class MainRootEffectsTest : MainOrchestrationFixture() {
                     assertNotSame(first.navigationState, original.navigationState)
                     runOnIdle { original.navigationState.openHomeDestination(SettingsDestination.Backup) }
                     settle()
-                    onNodeWithText("Резервная копия настроек ПК").assertExists()
+                    onNodeWithText("Экспорт / Импорт").assertExists()
                     assertTrue(originalJob.isActive)
                     runOnIdle { current.value = next }
                     settle()
@@ -52,7 +52,7 @@ internal class MainRootEffectsTest : MainOrchestrationFixture() {
                     assertSame(next.connection, replacement.connection)
                     assertSame(next.routingPolicyStore, replacement.routingPolicyStore)
                     assertSame(original.navigationState, replacement.navigationState)
-                    onNodeWithText("Резервная копия настроек ПК").assertExists()
+                    onNodeWithText("Экспорт / Импорт").assertExists()
                 }
             }
         }
@@ -78,6 +78,7 @@ internal class MainRootEffectsTest : MainOrchestrationFixture() {
                     state.userPreferences = state.userPreferences.copy(
                         lastEngineId = "singbox",
                         selectedServerId = "sb-${server.id}",
+                        singboxSelectionId = "sb-${server.id}",
                     )
                     state.subscriptionGroups = listOf(invalid)
                 }

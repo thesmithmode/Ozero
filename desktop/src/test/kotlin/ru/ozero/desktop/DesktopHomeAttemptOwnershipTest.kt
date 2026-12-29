@@ -23,6 +23,7 @@ internal class DesktopHomeAttemptOwnershipTest : MainDesktopActionFixture() {
         with(desktop) {
             warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)
             userPreferences = userPreferences.copy(manualEngineId = "WARP")
+            assertTrue(routingEditor.applyFullTunnelPreset())
             takeoverRouteSnapshot = {
                 // The old Home attempt is starting. Queue a different settings switch before pressing Cancel.
                 val queued = coroutineScope.async(start = CoroutineStart.UNDISPATCHED) {

@@ -43,7 +43,9 @@ internal class MainWindowsWarpRoutingGateTest : MainDesktopActionFixture() {
                 routeChecks.incrementAndGet()
                 emptySet()
             }
-            userPreferences = userPreferences.copy(manualEngineId = "WARP", engineAutoPriority = listOf("WARP"))
+            userPreferences = userPreferences.copy(
+                languageTag = "ru", manualEngineId = "WARP", engineAutoPriority = listOf("WARP"),
+            )
             assertNull(manualEngineSetupMessage("WARP"))
             assertTrue(routingEditor.applyFullTunnelPreset())
             assertTrue(routingEditor.setDnsProvider(DnsProvider.QUAD9))

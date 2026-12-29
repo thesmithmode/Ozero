@@ -8,11 +8,14 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopCapabilities
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.KaringHandover
 
-internal class MainByeDpiChainSelectionTest : MainDesktopActionFixture() {
+internal class MainByeDpiAvailableChainSelectionTest : MainDesktopActionFixture() {
+    override val capabilities = ByeDpiDesktopCapabilities(true, true, true, "")
+
     private fun requireLinux() {
         assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
     }
@@ -49,6 +52,12 @@ internal class MainByeDpiChainSelectionTest : MainDesktopActionFixture() {
             assertEquals("ozero-chain-0", outbounds.getJSONObject(1).getString("detour"))
             assertNull(karingStartupSetupFailure("SINGBOX"))
         }
+    }
+}
+
+internal class MainByeDpiChainSelectionTest : MainDesktopActionFixture() {
+    private fun requireLinux() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
     }
 
     @Test

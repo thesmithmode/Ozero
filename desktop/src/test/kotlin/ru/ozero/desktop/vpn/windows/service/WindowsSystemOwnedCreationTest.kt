@@ -101,7 +101,7 @@ class WindowsSystemOwnedCreationTest {
                 } else {
                     events += "create-file"
                     disposition = creation
-                    if (failFile) Pointer.createConstant(-1) else Pointer.createConstant(43)
+                    if (failFile) Pointer.createConstant(-1L) else Pointer.createConstant(43)
                 }
             }
             "LocalFree" -> {
