@@ -49,6 +49,7 @@ class RoutingEditorTranslationsTest {
         }
         assertEquals("Custom rule sets", routingEditorText("remote_title", "en"))
     }
+
     @Test
     fun `routing editor fields use the selected language`() {
         val languages = listOf("ru", "en", "zh-CN", "es", "ar", "fr", "hi", "pt", "de", "ja")

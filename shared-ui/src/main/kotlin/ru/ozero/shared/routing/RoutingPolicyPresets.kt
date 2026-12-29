@@ -28,14 +28,16 @@ fun RoutingPolicyPresets(
     afterButtons: @Composable () -> Unit = {},
 ) {
     val state = remember { RoutingPolicyPresetState() }
-    if (visible && config != null) RoutingPresetButtons(
-        russiaLabel = labels.russia,
-        fullLabel = labels.full,
-        russiaEnabled = enabled && russiaEnabled,
-        fullEnabled = enabled,
-        onRussia = { state.request(true, config) },
-        onFull = { state.request(false, config) },
-    )
+    if (visible && config != null) {
+        RoutingPresetButtons(
+            russiaLabel = labels.russia,
+            fullLabel = labels.full,
+            russiaEnabled = enabled && russiaEnabled,
+            fullEnabled = enabled,
+            onRussia = { state.request(true, config) },
+            onFull = { state.request(false, config) },
+        )
+    }
     if (visible && config != null) afterButtons()
     state.pending?.let { pending ->
         RoutingPresetDialog(
@@ -45,9 +47,13 @@ fun RoutingPolicyPresets(
             cancel = labels.cancel,
             onDismiss = state::dismiss,
             onConfirm = {
-                if (config == null) state.dismiss()
-                else if (!enabled && dismissWhenDisabled) state.dismiss()
-                else state.confirm(config, rejectChanged, labels.changed, onApply)
+                if (config == null) {
+                    state.dismiss()
+                } else if (!enabled && dismissWhenDisabled) {
+                    state.dismiss()
+                } else {
+                    state.confirm(config, rejectChanged, labels.changed, onApply)
+                }
             },
             error = state.error,
         )

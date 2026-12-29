@@ -43,7 +43,9 @@ class RemoteRuleSetDraftTest {
                 "remote_error_duplicate" to {
                     draft.saveRemoteRuleSet(null, first.id, first.url, RuleSetKind.DOMAIN, language)
                 },
-                "remote_error_limit" to { full.saveRemoteRuleSet(null, "new", first.url, RuleSetKind.DOMAIN, language) },
+                "remote_error_limit" to {
+                    full.saveRemoteRuleSet(null, "new", first.url, RuleSetKind.DOMAIN, language)
+                },
             )
             for ((key, operation) in cases) {
                 val failure = assertThrows(RoutingDraftFailure::class.java) { operation() }

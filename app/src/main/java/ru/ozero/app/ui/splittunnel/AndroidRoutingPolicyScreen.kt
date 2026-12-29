@@ -107,35 +107,35 @@ internal fun AndroidRoutingPolicyScreen(
             defaults = androidRoutingDefaults(config, actionLabel, text, onChange),
             presets = androidRoutingPresets(config, editor, text, onChange),
             groups = RoutingPolicyGroupOptions(
-                    engines = emptyList(),
-                    directAllowed = true,
-                    languageTag = languageTag,
-                    labels = RoutingPolicyGroupLabels(
-                        heading = stringResource(R.string.routing_groups_heading),
-                        add = stringResource(R.string.routing_groups_add),
-                        priority = { resources.getString(R.string.routing_groups_priority, it) },
-                        summary = { item ->
-                            val supported = androidGroupSupported(item.group)
-                            when {
-                                !supported -> unsupportedGroup
-                                item.showDetails -> androidGroupSummary(item.group, languageTag)
-                                else -> ""
-                            }
-                        },
-                        action = actionLabel,
-                        editorTitle = stringResource(R.string.routing_group_editor_title),
-                        name = stringResource(R.string.routing_group_name),
-                        actionTitle = stringResource(R.string.routing_group_action),
-                        edit = stringResource(R.string.routing_group_edit),
-                        remove = stringResource(R.string.domain_list_delete),
-                    ),
-                    canEnable = { group ->
-                        !group.sources.isEmpty() &&
-                            androidGroupSupported(group)
+                engines = emptyList(),
+                directAllowed = true,
+                languageTag = languageTag,
+                labels = RoutingPolicyGroupLabels(
+                    heading = stringResource(R.string.routing_groups_heading),
+                    add = stringResource(R.string.routing_groups_add),
+                    priority = { resources.getString(R.string.routing_groups_priority, it) },
+                    summary = { item ->
+                        val supported = androidGroupSupported(item.group)
+                        when {
+                            !supported -> unsupportedGroup
+                            item.showDetails -> androidGroupSummary(item.group, languageTag)
+                            else -> ""
+                        }
                     },
-                    groupTag = { "android_routing_group_$it" },
-                    switchTag = { "android_routing_switch_$it" },
-                    addTag = "android_routing_add",
+                    action = actionLabel,
+                    editorTitle = stringResource(R.string.routing_group_editor_title),
+                    name = stringResource(R.string.routing_group_name),
+                    actionTitle = stringResource(R.string.routing_group_action),
+                    edit = stringResource(R.string.routing_group_edit),
+                    remove = stringResource(R.string.domain_list_delete),
+                ),
+                canEnable = { group ->
+                    !group.sources.isEmpty() &&
+                        androidGroupSupported(group)
+                },
+                groupTag = { "android_routing_group_$it" },
+                switchTag = { "android_routing_switch_$it" },
+                addTag = "android_routing_add",
             ),
             actions = androidRoutingActions(config, editor, state.writeAttempt, languageTag, onChange),
             slots = androidRoutingSlots(state, apps, editable, enabled, editor, languageTag, text, onChange, onReset),
@@ -194,8 +194,13 @@ private fun androidRoutingActions(
 ) = RoutingPolicyGroupActions(
     onToggle = { group, value -> onChange(RoutingGroupOps.setEnabled(requireNotNull(config), group.id, value)) },
     onMove = { group, delta -> onChange(RoutingGroupOps.move(requireNotNull(config), group.id, delta)) },
-    onRemove = { group -> onChange(RoutingGroupOps.remove(requireNotNull(config), group.id)); true },
-    onSave = { draft, _ -> submitAndroidDraft(editor, requireNotNull(config), draft, writeAttempt, languageTag, onChange) },
+    onRemove = { group ->
+        onChange(RoutingGroupOps.remove(requireNotNull(config), group.id))
+        true
+    },
+    onSave = { draft, _ ->
+        submitAndroidDraft(editor, requireNotNull(config), draft, writeAttempt, languageTag, onChange)
+    },
 )
 
 private fun androidRoutingSlots(
@@ -205,16 +210,18 @@ private fun androidRoutingSlots(
 ): RoutingPolicyScreenSlots {
     val config = state.config
     return RoutingPolicyScreenSlots(
-            header = {
-                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (!state.loaded) Text(text("policy_loading"))
-                else if (config == null) {
-                    Button(onClick = onReset, enabled = editable && !state.saving) {
-                        Text(text("policy_reset"))
-                    }
+        header = {
+            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (!state.loaded) {
+                Text(text("policy_loading"))
+            } else if (config == null) {
+                Button(onClick = onReset, enabled = editable && !state.saving) {
+                    Text(text("policy_reset"))
                 }
-            },
-            preview = { config?.let {
+            }
+        },
+        preview = {
+            config?.let {
                 RoutingRulePreviewCard(
                     it,
                     labels = RoutingRulePreviewLabels(
@@ -223,25 +230,28 @@ private fun androidRoutingSlots(
                         languageTag = languageTag,
                     ),
                 )
-            } },
-            footer = { if (state.loaded) {
-            AndroidRoutingPolicyTransfer(
-                config = config,
-                enabled = enabled,
-                languageTag = languageTag,
-                onImport = { next ->
-                    if (enabled) {
-                        if (next == config) {
-                            editor.cancel()
-                        } else {
-                            editor.submit(next, state.writeAttempt)
-                            onChange(next)
+            }
+        },
+        footer = {
+            if (state.loaded) {
+                AndroidRoutingPolicyTransfer(
+                    config = config,
+                    enabled = enabled,
+                    languageTag = languageTag,
+                    onImport = { next ->
+                        if (enabled) {
+                            if (next == config) {
+                                editor.cancel()
+                            } else {
+                                editor.submit(next, state.writeAttempt)
+                                onChange(next)
+                            }
                         }
-                    }
-                },
-            )
-            } },
-            platformFields = { draft, change -> AndroidPackageFields(draft, apps, languageTag, change) },
+                    },
+                )
+            }
+        },
+        platformFields = { draft, change -> AndroidPackageFields(draft, apps, languageTag, change) },
     )
 }
 

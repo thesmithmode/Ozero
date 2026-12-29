@@ -192,7 +192,8 @@ internal fun buildProxyRuntimeConfig(
     upstream: ConfigBuilder.Upstream?,
 ): ProxyConfigResult {
     if (upstream != null && config.autoSelectBeanBlobs.isEmpty()) {
-        if (config.chainBeanBlobs.isNotEmpty() || config.chainProfileIds.isNotEmpty() ||
+        if (config.chainBeanBlobs.isNotEmpty() ||
+            config.chainProfileIds.isNotEmpty() ||
             config.missingChainProfileIds.isNotEmpty()
         ) {
             return ProxyConfigResult.Failure("chain unavailable")

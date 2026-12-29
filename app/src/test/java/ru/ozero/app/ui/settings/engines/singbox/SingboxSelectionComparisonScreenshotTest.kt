@@ -209,7 +209,8 @@ class SingboxSelectionComparisonScreenshotTest {
         state: SingboxSettingsUiState,
         bounds: Rect,
     ) {
-        screenState.value = state.copy(chainProfileIds = listOf(99, 2, 3), unavailableChainNames = mapOf(99L to "Paris"))
+        screenState.value =
+            state.copy(chainProfileIds = listOf(99, 2, 3), unavailableChainNames = mapOf(99L to "Paris"))
         compose.onNodeWithText("Paris").assertIsDisplayed()
         compose.onNodeWithTag("android-singbox-chain-99-down").assertIsNotEnabled()
         compose.onNodeWithTag("android-singbox-chain-99-remove").assertIsDisplayed()

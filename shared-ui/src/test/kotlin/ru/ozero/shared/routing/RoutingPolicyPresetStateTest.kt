@@ -37,10 +37,12 @@ class RoutingPolicyPresetStateTest {
         val original = RoutingConfig()
         state.request(russia = true, config = original)
         var selected: Boolean? = null
-        assertTrue(state.confirm(original.copy(finalAction = RoutingGroupAction.Block), false, "") {
-            selected = it
-            null
-        })
+        assertTrue(
+            state.confirm(original.copy(finalAction = RoutingGroupAction.Block), false, "") {
+                selected = it
+                null
+            },
+        )
         assertEquals(true, selected)
         assertNull(state.pending)
     }

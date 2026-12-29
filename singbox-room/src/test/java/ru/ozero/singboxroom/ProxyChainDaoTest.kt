@@ -77,15 +77,19 @@ class ProxyChainDaoTest {
         val profiles = db.proxyProfileDao()
         val chain = db.proxyChainDao()
         val available = profiles.insert(makeProfile(groupId, "Available"))
-        val missingA = profiles.insert(makeProfile(groupId, "Missing A").copy(protocolType = UNAVAILABLE_CHAIN_PROTOCOL))
+        val missingA = profiles.insert(
+            makeProfile(groupId, "Missing A").copy(protocolType = UNAVAILABLE_CHAIN_PROTOCOL),
+        )
         val missingB = profiles.insert(
             makeProfile(groupId, "Missing B").copy(protocolType = UNAVAILABLE_CHAIN_PROTOCOL, probeError = "offline"),
         )
         chain.replace(listOf(missingA, available, missingB))
 
         assertEquals(
-            listOf(ChainEditorStep(missingA, "Missing A"), ChainEditorStep(available, null),
-                ChainEditorStep(missingB, "Missing B")),
+            listOf(
+                ChainEditorStep(missingA, "Missing A"), ChainEditorStep(available, null),
+                ChainEditorStep(missingB, "Missing B"),
+            ),
             chain.getEditorStepsFlow().first(),
         )
         assertEquals(listOf(available), profiles.getByGroupId(groupId).map { it.id })
@@ -94,8 +98,10 @@ class ProxyChainDaoTest {
         assertEquals("offline", members.single { it.id == missingB }.probeError)
 
         chain.replace(listOf(missingB, available))
-        assertEquals(listOf(ChainEditorStep(missingB, "Missing B"), ChainEditorStep(available, null)),
-            chain.getEditorStepsFlow().first())
+        assertEquals(
+            listOf(ChainEditorStep(missingB, "Missing B"), ChainEditorStep(available, null)),
+            chain.getEditorStepsFlow().first(),
+        )
         assertEquals(setOf(available, missingB), profiles.getIdsByGroupId(groupId).toSet())
 
         val orphan = profiles.insert(makeProfile(groupId, "Orphan").copy(protocolType = UNAVAILABLE_CHAIN_PROTOCOL))
@@ -108,7 +114,9 @@ class ProxyChainDaoTest {
         assertEquals(listOf(ChainEditorStep(available, null)), chain.getEditorStepsFlow().first())
         assertEquals(listOf(available), profiles.getIdsByGroupId(groupId))
 
-        val missingC = profiles.insert(makeProfile(groupId, "Missing C").copy(protocolType = UNAVAILABLE_CHAIN_PROTOCOL))
+        val missingC = profiles.insert(
+            makeProfile(groupId, "Missing C").copy(protocolType = UNAVAILABLE_CHAIN_PROTOCOL),
+        )
         chain.replace(listOf(available, missingC))
         chain.clear()
         assertEquals(emptyList<ChainEditorStep>(), chain.getEditorStepsFlow().first())
