@@ -32,7 +32,9 @@ class DesktopSubscriptionDetailsLocalizationTest {
         )
         qualifiers.forEach { (tag, qualifier) ->
             val resource = requireNotNull(
-                javaClass.classLoader.getResourceAsStream("ozero-android-strings/$qualifier/strings_desktop_singbox.xml"),
+                javaClass.classLoader.getResourceAsStream(
+                    "ozero-android-strings/$qualifier/strings_desktop_singbox.xml",
+                ),
             )
             val entries = resource.use { DesktopStrings.parse(it.readBytes().decodeToString()) }
             assertEquals(keys, entries.keys, tag)
@@ -75,7 +77,8 @@ class DesktopSubscriptionDetailsLocalizationTest {
     fun `catalog labels are translated and numeric fields format for each supported language`() {
         val keys = setOf(
             "desktop_subscription_source", "desktop_subscription_list_limit", "desktop_subscription_server_count",
-            "desktop_subscription_updated", "desktop_subscription_cached_warning", "desktop_subscription_attempt_success",
+            "desktop_subscription_updated", "desktop_subscription_cached_warning",
+            "desktop_subscription_attempt_success",
             "desktop_subscription_attempt_failure", "desktop_subscription_last_check", "desktop_subscription_expiry",
             "desktop_subscription_no_expiry", "desktop_subscription_tls_retry", "desktop_subscription_tls_disabled",
             "desktop_subscription_quota_left", "desktop_subscription_quota_used",
@@ -95,7 +98,8 @@ class DesktopSubscriptionDetailsLocalizationTest {
             assertEquals(keys, entries.keys, language)
             entries.forEach { (key, value) -> assertTrue(value.isNotBlank(), "$language: $key") }
             listOf(
-                "desktop_subscription_server_count", "desktop_subscription_quota_left", "desktop_subscription_quota_used",
+                "desktop_subscription_server_count", "desktop_subscription_quota_left",
+                "desktop_subscription_quota_used",
             ).forEach { key ->
                 assertEquals(
                     String.format(Locale.forLanguageTag(language), entries.getValue(key), 17),

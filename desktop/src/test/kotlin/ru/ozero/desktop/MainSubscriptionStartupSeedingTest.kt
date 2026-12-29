@@ -156,9 +156,11 @@ internal class MainSubscriptionStartupSeedingTest : MainDesktopActionFixture() {
                 assertTrue(subscriptionStore.loadPresetKeys().isEmpty())
                 removeSubscription(subscriptionGroups.last().id)
                 assertTrue(seedBundledSingboxSubscriptions())
-                assertEquals(1, subscriptionGroups.count { group ->
-                    DesktopSingboxPresets.groups.any { it.url == group.url }
-                })
+                assertEquals(
+                    1, subscriptionGroups.count { group ->
+                        DesktopSingboxPresets.groups.any { it.url == group.url }
+                    },
+                )
             }
         }
     }

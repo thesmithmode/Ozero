@@ -99,7 +99,8 @@ class DesktopProtectedProfileStorageTest {
 
     @Test
     fun `short psiphon server entry is rejected`() {
-        val invalid = """{"type":"psiphon","PropagationChannelId":"private-token","SponsorId":"sponsor","TargetServerEntry":"abcd"}"""
+        val invalid = """{"type":"psiphon","PropagationChannelId":"private-token",""" +
+            """"SponsorId":"sponsor","TargetServerEntry":"abcd"}"""
         assertThrows(IllegalArgumentException::class.java) { SingboxDesktopProfile.parse(invalid) }
     }
 

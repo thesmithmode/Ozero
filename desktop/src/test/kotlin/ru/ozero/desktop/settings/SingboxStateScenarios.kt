@@ -52,7 +52,10 @@ internal fun ComposeUiTest.checkPinnedProfile(pinnedProfile: MutableState<String
 }
 
 @OptIn(ExperimentalTestApi::class)
-internal fun ComposeUiTest.checkMissingPinnedProfile(pinnedProfile: MutableState<String?>, actions: MutableList<String>) {
+internal fun ComposeUiTest.checkMissingPinnedProfile(
+    pinnedProfile: MutableState<String?>,
+    actions: MutableList<String>,
+) {
     pinnedProfile.value = "missing"
     onNodeWithTag("singbox_advanced_settings_button").performClick()
     onNodeWithTag("singbox_advanced_more_button").performClick()

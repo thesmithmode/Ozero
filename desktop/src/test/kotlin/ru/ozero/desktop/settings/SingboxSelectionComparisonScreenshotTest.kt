@@ -160,7 +160,9 @@ class SingboxSelectionComparisonScreenshotTest {
                             chainProfileIds = chainProfiles.value,
                             pinnedProfileId = pinnedProfile.value,
                             excludedCountriesByGroup = excludedCountries.value,
-                            onSetExcludedCountries = { id, countries -> actions += "countries:$id:${countries.sorted()}" },
+                            onSetExcludedCountries = { id, countries ->
+                                actions += "countries:$id:${countries.sorted()}"
+                            },
                             byeDpiChainEnabled = chainEnabled.value,
                             byeDpiChainAvailable = true,
                             onByeDpiChainChange = { chainEnabled.value = it },

@@ -168,7 +168,9 @@ internal class MainConnectActionsTest : MainDesktopActionFixture() {
             assertEquals("Could not connect to gfVPN.", desktop.errorFor(id))
         } else {
             desktop.userPreferences = desktop.userPreferences.copy(languageTag = "en")
-            assertEquals("Could not disconnect the previous VPN session. Try disconnecting again.", desktop.errorFor(id))
+            assertEquals(
+                "Could not disconnect the previous VPN session. Try disconnecting again.", desktop.errorFor(id),
+            )
             desktop.userPreferences = desktop.userPreferences.copy(languageTag = "ru")
             assertEquals("Не удалось отключить прежний VPN-сеанс. Повторите отключение.", desktop.errorFor(id))
         }

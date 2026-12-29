@@ -214,7 +214,9 @@ class DesktopAppSubscriptionRefreshTest {
                     val settingsScroll = LazyListState()
                     val singboxScroll = LazyListState()
                     setContent {
-                        fixture.Content(settingsScrollState = settingsScroll, singboxSettingsScrollState = singboxScroll)
+                        fixture.Content(
+                            settingsScrollState = settingsScroll, singboxSettingsScrollState = singboxScroll,
+                        )
                     }
                     settle()
                     openSingboxSettings(settingsScroll)

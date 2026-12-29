@@ -15,21 +15,21 @@ internal class DesktopLocalizedSubscriptionErrorTest {
             "es" to (
                 "Error al actualizar: el servidor devolvió un error HTTP" to
                     "Error al actualizar: error desconocido"
-            ),
+                ),
             "ar" to (
                 "خطأ في التحديث: أعاد الخادم خطأ HTTP" to
                     "خطأ في التحديث: خطأ غير معروف"
-            ),
+                ),
             "fr" to (
                 "Erreur d’actualisation : Le serveur a renvoyé une erreur HTTP" to
                     "Erreur d’actualisation : Erreur inconnue"
-            ),
+                ),
             "hi" to ("अपडेट में त्रुटि: सर्वर ने HTTP त्रुटि लौटाई" to "अपडेट में त्रुटि: अज्ञात त्रुटि"),
             "pt" to ("Erro ao atualizar: o servidor retornou um erro HTTP" to "Erro ao atualizar: erro desconhecido"),
             "de" to (
                 "Aktualisierungsfehler: Server meldete einen HTTP-Fehler" to
                     "Aktualisierungsfehler: Unbekannter Fehler"
-            ),
+                ),
             "ja" to ("更新エラー: サーバーがHTTPエラーを返しました" to "更新エラー: 不明なエラー"),
         )
         message.setSubscriptionError("http")

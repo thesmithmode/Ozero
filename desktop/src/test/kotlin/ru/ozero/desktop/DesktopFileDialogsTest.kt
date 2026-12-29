@@ -68,7 +68,9 @@ class DesktopFileDialogsTest {
                     fields = panel.components.filterIsInstance<JPasswordField>()
                     val labels = panel.components.filterIsInstance<JLabel>()
                     assertEquals(fields, labels.map { it.labelFor })
-                    assertEquals(if (confirm) "Password (at least 12 characters)" else "Backup password", labels[0].text)
+                    assertEquals(
+                        if (confirm) "Password (at least 12 characters)" else "Backup password", labels[0].text,
+                    )
                     if (confirm) assertEquals("Repeat password", labels[1].text)
                     fields.first().text = if (confirm) "p".repeat(12) else "short"
                     JOptionPane.OK_OPTION

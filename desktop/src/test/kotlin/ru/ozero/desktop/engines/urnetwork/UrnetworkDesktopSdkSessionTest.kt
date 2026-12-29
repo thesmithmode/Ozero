@@ -223,10 +223,12 @@ class UrnetworkDesktopSdkSessionTest {
         bridge.start()
         val bootstrap = bootstrap()
         var sdkCloses = 0
-        val session = newSession(api, bootstrap, bridge, calls, sdkLease = AutoCloseable {
-            assertEquals("route.close", calls.last())
-            sdkCloses++
-        })
+        val session = newSession(
+            api, bootstrap, bridge, calls, sdkLease = AutoCloseable {
+                assertEquals("route.close", calls.last())
+                sdkCloses++
+            },
+        )
 
         assertTrue(session.isReady())
         bridge.stopPumping()

@@ -128,7 +128,9 @@ class DesktopHomeConnectionStateTest {
             desktopHomeIpMetadata(DesktopHomeAccess.Confirmed, "byedpi-singbox", evidence, refreshed, chained),
         )
         assertEquals(null, desktopHomeIpMetadata(DesktopHomeAccess.Confirmed, "BYEDPI", evidence, refreshed, chained))
-        assertEquals(refreshed, desktopHomeIpMetadata(DesktopHomeAccess.Confirmed, "SINGBOX", evidence, refreshed, chained))
+        assertEquals(
+            refreshed, desktopHomeIpMetadata(DesktopHomeAccess.Confirmed, "SINGBOX", evidence, refreshed, chained),
+        )
         assertEquals(
             DesktopConnectionIpMetadata("byedpi-singbox", null, loading = true, session = chained),
             desktopHomeIpMetadata(DesktopHomeAccess.Checking, "byedpi-singbox", null, null, chained),

@@ -29,7 +29,9 @@ class DesktopStringsTest {
         )
         qualifiers.forEach { (language, qualifier) ->
             val resource = requireNotNull(
-                javaClass.classLoader.getResourceAsStream("ozero-android-strings/$qualifier/strings_routing_groups.xml"),
+                javaClass.classLoader.getResourceAsStream(
+                    "ozero-android-strings/$qualifier/strings_routing_groups.xml",
+                ),
             )
             val translations = resource.use { DesktopStrings.parse(it.readBytes().decodeToString()) }
             assertEquals(keys, translations.keys, language)

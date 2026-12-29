@@ -55,7 +55,8 @@ internal class MainLinuxAutoStartEffectsTest : MainOrchestrationFixture() {
                 val english = when {
                     state.autoStartManager.availabilityError() != null ->
                         "To start at sign-in, install the Ozero package for Windows or Linux."
-                    managed -> "Start at sign-in is not registered for this Ozero installation. Check system startup settings."
+                    managed ->
+                        "Start at sign-in is not registered for this Ozero installation. Check system startup settings."
                     else -> "An unmanaged XDG autostart entry already exists for Ozero."
                 }
                 assertEquals(english, state.autoStartError)

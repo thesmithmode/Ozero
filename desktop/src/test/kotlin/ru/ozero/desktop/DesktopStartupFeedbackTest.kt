@@ -65,13 +65,16 @@ internal class DesktopStartupFeedbackTest : MainDesktopActionFixture() {
 
     @Test
     fun `raw details never become startup feedback even when appended to a known reason`() {
-        val privateMessage = "Нет доступа в интернет. ${fixturePosixPath("profile.json")} https://private.test/?token=secret"
+        val privateMessage =
+            "Нет доступа в интернет. ${fixturePosixPath("profile.json")} https://private.test/?token=secret"
         with(desktop) {
             userPreferences = userPreferences.copy(languageTag = "en")
             finishDesktopConnect(Result.Exhausted(privateMessage), null, "SINGBOX")
             assertEquals("Could not connect.", profileError)
             finishDesktopConnect(Result.Blocked("FPTN", privateMessage), null, "FPTN")
-            assertEquals("Could not confirm a safe connection result. Clear the current session before retrying.", profileError)
+            assertEquals(
+                "Could not confirm a safe connection result. Clear the current session before retrying.", profileError,
+            )
             fptnConnectionErrorMessage.showEngineStartup(
                 DesktopEngineStartOutcome.Failed(true, privateMessage), null, "diagnostic_fptn",
             )

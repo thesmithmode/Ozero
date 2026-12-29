@@ -575,5 +575,4 @@ internal class MainSubscriptionRefreshActionsTest : MainSubscriptionRefreshFixtu
             assertEquals(before, preferencesStore.load())
         }
     }
-
 }

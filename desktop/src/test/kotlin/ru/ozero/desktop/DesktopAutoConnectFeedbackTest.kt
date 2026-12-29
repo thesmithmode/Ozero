@@ -8,7 +8,9 @@ import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator.Result
 internal class DesktopAutoConnectFeedbackTest {
     @Test
     fun `exhausted attempts retain the actual failure`() {
-        assertEquals("Не удалось подключиться: Нет сети", autoConnectFeedback(Result.Exhausted("Нет сети"), null)?.render("ru"))
+        assertEquals(
+            "Не удалось подключиться: Нет сети", autoConnectFeedback(Result.Exhausted("Нет сети"), null)?.render("ru"),
+        )
     }
 
     @Test

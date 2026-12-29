@@ -128,7 +128,9 @@ internal class DesktopBackupRestoreBoundaryTest : MainOrchestrationFixture() {
         assertEquals(
             "Импорт прерван, и откат настроек тоже не завершён. " +
                 "Перезапустите приложение и проверьте сохранённые настройки.",
-            DesktopStrings.get(desktopRestoreErrorKey(DesktopBackupRollbackException(IOException("rollback"), 1)), "ru"),
+            DesktopStrings.get(
+                desktopRestoreErrorKey(DesktopBackupRollbackException(IOException("rollback"), 1)), "ru",
+            ),
         )
         DesktopAppTestFixture(home).use { fixture ->
             val failure = assertThrows(Exception::class.java) {

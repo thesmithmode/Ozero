@@ -145,7 +145,10 @@ internal class MainSessionScreensTest : MainAppContentFixture() {
     fun `sing-box import waits for the other engine to finish`() {
         var selections = 0
         content(SettingsDestination.Singbox, configure = {
-            ui = ui.copy(chooseSingboxProfileFile = { selections++; null })
+            ui = ui.copy(chooseSingboxProfileFile = {
+                selections++
+                null
+            })
         }) { state ->
             click(onNodeWithTag("singbox_add_button"))
             val importButton = onNodeWithText("Импортировать JSON-профиль")

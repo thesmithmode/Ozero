@@ -62,8 +62,10 @@ class DesktopAppLogNavigationTest {
                 waitForIdle()
                 onNode(hasText("Настройки") and hasClickAction()).performClick()
                 mainClock.advanceTimeBy(600)
-                scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER,
-                    onAllNodesWithText("Логи").filterToOne(hasClickAction() and !isSelectable()))
+                scrollToTarget(
+                    settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER,
+                    onAllNodesWithText("Логи").filterToOne(hasClickAction() and !isSelectable()),
+                )
                     .performSemanticsAction(SemanticsActions.OnClick)
                 mainClock.advanceTimeBy(600)
                 waitForIdle()
@@ -92,8 +94,10 @@ class DesktopAppLogNavigationTest {
                 settle()
                 onNode(hasText("Настройки") and hasClickAction()).performClick()
                 settle()
-                scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER,
-                    onAllNodesWithText("Логи").filterToOne(hasClickAction() and !isSelectable()))
+                scrollToTarget(
+                    settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER,
+                    onAllNodesWithText("Логи").filterToOne(hasClickAction() and !isSelectable()),
+                )
                     .performSemanticsAction(SemanticsActions.OnClick)
                 settle()
                 onNodeWithText("Desktop запущен", substring = true).assertIsDisplayed()

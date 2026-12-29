@@ -83,5 +83,4 @@ internal class MainProfileRecoveryTest : MainOrchestrationFixture() {
             assertNull(preferences.load().selectedServerId)
         }
     }
-
 }
