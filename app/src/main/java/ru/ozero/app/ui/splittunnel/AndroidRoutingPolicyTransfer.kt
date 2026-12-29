@@ -153,12 +153,8 @@ internal fun AndroidRoutingPolicyTransfer(
     }
 
     if (exportWarning) {
-        RoutingTransferDialog(
-            title = text("export_title"),
-            message = text("export_warning"),
-            confirmLabel = text("export_show"),
-            cancelLabel = text("cancel"),
-            enabled = enabled && config != null,
+        AndroidRoutingExportConfirmation(
+            languageTag = languageTag, enabled = enabled && config != null,
             onDismiss = { exportWarning = false },
             onConfirm = {
                 if (enabled && config != null) {
@@ -190,6 +186,24 @@ internal fun AndroidRoutingPolicyTransfer(
             },
         )
     }
+}
+
+@Composable
+private fun AndroidRoutingExportConfirmation(
+    languageTag: String,
+    enabled: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    RoutingTransferDialog(
+        title = routingEditorText("export_title", languageTag),
+        message = routingEditorText("export_warning", languageTag),
+        confirmLabel = routingEditorText("export_show", languageTag),
+        cancelLabel = routingEditorText("cancel", languageTag),
+        enabled = enabled,
+        onDismiss = onDismiss,
+        onConfirm = onConfirm,
+    )
 }
 
 @Composable

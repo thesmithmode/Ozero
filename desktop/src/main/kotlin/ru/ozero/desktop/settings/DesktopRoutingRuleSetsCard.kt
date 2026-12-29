@@ -52,7 +52,6 @@ internal fun RuleSetsCard(
     }
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var expanded by remember { mutableStateOf(false) }
     SectionCard(text("sets")) {
         Text(
             lastUpdate?.let { text("updated").replace("{date}", ruleSetDateFormat.format(it.atZone(zone))) }
@@ -64,12 +63,7 @@ internal fun RuleSetsCard(
             style = MaterialTheme.typography.bodySmall,
             color = OzeroDesktopPalette.Text2,
         )
-        TextButton(onClick = { expanded = !expanded }) { Text(text(if (expanded) "hide" else "show")) }
-        if (expanded) {
-            statuses.forEach { status ->
-                Text(ruleSetStatusLine(status, language), style = MaterialTheme.typography.bodySmall)
-            }
-        }
+        RuleSetDetails(statuses, language)
         Button(
             enabled = !busy,
             onClick = {
@@ -111,6 +105,19 @@ internal fun RuleSetsCard(
             },
         ) { Text(text(if (busy) "updating" else "update")) }
         message?.let { Text(it) }
+    }
+}
+
+@Composable
+private fun RuleSetDetails(statuses: List<RuleSetStatus>, language: String) {
+    var expanded by remember { mutableStateOf(false) }
+    TextButton(onClick = { expanded = !expanded }) {
+        Text(routingEditorText(if (expanded) "hide" else "show", language))
+    }
+    if (expanded) {
+        statuses.forEach { status ->
+            Text(ruleSetStatusLine(status, language), style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 

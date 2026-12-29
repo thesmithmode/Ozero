@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import java.lang.ref.WeakReference
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.SingboxSubscriptionActions
 
@@ -18,6 +19,7 @@ internal fun singboxTunStatusKey(owner: String?, access: DesktopHomeAccess): Str
 internal fun DesktopAppState.selectImportedSingboxProfile(importedProfile: SingboxDesktopProfile) {
     if (singboxProfileChangeBlocked()) return
     profile = importedProfile
+    importedSingboxProfile = WeakReference(importedProfile)
     singboxImportError = null
     profileError = null
     profileSaveError = null

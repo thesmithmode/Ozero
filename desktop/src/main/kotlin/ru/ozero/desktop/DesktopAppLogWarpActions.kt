@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import androidx.compose.foundation.layout.size
 import java.io.File
+import java.lang.ref.WeakReference
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -121,6 +122,9 @@ internal val DesktopAppState.selectedSubscriptionProfileId get() = savedProfileI
 )
 
 internal val DesktopAppState.profileId get() = run {
+    if (profile != null && (profile === importedSingboxProfile?.get() || userPreferences.isLocalSingboxSelection())) {
+        return@run profile?.desktopSelectionId()
+    }
     profile?.sourceJson?.let { source ->
         val matches = subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }
             .filter { it.profileJson == source }
@@ -472,7 +476,10 @@ internal fun DesktopAppState.startSingboxProfileImport(
         if (profile !== originalProfile || userPreferences.singboxSelectionId != originalSelection) return@launch
         if (userPreferences.lastEngineId != originalEngine || singboxProfileChangeBlocked()) return@launch
         result.fold(
-            onSuccess = { profile = it },
+            onSuccess = {
+                profile = it
+                importedSingboxProfile = WeakReference(it)
+            },
             onFailure = { failure ->
                 if (failure is IllegalArgumentException) {
                     singboxImportError = failure.message ?: "Профиль sing-box не поддерживается."

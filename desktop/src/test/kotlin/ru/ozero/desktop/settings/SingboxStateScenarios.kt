@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import java.util.Locale
 import org.junit.jupiter.api.Assertions.assertEquals
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.saveComparisonScreenshot
 
 @OptIn(ExperimentalTestApi::class)
@@ -55,27 +56,56 @@ internal fun ComposeUiTest.checkMissingPinnedProfile(pinnedProfile: MutableState
     pinnedProfile.value = "missing"
     onNodeWithTag("singbox_advanced_settings_button").performClick()
     onNodeWithTag("singbox_advanced_more_button").performClick()
-    onNode(hasText("Local profile") and hasClickAction()).assertIsDisplayed()
-    onNode(hasText("Status") and hasClickAction()).assertIsDisplayed()
+    onNode(hasText("Local profile") and hasClickAction()).assertDoesNotExist()
+    onNode(hasText("Status") and hasClickAction()).assertDoesNotExist()
     val unpin = onNode(hasText("Unpin") and hasClickAction()).assertIsDisplayed()
     saveSingboxStateScreenshot(onNode(isPopup()), "missing-pin-menu")
-    onNode(hasText("Local profile") and hasClickAction()).performClick()
-    onNode(isDialog()).assertIsDisplayed()
-    onNodeWithText("Local profile").assertIsDisplayed()
-    saveSingboxStateScreenshot(onNode(isDialog()), "local-profile-dialog")
-    onNodeWithText("Cancel").performClick()
-    onNodeWithTag("singbox_advanced_more_button").performClick()
-    onNode(hasText("Status") and hasClickAction()).performClick()
-    onNode(isDialog()).assertIsDisplayed()
-    onNodeWithText("Status").assertIsDisplayed()
-    saveSingboxStateScreenshot(onNode(isDialog()), "status-dialog")
-    onNodeWithText("Cancel").performClick()
-    onNodeWithTag("singbox_advanced_more_button").performClick()
     unpin.performClick()
     assertEquals(listOf("unpin-missing:missing"), actions)
     actions.clear()
     onNodeWithTag("singbox_advanced_back").performClick()
     pinnedProfile.value = null
+}
+
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.checkDesktopDialogs(
+    localProfile: MutableState<SingboxDesktopProfile?>,
+    diagnostic: MutableState<String?>,
+    importError: MutableState<String?>,
+) {
+    localProfile.value = SingboxDesktopProfile.parse(
+        """{"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],""" +
+            """"outbounds":[{"type":"vless","server":"saved.example","server_port":443,""" +
+            """"uuid":"00000000-0000-4000-8000-000000000000"}]}""",
+    )
+    onNodeWithTag("singbox_advanced_settings_button").performClick()
+    onNodeWithTag("singbox_advanced_more_button").performClick()
+    onNode(hasText("Status") and hasClickAction()).assertDoesNotExist()
+    onNode(hasText("Local profile") and hasClickAction()).assertIsDisplayed().performClick()
+    onNode(isDialog()).assertIsDisplayed()
+    onNodeWithText("Local profile").assertIsDisplayed()
+    onNodeWithTag("desktop-singbox-profile-actions").assertIsDisplayed()
+    saveSingboxStateScreenshot(onNode(isDialog()), "local-profile-dialog")
+    onNodeWithText("Cancel").performClick()
+    localProfile.value = null
+    diagnostic.value = "Refresh failed"
+    onNodeWithTag("singbox_advanced_more_button").performClick()
+    onNode(hasText("Local profile") and hasClickAction()).assertDoesNotExist()
+    onNode(hasText("Status") and hasClickAction()).assertIsDisplayed().performClick()
+    onNode(isDialog()).assertIsDisplayed()
+    onNodeWithText("Status").assertIsDisplayed()
+    onNodeWithText("Refresh failed").assertIsDisplayed()
+    saveSingboxStateScreenshot(onNode(isDialog()), "status-dialog")
+    onNodeWithText("Cancel").performClick()
+    diagnostic.value = null
+    importError.value = "Import failed"
+    onNodeWithTag("singbox_advanced_more_button").performClick()
+    onNode(hasText("Status") and hasClickAction()).assertDoesNotExist()
+    onNode(hasText("Local profile") and hasClickAction()).assertIsDisplayed().performClick()
+    onNodeWithText("Import failed").assertIsDisplayed()
+    onNodeWithText("Cancel").performClick()
+    onNodeWithTag("singbox_advanced_back").performClick()
+    importError.value = null
 }
 
 @OptIn(ExperimentalTestApi::class)

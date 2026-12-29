@@ -2,11 +2,13 @@ package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSingboxProfileStore
@@ -16,6 +18,41 @@ import ru.ozero.desktop.settings.DesktopWarpProfileStore
 
 @OptIn(ExperimentalTestApi::class)
 internal class MainProfileFileImportTest : MainOrchestrationFixture() {
+    @Test
+    fun `subscription is not a local profile but importing its JSON remains accessible`() {
+        val source = cachedSource("Selected")
+        val selected = source.profiles.first()
+        DesktopSubscriptionStore().save(listOf(source))
+        val file = home.resolve("same.json").toFile().apply { writeText(selected.profileJson) }
+        app(SettingsDestination.Singbox) {
+            expandGroup(source)
+            click(profileAction(source, selected, "Выбрать"))
+            click(onNodeWithTag("singbox_advanced_settings_button"))
+            onNodeWithTag("singbox_advanced_more_button").assertDoesNotExist()
+        }
+        app(SettingsDestination.Singbox) { fixture ->
+            click(onNodeWithTag("singbox_advanced_settings_button"))
+            onNodeWithTag("singbox_advanced_more_button").assertDoesNotExist()
+            click(onNodeWithTag("singbox_advanced_back"))
+            fixture.singboxProfileFile = file
+            openSingboxAdd("Загрузить из файла")
+            awaitMessage("Сохранить выбранный профиль")
+            closeSingboxDialog()
+            openSingboxMore("Локальный профиль")
+            click("Сохранить выбранный профиль")
+            onNodeWithText("Выбор сохранён").assertIsNotEnabled()
+            assertEquals(selected.profileJson, DesktopSingboxProfileStore().load()?.sourceJson)
+            assertEquals(
+                SingboxDesktopProfile.parse(selected.profileJson).desktopSelectionId(),
+                DesktopPreferencesStore().load().singboxSelectionId,
+            )
+        }
+        app(SettingsDestination.Singbox) {
+            openSingboxMore("Локальный профиль")
+            onNodeWithText("Выбор сохранён").assertIsNotEnabled()
+        }
+    }
+
     @Test
     fun `manual JSON survives cancellation and retries saving the private profile`() {
         val json = cachedSource("Manual").profiles.first().profileJson
@@ -66,6 +103,9 @@ internal class MainProfileFileImportTest : MainOrchestrationFixture() {
             awaitMessage("Не удалось прочитать JSON-файл профиля.")
             assertEquals(listOf(source), store.load())
             assertEquals(initial, prefs.load())
+            closeSingboxDialog()
+            openSingboxMore("Локальный профиль")
+            onNodeWithText("Не удалось прочитать JSON-файл профиля.").assertExists()
             closeSingboxDialog()
             expandGroup(source)
             profileAction(source, selected, "Выбран").assertIsNotEnabled()

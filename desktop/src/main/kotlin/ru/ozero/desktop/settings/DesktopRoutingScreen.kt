@@ -139,27 +139,7 @@ internal fun DesktopRoutingScreen(
             },
             privateModifier = Modifier.testTag(DesktopRoutingScreenTags.PRIVATE_DIRECT),
         ),
-        presets = RoutingPolicyPresetOptions(
-            enabled = !state.saving,
-            russiaEnabled = state.directAllowed,
-            rejectChanged = true,
-            labels = RoutingPolicyPresetLabels(
-                russia = routingEditorText("policy_russia", regionLanguageTag),
-                full = routingEditorText("policy_full", regionLanguageTag),
-                title = routingEditorText("policy_preset_title", regionLanguageTag),
-                russiaDetail = routingEditorText("policy_preset_russia_detail", regionLanguageTag),
-                fullDetail = routingEditorText("policy_preset_full_detail", regionLanguageTag),
-                confirm = routingEditorText("policy_replace", regionLanguageTag),
-                cancel = routingEditorText("cancel", regionLanguageTag),
-                changed = routingEditorText("policy_preset_changed", regionLanguageTag),
-            ),
-            onApply = { russia ->
-                val saved = if (russia) state.applyRussiaPreset() else state.applyFullTunnelPreset()
-                if (saved) { editor.cancel(); null } else routingFeedbackText(
-                    state.error ?: DesktopRoutingEditorState.INVALID_CHANGE, regionLanguageTag,
-                )
-            },
-        ),
+        presets = desktopRoutingPresets(state, editor, regionLanguageTag),
         groups = RoutingPolicyGroupOptions(
                     engines = availableEngineIds.filterNot(::removedDesktopEngine),
                     directAllowed = state.directAllowed,
@@ -236,6 +216,32 @@ internal fun DesktopRoutingScreen(
         ),
     )
 }
+
+private fun desktopRoutingPresets(
+    state: DesktopRoutingEditorState,
+    editor: RoutingPolicyDraftState,
+    language: String,
+) = RoutingPolicyPresetOptions(
+    enabled = !state.saving,
+    russiaEnabled = state.directAllowed,
+    rejectChanged = true,
+    labels = RoutingPolicyPresetLabels(
+        russia = routingEditorText("policy_russia", language),
+        full = routingEditorText("policy_full", language),
+        title = routingEditorText("policy_preset_title", language),
+        russiaDetail = routingEditorText("policy_preset_russia_detail", language),
+        fullDetail = routingEditorText("policy_preset_full_detail", language),
+        confirm = routingEditorText("policy_replace", language),
+        cancel = routingEditorText("cancel", language),
+        changed = routingEditorText("policy_preset_changed", language),
+    ),
+    onApply = { russia ->
+        val saved = if (russia) state.applyRussiaPreset() else state.applyFullTunnelPreset()
+        if (saved) { editor.cancel(); null } else routingFeedbackText(
+            state.error ?: DesktopRoutingEditorState.INVALID_CHANGE, language,
+        )
+    },
+)
 
 private fun Modifier.routingScreenScroll(scrollState: ScrollState): Modifier =
     fillMaxSize().verticalScroll(scrollState).padding(16.dp).testTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG)

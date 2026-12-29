@@ -492,44 +492,56 @@ internal fun runDesktopApplication(
         LocalWindowExceptionHandlerFactory provides windowExceptionHandlerFactory,
         LocalDesktopAppUiOverrides provides uiOverrides,
     ) {
-        Window(
-            icon = windowIcon,
-            onCloseRequest = shutdown::requestShutdown,
-            title = "Ozero VPN",
-            state = rememberWindowState(width = 460.dp, height = 800.dp),
+        DesktopApplicationWindow(
+            windowIcon, shutdown, shutdownState.value, connection, warpConnection, byeDpiRuntime,
+            fptnConnection, trafficStatsStore, autoConnectCoordinator, urNetworkConnection, policyRuntime,
+            routingPolicyStore, desktopLogStore, manualProxyOwner,
+        )
+    }
+}
+
+@Composable
+private fun androidx.compose.ui.window.ApplicationScope.DesktopApplicationWindow(
+    windowIcon: BitmapPainter,
+    shutdown: DesktopShutdownController,
+    shutdownState: DesktopShutdownUiState,
+    connection: SingboxDesktopConnection,
+    warpConnection: DesktopWarpConnection,
+    byeDpiRuntime: LinuxDesktopVpnRuntime,
+    fptnConnection: FptnDesktopConnection,
+    trafficStatsStore: DesktopTrafficStatsStore,
+    autoConnectCoordinator: DesktopAutoConnectCoordinator,
+    urNetworkConnection: UrnetworkDesktopConnection,
+    policyRuntime: DesktopPolicyRuntime,
+    routingPolicyStore: DesktopRoutingPolicyStore,
+    desktopLogStore: DesktopLogStore,
+    manualProxyOwner: DesktopManualProxyOwner,
+) {
+    Window(
+        icon = windowIcon,
+        onCloseRequest = shutdown::requestShutdown,
+        title = "Ozero VPN",
+        state = rememberWindowState(width = 460.dp, height = 800.dp),
+    ) {
+        DisposableEffect(window) {
+            val binding = applyDesktopWindowIcons(window)
+            onDispose { binding.close() }
+        }
+        val exit by rememberUpdatedState(shutdown::requestShutdown)
+        val host = remember(window) { DesktopTrayHost(window) { exit() } }
+        val authRequest = remember { mutableStateOf<LinuxAuthPrompt?>(null) }
+        DesktopAuthPromptEffect(host, authRequest)
+        CompositionLocalProvider(
+            LocalDesktopTray provides host,
+            LocalLinuxAuthPrompt provides authRequest.value,
         ) {
-            DisposableEffect(window) {
-                val binding = applyDesktopWindowIcons(window)
-                onDispose { binding.close() }
-            }
-            val exit by rememberUpdatedState(shutdown::requestShutdown)
-            val host = remember(window) { DesktopTrayHost(window) { exit() } }
-            val authRequest = remember { mutableStateOf<LinuxAuthPrompt?>(null) }
-            DesktopAuthPromptEffect(host, authRequest)
-            CompositionLocalProvider(
-                LocalDesktopTray provides host,
-                LocalLinuxAuthPrompt provides authRequest.value,
-            ) {
-                Box(Modifier.fillMaxSize()) {
-                    OzeroDesktopApp(
-                        connection,
-                        warpConnection,
-                        byeDpiRuntime,
-                        fptnConnection,
-                        trafficStatsStore,
-                        autoConnectCoordinator,
-                        urNetworkConnection,
-                        policyRuntime,
-                        routingPolicyStore,
-                        desktopLogStore,
-                        manualProxyOwner,
-                    ) {
-                        DesktopShutdownDialog(
-                            shutdownState.value,
-                            shutdown::requestShutdown,
-                            shutdown::leaveWithLeaseWarning,
-                        )
-                    }
+            Box(Modifier.fillMaxSize()) {
+                OzeroDesktopApp(
+                    connection, warpConnection, byeDpiRuntime, fptnConnection, trafficStatsStore,
+                    autoConnectCoordinator, urNetworkConnection, policyRuntime, routingPolicyStore,
+                    desktopLogStore, manualProxyOwner,
+                ) {
+                    DesktopShutdownDialog(shutdownState, shutdown::requestShutdown, shutdown::leaveWithLeaseWarning)
                 }
             }
         }
@@ -589,19 +601,8 @@ internal fun OzeroDesktopApp(
 ) {
     val manualProxyOwner = remember(suppliedManualProxyOwner) { suppliedManualProxyOwner ?: DesktopManualProxyOwner() }
     val ui = LocalDesktopAppUiOverrides.current
-    val settingsScrollState = ui.settingsScrollState ?: rememberLazyListState()
-    val singboxSettingsScrollState = ui.singboxSettingsScrollState ?: rememberLazyListState()
-    val fptnSettingsScrollState = ui.fptnSettingsScrollState ?: rememberScrollState()
-    val gfVpnSettingsScrollState = rememberLazyListState()
-    val warpSettingsScrollState = ui.warpSettingsScrollState ?: rememberScrollState()
-    val masqueSettingsScrollState = ui.masqueSettingsScrollState ?: rememberScrollState()
-    val splitTunnelScrollState = ui.splitTunnelScrollState ?: rememberScrollState()
-    val operaSettingsScrollState = ui.operaSettingsScrollState ?: rememberScrollState()
-    val trafficStatsListState = ui.trafficStatsListState ?: rememberLazyListState()
     val navigationState = ui.navigationState ?: remember { DesktopAppNavigationState() }
-    val backupDialogLauncher = ui.backupDialogLauncher
     val initialOnboarding = ui.initialOnboarding
-    val policyProbe = LocalDesktopPolicyProbe.current
     val state =
         remember(
             connection,
@@ -633,22 +634,7 @@ internal fun OzeroDesktopApp(
                 manualProxyOwner = manualProxyOwner,
             )
         }
-    state.ui = ui
-    state.settingsScrollState = settingsScrollState
-    state.singboxSettingsScrollState = singboxSettingsScrollState
-    state.fptnSettingsScrollState = fptnSettingsScrollState
-    state.gfVpnSettingsScrollState = gfVpnSettingsScrollState
-    state.warpSettingsScrollState = warpSettingsScrollState
-    state.masqueSettingsScrollState = masqueSettingsScrollState
-    state.splitTunnelScrollState = splitTunnelScrollState
-    state.operaSettingsScrollState = operaSettingsScrollState
-    state.trafficStatsListState = trafficStatsListState
-    state.backupDialogLauncher = backupDialogLauncher ?: remember(state) {
-        SystemDesktopBackupDialogLauncher { state.userPreferences.languageTag }
-    }
-    state.warpRuntimeSupport = ui.warpRuntimeSupport
-        ?: rememberDesktopWarpRuntimeSupport(retryGeneration = state.warpProbeGeneration)
-    state.policyProbe = policyProbe
+    ConfigureDesktopAppState(state, ui)
     // Keep navigation and scroll positions, but cancel work owned by the previous runtime.
     key(state) {
         WindowsNetworkServiceHelpHost(
@@ -663,6 +649,26 @@ internal fun OzeroDesktopApp(
     ) {
         shutdownDialog()
     }
+}
+
+@Composable
+private fun ConfigureDesktopAppState(state: DesktopAppState, ui: DesktopAppUiOverrides) {
+    state.ui = ui
+    state.settingsScrollState = ui.settingsScrollState ?: rememberLazyListState()
+    state.singboxSettingsScrollState = ui.singboxSettingsScrollState ?: rememberLazyListState()
+    state.fptnSettingsScrollState = ui.fptnSettingsScrollState ?: rememberScrollState()
+    state.gfVpnSettingsScrollState = rememberLazyListState()
+    state.warpSettingsScrollState = ui.warpSettingsScrollState ?: rememberScrollState()
+    state.masqueSettingsScrollState = ui.masqueSettingsScrollState ?: rememberScrollState()
+    state.splitTunnelScrollState = ui.splitTunnelScrollState ?: rememberScrollState()
+    state.operaSettingsScrollState = ui.operaSettingsScrollState ?: rememberScrollState()
+    state.trafficStatsListState = ui.trafficStatsListState ?: rememberLazyListState()
+    state.backupDialogLauncher = ui.backupDialogLauncher ?: remember(state) {
+        SystemDesktopBackupDialogLauncher { state.userPreferences.languageTag }
+    }
+    state.warpRuntimeSupport = ui.warpRuntimeSupport
+        ?: rememberDesktopWarpRuntimeSupport(retryGeneration = state.warpProbeGeneration)
+    state.policyProbe = LocalDesktopPolicyProbe.current
 }
 
 @Composable

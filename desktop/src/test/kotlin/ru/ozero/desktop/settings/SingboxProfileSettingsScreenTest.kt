@@ -186,9 +186,10 @@ class SingboxProfileSettingsScreenTest {
 
         onNodeWithTag("singbox_auto_mode_item").assertIsSelected()
         onAllNodesWithText("Доступные серверы:", substring = true).assertCountEquals(0)
-        openStatus()
+        onNodeWithTag("singbox_advanced_settings_button").performClick()
+        onNodeWithTag("singbox_advanced_more_button").assertDoesNotExist()
         onNodeWithText("Нет доступных маршрутов. Проверьте подписки и цепочку.").assertDoesNotExist()
-        closeStatus()
+        onNodeWithTag("singbox_advanced_back").performClick()
 
         update(initial.copy(automaticUnavailable = true))
         onNodeWithTag("singbox_auto_mode_item").assertIsSelected()
@@ -810,27 +811,7 @@ class SingboxSubscriptionSettingsScreenTest {
             events,
         )
 
-        openLocalProfile()
-        singboxText("Настройки не сохранены").assertIsDisplayed()
-        singboxText("Выбор сохранён").assertExists()
-        closeLocalProfile()
-        openStatus()
-        singboxText("Ошибка хранилища подписок").assertExists()
-        closeStatus()
-        toggleSingboxGroup("first")
-        singboxText("Ошибка обновления: сервер не ответил вовремя").assertExists()
-        toggleSingboxGroup("second")
-        singboxText("Ошибка обновления: сертификат TLS не прошёл проверку").assertExists()
-        toggleSingboxGroup("first")
-        openDetails("first")
-        singboxText("осталось 9 МБ", substring = true).assertExists()
-        closeDetails()
-        openDetails("second")
-        singboxText("использовано 5 МБ", substring = true).assertExists()
-        closeDetails()
-        singboxText("Звено 1").assertExists()
-        singboxText("Zulu node").assertIsSelected().assertIsEnabled()
-        singboxText("Alpha node").assertIsNotSelected().assertIsEnabled()
+        verifySubscriptionInitialState()
 
         addAction("Загрузить из файла").performClick()
         closeLocalProfile()
@@ -873,6 +854,10 @@ class SingboxSubscriptionSettingsScreenTest {
         waitForIdle()
         closeLocalProfile()
 
+        verifyRefreshStates(update)
+    }
+
+    private fun ComposeUiTest.verifyRefreshStates(update: (Model) -> Unit) {
         update(
             Model(
                 snapshot = stopped,
@@ -901,6 +886,30 @@ class SingboxSubscriptionSettingsScreenTest {
         openStatus()
         singboxText("Выполняется автообновление подписок…").assertExists()
         closeStatus()
+    }
+
+    private fun ComposeUiTest.verifySubscriptionInitialState() {
+        openLocalProfile()
+        singboxText("Настройки не сохранены").assertIsDisplayed()
+        singboxText("Выбор сохранён").assertExists()
+        closeLocalProfile()
+        openStatus()
+        singboxText("Ошибка хранилища подписок").assertExists()
+        closeStatus()
+        toggleSingboxGroup("first")
+        singboxText("Ошибка обновления: сервер не ответил вовремя").assertExists()
+        toggleSingboxGroup("second")
+        singboxText("Ошибка обновления: сертификат TLS не прошёл проверку").assertExists()
+        toggleSingboxGroup("first")
+        openDetails("first")
+        singboxText("осталось 9 МБ", substring = true).assertExists()
+        closeDetails()
+        openDetails("second")
+        singboxText("использовано 5 МБ", substring = true).assertExists()
+        closeDetails()
+        singboxText("Звено 1").assertExists()
+        singboxText("Zulu node").assertIsSelected().assertIsEnabled()
+        singboxText("Alpha node").assertIsNotSelected().assertIsEnabled()
     }
 
     @Test
@@ -1307,8 +1316,7 @@ class SingboxSubscriptionSettingsScreenTest {
             advanced = true, subscriptions = listOf(group("one", "One", 0)),
         )
         val update = render(initial, events)
-        onNodeWithTag("singbox_advanced_more_button")
-            .assert(hasContentDescription(DesktopStrings.get("singbox_actions_section", "ru")))
+        onNodeWithTag("singbox_advanced_more_button").assertDoesNotExist()
         onNodeWithTag("singbox-sort-name").assertIsEnabled().performClick()
         singboxText("Google").assertIsEnabled().performClick()
         onNodeWithTag("singbox_probe_timeout_slider").performScrollTo().assertIsEnabled()
@@ -1514,29 +1522,7 @@ private fun ComposeUiTest.render(
                     dns = SingboxDnsSelection(onPresetSelected = { events += "dns:$it" }),
                     connectionSnapshot = model.snapshot,
                     subscriptionState = model.subscriptionState(),
-                    subscriptionActions = SingboxSubscriptionActions(
-                        onClearManualImportError = { model = model.copy(manualImportError = null) },
-                        onImportManualLinks = { name, links ->
-                            events.add("manual:$name:$links")
-                            !model.manualSaveFailure
-                        },
-                        onAddSubscription = { name, url -> events.add("add:$name:$url") },
-                        onEditSubscription = { id, name, url -> events.add("edit:$id:$name:$url") },
-                        onRefreshSubscription = { events += "refresh:$it" },
-                        onRefreshAllSubscriptions = { events += "refreshAll" },
-                        onCancelRefresh = if (model.cancellable) {
-                            { events += "cancel:${model.refreshing}" }
-                        } else {
-                            null
-                        },
-                        onRemoveSubscription = { events += "remove:$it" },
-                        onMoveSubscription = { id, delta -> events += "move:$id:$delta" },
-                        onAllowInsecureTlsRetry = { events += "insecure:${it.id}" },
-                        onDisableInsecureTls = { events += "secure:$it" },
-                        onToggleAutoUpdate = { id, value -> events += "auto:$id:$value" },
-                        onProbe = { events += "probe:$it" },
-                        onStopProbe = { events += "stop" },
-                    ),
+                    subscriptionActions = testSubscriptionActions({ model }, { model = it }, events),
                     selection = SingboxSubscriptionSelection(
                         selectedSubscriptionProfileId = model.selectedSubscriptionProfileId,
                         chainProfileIds = model.chain,
@@ -1574,6 +1560,34 @@ private fun ComposeUiTest.render(
         waitForIdle()
     }
 }
+
+private fun testSubscriptionActions(
+    model: () -> Model,
+    update: (Model) -> Unit,
+    events: MutableList<String>,
+) = SingboxSubscriptionActions(
+    onClearManualImportError = { update(model().copy(manualImportError = null)) },
+    onImportManualLinks = { name, links ->
+        events.add("manual:$name:$links")
+        !model().manualSaveFailure
+    },
+    onAddSubscription = { name, url -> events.add("add:$name:$url") },
+    onEditSubscription = { id, name, url -> events.add("edit:$id:$name:$url") },
+    onRefreshSubscription = { events += "refresh:$it" },
+    onRefreshAllSubscriptions = { events += "refreshAll" },
+    onCancelRefresh = if (model().cancellable) {
+        { events += "cancel:${model().refreshing}" }
+    } else {
+        null
+    },
+    onRemoveSubscription = { events += "remove:$it" },
+    onMoveSubscription = { id, delta -> events += "move:$id:$delta" },
+    onAllowInsecureTlsRetry = { events += "insecure:${it.id}" },
+    onDisableInsecureTls = { events += "secure:$it" },
+    onToggleAutoUpdate = { id, value -> events += "auto:$id:$value" },
+    onProbe = { events += "probe:$it" },
+    onStopProbe = { events += "stop" },
+)
 
 @OptIn(ExperimentalTestApi::class)
 private fun ComposeUiTest.click(text: String, index: Int = 0, substring: Boolean = false) {

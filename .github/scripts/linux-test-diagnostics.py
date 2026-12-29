@@ -23,15 +23,7 @@ METRICS = re.compile(
 )
 
 
-def format_failure(event, project_files):
-    owner = event.get('class')
-    owner = owner if isinstance(owner, str) and len(owner) <= 240 and IDENTIFIER.fullmatch(owner) else 'unknown'
-    method = event.get('method_id')
-    method = method if isinstance(method, str) and re.fullmatch(r'[0-9a-f]{12}', method) else 'unknown'
-    exception = event.get('exception')
-    exception = exception if isinstance(exception, str) and exception in EXCEPTIONS else 'unknown'
-    duration = event.get('duration_ms')
-    duration = str(duration) if type(duration) is int and 0 <= duration <= 86_400_000 else 'unknown'
+def project_frames(event, project_files):
     frames = []
     for frame in event.get('frames', [])[:100]:
         if not isinstance(frame, dict):
@@ -42,21 +34,40 @@ def format_failure(event, project_files):
             frames.append(f'{file}:{line}')
             if len(frames) == 4:
                 break
+    return ','.join(frames) or 'none'
+
+
+def icon_metrics(owner, event):
+    output = []
+    if owner != ICON_CLASS or not isinstance(event.get('message'), str):
+        return output
+    for line in event['message'].splitlines()[:30]:
+        match = METRICS.fullmatch(line)
+        if not match:
+            continue
+        width, height, area, dark, white, left, right, lower = map(int, match.groups())
+        if width not in (16, 24, 32, 48, 64, 96, 128) or height != width or area != width * height:
+            continue
+        if any(value > area for value in (dark, white, left, right, lower)):
+            continue
+        output.append(f'LINUX_ICON_METRICS width={width} height={height} area={area} dark={dark} '
+                      f'white={white} left={left} right={right} lower={lower}')
+    return output
+
+
+def format_failure(event, project_files):
+    owner = event.get('class')
+    owner = owner if isinstance(owner, str) and len(owner) <= 240 and IDENTIFIER.fullmatch(owner) else 'unknown'
+    method = event.get('method_id')
+    method = method if isinstance(method, str) and re.fullmatch(r'[0-9a-f]{12}', method) else 'unknown'
+    exception = event.get('exception')
+    exception = exception if isinstance(exception, str) and exception in EXCEPTIONS else 'unknown'
+    duration = event.get('duration_ms')
+    duration = str(duration) if type(duration) is int and 0 <= duration <= 86_400_000 else 'unknown'
+    frames = project_frames(event, project_files)
     output = [f'LINUX_TEST_FAILURE class={owner} method_id={method} exception={exception} '
-              f'duration_ms={duration} frames={",".join(frames) or "none"}']
-    if owner == ICON_CLASS and isinstance(event.get('message'), str):
-        for line in event['message'].splitlines()[:30]:
-            match = METRICS.fullmatch(line)
-            if not match:
-                continue
-            width, height, area, dark, white, left, right, lower = map(int, match.groups())
-            if width not in (16, 24, 32, 48, 64, 96, 128) or height != width or area != width * height:
-                continue
-            if any(value > area for value in (dark, white, left, right, lower)):
-                continue
-            output.append(f'LINUX_ICON_METRICS width={width} height={height} area={area} dark={dark} '
-                          f'white={white} left={left} right={right} lower={lower}')
-    return '\n'.join(output)
+              f'duration_ms={duration} frames={frames}']
+    return '\n'.join(output + icon_metrics(owner, event))
 
 
 def main():

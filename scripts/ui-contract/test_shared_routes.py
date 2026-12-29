@@ -438,6 +438,51 @@ def read(path):
     return (ROOT / path).read_text(encoding='utf-8')
 
 
+def shared_owners():
+    return {'SharedOnboardingScreen': 'onboarding/OnboardingPages.kt',
+            'SharedServersScreen': 'servers/SharedServersScreen.kt',
+            'OnboardingBackup': 'onboarding/OnboardingPages.kt',
+            'SettingsScreenRenderer': 'settings/SettingsScreenFrame.kt',
+            'SettingsScreenFrame': 'settings/SettingsScreenFrame.kt',
+            'SettingsOverviewContent': 'settings/SettingsOverviewContent.kt',
+            'SharedTrafficStatsScreen': 'stats/SharedTrafficStatsScreen.kt',
+            'SingboxAdvancedScreen': 'settings/engines/SingboxAdvancedScreen.kt',
+            'SingboxMainScreen': 'settings/engines/SingboxMainScreen.kt',
+            'SingboxMainGroupItem': 'settings/engines/SingboxMainScreen.kt',
+            'SingboxMainProfileItem': 'settings/engines/SingboxMainScreen.kt',
+            'SingboxSettingsContent': 'settings/engines/SingboxSettingsContent.kt',
+            'SingboxSubscriptionHeader': 'settings/engines/SingboxSubscriptionHeader.kt',
+            'SingboxProfileSelectionRow': 'settings/engines/SingboxSelectionRows.kt',
+            'SharedLogsScreen': 'logs/SharedLogsScreen.kt',
+            'BackupScreenContent': 'backup/BackupScreenContent.kt',
+            'SharedBackupScreen': 'backup/BackupScreenContent.kt',
+            'SharedAboutScreen': 'about/AboutContent.kt',
+            'FptnSharedScreen': 'settings/engines/FptnSharedScreen.kt',
+            'FptnSettingsContent': 'settings/engines/FptnSettingsContent.kt',
+            'FptnSniContent': 'settings/engines/FptnSniContent.kt',
+            'AboutContent': 'about/AboutContent.kt',
+            'SharedLanguageScreen': 'settings/LanguageScreenContent.kt',
+            'LanguageList': 'settings/LanguageList.kt',
+            'LanguageRow': 'settings/SettingsRows.kt',
+            'AlwaysOnVpnBanner': 'settings/SettingsNetworkSecurityContent.kt',
+            'SettingsError': 'settings/SettingsNetworkSecurityContent.kt',
+            'SharedAutoModeScreen': 'settings/SharedAutoModeScreen.kt',
+            'OperaSettingsScreen': 'settings/engines/OperaSettingsContent.kt',
+            'SharedByeDpiSettingsScreen': 'settings/engines/SharedByeDpiSettingsScreen.kt',
+            'SettingsNetworkContent': 'settings/SettingsNetworkSecurityContent.kt',
+            'SettingsSecurityContent': 'settings/SettingsNetworkSecurityContent.kt',
+            'WarpProfileScreen': 'settings/engines/WarpProfileScreen.kt',
+            'WarpEditScreen': 'settings/engines/WarpEditScreen.kt',
+            'GfVpnSettingsContent': 'settings/engines/GfVpnMainScreen.kt',
+            'UrnetworkSettingsScreen': 'settings/engines/UrnetworkSettingsScreen.kt',
+            'UrnetworkReadyContent': 'settings/engines/UrnetworkLocationScreen.kt',
+            'UrnetworkDisconnectedContent': 'settings/engines/UrnetworkSettingsCard.kt',
+            'UrnetworkLoadingContent': 'settings/engines/UrnetworkSettingsCard.kt',
+            'UrnetworkSharedTrafficRenderer': 'settings/engines/UrnetworkSharedTrafficRenderer.kt',
+            'WarpMasqueSettingsContent': 'settings/engines/WarpMasqueSettingsContent.kt',
+            'MasqueScreenContent': 'settings/engines/MasqueScreenContent.kt'}
+
+
 class SharedRoutes(unittest.TestCase):
     def test_warp_renderers_reject_renamed_modified_copies(self):
         for symbol, filename in (
@@ -919,48 +964,7 @@ class SharedRoutes(unittest.TestCase):
                 require_data_only(changed)
 
     def test_shared_ownership_and_both_builds(self):
-        owners = {'SharedOnboardingScreen': 'onboarding/OnboardingPages.kt',
-                  'SharedServersScreen': 'servers/SharedServersScreen.kt',
-                  'OnboardingBackup': 'onboarding/OnboardingPages.kt',
-                  'SettingsScreenRenderer': 'settings/SettingsScreenFrame.kt',
-                  'SettingsScreenFrame': 'settings/SettingsScreenFrame.kt',
-                  'SettingsOverviewContent': 'settings/SettingsOverviewContent.kt',
-                  'SharedTrafficStatsScreen': 'stats/SharedTrafficStatsScreen.kt',
-                  'SingboxAdvancedScreen': 'settings/engines/SingboxAdvancedScreen.kt',
-                  'SingboxMainScreen': 'settings/engines/SingboxMainScreen.kt',
-                  'SingboxMainGroupItem': 'settings/engines/SingboxMainScreen.kt',
-                  'SingboxMainProfileItem': 'settings/engines/SingboxMainScreen.kt',
-                  'SingboxSettingsContent': 'settings/engines/SingboxSettingsContent.kt',
-                  'SingboxSubscriptionHeader': 'settings/engines/SingboxSubscriptionHeader.kt',
-                  'SingboxProfileSelectionRow': 'settings/engines/SingboxSelectionRows.kt',
-                  'SharedLogsScreen': 'logs/SharedLogsScreen.kt',
-                  'BackupScreenContent': 'backup/BackupScreenContent.kt',
-                  'SharedBackupScreen': 'backup/BackupScreenContent.kt',
-                  'SharedAboutScreen': 'about/AboutContent.kt',
-                  'FptnSharedScreen': 'settings/engines/FptnSharedScreen.kt',
-                  'FptnSettingsContent': 'settings/engines/FptnSettingsContent.kt',
-                  'FptnSniContent': 'settings/engines/FptnSniContent.kt',
-                  'AboutContent': 'about/AboutContent.kt',
-                  'SharedLanguageScreen': 'settings/LanguageScreenContent.kt',
-                  'LanguageList': 'settings/LanguageList.kt',
-                  'LanguageRow': 'settings/SettingsRows.kt',
-                  'AlwaysOnVpnBanner': 'settings/SettingsNetworkSecurityContent.kt',
-                  'SettingsError': 'settings/SettingsNetworkSecurityContent.kt',
-                  'SharedAutoModeScreen': 'settings/SharedAutoModeScreen.kt',
-                  'OperaSettingsScreen': 'settings/engines/OperaSettingsContent.kt',
-                  'SharedByeDpiSettingsScreen': 'settings/engines/SharedByeDpiSettingsScreen.kt',
-                  'SettingsNetworkContent': 'settings/SettingsNetworkSecurityContent.kt',
-                  'SettingsSecurityContent': 'settings/SettingsNetworkSecurityContent.kt',
-                  'WarpProfileScreen': 'settings/engines/WarpProfileScreen.kt',
-                  'WarpEditScreen': 'settings/engines/WarpEditScreen.kt',
-                  'GfVpnSettingsContent': 'settings/engines/GfVpnMainScreen.kt',
-                  'UrnetworkSettingsScreen': 'settings/engines/UrnetworkSettingsScreen.kt',
-                  'UrnetworkReadyContent': 'settings/engines/UrnetworkLocationScreen.kt',
-                  'UrnetworkDisconnectedContent': 'settings/engines/UrnetworkSettingsCard.kt',
-                  'UrnetworkLoadingContent': 'settings/engines/UrnetworkSettingsCard.kt',
-                  'UrnetworkSharedTrafficRenderer': 'settings/engines/UrnetworkSharedTrafficRenderer.kt',
-                  'WarpMasqueSettingsContent': 'settings/engines/WarpMasqueSettingsContent.kt',
-                  'MasqueScreenContent': 'settings/engines/MasqueScreenContent.kt'}
+        owners = shared_owners()
         sources = {
             source.relative_to(ROOT).as_posix(): source.read_text(encoding='utf-8')
             for platform in ('app/src/main/', 'desktop/src/main/', 'shared-ui/src/main/')

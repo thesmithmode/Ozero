@@ -411,27 +411,7 @@ internal fun DesktopAppState.homeModel(
             switching = homeSwitchSelection != null,
             switchingFrom = homeSwitchSelection?.from,
         ),
-        controls = DesktopHomePageControls(
-            manualEngineId = userPreferences.manualEngineId,
-            uiSelectedEngineId = if (homeSwitchSelection != null) {
-                homeSwitchSelection?.engineId
-            } else {
-                desktopHomeSelectedEngine(
-                    userPreferences.manualEngineId,
-                    runtime,
-                    if (other.active) other.state else visibleConnection.state,
-                )
-            },
-            engineAutoPriority = userPreferences.engineAutoPriority,
-            selectedEngineAvailable = !awaitingWarp &&
-                (
-                    userPreferences.effectiveManualEngineId()?.let(desktopEngineAvailable)
-                        ?: userPreferences.engineAutoPriority.any(desktopEngineAvailable)
-                    ),
-            gfVpnSupported = gfVpnController.supported,
-            selectedEngineSupported = userPreferences.effectiveManualEngineId()
-                ?.let(desktopEngineSupported) == true,
-        ),
+        controls = homeControls(runtime, if (other.active) other.state else visibleConnection.state),
         autoConnectAtLaunch = autoConnectAtLaunch &&
             userPreferences.autoConnect &&
             !autoConnectStartupHandled &&
@@ -445,6 +425,18 @@ internal fun DesktopAppState.homeModel(
         }?.message,
     )
 }
+
+private fun DesktopAppState.homeControls(runtime: String?, state: DesktopVpnController.State) = DesktopHomePageControls(
+    manualEngineId = userPreferences.manualEngineId,
+    uiSelectedEngineId = if (homeSwitchSelection != null) homeSwitchSelection?.engineId else
+        desktopHomeSelectedEngine(userPreferences.manualEngineId, runtime, state),
+    engineAutoPriority = userPreferences.engineAutoPriority,
+    selectedEngineAvailable = !awaitingWarp &&
+        (userPreferences.effectiveManualEngineId()?.let(desktopEngineAvailable)
+            ?: userPreferences.engineAutoPriority.any(desktopEngineAvailable)),
+    gfVpnSupported = gfVpnController.supported,
+    selectedEngineSupported = userPreferences.effectiveManualEngineId()?.let(desktopEngineSupported) == true,
+)
 
 @Composable
 internal fun DesktopAppState.DesktopAppContent() {

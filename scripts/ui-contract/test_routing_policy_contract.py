@@ -47,8 +47,13 @@ def require_matching_policy_labels(source, adapter):
     if re.search(r'\b(?:emptyLabel|afterPresetButtons)\s*=', clean(code)):
         raise AssertionError(f'{adapter}: platform-only policy text')
     # The add label must remain the resource itself, including at the group limit.
-    label = r'(?:desktopString\s*\(\s*"routing_groups_add"\s*\)|stringResource\s*\(\s*R\.string\.routing_groups_add\s*\))'
-    if not re.search(r'\badd\s*=\s*' + label + r'\s*,', code):
+    label = (r'desktopString\s*\(\s*"routing_groups_add"\s*\)'
+             if adapter == 'DesktopRoutingScreen' else
+             r'stringResource\s*\(\s*R\.string\.routing_groups_add\s*\)')
+    starts = list(re.finditer(r'\badd\s*=\s*(?=desktopString\s*\(|stringResource\s*\()', code))
+    start, end = body_span(source, adapter)
+    original = source[start:end]
+    if len(starts) != 1 or not re.match(r'\badd\s*=\s*' + label + r'\s*,', original[starts[0].start():]):
         raise AssertionError(f'{adapter}: group add label must not include platform-only text')
 
 
@@ -70,6 +75,17 @@ class RoutingPolicyContract(unittest.TestCase):
             self.assertNotEqual(source, changed)
             with self.subTest(adapter=adapter, injected='group count'), self.assertRaises(AssertionError):
                 require_matching_policy_labels(changed, adapter)
+            correct = ('desktopString("routing_groups_add")' if adapter == 'DesktopRoutingScreen'
+                       else 'stringResource(R.string.routing_groups_add)')
+            wrong = ('desktopString("routing_groups_heading")' if adapter == 'DesktopRoutingScreen'
+                     else 'stringResource(R.string.routing_groups_heading)')
+            changed = source.replace('add = ' + correct, 'add = ' + wrong, 1)
+            self.assertNotEqual(source, changed)
+            for decoy in ('', '// add = ' + correct + ',\n',
+                          'val decoy = "add = ' + correct.replace('"', '\\"') + ',"\n'):
+                with self.subTest(adapter=adapter, decoy=decoy), self.assertRaises(AssertionError):
+                    require_matching_policy_labels(changed.replace('groups = RoutingPolicyGroupOptions(',
+                                                                   decoy + 'groups = RoutingPolicyGroupOptions(', 1), adapter)
 
     def test_policy_copy_in_another_production_file_is_rejected(self):
         source = read(ROUTING_OWNER)

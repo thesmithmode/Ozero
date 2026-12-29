@@ -95,16 +95,7 @@ internal fun AndroidRoutingPolicyScreen(
 
     Scaffold(
         modifier = Modifier.testTag("android_routing_policy"),
-        topBar = {
-            TopAppBar(
-                title = { Text(text("policy_title")) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.settings_back))
-                    }
-                },
-            )
-        },
+        topBar = { AndroidRoutingPolicyTopBar(text, onBack) },
     ) { padding ->
         val config = state.config
         val resources = LocalContext.current.resources
@@ -113,36 +104,8 @@ internal fun AndroidRoutingPolicyScreen(
             modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             config = config, enabled = enabled, editor = editor, visible = state.loaded,
             nameFieldModifier = Modifier.bringIntoViewRequester(editorRequester),
-            defaults = RoutingPolicyDefaultOptions(
-                engines = emptyList(), directAllowed = true, actionLabel = actionLabel,
-                labels = RoutingPolicyDefaultLabels(
-                    heading = text("policy_default"), privateLabel = text("policy_private"),
-                ),
-                onFinalAction = { config?.let { current -> onChange(current.copy(finalAction = it)) } },
-                onDnsProvider = { config?.let { current -> onChange(current.copy(dnsProvider = it)) } },
-                onPrivateDirect = { config?.let { current -> onChange(current.copy(privateDirect = it)) } },
-            ),
-            presets = RoutingPolicyPresetOptions(
-            russiaEnabled = true,
-            rejectChanged = false,
-            dismissWhenDisabled = true,
-            labels = RoutingPolicyPresetLabels(
-                russia = text("policy_russia"),
-                full = text("policy_full"),
-                title = text("policy_preset_title"),
-                russiaDetail = text("policy_preset_russia_detail"),
-                fullDetail = text("policy_preset_full_detail"),
-                confirm = text("policy_replace"),
-                cancel = stringResource(R.string.domain_list_cancel),
-                changed = "",
-            ),
-            onApply = { russia ->
-                val next = if (russia) RoutingPresets.russiaForAndroid() else RoutingPresets.fullTunnel()
-                onChange(next.copy(dnsProvider = requireNotNull(config).dnsProvider))
-                editor.cancel()
-                null
-            },
-            ),
+            defaults = androidRoutingDefaults(config, actionLabel, text, onChange),
+            presets = androidRoutingPresets(config, editor, text, onChange),
             groups = RoutingPolicyGroupOptions(
                     engines = emptyList(),
                     directAllowed = true,
@@ -174,20 +137,74 @@ internal fun AndroidRoutingPolicyScreen(
                     switchTag = { "android_routing_switch_$it" },
                     addTag = "android_routing_add",
             ),
-            actions = RoutingPolicyGroupActions(
-                onToggle = { group, value ->
-                    onChange(RoutingGroupOps.setEnabled(requireNotNull(config), group.id, value))
-                },
-                onMove = { group, delta -> onChange(RoutingGroupOps.move(requireNotNull(config), group.id, delta)) },
-                onRemove = { group ->
-                    onChange(RoutingGroupOps.remove(requireNotNull(config), group.id))
-                    true
-                },
-                onSave = { draft, _ ->
-                    submitAndroidDraft(editor, requireNotNull(config), draft, state.writeAttempt, languageTag, onChange)
-                },
-            ),
-            slots = RoutingPolicyScreenSlots(
+            actions = androidRoutingActions(config, editor, state.writeAttempt, languageTag, onChange),
+            slots = androidRoutingSlots(state, apps, editable, enabled, editor, languageTag, text, onChange, onReset),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AndroidRoutingPolicyTopBar(text: (String) -> String, onBack: () -> Unit) {
+    TopAppBar(
+        title = { Text(text("policy_title")) },
+        navigationIcon = {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.settings_back))
+            }
+        },
+    )
+}
+
+private fun androidRoutingDefaults(
+    config: RoutingConfig?,
+    actionLabel: (ru.ozero.shared.routingui.RoutingGroupAction) -> String,
+    text: (String) -> String,
+    onChange: (RoutingConfig) -> Unit,
+) = RoutingPolicyDefaultOptions(
+    engines = emptyList(), directAllowed = true, actionLabel = actionLabel,
+    labels = RoutingPolicyDefaultLabels(heading = text("policy_default"), privateLabel = text("policy_private")),
+    onFinalAction = { config?.let { current -> onChange(current.copy(finalAction = it)) } },
+    onDnsProvider = { config?.let { current -> onChange(current.copy(dnsProvider = it)) } },
+    onPrivateDirect = { config?.let { current -> onChange(current.copy(privateDirect = it)) } },
+)
+
+@Composable
+private fun androidRoutingPresets(
+    config: RoutingConfig?, editor: RoutingPolicyDraftState, text: (String) -> String,
+    onChange: (RoutingConfig) -> Unit,
+) = RoutingPolicyPresetOptions(
+    russiaEnabled = true, rejectChanged = false, dismissWhenDisabled = true,
+    labels = RoutingPolicyPresetLabels(
+        russia = text("policy_russia"), full = text("policy_full"), title = text("policy_preset_title"),
+        russiaDetail = text("policy_preset_russia_detail"), fullDetail = text("policy_preset_full_detail"),
+        confirm = text("policy_replace"), cancel = stringResource(R.string.domain_list_cancel), changed = "",
+    ),
+    onApply = { russia ->
+        val next = if (russia) RoutingPresets.russiaForAndroid() else RoutingPresets.fullTunnel()
+        onChange(next.copy(dnsProvider = requireNotNull(config).dnsProvider))
+        editor.cancel()
+        null
+    },
+)
+
+private fun androidRoutingActions(
+    config: RoutingConfig?, editor: RoutingPolicyDraftState, writeAttempt: Long, languageTag: String,
+    onChange: (RoutingConfig) -> Unit,
+) = RoutingPolicyGroupActions(
+    onToggle = { group, value -> onChange(RoutingGroupOps.setEnabled(requireNotNull(config), group.id, value)) },
+    onMove = { group, delta -> onChange(RoutingGroupOps.move(requireNotNull(config), group.id, delta)) },
+    onRemove = { group -> onChange(RoutingGroupOps.remove(requireNotNull(config), group.id)); true },
+    onSave = { draft, _ -> submitAndroidDraft(editor, requireNotNull(config), draft, writeAttempt, languageTag, onChange) },
+)
+
+private fun androidRoutingSlots(
+    state: AndroidRoutingPolicyState, apps: List<InstalledApp>, editable: Boolean, enabled: Boolean,
+    editor: RoutingPolicyDraftState, languageTag: String, text: (String) -> String,
+    onChange: (RoutingConfig) -> Unit, onReset: () -> Unit,
+): RoutingPolicyScreenSlots {
+    val config = state.config
+    return RoutingPolicyScreenSlots(
             header = {
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (!state.loaded) Text(text("policy_loading"))
@@ -225,9 +242,7 @@ internal fun AndroidRoutingPolicyScreen(
             )
             } },
             platformFields = { draft, change -> AndroidPackageFields(draft, apps, languageTag, change) },
-            ),
-        )
-    }
+    )
 }
 
 private fun androidGroupSupported(group: RoutingGroup): Boolean = try {

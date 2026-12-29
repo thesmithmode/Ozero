@@ -1,6 +1,7 @@
 package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -9,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import ru.ozero.app.ui.settings.engines.SingboxMainActions
+import ru.ozero.app.ui.settings.engines.SingboxChainItem
 import ru.ozero.app.ui.settings.engines.SingboxMainChainEntry
 import ru.ozero.app.ui.settings.engines.SingboxMainGroup
 import ru.ozero.app.ui.settings.engines.SingboxMainLabels
@@ -47,6 +49,7 @@ internal fun DesktopSingboxMain(
     onOpenAdvanced: () -> Unit,
     dialogs: DesktopSingboxDialogsState,
     extraDialogs: @Composable () -> Unit,
+    snackbarHostState: SnackbarHostState,
 ) {
     val state = inputs.subscriptions
     val selection = inputs.selection
@@ -62,20 +65,7 @@ internal fun DesktopSingboxMain(
         profiles.values.toList(), { it.id }, selection.selectedSubscriptionProfileId, selection.chainProfileIds,
     )
     val canReorder = access.canEditChain && chainPresentation.canReorder
-    val chain = chainPresentation.chain.mapIndexed { index, item ->
-        val step = desktopString("singbox_chain_step", index + 1)
-        val (name, stepLabel) = singboxChainLabels(
-            item.profile?.name, groups.firstNotNullOfOrNull { it.unavailableChainNames[item.id] }, item.id, step,
-        )
-        SingboxMainChainEntry(
-            id = item.id,
-            name = name,
-            stepLabel = stepLabel,
-            enabled = canReorder,
-            removeEnabled = access.canEditChain,
-            testTagPrefix = "desktop-singbox-chain-${item.id}-",
-        )
-    }
+    val chain = desktopSingboxChain(chainPresentation.chain, groups, canReorder, access.canEditChain)
     val uiGroups = desktopSingboxGroups(groups, inputs, expandedGroupId)
     val labels = desktopSingboxMainLabels()
     SingboxMainScreen(
@@ -135,6 +125,24 @@ internal fun DesktopSingboxMain(
             onBack, onOpenAdvanced, { addMenu = it },
         ),
         extraDialogs = extraDialogs,
+        snackbarHostState = snackbarHostState,
+    )
+}
+
+@Composable
+private fun desktopSingboxChain(
+    chain: List<SingboxChainItem<DesktopSubscriptionProfile, String>>,
+    groups: List<DesktopSubscriptionGroup>,
+    canReorder: Boolean,
+    canEdit: Boolean,
+): List<SingboxMainChainEntry> = chain.mapIndexed { index, item ->
+    val step = desktopString("singbox_chain_step", index + 1)
+    val (name, stepLabel) = singboxChainLabels(
+        item.profile?.name, groups.firstNotNullOfOrNull { it.unavailableChainNames[item.id] }, item.id, step,
+    )
+    SingboxMainChainEntry(
+        id = item.id, name = name, stepLabel = stepLabel, enabled = canReorder,
+        removeEnabled = canEdit, testTagPrefix = "desktop-singbox-chain-${item.id}-",
     )
 }
 
@@ -194,13 +202,7 @@ private fun desktopSingboxActions(
             }
         },
         chainRemove = { id ->
-            if (access.canEditChain && id in selection.chainProfileIds) {
-                if (id in profiles) {
-                    selection.onChainProfileToggle(id, false)
-                } else {
-                    selection.onRemoveMissingChainProfile(id, selection.chainProfileIds)
-                }
-            }
+            removeDesktopSingboxChainProfile(id, profiles, access, selection)
         },
         chainMove = { id, delta ->
             if (canReorder && id in selection.chainProfileIds && delta in listOf(-1, 1)) {
@@ -235,6 +237,18 @@ private fun desktopSingboxActions(
             desktopSingboxGroupAction(id, action, groups, access, actions.subscriptions, dialogs)
         },
     )
+}
+
+private fun removeDesktopSingboxChainProfile(
+    id: String,
+    profiles: Map<String, DesktopSubscriptionProfile>,
+    access: SingboxSettingsAccess,
+    selection: SingboxSubscriptionSelection,
+) {
+    if (access.canEditChain && id in selection.chainProfileIds) {
+        if (id in profiles) selection.onChainProfileToggle(id, false)
+        else selection.onRemoveMissingChainProfile(id, selection.chainProfileIds)
+    }
 }
 
 private fun pinDesktopSingboxProfile(
@@ -336,29 +350,7 @@ private fun desktopSingboxGroups(
     val access = inputs.access
     return groups.map { group ->
         val pending = group.profiles.any { it.id in state.probe.pending }
-        val options = mutableListOf(
-            SingboxMainMenuAction("details", desktopString("desktop_singbox_details")),
-            SingboxMainMenuAction("edit", desktopString("fptn_token_edit"), access.canEditSubscriptions),
-            SingboxMainMenuAction(
-                "up", desktopString("desktop_singbox_move_up"),
-                access.canEditSubscriptions && group.userOrder > 0,
-            ),
-            SingboxMainMenuAction(
-                "down", desktopString("desktop_singbox_move_down"),
-                access.canEditSubscriptions && group.userOrder < groups.lastIndex,
-            ),
-        )
-        if (!group.local) {
-            options += SingboxMainMenuAction(
-                "auto",
-                if (group.autoUpdate) {
-                    desktopString("desktop_singbox_auto_disable")
-                } else {
-                    desktopString("desktop_singbox_auto_enable")
-                },
-                access.canEditSubscriptions,
-            )
-        }
+        val options = desktopSingboxGroupOptions(group, groups.lastIndex, access.canEditSubscriptions)
         SingboxMainGroup(
             id = group.id,
             title = group.name,
@@ -406,6 +398,27 @@ private fun desktopSingboxGroups(
             menuTag = "singbox-group-menu-${group.id}",
         )
     }
+}
+
+@Composable
+private fun desktopSingboxGroupOptions(
+    group: DesktopSubscriptionGroup,
+    lastIndex: Int,
+    canEdit: Boolean,
+): List<SingboxMainMenuAction> {
+    val options = mutableListOf(
+        SingboxMainMenuAction("details", desktopString("desktop_singbox_details")),
+        SingboxMainMenuAction("edit", desktopString("fptn_token_edit"), canEdit),
+        SingboxMainMenuAction("up", desktopString("desktop_singbox_move_up"), canEdit && group.userOrder > 0),
+        SingboxMainMenuAction(
+            "down", desktopString("desktop_singbox_move_down"), canEdit && group.userOrder < lastIndex,
+        ),
+    )
+    if (!group.local) {
+        val label = if (group.autoUpdate) "desktop_singbox_auto_disable" else "desktop_singbox_auto_enable"
+        options += SingboxMainMenuAction("auto", desktopString(label), canEdit)
+    }
+    return options
 }
 
 @Composable

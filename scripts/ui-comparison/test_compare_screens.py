@@ -36,30 +36,33 @@ class PairedScreenTest(unittest.TestCase):
     def compare(self):
         return compare([self.pair], self.android, self.linux, self.windows, self.output)
 
+    def capture_singbox_window(self, root, state, width=211, changed=False):
+        folder = root / "singbox-windows"
+        folder.mkdir(exist_ok=True, parents=True)
+        image = Image.new("RGB", (width, 137), "white")
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((4, 4, 40, 20), fill="black")
+        if changed:
+            draw.rectangle((width - 25, 112, width - 1, 136), fill="black")
+        path = folder / f"{state}-{width}x137.png"
+        image.save(path)
+        return path
+
+    def capture_singbox_states(self, roots, states, changed=False):
+        for root in roots:
+            for state in states:
+                self.capture_singbox_window(root, state, changed=changed)
+
     def test_native_singbox_windows_are_compared_at_both_desktop_targets(self):
         manifest = json.loads((HERE / "screen_pairs.json").read_text(encoding="utf-8"))
         states = ("pinned-menu", "missing-pin-menu", "country-excluded-dialog")
         pairs = [next(p for p in manifest if p["file"] == f"singbox-windows/{state}.png") for state in states]
         shard = self.windows / ("desktop-ui-screens-windows-" + shard_for(pairs[0]["desktop_class"]))
 
-        def capture(root, state, width=211, changed=False):
-            folder = root / "singbox-windows"
-            folder.mkdir(exist_ok=True, parents=True)
-            image = Image.new("RGB", (width, 137), "white")
-            draw = ImageDraw.Draw(image)
-            draw.rectangle((4, 4, 40, 20), fill="black")
-            if changed:
-                draw.rectangle((width - 25, 112, width - 1, 136), fill="black")
-            path = folder / f"{state}-{width}x137.png"
-            image.save(path)
-            return path
-
         def run():
             return compare(pairs, self.android, self.linux, self.windows, self.output)
 
-        for root in (self.android, self.linux, shard):
-            for state in states:
-                capture(root, state)
+        self.capture_singbox_states((self.android, self.linux, shard), states)
         self.assertEqual([], run())
         report = json.loads((self.output / "comparison.json").read_text(encoding="utf-8"))
         keys = {f"{platform}/{p['file']}" for platform in ("linux", "windows") for p in pairs}
@@ -67,18 +70,14 @@ class PairedScreenTest(unittest.TestCase):
         for key in keys:
             with Image.open(self.output / key) as sheet:
                 self.assertEqual((633, 137), sheet.size)
-        for root in (self.linux, shard):
-            for state in states:
-                capture(root, state, changed=True)
+        self.capture_singbox_states((self.linux, shard), states, changed=True)
         errors = run()
         self.assertEqual(keys, {error.split(":")[0] for error in errors})
-        for root in (self.linux, shard):
-            for state in states:
-                capture(root, state)
+        self.capture_singbox_states((self.linux, shard), states)
         (self.android / "singbox-windows/pinned-menu-211x137.png").unlink()
-        capture(self.linux, states[1], width=212)
+        self.capture_singbox_window(self.linux, states[1], width=212)
         (shard / "singbox-windows/country-excluded-dialog-211x137.png").unlink()
-        capture(shard, states[2], width=210)
+        self.capture_singbox_window(shard, states[2], width=210)
         errors = run()
         self.assertEqual(3, len(errors))
         for label in ("android/singbox-windows/pinned-menu.png: expected one",

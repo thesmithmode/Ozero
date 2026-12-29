@@ -4,10 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
@@ -18,7 +16,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -30,7 +27,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -210,15 +206,7 @@ internal fun SingboxProfileSettingsScreen(
     )
     val snackbar = remember { SnackbarHostState() }
     val dialogOpen = dialogs.profileDialog || dialogs.detailsId != null || dialogs.editor.showDialog || dialogs.statusDialog
-    LaunchedEffect(importInputs.preferencesError, dialogOpen) {
-        val error = importInputs.preferencesError
-        if (error != null && !dialogOpen) snackbar.showSnackbar(error, duration = SnackbarDuration.Long)
-    }
-    LaunchedEffect(subscriptionState.subscriptionError, dialogOpen) {
-        val error = subscriptionState.subscriptionError
-        if (error != null && !dialogOpen) snackbar.showSnackbar(error, duration = SnackbarDuration.Long)
-    }
-    Box(Modifier.fillMaxSize()) {
+    desktopSingboxSnackbarEffects(importInputs.preferencesError, subscriptionState.subscriptionError, dialogOpen, snackbar)
     if (advanced) {
         val missingPin = selection.pinnedProfileId?.takeIf { id ->
             subscriptionState.subscriptions.none { group -> group.profiles.any { it.id == id } }
@@ -235,17 +223,11 @@ internal fun SingboxProfileSettingsScreen(
                 canPing = access.canProbe && subscriptionState.subscriptions.isNotEmpty(),
                 canRefresh = access.canEditSubscriptions && subscriptionState.subscriptions.any { !it.local },
                 commitTimeoutOnRelease = true,
-                menuActions = listOf(
-                    SingboxMainMenuAction("profile", desktopString("desktop_singbox_local_profile")),
-                    SingboxMainMenuAction("status", desktopString("desktop_singbox_status")),
-                ) + listOfNotNull(
-                    missingPin?.let {
-                        SingboxMainMenuAction("unpin", desktopString("saved_strategy_unpin"), access.canSelectAutomatic)
-                    },
-                ),
+                menuActions = desktopSingboxAdvancedMenu(importInputs, subscriptionState, selection, access, missingPin),
             ),
             labels = desktopSingboxAdvancedLabels(),
             extraDialogs = { DesktopSingboxDialogs(dialogs, inputs, actions) },
+            snackbarHostState = snackbar,
             onMenuAction = { action ->
                 when (action) {
                     "profile" -> dialogs.profileDialog = true
@@ -268,8 +250,9 @@ internal fun SingboxProfileSettingsScreen(
                 }
             },
         )
-    } else {
-        DesktopSingboxMain(
+        return
+    }
+    DesktopSingboxMain(
         modifier = modifier,
         scrollState = scrollState,
         inputs = inputs,
@@ -277,13 +260,50 @@ internal fun SingboxProfileSettingsScreen(
         onBack = navigation.onBack,
         onOpenAdvanced = navigation.onOpenAdvanced,
         dialogs = dialogs,
-        extraDialogs = {
-            DesktopSingboxDialogs(dialogs, inputs, actions)
-        },
-        )
+        extraDialogs = { DesktopSingboxDialogs(dialogs, inputs, actions) },
+        snackbarHostState = snackbar,
+    )
+}
+
+@Composable
+private fun desktopSingboxSnackbarEffects(
+    preferencesError: String?,
+    subscriptionError: String?,
+    dialogOpen: Boolean,
+    snackbar: SnackbarHostState,
+) {
+    LaunchedEffect(preferencesError, dialogOpen) {
+        if (preferencesError != null && !dialogOpen) snackbar.showSnackbar(preferencesError, duration = SnackbarDuration.Long)
     }
-    SnackbarHost(snackbar, modifier = Modifier.align(Alignment.BottomCenter))
+    LaunchedEffect(subscriptionError, dialogOpen) {
+        if (subscriptionError != null && !dialogOpen) snackbar.showSnackbar(subscriptionError, duration = SnackbarDuration.Long)
     }
+}
+
+@Composable
+private fun desktopSingboxAdvancedMenu(
+    imports: SingboxImportInputs,
+    state: SingboxSubscriptionState,
+    selection: SingboxSubscriptionSelection,
+    access: SingboxSettingsAccess,
+    missingPin: String?,
+): List<SingboxMainMenuAction> {
+    val chainNeedsPrimary = selection.selectedSubscriptionProfileId == null &&
+        (state.subscriptions.any { it.profiles.isNotEmpty() } || selection.chainProfileIds.isNotEmpty())
+    val hasRefreshStatus = state.refreshingSubscriptionId in
+        setOf(ALL_SUBSCRIPTIONS_REFRESH_ID, AUTO_SUBSCRIPTIONS_REFRESH_ID)
+    val hasStatusError = listOf(
+        state.subscriptionError, state.backgroundRefreshError, state.probe.error, state.tunStatusKey,
+    ).any { it != null }
+    val hasStatus = (selection.automaticSelected && selection.automaticUnavailable) || hasRefreshStatus ||
+        chainNeedsPrimary || selection.chainProfileIds.size >= MAX_SINGBOX_CHAIN_PROFILES || hasStatusError
+    return listOfNotNull(
+        if (imports.hasLocalProfile || imports.importError != null || imports.preferencesError != null) {
+            SingboxMainMenuAction("profile", desktopString("desktop_singbox_local_profile"))
+        } else null,
+        if (hasStatus) SingboxMainMenuAction("status", desktopString("desktop_singbox_status")) else null,
+        missingPin?.let { SingboxMainMenuAction("unpin", desktopString("saved_strategy_unpin"), access.canSelectAutomatic) },
+    )
 }
 
 @Composable
@@ -509,6 +529,7 @@ internal data class SingboxImportInputs(
     val savedProfileId: String?,
     val importError: String?,
     val preferencesError: String?,
+    val hasLocalProfile: Boolean = profile != null,
 )
 
 internal fun isMissingSelectedProfile(

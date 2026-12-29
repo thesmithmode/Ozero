@@ -597,8 +597,12 @@ class DesktopRoutingScreenActionsTest {
         assertFalse(state.config.groups.single().enabled)
     }
 
+}
+
+class DesktopRoutingLabelsTest {
     @Test
     fun `labels and summaries`() {
+        val now = Instant.parse("2026-12-14T10:00:00Z")
         assertEquals("Движок WARP", routingActionLabel(RoutingGroupAction.engine("warp")))
         assertEquals(
             listOf(

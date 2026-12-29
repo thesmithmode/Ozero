@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -34,8 +35,17 @@ import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.SINGBOX_AUTOMATIC_SELECTION_ID
 import ru.ozero.desktop.SINGBOX_PROFILE_ID_PREFIX
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.saveComparisonScreenshot
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+
+private fun screenshotImportInputs(profile: SingboxDesktopProfile?, error: String?) = SingboxImportInputs(
+    profile = profile,
+    profileId = profile?.let { "local" },
+    savedProfileId = null,
+    importError = error,
+    preferencesError = null,
+)
 
 @OptIn(ExperimentalTestApi::class)
 class SingboxSelectionComparisonScreenshotTest {
@@ -102,20 +112,13 @@ class SingboxSelectionComparisonScreenshotTest {
         val automaticGroup = mutableStateOf<String?>(null)
         val chainProfiles = mutableStateOf(listOf("berlin", "tokyo"))
         val pinnedProfile = mutableStateOf<String?>(null)
+        val localProfile = mutableStateOf<SingboxDesktopProfile?>(null)
+        val diagnostic = mutableStateOf<String?>(null)
+        val importError = mutableStateOf<String?>(null)
         val advanced = mutableStateOf(false)
         val excludedCountries = mutableStateOf<Map<String, Set<String>>>(emptyMap())
         val actions = mutableListOf<String>()
-        val group = DesktopSubscriptionGroup(
-            id = "fixture",
-            name = "Fixture subscription",
-            url = "https://example.org/sub",
-            unavailableChainNames = mapOf("missing" to "Paris"),
-            profiles = listOf(
-                DesktopSubscriptionProfile("primary", "Primary", "{}"),
-                DesktopSubscriptionProfile("berlin", "Berlin", "{}"),
-                DesktopSubscriptionProfile("tokyo", "Tokyo", "{}"),
-            ),
-        )
+        val group = desktopChainFixture()
         setContent {
             OzeroDesktopTheme(languageTag = "en") {
                 Surface(
@@ -129,17 +132,13 @@ class SingboxSelectionComparisonScreenshotTest {
                             onOpenAdvanced = { advanced.value = true },
                             onAdvancedBack = { advanced.value = false },
                         ),
-                        importInputs = SingboxImportInputs(
-                            profile = null,
-                            profileId = null,
-                            savedProfileId = null,
-                            importError = null,
-                            preferencesError = null,
-                        ),
+                        importInputs = screenshotImportInputs(localProfile.value, importError.value),
                         connectionSnapshot = SingboxDesktopConnection.Snapshot(
                             DesktopVpnController.State.STOPPED, false, false, null,
                         ),
-                        subscriptionState = SingboxSubscriptionState(subscriptions = listOf(group)),
+                        subscriptionState = SingboxSubscriptionState(
+                            subscriptions = listOf(group), subscriptionError = diagnostic.value,
+                        ),
                         selection = SingboxSubscriptionSelection(
                             selectedSubscriptionProfileId = if (pinnedProfile.value == "missing") {
                                 "missing"
@@ -172,23 +171,12 @@ class SingboxSelectionComparisonScreenshotTest {
             }
         }
         val viewport = onNodeWithTag("singbox_desktop_screen").assertIsDisplayed()
-        onNodeWithText("Sing-box").assertIsDisplayed()
-        onNodeWithText(
-            "Connects to the server with lowest ping, switches automatically when latency degrades",
-        ).assertDoesNotExist()
-        onNodeWithText("Sing-box → ByeDPI").assertIsDisplayed()
-        onNodeWithText("Fixture subscription").assertIsDisplayed()
-        toggleSingboxGroup(group.id)
-        onNodeWithTag("desktop-subscription-profile-fixture:primary").assertIsSelected()
-        onAllNodesWithText("Berlin").assertCountEquals(2)
-        onAllNodesWithText("Berlin")[0].assertIsDisplayed()
-        onAllNodesWithText("Berlin")[1].assertIsDisplayed()
-        onNodeWithTag("desktop-singbox-chain-berlin-down").assertIsDisplayed()
-        checkSingboxToolbar()
+        checkDesktopChainInitialState(group.id)
         saveComparisonScreenshot(viewport, "singbox-screen-360.png")
         checkMissingChain(chainProfiles, viewport)
         checkPinnedProfile(pinnedProfile, actions)
         checkMissingPinnedProfile(pinnedProfile, actions)
+        checkDesktopDialogs(localProfile, diagnostic, importError)
         toggleSingboxGroup(group.id)
         checkExcludedCountry(excludedCountries, actions)
         onNodeWithTag("singbox_bye_dpi_chain").performClick()
@@ -198,6 +186,34 @@ class SingboxSelectionComparisonScreenshotTest {
         assertEquals(listOf("pin:primary:true", "auto:fixture"), actions)
         checkAutomaticGroup(group.id)
         saveComparisonScreenshot(viewport, "singbox-group-auto-360.png")
+    }
+
+    private fun desktopChainFixture() = DesktopSubscriptionGroup(
+        id = "fixture",
+        name = "Fixture subscription",
+        url = "https://example.org/sub",
+        unavailableChainNames = mapOf("missing" to "Paris"),
+        profiles = listOf(
+            DesktopSubscriptionProfile("primary", "Primary", "{}"),
+            DesktopSubscriptionProfile("berlin", "Berlin", "{}"),
+            DesktopSubscriptionProfile("tokyo", "Tokyo", "{}"),
+        ),
+    )
+
+    private fun ComposeUiTest.checkDesktopChainInitialState(groupId: String) {
+        onNodeWithText("Sing-box").assertIsDisplayed()
+        onNodeWithText(
+            "Connects to the server with lowest ping, switches automatically when latency degrades",
+        ).assertDoesNotExist()
+        onNodeWithText("Sing-box → ByeDPI").assertIsDisplayed()
+        onNodeWithText("Fixture subscription").assertIsDisplayed()
+        toggleSingboxGroup(groupId)
+        onNodeWithTag("desktop-subscription-profile-fixture:primary").assertIsSelected()
+        onAllNodesWithText("Berlin").assertCountEquals(2)
+        onAllNodesWithText("Berlin")[0].assertIsDisplayed()
+        onAllNodesWithText("Berlin")[1].assertIsDisplayed()
+        onNodeWithTag("desktop-singbox-chain-berlin-down").assertIsDisplayed()
+        checkSingboxToolbar()
     }
 
     @Test

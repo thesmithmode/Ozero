@@ -180,17 +180,7 @@ class DesktopSettingsScreenBranchMatrixTest {
             }
         }
 
-        openSingboxAdvancedMenu()
-        onNodeWithText("Состояние").performClick()
-        singboxText("Обновляются все подписки…").assertExists()
-        singboxText(
-            "Для цепочки сначала выберите основной " +
-                "профиль из подписки.",
-        ).assertExists()
-        onNodeWithText("Отмена").performClick()
-        onNodeWithTag("singbox_advanced_back").performClick()
-        verifySubscriptionDiagnostics(groups)
-        verifySubscriptionErrorMessages(groups.filter { it.lastRefreshErrorCode != null })
+        verifySingboxRefreshDiagnostics(groups)
 
         onNodeWithText("Обновить все").assertDoesNotExist()
         busyGroupId = AUTO_SUBSCRIPTIONS_REFRESH_ID
@@ -207,21 +197,41 @@ class DesktopSettingsScreenBranchMatrixTest {
         toggleSingboxGroup("chain-source")
         singboxText("Main profile").assertIsSelected().assertIsEnabled()
         singboxText("Звено 1").assertExists()
+        verifySingboxSavedProfile { savedProfileId = "main-profile" }
+
+        verifySingboxTlsAndDiagnostics(events)
+
+        verifySingboxShareLinkImport()
+    }
+
+    private fun ComposeUiTest.verifySingboxSavedProfile(save: () -> Unit) {
         openSingboxAdvancedMenu()
         onNodeWithText("Локальный профиль").performClick()
         onNodeWithText("Выбор сохранён").assertDoesNotExist()
         singboxText("Сохранить выбранный профиль").assertIsEnabled()
-
         singboxNode(androidx.compose.ui.test.hasTestTag("desktop-singbox-profile-actions")).performClick()
         onNodeWithText("Экспортировать JSON-профиль").performClick()
         onNodeWithText("Экспортировать профиль sing-box?").assertIsDisplayed()
         onAllNodesWithText("Отмена").let { it[it.fetchSemanticsNodes().lastIndex].performClick() }
-        savedProfileId = "main-profile"
+        save()
         waitForIdle()
         singboxText("Выбор сохранён").assertExists()
         onNodeWithText("Отмена").performClick()
         onNodeWithTag("singbox_advanced_back").performClick()
+    }
 
+    private fun ComposeUiTest.verifySingboxRefreshDiagnostics(groups: List<DesktopSubscriptionGroup>) {
+        openSingboxAdvancedMenu()
+        onNodeWithText("Состояние").performClick()
+        singboxText("Обновляются все подписки…").assertExists()
+        singboxText("Для цепочки сначала выберите основной профиль из подписки.").assertExists()
+        onNodeWithText("Отмена").performClick()
+        onNodeWithTag("singbox_advanced_back").performClick()
+        verifySubscriptionDiagnostics(groups)
+        verifySubscriptionErrorMessages(groups.filter { it.lastRefreshErrorCode != null })
+    }
+
+    private fun ComposeUiTest.verifySingboxTlsAndDiagnostics(events: List<String>) {
         onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG)
             .performScrollToKey("subscription:source-tls_certificate")
         onNodeWithTag("singbox-group-menu-source-tls_certificate").performClick()
@@ -243,8 +253,6 @@ class DesktopSettingsScreenBranchMatrixTest {
         singboxText("Global subscription diagnostic").assertExists()
         onNodeWithText("Отмена").performClick()
         onNodeWithTag("singbox_advanced_back").performClick()
-
-        verifySingboxShareLinkImport()
     }
 
     private fun ComposeUiTest.openSingboxAdvancedMenu() {

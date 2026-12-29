@@ -191,7 +191,12 @@ internal fun routingFeedbackText(message: String, languageTag: String): String =
     DesktopRoutingEditorState.SAVE_FAILED -> DesktopStrings.get("routing_region_save_failed", languageTag)
     "JSON превышает допустимый размер." -> ru.ozero.shared.routing.routingEditorText("json_size", languageTag)
     else -> {
-        val key = when (message) {
+        val key = routingFeedbackKey(message)
+        if (key == null) message else DesktopStrings.get("routing_feedback_$key", languageTag)
+    }
+}
+
+private fun routingFeedbackKey(message: String): String? = when (message) {
             DesktopRoutingEditorState.LOAD_FAILED -> "load"
             DesktopRoutingEditorState.INVALID_CHANGE -> "change"
             DesktopRoutingEditorState.EMPTY_GROUP_MESSAGE -> "empty"
@@ -206,9 +211,6 @@ internal fun routingFeedbackText(message: String, languageTag: String): String =
             "Укажите имя файла процесса." -> "process"
             "Укажите абсолютный путь к процессу." -> "path"
             else -> null
-        }
-        if (key == null) message else DesktopStrings.get("routing_feedback_$key", languageTag)
-    }
 }
 
 internal fun DesktopRoutingEditorState.checkPlatform(next: RoutingConfig) {

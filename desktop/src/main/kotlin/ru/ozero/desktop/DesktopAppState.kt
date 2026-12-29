@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import java.lang.ref.WeakReference
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.CompletableFuture
@@ -264,6 +265,7 @@ internal class DesktopAppState(
         }
     }
     var profile: SingboxDesktopProfile? by invalidatingConfigState(initialProfile)
+    var importedSingboxProfile: WeakReference<SingboxDesktopProfile>? by mutableStateOf(null)
 
     // Endpoint-based selection IDs survive edits; Save must reflect the committed config, not just the endpoint.
     var persistedLocalSingboxProfile by mutableStateOf(profile?.takeIf { userPreferences.isLocalSingboxSelection() })

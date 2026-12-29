@@ -24,6 +24,7 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopServices
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
+import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopGfVpnActions
 import ru.ozero.desktop.settings.DesktopGfVpnCatalogState
@@ -208,9 +209,24 @@ private fun DesktopAppState.AppSettingsSingbox(
             },
             importError = singboxImportError,
             preferencesError = profileSaveError,
+            hasLocalProfile = savedPreview != null ||
+                (profile != null && (!hasSubscriptionSelection || profile === importedSingboxProfile?.get())),
         ),
         connectionSnapshot = connectionSnapshot,
-        subscriptionState = SingboxSubscriptionState(
+        subscriptionState = singboxSubscriptionState(manualImportError),
+        subscriptionActions = singboxSubscriptionActions(),
+        selection = singboxSubscriptionSelection(autoPlan?.isFailure == true),
+        onSelectImportedProfile = ::selectImportedSingboxProfile,
+        onImport = importSingboxProfile,
+        onSaveSelection = {
+            val preview = savedPreview
+            if (profile == null && preview != null) saveSavedSingboxPreview(preview) else saveSingboxProfileSelection()
+        },
+        isCurrentImportedProfile = { candidate -> isCurrentSingboxPreview(candidate, savedPreview) },
+    )
+}
+
+private fun DesktopAppState.singboxSubscriptionState(manualImportError: String?) = SingboxSubscriptionState(
             subscriptions = subscriptionGroups,
             subscriptionStoreAvailable = subscriptionStoreAvailable,
             refreshingSubscriptionId = refreshingSubscriptionId,
@@ -238,9 +254,10 @@ private fun DesktopAppState.AppSettingsSingbox(
                 error = singboxProbeError,
                 timeoutSeconds = userPreferences.singboxProbeTimeoutSeconds,
             ),
-        ),
-        subscriptionActions = singboxSubscriptionActions(),
-        selection = SingboxSubscriptionSelection(
+    )
+
+private fun DesktopAppState.singboxSubscriptionSelection(automaticUnavailable: Boolean) =
+    SingboxSubscriptionSelection(
             byeDpiChainEnabled = userPreferences.desktopProxyChainEnabled,
             byeDpiChainAvailable = byeDpiCapabilities.availableForFullTunnel,
             onByeDpiChainChange = { enabled ->
@@ -270,18 +287,9 @@ private fun DesktopAppState.AppSettingsSingbox(
             onPinProfile = ::pinSingboxProfile,
             onUnpinMissingProfile = ::unpinSingboxProfile,
             automaticSelected = singboxAutomaticSelected,
-            automaticUnavailable = autoPlan?.isFailure == true,
+            automaticUnavailable = automaticUnavailable,
             onSelectAutomatic = { selectAutomaticSingbox() },
-        ),
-        onSelectImportedProfile = ::selectImportedSingboxProfile,
-        onImport = importSingboxProfile,
-        onSaveSelection = {
-            val preview = savedPreview
-            if (profile == null && preview != null) saveSavedSingboxPreview(preview) else saveSingboxProfileSelection()
-        },
-        isCurrentImportedProfile = { candidate -> isCurrentSingboxPreview(candidate, savedPreview) },
     )
-}
 
 @Composable
 private fun DesktopAppState.AppSettingsFptn(modifier: Modifier) {
@@ -396,22 +404,22 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
             !byeDpiOperationPending &&
             !proxyConnectionSnapshot.operationPending &&
             !byeDpiStrategyBlocksConnection,
-        onSaveSettings = { candidate ->
-            runCatching { byeDpiSettingsStore.save(candidate) }
-                .onSuccess {
-                    byeDpiSettings = candidate
-                    byeDpiSettingsError = null
-                }
-                .onFailure {
-                    byeDpiSettingsErrorMessage.setResource("desktop_pref_byedpi_save")
-                }
-        },
+        onSaveSettings = ::saveByeDpiScreenSettings,
         onConnect = connectByeDpi,
         onDisconnect = {
             cancelHomeSwitch()
             disconnectByeDpi()
         },
     )
+}
+
+private fun DesktopAppState.saveByeDpiScreenSettings(candidate: DesktopByeDpiSettings) {
+    runCatching { byeDpiSettingsStore.save(candidate) }
+        .onSuccess {
+            byeDpiSettings = candidate
+            byeDpiSettingsError = null
+        }
+        .onFailure { byeDpiSettingsErrorMessage.setResource("desktop_pref_byedpi_save") }
 }
 
 @Composable

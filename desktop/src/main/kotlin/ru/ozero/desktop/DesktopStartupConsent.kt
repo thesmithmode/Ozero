@@ -48,11 +48,15 @@ internal fun desktopStartupConsent(
         helper = helper,
         karing = karing,
         linuxIdentity = identity,
-        expectedRoute = confirmed?.takeIf { karing }?.copy(handoverManager = null)
-            ?: single.takeIf { registrationRequired && karing },
+        expectedRoute = expectedConsentRoute(confirmed, single, registrationRequired, karing),
         releasedRoute = confirmed ?: single,
     )
 }
+
+private fun expectedConsentRoute(
+    confirmed: DesktopVpnRouteOwner?, single: DesktopVpnRouteOwner?, registrationRequired: Boolean, karing: Boolean,
+): DesktopVpnRouteOwner? = confirmed?.takeIf { karing }?.copy(handoverManager = null)
+    ?: single.takeIf { registrationRequired && karing }
 
 private val linuxManagers = setOf("network-manager", "systemd-openvpn", "systemd-wg-quick", "systemd-awg-quick")
 
