@@ -33,6 +33,39 @@ private const val RESOURCES = "desktop/src/main/resources/"
 private data class Snapshot(val kotlin: Map<String, String>, val resources: Map<String, String>)
 private data class RequiredRoute(val path: String, val host: String, val target: String)
 
+private val homeRoutes = listOf(
+    RequiredRoute(
+        "${ANDROID}ru/ozero/app/ui/MainScreen.kt", "ExpertMainContent", "ru.ozero.app.ui.components.SharedHomeScreen",
+    ),
+    RequiredRoute(
+        "${DESKTOP}ru/ozero/desktop/DesktopHomeScreen.kt", "HomePage", "ru.ozero.app.ui.components.SharedHomeScreen",
+    ),
+    RequiredRoute(
+        "${SHARED}ru/ozero/app/ui/components/HomeLayout.kt", "SharedHomeScreen",
+        "ru.ozero.app.ui.components.CompactHomeLayout",
+    ),
+    RequiredRoute(
+        "${SHARED}ru/ozero/app/ui/components/HomeLayout.kt", "SharedHomeScreen",
+        "ru.ozero.app.ui.components.RegularHomeLayout",
+    ),
+    RequiredRoute(
+        "${SHARED}ru/ozero/app/ui/components/HomeLayout.kt", "CompactHomeLayout",
+        "ru.ozero.app.ui.components.HomeCards",
+    ),
+    RequiredRoute(
+        "${SHARED}ru/ozero/app/ui/components/HomeLayout.kt", "RegularHomeLayout",
+        "ru.ozero.app.ui.components.HomeCards",
+    ),
+    RequiredRoute(
+        "${SHARED}ru/ozero/app/ui/components/HomeLayout.kt", "HomeCards",
+        "ru.ozero.app.ui.components.HomeStatusCards",
+    ),
+    RequiredRoute(
+        "${SHARED}ru/ozero/app/ui/components/HomeStatus.kt", "HomeStatusCards",
+        "ru.ozero.app.ui.components.HomeIpCard",
+    ),
+)
+
 private fun warpRoutes(): List<RequiredRoute> {
     val engines = "ru.ozero.app.ui.settings.engines."
     val shared = "${SHARED}ru/ozero/app/ui/settings/engines/"
@@ -249,6 +282,13 @@ private class UiGuard(private val factory: KtPsiFactory) {
             .singleOrNull { it.name == "SharedHomeScreen" }
             ?: return listOf("missing shared home screen")
         val errors = mutableListOf<String>()
+        val owners = files.flatMap { (path, file) ->
+            file.declarations.filterIsInstance<KtNamedFunction>()
+                .filter { it.name == "SharedHomeScreen" }.map { path }
+        }
+        if (owners != listOf("${SHARED}ru/ozero/app/ui/components/HomeLayout.kt")) {
+            errors += "shared home screen must have one owner"
+        }
         if (home.valueParameters.singleOrNull { it.name == "status" }?.typeReference?.text !=
             "HomeConnectionStatusModel"
         ) {
@@ -512,6 +552,34 @@ class SharedUiArchitectureTest {
     }
 
     @Test
+    fun `home routes reject copies and disconnected IP card`() = withGuard { guard ->
+        val original = current()
+        assertTrue(guard.homeStatusOwnership(original).isEmpty())
+        assertTrue(guard.missingRequiredRoutes(original, homeRoutes).isEmpty())
+        homeRoutes.forEach { route ->
+            val source = original.kotlin.getValue(route.path)
+            val host = source.indexOf("fun ${route.host}(")
+            assertTrue(host >= 0, route.host)
+            val target = route.target.substringAfterLast('.')
+            val suffix = source.substring(host)
+            val call = Regex("(?<!\\p{javaJavaIdentifierPart})${Regex.escape(target)}\\(")
+            val replaced = suffix.replaceFirst(call, "PlatformCopy(")
+            assertTrue(replaced != suffix, route.host)
+            val changed = source.substring(0, host) + replaced + "\n@Composable fun PlatformCopy() {}\n"
+            val mutated = original.copy(kotlin = original.kotlin + (route.path to changed))
+            assertTrue(guard.missingRequiredRoutes(mutated, listOf(route)).isNotEmpty(), route.host)
+        }
+        homeRoutes.take(2).forEach { route ->
+            val source = original.kotlin.getValue(route.path)
+            val copy = original.copy(
+                kotlin = original.kotlin + (route.path to (source + "\n@Composable fun SharedHomeScreen() {}\n")),
+            )
+            assertTrue(guard.homeStatusOwnership(copy).isNotEmpty(), route.host)
+            assertTrue(guard.missingRequiredRoutes(copy, listOf(route)).isNotEmpty(), route.host)
+        }
+    }
+
+    @Test
     fun `singbox adapter contains no platform layout`() = withGuard { guard ->
         val calls = guard.singboxAdapterLayoutCalls(current())
         assertTrue(calls.isEmpty(), calls.joinToString(", "))
@@ -589,11 +657,8 @@ class SharedUiArchitectureTest {
                 "settings/SettingsScreenFrame.kt", "SettingsScreenRenderer",
                 "ru.ozero.app.ui.settings.SettingsOverviewContent",
             ),
-            a("MainScreen.kt", "ExpertMainContent", "ru.ozero.app.ui.components.SharedHomeScreen"),
-            d("DesktopHomeScreen.kt", "HomePage", "ru.ozero.app.ui.components.SharedHomeScreen"),
             s("components/HomeLayout.kt", "CompactHomeLayout", "ru.ozero.app.ui.components.HomeConnectionStatus"),
             s("components/HomeLayout.kt", "RegularHomeLayout", "ru.ozero.app.ui.components.HomeConnectionStatus"),
-            s("components/HomeLayout.kt", "HomeCards", "ru.ozero.app.ui.components.HomeStatusCards"),
             s("components/HomeStatus.kt", "HomeStatusCards", "ru.ozero.app.ui.components.HomeTrafficCard"),
             s("components/HomeTrafficCard.kt", "HomeTrafficCard", "ru.ozero.app.ui.components.TrafficCard"),
             d(
@@ -601,7 +666,6 @@ class SharedUiArchitectureTest {
                 "ru.ozero.app.ui.components.HomeTrafficCard",
             ),
             a("MainScreen.kt", "IpInfoCard", "ru.ozero.app.ui.components.HomeIpCard"),
-            d("DesktopHomeScreen.kt", "DesktopIpInfoCard", "ru.ozero.app.ui.components.HomeIpCard"),
             a("settings/engines/GfVpnSettingsScreen.kt", "GfVpnSettingsScreen", engines + "gfVpnMainScreen"),
             d("settings/DesktopGfVpnSettingsScreen.kt", "DesktopGfVpnSettingsScreen", engines + "gfVpnMainScreen"),
             a(
@@ -688,7 +752,7 @@ class SharedUiArchitectureTest {
                 engines + "SingboxAdvancedScreen",
             ),
         )
-        val violations = guard.missingRequiredRoutes(current(), routes + warpRoutes() + fptnRoutes)
+        val violations = guard.missingRequiredRoutes(current(), routes + homeRoutes + warpRoutes() + fptnRoutes)
         assertTrue(violations.isEmpty(), violations.joinToString("\n"))
     }
 
