@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.LockSupport
 import ru.ozero.desktop.settings.parentBoundCommand
 import ru.ozero.desktop.settings.startParentBoundProcess
+import ru.ozero.desktop.windowsProcessLaunchFailureCode
 
 /**
  * Process-level adapter for a separately installed or bundled sing-box CLI.
@@ -235,7 +236,7 @@ class DesktopSingboxProcess(
             } catch (error: ValidationLaunchIOException) {
                 failStartup(
                     operation,
-                    "Could not launch config validation (${safeProcessFailure(error.original)}).",
+                    "Could not launch config validation (${safeProcessFailure(error.original, includePipe = true)}).",
                     config,
                 )
                 return false
@@ -637,10 +638,16 @@ private fun captureOutput(process: Process, onLine: (String) -> Unit = {}): Thre
 private class ValidationLaunchIOException(val original: IOException) : IOException()
 
 /** Retain only a bounded Windows error code; process errors can contain private paths. */
-internal fun safeProcessFailure(error: Exception): String {
+internal fun safeProcessFailure(error: Exception, includePipe: Boolean = false): String {
     val name = error.javaClass.simpleName
     val code = if (error is IOException) {
-        Regex("\\bCreateProcess error=([0-9]{1,5})(?:,|$)").find(error.message.orEmpty())
+        val parsed = windowsProcessLaunchFailureCode(error)
+        if (includePipe && parsed.startsWith("createpipe-error-")) {
+            return "$name; createpipe=${parsed.removePrefix("createpipe-error-")}"
+        }
+        val nestedCode = parsed.removePrefix("createprocess-error-").toIntOrNull()
+            ?.takeIf { it in 1..65_535 }
+        nestedCode ?: Regex("\\bCreateProcess error=([0-9]{1,5})(?:,|$)").find(error.message.orEmpty())
             ?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 1..65_535 }
     } else {
         null

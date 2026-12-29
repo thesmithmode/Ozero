@@ -29,6 +29,7 @@ class InstalledWindowsDirectSmokeTest {
             "Could not launch config validation (IOException; win32=193)." to "validation-launch-invalid-executable",
             "Could not launch config validation (IOException; win32=740)." to "validation-launch-elevation-required",
             "Could not launch config validation (IOException; win32=1234)." to "validation-launch-win32-other",
+            "Could not launch config validation (IOException; createpipe=87)." to "validation-launch-pipe",
             "Could not launch config validation (AccessDeniedException)." to "validation-launch-other-io",
             "Could not validate config (output; IOException)." to "validation-output-io",
             "Could not validate config (stdin-open; IOException)." to "validation-stdin-open-io",

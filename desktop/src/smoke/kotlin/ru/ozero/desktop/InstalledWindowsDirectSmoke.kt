@@ -156,6 +156,8 @@ internal object InstalledWindowsDirectSmoke {
     private fun stageForMessage(message: String?): String? {
         if (message == null) return null
         return fixedStages[message] ?: validationWin32Category(message) ?: when {
+            message.matches(Regex("Could not launch config validation \\(IOException; createpipe=[0-9]{1,10}\\)\\.")) ->
+                "validation-launch-pipe"
             message.matches(Regex("sing-box config rejected \\(exit -?[0-9]+\\)\\.")) -> "config-rejected"
             message.matches(Regex("sing-box exited during startup \\(exit -?[0-9]+\\)\\.")) -> "process-exit"
             message.matches(Regex("Could not validate config \\([A-Za-z0-9_]+\\)\\.")) -> "validation-error"

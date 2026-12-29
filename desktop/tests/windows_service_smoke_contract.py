@@ -196,7 +196,7 @@ class WindowsServiceSmokeChecks:
                         "package:warp-rollback-route-query-launch-failed-unknown",
                         "package:warp-installed-cleanup-attempt-1-failed",
                         *(f"package:direct-failed-{category}" for category in (
-                            "validation-launch-io", "validation-launch-access-denied",
+                            "validation-launch-io", "validation-launch-pipe", "validation-launch-access-denied",
                             "validation-launch-file-missing", "validation-launch-path-missing",
                             "validation-launch-invalid-executable", "validation-launch-elevation-required",
                             "validation-launch-win32-other", "validation-launch-other-io",
@@ -240,7 +240,8 @@ class WindowsServiceSmokeChecks:
         self.assertIn("package:warp-rollback-route-query-launch-failed-createprocess-error-5", summary)
         self.assertIn("package:warp-rollback-route-query-launch-failed-unknown", summary)
         for category in (
-            "validation-launch-io", "validation-launch-access-denied", "validation-launch-file-missing",
+            "validation-launch-io", "validation-launch-pipe", "validation-launch-access-denied",
+            "validation-launch-file-missing",
             "validation-launch-path-missing", "validation-launch-invalid-executable",
             "validation-launch-elevation-required", "validation-launch-win32-other", "validation-launch-other-io",
             "validation-output-io", "validation-stdin-open-io", "validation-stdin-write-io",

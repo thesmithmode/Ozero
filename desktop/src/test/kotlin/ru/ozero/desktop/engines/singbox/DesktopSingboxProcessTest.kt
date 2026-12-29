@@ -20,6 +20,27 @@ import org.junit.jupiter.api.io.TempDir
 
 class DesktopSingboxProcessTest {
     @Test
+    fun `validation launch preserves only bounded nested Windows process and pipe codes`(@TempDir directory: Path) {
+        val executable = Files.writeString(directory.resolve("sing-box"), "fixture")
+        executable.toFile().setExecutable(true)
+        for ((native, expected) in listOf(
+            "CreateProcess error=5, private path" to "win32=5",
+            "CreatePipe failed, error=87" to "createpipe=87",
+        )) {
+            val runtime = DesktopSingboxProcess(executable, processStarter = { builder ->
+                assertEquals(directory.toAbsolutePath().normalize().toFile(), builder.directory())
+                throw IOException("private command", IOException(native))
+            })
+            repeat(2) {
+                val result = runtime.start("{}", directory) as DesktopSingboxProcess.State.Failed
+                assertEquals("Could not launch config validation (IOException; $expected).", result.message)
+                assertTrue(Files.isDirectory(directory))
+            }
+            runtime.close()
+        }
+    }
+
+    @Test
     fun `Windows startup errors retain only a bounded code and never the command path`(@TempDir directory: Path) {
         val executable = Files.writeString(directory.resolve("sing-box"), "fixture")
         executable.toFile().setExecutable(true)
