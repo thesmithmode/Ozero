@@ -8,11 +8,18 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopCapabilities
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 
 internal class MainChainStartupTest : MainDesktopActionFixture() {
+    override val capabilities = if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+        ByeDpiDesktopCapabilities(true, true, true, "")
+    } else {
+        super.capabilities
+    }
+
     @ParameterizedTest
     @EnumSource(DesktopSplitTunnelMode::class)
     fun `a valid subscription chain stops at the selected runtime when the architecture is unsupported`(
@@ -31,6 +38,7 @@ internal class MainChainStartupTest : MainDesktopActionFixture() {
         }
         with(desktop) {
             val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
+            if (linux) assertTrue(usesLinuxStandaloneByeDpiPolicy())
             if (linux && splitMode == DesktopSplitTunnelMode.BYPASS_LAN) {
                 assertTrue(routingEditor.setPrivateDirect(true))
             }
