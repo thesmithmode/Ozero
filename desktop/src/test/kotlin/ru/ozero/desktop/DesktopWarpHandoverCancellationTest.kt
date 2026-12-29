@@ -7,6 +7,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -24,6 +25,7 @@ internal class DesktopWarpHandoverCancellationTest : MainDesktopActionFixture() 
     private val active = AtomicBoolean(true)
     private val events = CopyOnWriteArrayList<String>()
     private val starting = CountDownLatch(1)
+    private val networkChecks = AtomicInteger()
     private val release = CompletableFuture<DesktopWarpConnection.StartupOutcome>()
 
     override fun createWarpConnection() = DesktopWarpConnection(
@@ -44,6 +46,10 @@ internal class DesktopWarpHandoverCancellationTest : MainDesktopActionFixture() 
         desktop.warpProfiles = listOf(slot)
         desktop.preferredWarpProfileId = slot.id
         desktop.warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)
+        desktop.physicalNetwork = {
+            networkChecks.incrementAndGet()
+            listOf("fixture-network")
+        }
         desktop.takeoverRouteSnapshot = ::routes
         desktop.karingHandover = KaringHandover(
             linuxPreflight = { route.takeIf { active.get() } },
@@ -74,6 +80,7 @@ internal class DesktopWarpHandoverCancellationTest : MainDesktopActionFixture() 
         val retry = desktop.retryDesktopHandover(prompt)
         try {
             assertTrue(starting.await(5, TimeUnit.SECONDS))
+            assertTrue(networkChecks.get() >= 2)
             assertEquals(listOf("disconnect", "warp"), events.toList())
             assertTrue(desktop.autoConnectCoordinator.cancel())
         } finally {
