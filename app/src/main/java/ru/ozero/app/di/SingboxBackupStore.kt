@@ -153,17 +153,7 @@ class SingboxBackupStore @Inject constructor(
                 }
             }
         } catch (failure: Exception) {
-            if (staged) {
-                withContext(NonCancellable) {
-                    try {
-                        // A cancellation can be reported after Room commits; ask the durable owner.
-                        val committed = db.restoreCommitDao().latest() == token
-                        prefs.edit { SingboxRestoreRecovery.finish(it, token, committed) }
-                    } catch (rollbackFailure: Exception) {
-                        failure.addSuppressed(rollbackFailure)
-                    }
-                }
-            }
+            if (staged) recoverFailedRestore(token, failure)
             throw failure
         }
         // Both stores are committed. If journal housekeeping fails, startup will finish it.
@@ -171,6 +161,18 @@ class SingboxBackupStore @Inject constructor(
             prefs.edit { SingboxRestoreRecovery.finish(it, token, committed = true) }
         } catch (_: IOException) {
             // The committed selection is already current.
+        }
+    }
+
+    private suspend fun recoverFailedRestore(token: String, failure: Exception) {
+        withContext(NonCancellable) {
+            try {
+                // A cancellation can be reported after Room commits; ask the durable owner.
+                val committed = db.restoreCommitDao().latest() == token
+                prefs.edit { SingboxRestoreRecovery.finish(it, token, committed) }
+            } catch (rollbackFailure: Exception) {
+                failure.addSuppressed(rollbackFailure)
+            }
         }
     }
 
