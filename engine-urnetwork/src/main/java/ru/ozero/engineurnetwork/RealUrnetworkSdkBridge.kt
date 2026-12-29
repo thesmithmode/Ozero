@@ -143,10 +143,10 @@ class RealUrnetworkSdkBridge(
         } else {
             val space = try {
                 UrnetworkRuntime.ensure(app)
-            } catch (t: Throwable) {
-                PersistentLoggers.error(TAG, "runtime ensure failed: ${t.message}")
+            } catch (_: Throwable) {
+                PersistentLoggers.error(TAG, "runtime ensure failed")
                 cleanupOnFailure()
-                return UrnetworkSdkBridge.StartResult.Failed("runtime ensure failed: ${t.message}")
+                return UrnetworkSdkBridge.StartResult.Failed("runtime ensure failed")
             }
             val localState = space.asyncLocalState?.localState
             if (localState == null) {
@@ -167,10 +167,10 @@ class RealUrnetworkSdkBridge(
                     instanceId,
                     false,
                 )
-            } catch (t: Throwable) {
-                PersistentLoggers.error(TAG, "newDeviceLocalWithDefaults threw: ${t.message}")
+            } catch (_: Throwable) {
+                PersistentLoggers.error(TAG, "newDeviceLocalWithDefaults threw")
                 cleanupOnFailure()
-                return UrnetworkSdkBridge.StartResult.Failed("DeviceLocal init failed: ${t.message}")
+                return UrnetworkSdkBridge.StartResult.Failed("DeviceLocal init failed")
             }
             runCatching {
                 val keys = localState.provideSecretKeys

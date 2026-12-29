@@ -113,19 +113,19 @@ class EngineUrnetwork(
                     city = stored?.city,
                 )
                 runCatching { sdkBridge.setPreferredLocation(merged.normalized()) }
-                    .onFailure { PersistentLoggers.warn(TAG, "setPreferredLocation threw: ${it.message}") }
+                    .onFailure { PersistentLoggers.warn(TAG, "setPreferredLocation threw") }
                 val windowType = configStore.windowType().first()
                 val fixedIp = configStore.fixedIpSize().first()
                 val allowDirect = configStore.allowDirect().first()
                 runCatching { sdkBridge.applyPerformanceProfile(windowType, fixedIp, allowDirect) }
-                    .onFailure { PersistentLoggers.warn(TAG, "applyPerformanceProfile threw: ${it.message}") }
+                    .onFailure { PersistentLoggers.warn(TAG, "applyPerformanceProfile threw") }
                 runCatching { sdkBridge.setProvidePaused(false) }
-                    .onFailure { PersistentLoggers.warn(TAG, "setProvidePaused threw: ${it.message}") }
+                    .onFailure { PersistentLoggers.warn(TAG, "setProvidePaused threw") }
                 runCatching { sdkBridge.setProvideControlMode(UrnetworkProvideControlMode.ALWAYS) }
-                    .onFailure { PersistentLoggers.warn(TAG, "setProvideControlMode threw: ${it.message}") }
+                    .onFailure { PersistentLoggers.warn(TAG, "setProvideControlMode threw") }
                 val networkMode = configStore.provideNetworkMode().first()
                 runCatching { sdkBridge.setProvideNetworkMode(networkMode) }
-                    .onFailure { PersistentLoggers.warn(TAG, "setProvideNetworkMode threw: ${it.message}") }
+                    .onFailure { PersistentLoggers.warn(TAG, "setProvideNetworkMode threw") }
                 Log.i(
                     TAG,
                     "started OK preferred=${merged.summary()} " +
@@ -162,9 +162,9 @@ class EngineUrnetwork(
             EnginePlugin.RecoverResult.Success
         } catch (e: CancellationException) {
             throw e
-        } catch (t: Throwable) {
-            PersistentLoggers.warn(TAG, "recover threw: ${t.message}")
-            EnginePlugin.RecoverResult.Failed("recover: ${t.message}")
+        } catch (_: Throwable) {
+            PersistentLoggers.warn(TAG, "recover threw")
+            EnginePlugin.RecoverResult.Failed("recover failed")
         }
     }
 

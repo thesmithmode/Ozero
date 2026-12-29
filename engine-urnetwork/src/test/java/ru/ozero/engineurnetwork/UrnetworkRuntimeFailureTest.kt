@@ -37,6 +37,11 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.Test
+import ru.ozero.enginescore.EngineConfig
+import ru.ozero.enginescore.PersistentLogger
+import ru.ozero.enginescore.PersistentLoggers
+import ru.ozero.enginescore.StartResult
+import ru.ozero.enginescore.Upstream
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class UrnetworkRuntimeFailureTest {
@@ -65,12 +70,51 @@ class UrnetworkRuntimeFailureTest {
     fun `a failed storage lookup leaves browse and startup retryable`() = session {
         every { app.filesDir } throws failure
         assertFalse(bridge.initDeviceForLocations("session", ""))
-        assertEquals(UrnetworkSdkBridge.StartResult.Failed("runtime ensure failed: storage unavailable"), start())
+        assertEquals(UrnetworkSdkBridge.StartResult.Failed("runtime ensure failed"), start())
         assertFalse(bridge.isDeviceAvailable())
         assertNull(UrnetworkRuntime.manager())
         every { app.filesDir } returns File(".")
         assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
         assertTrue(bridge.isDeviceAvailable())
+    }
+
+    @Test
+    fun `startup failures retain their category without exposing SDK exception data`() = session {
+        val messages = mutableListOf<String>()
+        val errors = mutableListOf<Throwable>()
+        val previous = PersistentLoggers.instance
+        PersistentLoggers.instance = object : PersistentLogger {
+            override fun trace(tag: String, msg: String) = Unit
+            override fun debug(tag: String, msg: String) = Unit
+            override fun info(tag: String, msg: String) = Unit
+            override fun warn(tag: String, msg: String, t: Throwable?) {
+                messages.add(msg)
+                if (t != null) errors.add(t)
+            }
+            override fun error(tag: String, msg: String, t: Throwable?) {
+                messages.add(msg)
+                if (t != null) errors.add(t)
+            }
+        }
+        try {
+            val bootstrapper = mockk<UrnetworkJwtBootstrapper>()
+            coEvery { bootstrapper.ensureClientJwt() } returns UrnetworkJwtBootstrapper.Result.AlreadyPresent
+            val store = InMemoryUrnetworkConfigStore(UrnetworkConfig(byClientJwt = "fixture"))
+            val engine = EngineUrnetwork(store, bridge, bootstrapper)
+            every { app.filesDir } throws IllegalStateException("private-startup-secret")
+            val config = EngineConfig.Urnetwork(jwtToken = "")
+            assertEquals(StartResult.Failure("runtime ensure failed"), engine.start(config, Upstream.None))
+            every { app.filesDir } returns File(".")
+            val space = UrnetworkRuntime.ensure(app)
+            space.deviceFactory = { throw IllegalStateException("private-startup-secret") }
+            assertEquals(StartResult.Failure("DeviceLocal init failed"), engine.start(config, Upstream.None))
+            assertTrue(messages.any { it.contains("runtime ensure failed") })
+            assertTrue(messages.any { it.contains("DeviceLocal init failed") })
+            assertTrue(messages.none { it.contains("private-startup-secret") })
+            assertTrue(errors.isEmpty())
+        } finally {
+            PersistentLoggers.instance = previous
+        }
     }
 
     @Test

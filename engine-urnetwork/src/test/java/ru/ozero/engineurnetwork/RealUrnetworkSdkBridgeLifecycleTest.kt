@@ -646,7 +646,7 @@ internal class UrnetworkBridgeProfileAndAccountTest : UrnetworkBridgeFixture() {
         space.asyncLocalState.localState = LocalState()
         space.deviceFactory = { error("device rejected") }
         assertFalse(bridge.initDeviceForLocations("session", ""))
-        assertEquals(UrnetworkSdkBridge.StartResult.Failed("DeviceLocal init failed: device rejected"), start())
+        assertEquals(UrnetworkSdkBridge.StartResult.Failed("DeviceLocal init failed"), start())
         space.deviceFactory = { DeviceLocal(networkSpace = space).apply { controller = null } }
         assertEquals(UrnetworkSdkBridge.StartResult.Failed("ConnectViewController unavailable"), start())
         val failed = device

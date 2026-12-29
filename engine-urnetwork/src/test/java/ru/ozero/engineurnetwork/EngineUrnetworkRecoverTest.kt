@@ -18,7 +18,6 @@ import ru.ozero.enginescore.EnginePlugin
 import ru.ozero.enginescore.Upstream
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
-import kotlin.test.assertTrue
 
 class EngineUrnetworkRecoverTest {
 
@@ -129,7 +128,7 @@ class EngineUrnetworkRecoverTest {
         runCurrent()
         val result = engine.recover()
         assertIs<EnginePlugin.RecoverResult.Failed>(result)
-        assertTrue(result.reason.contains("sdk transient"), "reason должен содержать причину: ${result.reason}")
+        assertEquals("recover failed", result.reason)
         scope.cancel()
     }
 
