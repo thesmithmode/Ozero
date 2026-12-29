@@ -4,8 +4,6 @@ import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
 import ru.ozero.desktop.vpn.linux.linuxHelperInstallHint
 
-internal enum class WarpHostPlatform { LINUX, WINDOWS, UNSUPPORTED }
-
 internal fun currentWarpPlatform(): WarpHostPlatform {
     val osName = System.getProperty("os.name").orEmpty()
     val architecture = System.getProperty("os.arch").lowercase()

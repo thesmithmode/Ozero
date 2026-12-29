@@ -449,33 +449,14 @@ internal class WarpRoutedSocksServer(
                     if (request.port != 0 && packet.port != request.port) continue
                     clientEndpoint = source
                 }
-                // The advertised relay socket is IPv4 loopback; reject IPv6 UDP targets until an
-                // IPv6 relay socket can be advertised and observed on both desktop platforms.
-                val targets = resolve(decoded.host, decoded.port).filter { it.address is Inet4Address }
-                for (target in targets) {
-                    if (!isRouteActive()) break
-                    try {
-                        relay.send(DatagramPacket(decoded.payload, decoded.payload.size, target))
-                        remoteMappings.record(
-                            target,
-                            decoded.encodedAddress + byteArrayOf((target.port shr 8).toByte(), target.port.toByte()),
-                        )
-                        break // One datagram, one destination; do not fan out on a successful send.
-                    } catch (_: IOException) {
-                        Unit
-                    }
-                }
+                sendWarpUdpTargets(relay, decoded, remoteMappings, ::resolve, ::isRouteActive)
             } else {
                 val encodedAddress = remoteMappings.replyAddress(source) ?: continue
                 if (!isRouteActive()) return
                 val frame = byteArrayOf(0, 0, 0) + encodedAddress +
                     packet.data.copyOfRange(packet.offset, packet.offset + packet.length)
                 val destination = clientEndpoint ?: continue
-                try {
-                    relay.send(DatagramPacket(frame, frame.size, destination))
-                } catch (_: IOException) {
-                    return
-                }
+                if (!sendWarpUdpReply(relay, frame, destination)) return
             }
         }
     }
