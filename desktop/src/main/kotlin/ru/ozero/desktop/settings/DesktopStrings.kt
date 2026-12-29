@@ -39,6 +39,7 @@ internal object DesktopStrings {
     }
 
     fun get(name: String, languageTag: String, vararg args: Any): String {
+        desktopWindowsServiceLabels[name]?.let { labels -> return labels[languageTag] ?: labels.getValue("en") }
         desktopLabels[name]?.let {
             val value = it[languageTag] ?: it.getValue("en")
             return if (args.isEmpty()) value else String.format(Locale.forLanguageTag(languageTag), value, *args)
@@ -56,6 +57,10 @@ internal object DesktopStrings {
 
     /** For resources whose default XML is Russian and every translation is mandatory. */
     fun getExact(name: String, languageTag: String): String {
+        desktopWindowsServiceLabels[name]?.let { labels ->
+            return labels[languageTag]?.takeIf(String::isNotBlank)
+                ?: error("Missing desktop translation: $languageTag/$name")
+        }
         val source = if (languageTag == "ru") DEFAULT_QUALIFIER else qualifier(languageTag)
         return table(source)[name]?.takeIf(String::isNotBlank)
             ?: error("Missing Android translation: $source/$name")

@@ -32,6 +32,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 import ru.ozero.desktop.engines.warp.DesktopWarpSupport
+import ru.ozero.desktop.settings.desktopString
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 
 internal const val OZERO_RELEASES_URL = "https://github.com/thesmithmode/Ozero/releases"
@@ -152,7 +153,6 @@ internal fun WindowsNetworkServiceHelpHost(
                 problem = problem,
                 onRetry = onRetry,
                 onDismiss = { visible = false },
-                russian = languageTag == "ru",
             )
         }
     }
@@ -164,15 +164,14 @@ internal fun WindowsNetworkServiceHelpDialog(
     problem: WindowsServiceProblem?,
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
-    russian: Boolean,
 ) {
     val uriHandler = LocalUriHandler.current
     var linkFailed by remember { mutableStateOf(false) }
     val checking = support.state == DesktopWarpRuntimeState.CHECKING
-    val status = windowsServiceStatusText(support, problem, russian)
+    val status = windowsServiceStatusText(support, problem)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (russian) "Сетевая служба Windows" else "Windows network service") },
+        title = { Text(desktopString("desktop_windows_service_title")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(status)
@@ -180,11 +179,7 @@ internal fun WindowsNetworkServiceHelpDialog(
                     DesktopWarpSupport.WINDOWS_SERVICE_CHECK_BUSY in support.missingRequirements
                 ) {
                     Text(
-                        text(
-                            russian,
-                            "Проверка не завершилась вовремя. Если она ещё выполняется, подождите перед повтором.",
-                            "The check timed out. If it is still running, wait before trying again.",
-                        ),
+                        desktopString("desktop_windows_service_timeout"),
                     )
                 }
                 Spacer(Modifier.height(12.dp))
@@ -192,22 +187,18 @@ internal fun WindowsNetworkServiceHelpDialog(
                     support.platform == DesktopWarpPlatform.WINDOWS_X64 &&
                     DesktopWarpSupport.WINDOWS_SERVICE_UNAVAILABLE !in support.missingRequirements
                 ) {
-                    Text(text(russian, "Можно вернуться к подключению.", "You can return to your connection."))
+                    Text(desktopString("desktop_windows_service_return"))
                 } else {
-                    Text(windowsServiceInstructions(russian))
+                    Text(desktopString("desktop_windows_service_instructions"))
                 }
                 TextButton(
                     onClick = { linkFailed = runCatching { uriHandler.openUri(OZERO_RELEASES_URL) }.isFailure },
                 ) {
-                    Text(if (russian) "Официальные релизы Ozero" else "Official Ozero releases")
+                    Text(desktopString("desktop_windows_service_releases"))
                 }
                 if (linkFailed) {
                     Text(
-                        text(
-                            russian,
-                            "Не удалось открыть браузер. Скопируйте адрес:",
-                            "Could not open the browser. Copy this address:",
-                        ),
+                        desktopString("desktop_windows_service_browser_failed"),
                     )
                     SelectionContainer { Text(OZERO_RELEASES_URL) }
                 }
@@ -215,51 +206,33 @@ internal fun WindowsNetworkServiceHelpDialog(
         },
         confirmButton = {
             Button(onClick = onRetry, enabled = !checking && support.platform == DesktopWarpPlatform.WINDOWS_X64) {
-                Text(if (russian) "Проверить снова" else "Check again")
+                Text(desktopString("desktop_windows_service_retry"))
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(if (russian) "Закрыть" else "Close") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(desktopString("warp_info_close")) } },
     )
 }
 
+@Composable
 private fun windowsServiceStatusText(
     support: DesktopWarpRuntimeSupport,
     problem: WindowsServiceProblem?,
-    russian: Boolean,
 ): String = when {
     support.state == DesktopWarpRuntimeState.CHECKING ->
-        text(russian, "Проверяем службу…", "Checking the service…")
+        desktopString("desktop_windows_service_status_checking")
     support.platform != DesktopWarpPlatform.WINDOWS_X64 ->
-        text(russian, "Проверка службы для этой платформы недоступна.", "Service check unavailable on this platform.")
+        desktopString("desktop_windows_service_status_platform")
     DesktopWarpSupport.WINDOWS_SERVICE_UNAVAILABLE !in support.missingRequirements ->
-        text(russian, "Служба отвечает на проверку Ozero.", "The service passed Ozero's health check.")
-    problem == null -> text(russian, "Уточняем состояние службы…", "Checking the Windows service status…")
+        desktopString("desktop_windows_service_status_ready")
+    problem == null -> desktopString("desktop_windows_service_status_inspecting")
     problem == WindowsServiceProblem.MISSING ->
-        text(russian, "Сетевая служба Ozero не установлена.", "The Ozero network service is not installed.")
+        desktopString("desktop_windows_service_status_missing")
     problem == WindowsServiceProblem.STOPPED ->
-        text(russian, "Сетевая служба Ozero остановлена.", "The Ozero network service is stopped.")
+        desktopString("desktop_windows_service_status_stopped")
     problem == WindowsServiceProblem.PAUSED ->
-        text(russian, "Сетевая служба Ozero приостановлена.", "The Ozero network service is paused.")
+        desktopString("desktop_windows_service_status_paused")
     problem == WindowsServiceProblem.STARTING ->
-        text(russian, "Служба меняет состояние. Подождите и повторите проверку.", "Wait and check the service again.")
-    problem == WindowsServiceProblem.UNREACHABLE -> text(
-        russian,
-        "Служба запущена, но Ozero не удалось проверить соединение с ней.",
-        "The service is running, but Ozero could not verify its connection.",
-    )
-    else -> text(russian, "Не удалось определить состояние службы Windows.", "The Windows service status is unknown.")
+        desktopString("desktop_windows_service_status_starting")
+    problem == WindowsServiceProblem.UNREACHABLE -> desktopString("desktop_windows_service_status_unreachable")
+    else -> desktopString("desktop_windows_service_status_unknown")
 }
-
-private fun windowsServiceInstructions(russian: Boolean): String = if (russian) {
-    "Для VPN нужна установленная сетевая служба. В «Службах» Windows проверьте Ozero Network Broker. " +
-        "Откройте официальные релизы Ozero и найдите сборку с подписанной службой. " +
-        "Обычный установщик может её не содержать; если пакета нет, обратитесь к разработчику. " +
-        "После установки или запуска службы вернитесь сюда и повторите проверку."
-} else {
-    "VPN requires the installed network service. Check Ozero Network Broker in Windows Services. " +
-        "Visit the official Ozero releases and look for a build with the signed service. " +
-        "The regular installer may not contain it; contact the developer if no suitable package is available. " +
-        "After installing or starting the service, return here and check again."
-}
-
-private fun text(russian: Boolean, ru: String, en: String): String = if (russian) ru else en

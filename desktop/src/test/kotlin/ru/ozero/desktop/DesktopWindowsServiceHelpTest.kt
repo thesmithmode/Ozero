@@ -104,7 +104,6 @@ class DesktopWindowsServiceHelpTest {
                     problem = WindowsServiceProblem.STOPPED,
                     onRetry = {},
                     onDismiss = {},
-                    russian = true,
                 )
             }
         }
@@ -128,7 +127,6 @@ class DesktopWindowsServiceHelpTest {
                         problem = WindowsServiceProblem.MISSING,
                         onRetry = {},
                         onDismiss = {},
-                        russian = true,
                     )
                 }
             }
