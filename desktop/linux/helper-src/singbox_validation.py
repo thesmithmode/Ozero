@@ -16,20 +16,22 @@ def validate_singbox_match_values(field, values):
             raise HelperError("sing-box policy private-network rule is invalid")
         return
     if field in SINGBOX_INTEGER_MATCH_FIELDS:
-        if (
-            not isinstance(values, list)
-            or not values
-            or len(values) > SINGBOX_MAX_MATCH_VALUES
-            or any(type(item) is not int or not 0 <= item <= SINGBOX_INTEGER_MATCH_FIELDS[field] for item in values)
-        ):
-            raise HelperError("sing-box policy numeric match list is invalid")
+        validate_singbox_integer_matches(field, values)
         return
+    validate_singbox_named_match_values(field, values)
+    if not isinstance(values, list) or not values or len(values) > SINGBOX_MAX_MATCH_VALUES:
+        raise HelperError("sing-box policy match list is invalid")
+    validate_singbox_string_matches(field, values)
+
+
+def validate_singbox_named_match_values(field, values):
     if field == "network" and (not isinstance(values, list) or not set(values) <= {"tcp", "udp"} or not values):
         raise HelperError("sing-box policy network rule is invalid")
     if field == "protocol" and (not isinstance(values, list) or not set(values) <= SINGBOX_SNIFF_PROTOCOLS or not values):
         raise HelperError("sing-box policy protocol rule is invalid")
-    if not isinstance(values, list) or not values or len(values) > SINGBOX_MAX_MATCH_VALUES:
-        raise HelperError("sing-box policy match list is invalid")
+
+
+def validate_singbox_string_matches(field, values):
     for item in values:
         if not isinstance(item, str) or not item or len(item) > 4096 or "\x00" in item:
             raise HelperError("sing-box policy match value is invalid")
@@ -38,6 +40,16 @@ def validate_singbox_match_values(field, values):
                 ipaddress.ip_network(item, strict=False)
             except ValueError:
                 raise HelperError("sing-box policy IP rule is invalid") from None
+
+
+def validate_singbox_integer_matches(field, values):
+    if (
+        not isinstance(values, list)
+        or not values
+        or len(values) > SINGBOX_MAX_MATCH_VALUES
+        or any(type(item) is not int or not 0 <= item <= SINGBOX_INTEGER_MATCH_FIELDS[field] for item in values)
+    ):
+        raise HelperError("sing-box policy numeric match list is invalid")
 
 
 def validate_singbox_rule_set_path(path):
@@ -102,6 +114,10 @@ def validate_singbox_dns_server(server, dial_fields):
                 or type(server["server_port"]) is not int or server["server_port"] != 53):
             raise HelperError("sing-box policy DNS server is invalid")
         return None
+    return validate_singbox_https_dns_server(server, base)
+
+
+def validate_singbox_https_dns_server(server, base):
     require_exact_keys(server, base | {"path", "tls"}, "sing-box policy DNS server is invalid")
     providers = {
         "1.1.1.1": "cloudflare-dns.com",
@@ -150,21 +166,27 @@ def validate_singbox_dns_rules(rules, fakeip_tag, direct_dns_tag, rule_set_tags)
                 raise HelperError("sing-box policy DNS rules must end with a catch-all")
             continue
         if predicates == {"type", "mode", "rules"}:
-            validate_singbox_logical_rule(rule, SINGBOX_DNS_MATCH_FIELDS, rule_set_tags)
-            # The compiler emits one predicate per child. Multiple domain fields in
-            # a default sing-box rule are ORed, so accepting them here could broaden
-            # a direct-DNS match beyond the intended conjunction.
-            children = rule["rules"]
-            if any(len(child) != 1 for child in children) or len({next(iter(child)) for child in children}) != len(children):
-                raise HelperError("sing-box logical DNS rule is invalid")
+            validate_singbox_logical_dns_rule(rule, rule_set_tags)
             continue
-        if len(predicates) != 1 or not predicates <= SINGBOX_DNS_MATCH_FIELDS:
-            raise HelperError("sing-box policy DNS rule is unsupported")
-        for field in predicates:
-            if field == "rule_set":
-                validate_singbox_rule_set_references(rule[field], rule_set_tags)
-            else:
-                validate_singbox_match_values(field, rule[field])
+        validate_singbox_dns_predicate(rule, predicates, rule_set_tags)
+
+
+def validate_singbox_dns_predicate(rule, predicates, rule_set_tags):
+    if len(predicates) != 1 or not predicates <= SINGBOX_DNS_MATCH_FIELDS:
+        raise HelperError("sing-box policy DNS rule is unsupported")
+    for field in predicates:
+        if field == "rule_set":
+            validate_singbox_rule_set_references(rule[field], rule_set_tags)
+        else:
+            validate_singbox_match_values(field, rule[field])
+
+
+def validate_singbox_logical_dns_rule(rule, rule_set_tags):
+    validate_singbox_logical_rule(rule, SINGBOX_DNS_MATCH_FIELDS, rule_set_tags)
+    # Multiple domain fields in a default rule are ORed, broadening a direct-DNS match.
+    children = rule["rules"]
+    if any(len(child) != 1 for child in children) or len({next(iter(child)) for child in children}) != len(children):
+        raise HelperError("sing-box logical DNS rule is invalid")
 
 
 def materialize_policy_direct_mark(config):
@@ -202,35 +224,9 @@ def materialize_singbox_rule_sets(config_json, uid, fingerprints=None):
         for rule_set in rule_sets:
             path = rule_set["path"]
             if os.path.dirname(path) == SINGBOX_BUNDLED_RULE_SET_DIRECTORY:
-                if fingerprints is not None:
-                    try:
-                        for directory in ("/usr/lib", "/usr/lib/ozero", SINGBOX_BUNDLED_RULE_SET_DIRECTORY):
-                            validate_root_directory(directory)
-                        fingerprints.append(file_sha256(path))
-                    except HelperError:
-                        raise HelperError("A packaged sing-box rule-set could not be verified") from None
+                fingerprint_packaged_singbox_rule_set(path, fingerprints)
                 continue
-            try:
-                source = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-            except OSError:
-                raise HelperError("A cached sing-box rule-set could not be opened") from None
-            try:
-                status = os.fstat(source)
-                if not stat.S_ISREG(status.st_mode) or status.st_uid != uid:
-                    raise HelperError("A cached sing-box rule-set is not a file of this user")
-                limit = min(SINGBOX_MAX_RULE_SET_BYTES, SINGBOX_MAX_RULE_SETS_TOTAL_BYTES - total_bytes)
-                if status.st_size > limit:
-                    raise HelperError("A cached sing-box rule-set exceeds the size limit")
-                data = bytearray()
-                while len(data) <= limit:
-                    chunk = os.read(source, min(65536, limit + 1 - len(data)))
-                    if not chunk:
-                        break
-                    data.extend(chunk)
-            finally:
-                os.close(source)
-            if len(data) > limit or not data.startswith(b"SRS"):
-                raise HelperError("A cached sing-box rule-set is invalid")
+            data = read_cached_singbox_rule_set(path, uid, total_bytes)
             total_bytes += len(data)
             if fingerprints is not None:
                 # This is the exact byte buffer copied to the sealed descriptor.
@@ -253,6 +249,41 @@ def materialize_singbox_rule_sets(config_json, uid, fingerprints=None):
             os.close(descriptor)
         raise
     return json.dumps(config, separators=(",", ":"), sort_keys=True), descriptors
+
+
+def fingerprint_packaged_singbox_rule_set(path, fingerprints):
+    if fingerprints is not None:
+        try:
+            for directory in ("/usr/lib", "/usr/lib/ozero", SINGBOX_BUNDLED_RULE_SET_DIRECTORY):
+                validate_root_directory(directory)
+            fingerprints.append(file_sha256(path))
+        except HelperError:
+            raise HelperError("A packaged sing-box rule-set could not be verified") from None
+
+
+def read_cached_singbox_rule_set(path, uid, total_bytes):
+    try:
+        source = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        raise HelperError("A cached sing-box rule-set could not be opened") from None
+    try:
+        status = os.fstat(source)
+        if not stat.S_ISREG(status.st_mode) or status.st_uid != uid:
+            raise HelperError("A cached sing-box rule-set is not a file of this user")
+        limit = min(SINGBOX_MAX_RULE_SET_BYTES, SINGBOX_MAX_RULE_SETS_TOTAL_BYTES - total_bytes)
+        if status.st_size > limit:
+            raise HelperError("A cached sing-box rule-set exceeds the size limit")
+        data = bytearray()
+        while len(data) <= limit:
+            chunk = os.read(source, min(65536, limit + 1 - len(data)))
+            if not chunk:
+                break
+            data.extend(chunk)
+    finally:
+        os.close(source)
+    if len(data) > limit or not data.startswith(b"SRS"):
+        raise HelperError("A cached sing-box rule-set is invalid")
+    return data
 
 
 def strip_singbox_dns_query_guards(rules, real_dns_tag):
@@ -556,40 +587,17 @@ def validate_singbox_run_leases(uid, bridge_interface, expected_addresses=None, 
         else:
             ensure_singbox_tun_interface(policy_tun_state, policy_tun_state)
     if "parentUuids" in policy_tun_state:
-        parents = policy_parent_ids(policy_tun_state)
-        requested = bridge_interface if isinstance(bridge_interface, list) else [bridge_interface]
-        if len(requested) != len(parents) or len(set(requested)) != len(requested) or None in requested:
-            raise HelperError("The sing-box Bridge interfaces must match the entire egress group")
-        states = [state for lease_id in parents if (state := read_state(lease_id)) is not None]
-        if (
-            len(states) != len(parents)
-            or set(requested) != {state["interfaceName"] for state in states}
-            or any(
-                state["uid"] != uid or state["phase"] != "active" or not native_policy_egress(state)
-                or not state.get("policyGroupId") or state["policyGroupId"] != states[0]["policyGroupId"]
-                for state in states
-            )
-        ):
-            raise HelperError("The sing-box Bridge interfaces must match the entire active egress group")
-        if any(
-            not active_interface(state["interfaceName"]) or not native_parent_identity_current(state)
-            for state in states
-        ):
-            raise HelperError("A grouped Bridge interface is no longer the active leased egress")
-        route_leases = [
-            state for lease_id in lease_files()
-            if (state := read_state(lease_id)) is not None and state["mode"] == "routes"
-            and state["uid"] == uid and state["phase"] == "active"
-            and state.get("tunnelUuid") == policy_tun_state["uuid"]
-        ]
-        expected = list(range(BRIDGE_TABLE_INDEX_BASE, BRIDGE_TABLE_INDEX_BASE + len(requested)))
-        if len(route_leases) != 1 or route_leases[0]["plan"]["bridgeRouteTables"] != expected:
-            raise HelperError("The sing-box Bridge route tables must already be reserved by the policy lease")
+        validate_singbox_group_leases(uid, bridge_interface, policy_tun_state)
         return policy_tun_state
     if isinstance(bridge_interface, list):
         raise HelperError("Multiple sing-box Bridge interfaces require a grouped policy lease")
     if bridge_interface is None:
         return policy_tun_state
+    validate_singbox_single_bridge_lease(uid, bridge_interface)
+    return policy_tun_state
+
+
+def validate_singbox_single_bridge_lease(uid, bridge_interface):
     for lease_id in lease_files():
         state = read_state(lease_id)
         if (
@@ -600,5 +608,45 @@ def validate_singbox_run_leases(uid, bridge_interface, expected_addresses=None, 
             and state.get("interfaceName") == bridge_interface
             and native_parent_identity_current(state)
         ):
-            return policy_tun_state
+            return
     raise HelperError("The sing-box Bridge interface is not an active Ozero engine lease of this user")
+
+
+def validate_singbox_group_leases(uid, bridge_interface, policy_tun_state):
+    parents = policy_parent_ids(policy_tun_state)
+    requested = bridge_interface if isinstance(bridge_interface, list) else [bridge_interface]
+    if len(requested) != len(parents) or len(set(requested)) != len(requested) or None in requested:
+        raise HelperError("The sing-box Bridge interfaces must match the entire egress group")
+    states = [state for lease_id in parents if (state := read_state(lease_id)) is not None]
+    validate_singbox_group_states(uid, parents, requested, states)
+    validate_singbox_group_route_leases(uid, policy_tun_state, requested)
+
+
+def validate_singbox_group_states(uid, parents, requested, states):
+    if (
+        len(states) != len(parents)
+        or set(requested) != {state["interfaceName"] for state in states}
+        or any(
+            state["uid"] != uid or state["phase"] != "active" or not native_policy_egress(state)
+            or not state.get("policyGroupId") or state["policyGroupId"] != states[0]["policyGroupId"]
+            for state in states
+        )
+    ):
+        raise HelperError("The sing-box Bridge interfaces must match the entire active egress group")
+    if any(
+        not active_interface(state["interfaceName"]) or not native_parent_identity_current(state)
+        for state in states
+    ):
+        raise HelperError("A grouped Bridge interface is no longer the active leased egress")
+
+
+def validate_singbox_group_route_leases(uid, policy_tun_state, requested):
+    route_leases = [
+        state for lease_id in lease_files()
+        if (state := read_state(lease_id)) is not None and state["mode"] == "routes"
+        and state["uid"] == uid and state["phase"] == "active"
+        and state.get("tunnelUuid") == policy_tun_state["uuid"]
+    ]
+    expected = list(range(BRIDGE_TABLE_INDEX_BASE, BRIDGE_TABLE_INDEX_BASE + len(requested)))
+    if len(route_leases) != 1 or route_leases[0]["plan"]["bridgeRouteTables"] != expected:
+        raise HelperError("The sing-box Bridge route tables must already be reserved by the policy lease")
