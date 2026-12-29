@@ -61,11 +61,13 @@ class VpnServiceLifecycleContractTest {
 
     @Test
     fun `attachTun success during stopping rolls back custom tun engine`() {
-        val coordinator = File(
+        val runtime = File(
             File(System.getProperty("user.dir") ?: "."),
-            "src/main/java/ru/ozero/commonvpn/StartSequenceCoordinator.kt",
+            "src/main/java/ru/ozero/commonvpn/StartChainRuntime.kt",
         ).readText()
-        val successBody = coordinator.substringAfter("TunAttachResult.Success ->")
+        assertTrue(runtime.contains("TunAttachResult.Success ->"))
+        assertTrue(runtime.contains("is TunAttachResult.Failure"))
+        val successBody = runtime.substringAfter("TunAttachResult.Success ->")
             .substringBefore("is TunAttachResult.Failure")
         assertTrue(
             successBody.contains("state.stopping.get()") &&

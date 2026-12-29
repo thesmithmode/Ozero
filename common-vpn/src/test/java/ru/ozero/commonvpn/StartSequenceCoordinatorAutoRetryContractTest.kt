@@ -36,7 +36,13 @@ class StartSequenceCoordinatorAutoRetryContractTest {
 
     @Test
     fun `intermediate auto candidate failures stay non terminal`() {
-        val runBody = source
+        val coordinator = File(
+            File(System.getProperty("user.dir") ?: "."),
+            "src/main/java/ru/ozero/commonvpn/StartSequenceCoordinator.kt",
+        ).readText()
+        assertTrue(coordinator.contains("suspend fun run("))
+        assertTrue(coordinator.contains("private suspend fun startSingleEngineCandidate("))
+        val runBody = coordinator
             .substringAfter("suspend fun run(")
             .substringBefore("private suspend fun startSingleEngineCandidate(")
         assertTrue(
