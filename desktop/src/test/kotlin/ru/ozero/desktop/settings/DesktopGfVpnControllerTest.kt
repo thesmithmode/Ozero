@@ -11,15 +11,18 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.DesktopLocalizedMessageState
 import ru.ozero.desktop.engines.gfvpn.GfVpnBackendSource
 import ru.ozero.desktop.engines.gfvpn.GfVpnCachedLink
 import ru.ozero.desktop.engines.gfvpn.GfVpnLatencyProbe
 import ru.ozero.desktop.engines.gfvpn.GfVpnNodeSelector
+import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshError
 import ru.ozero.desktop.engines.gfvpn.GfVpnShareLinks
 import ru.ozero.desktop.engines.gfvpn.GfVpnSubscriptionSource
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Catalog
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
+import ru.ozero.desktop.setGfVpnErrors
 
 class DesktopGfVpnControllerTest {
     @TempDir
@@ -181,7 +184,11 @@ class DesktopGfVpnControllerTest {
         )
         val requested = GfVpnV2Settings(subscriptionUrls = urls, selection = selected.key)
         val (result, warnings) = controller.refresh(requested).getOrThrow()
-        assertTrue(warnings.single().contains("Кэш gfVPN ограничен"))
+        val dropped = 1800 - result.cachedLinks.size
+        assertEquals(GfVpnRefreshError.CacheLimit(dropped), warnings.single())
+        val message = DesktopLocalizedMessageState { "ru" }
+        message.setGfVpnErrors(warnings)
+        assertEquals("Кэш gfVPN ограничен размером: пропущено серверов — $dropped.", message.value)
         assertTrue(Files.size(path) <= 4L * 1024 * 1024)
         assertTrue(result.cachedLinks.size < 1800)
         assertEquals(urls.map { "sub:$it" }.toSet(), result.cachedLinks.map { it.source }.toSet())
