@@ -13,6 +13,34 @@ import kotlin.test.assertEquals
 
 class SingboxProbeHistoryTest : SingboxProbeServiceTestFixture() {
     @Test
+    fun `confirmed failure pauses candidate until history expires or memory is recreated`() = runTest {
+        val dao = FakeProxyProfileDao()
+        val profiles = listOf(makeProfile(1, "first.example", 443), makeProfile(2, "second.example", 443))
+        var now = 0L
+        val memory = SingboxCandidateMemory(clock = { now }) { SingboxNetworkSnapshot("wifi", 1) }
+        val probe = BatchProbe().apply {
+            observed = RoutedProbeResult.Reason.REMOTE_CLOSED.profileProbeFailure()
+            finalResult = observed
+        }
+        val service = SingboxProbeService(
+            dao,
+            flowDataStore(MutableStateFlow<Preferences>(mutablePreferencesOf())),
+            probe,
+            candidateMemory = memory,
+        )
+
+        service.probeAndAutoSelect(listOf(profiles.last()), updateManualSelection = false)
+
+        assertEquals(listOf(profiles.first()), memory.prioritize(profiles, 2, false))
+        val recreated = SingboxCandidateMemory(clock = { now }) { SingboxNetworkSnapshot("wifi", 1) }
+        assertEquals(profiles, recreated.prioritize(profiles, 2, false))
+        now = 599_999_999_999L
+        assertEquals(listOf(profiles.first()), memory.prioritize(profiles, 2, false))
+        now = 600_000_000_000L
+        assertEquals(profiles, memory.prioritize(profiles, 2, false))
+    }
+
+    @Test
     fun `successful retry clears confirmed failure and restores auto candidate`() = runTest {
         val dao = FakeProxyProfileDao()
         val profiles = (1L..51L).map { makeProfile(it, "node$it.example", 443) }
