@@ -113,7 +113,9 @@ class SingboxBackupStoreFailureTest : SingboxBackupStoreTestFixture() {
                 groups.put(duplicate)
             },
             { doc -> doc.put("autoExcludedCountries", JSONObject().put("unknown", JSONArray().put("DE"))) },
-            { doc -> doc.put("autoExcludedCountries", JSONObject().put((group + 1).toString(), JSONArray().put("DE"))) },
+            { doc ->
+                doc.put("autoExcludedCountries", JSONObject().put((group + 1).toString(), JSONArray().put("DE")))
+            },
             { doc -> doc.put("autoExcludedCountries", JSONObject().put(group.toString(), JSONArray().put("de"))) },
             { doc -> doc.put("missingPinnedProfile", true) },
             { doc ->
