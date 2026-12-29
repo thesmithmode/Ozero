@@ -318,7 +318,10 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
     @Test
     fun `provider operations delegate to the guarded owner with shared session state`() {
         assertTrue(source.contains("UrnetworkProvideControl(deviceRef, running)"))
-        for (method in listOf("setProvidePaused", "isProvidePaused", "setProvideControlMode", "setProvideNetworkMode")) {
+        val methods = listOf(
+            "setProvidePaused", "isProvidePaused", "setProvideControlMode", "setProvideNetworkMode",
+        )
+        for (method in methods) {
             val block = source.substringAfter("override fun $method(").substringBefore("override fun ")
             assertTrue(block.contains("provideControl.$method("), "$method must delegate to provide control")
         }

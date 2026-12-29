@@ -210,5 +210,4 @@ class RealUrnetworkSdkBridgeListenersContractTest {
                 "и может перезаписывать localState.provideSecretKeys при будущих regeneration.",
         )
     }
-
 }
