@@ -153,12 +153,7 @@ class DesktopSettingsScreenBranchMatrixTest {
                             importError = "Import diagnostic",
                             preferencesError = "Preferences diagnostic",
                         ),
-                        connectionSnapshot = SingboxDesktopConnection.Snapshot(
-                            state = DesktopVpnController.State.STOPPED,
-                            operationPending = false,
-                            disconnecting = false,
-                            errorMessage = null,
-                        ),
+                        connectionSnapshot = stoppedSingboxConnection(),
                         subscriptionState = SingboxSubscriptionState(
                             subscriptions = groups,
                             subscriptionStoreAvailable = true,
@@ -192,23 +187,38 @@ class DesktopSettingsScreenBranchMatrixTest {
         onNodeWithText("Обновить все").assertDoesNotExist()
         busyGroupId = AUTO_SUBSCRIPTIONS_REFRESH_ID
         waitForIdle()
-        openSingboxAdvancedMenu()
-        onNodeWithText("Состояние").performClick()
-        singboxText("Выполняется автообновление подписок…").assertExists()
-        onNodeWithText("Отмена").performClick()
-        onNodeWithTag("singbox_advanced_back").performClick()
+        verifySingboxAutoRefresh()
 
         busyGroupId = null
         selectedProfileId = "main-profile"
         waitForIdle()
-        toggleSingboxGroup("chain-source")
-        singboxText("Main profile").assertIsSelected().assertIsEnabled()
-        singboxText("Звено 1").assertExists()
+        verifySingboxSelectedChain()
         verifySingboxSavedProfile { savedProfileId = "main-profile" }
 
         verifySingboxTlsAndDiagnostics(events)
 
         verifySingboxShareLinkImport(store)
+    }
+
+    private fun stoppedSingboxConnection() = SingboxDesktopConnection.Snapshot(
+        state = DesktopVpnController.State.STOPPED,
+        operationPending = false,
+        disconnecting = false,
+        errorMessage = null,
+    )
+
+    private fun ComposeUiTest.verifySingboxAutoRefresh() {
+        openSingboxAdvancedMenu()
+        onNodeWithText("Состояние").performClick()
+        singboxText("Выполняется автообновление подписок…").assertExists()
+        onNodeWithText("Отмена").performClick()
+        onNodeWithTag("singbox_advanced_back").performClick()
+    }
+
+    private fun ComposeUiTest.verifySingboxSelectedChain() {
+        toggleSingboxGroup("chain-source")
+        singboxText("Main profile").assertIsSelected().assertIsEnabled()
+        singboxText("Звено 1").assertExists()
     }
 
     private fun ComposeUiTest.verifySingboxSavedProfile(save: () -> Unit) {

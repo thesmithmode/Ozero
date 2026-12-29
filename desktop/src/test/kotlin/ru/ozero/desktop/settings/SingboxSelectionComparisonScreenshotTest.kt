@@ -9,8 +9,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -174,11 +175,7 @@ class SingboxSelectionComparisonScreenshotTest {
             }
         }
         val viewport = onNodeWithTag("singbox_desktop_screen").assertIsDisplayed()
-        checkDesktopChainInitialState(group.id)
-        saveComparisonScreenshot(viewport, "singbox-screen-360.png")
-        checkMissingChain(chainProfiles, viewport)
-        checkPinnedProfile(pinnedProfile, actions)
-        checkMissingPinnedProfile(pinnedProfile, actions)
+        checkDesktopChainAndPins(group.id, chainProfiles, pinnedProfile, actions, viewport)
         checkDesktopDialogs(localProfile, diagnostic, importError)
         toggleSingboxGroup(group.id)
         checkExcludedCountry(excludedCountries, actions)
@@ -188,6 +185,20 @@ class SingboxSelectionComparisonScreenshotTest {
         assertEquals(listOf("pin:primary:true", "auto:fixture"), actions)
         checkAutomaticGroup(group.id)
         saveComparisonScreenshot(viewport, "singbox-group-auto-360.png")
+    }
+
+    private fun ComposeUiTest.checkDesktopChainAndPins(
+        groupId: String,
+        chainProfiles: MutableState<List<String>>,
+        pinnedProfile: MutableState<String?>,
+        actions: MutableList<String>,
+        viewport: SemanticsNodeInteraction,
+    ) {
+        checkDesktopChainInitialState(groupId)
+        saveComparisonScreenshot(viewport, "singbox-screen-360.png")
+        checkMissingChain(chainProfiles, viewport)
+        checkPinnedProfile(pinnedProfile, actions)
+        checkMissingPinnedProfile(pinnedProfile, actions)
     }
 
     private fun ComposeUiTest.checkByeDpiChainEnabled(enabled: MutableState<Boolean>) {

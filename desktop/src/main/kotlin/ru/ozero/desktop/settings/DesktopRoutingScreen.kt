@@ -43,6 +43,7 @@ import ru.ozero.desktop.vpn.routing.RoutingCheckResult
 import ru.ozero.shared.routing.DesktopRoutingRegionBack
 import ru.ozero.shared.routing.LocalRoutingRegionBack
 import ru.ozero.shared.routing.RoutingGroupEditorTags
+import ru.ozero.shared.routing.RoutingGroupListItem
 import ru.ozero.shared.routing.RoutingPolicyDefaultLabels
 import ru.ozero.shared.routing.RoutingPolicyDefaultOptions
 import ru.ozero.shared.routing.RoutingPolicyDraftState
@@ -121,23 +122,7 @@ internal fun DesktopRoutingScreen(
         enabled = !state.saving,
         editor = editor,
         nameFieldModifier = Modifier.bringIntoViewRequester(editorNameField),
-        defaults = RoutingPolicyDefaultOptions(
-            engines = availableEngineIds.filterNot(::removedDesktopEngine),
-            transports = warpTransports,
-            directAllowed = state.directAllowed,
-            actionLabel = { routingActionLabel(it, regionLanguageTag) },
-            labels = RoutingPolicyDefaultLabels(
-                heading = routingEditorText("policy_default", regionLanguageTag),
-                privateLabel = routingEditorText("policy_private", regionLanguageTag),
-            ),
-            onFinalAction = { state.setFinal(it) },
-            onDnsProvider = { state.setDnsProvider(it) },
-            onPrivateDirect = { state.setPrivateDirect(it) },
-            actionModifier = {
-                Modifier.testTag(DesktopRoutingScreenTags.FINAL_ACTION + DesktopRoutingScreenTags.actionKey(it))
-            },
-            privateModifier = Modifier.testTag(DesktopRoutingScreenTags.PRIVATE_DIRECT),
-        ),
+        defaults = desktopRoutingDefaults(state, availableEngineIds, regionLanguageTag),
         presets = desktopRoutingPresets(state, editor, regionLanguageTag),
         groups = RoutingPolicyGroupOptions(
             engines = availableEngineIds.filterNot(::removedDesktopEngine),
@@ -148,18 +133,7 @@ internal fun DesktopRoutingScreen(
                 add = desktopString("routing_groups_add"),
                 priority = { DesktopStrings.get("routing_groups_priority", regionLanguageTag, it) },
                 summary = { item ->
-                    val group = item.group
-                    when {
-                        !state.directAllowed &&
-                            group.action.kind == RoutingGroupActionKind.DIRECT &&
-                            (editing?.original?.id != group.id ||
-                                editingError != DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE) ->
-                            routingFeedbackText(
-                                DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE, regionLanguageTag,
-                            )
-                        item.showDetails -> routingGroupSummary(group, regionLanguageTag)
-                        else -> ""
-                    }
+                    desktopRoutingGroupSummary(item, state, editing?.original?.id, editingError, regionLanguageTag)
                 },
                 action = { routingActionLabel(it, regionLanguageTag) },
                 editorTitle = desktopString("routing_group_editor_title"),
@@ -181,19 +155,7 @@ internal fun DesktopRoutingScreen(
             transports = warpTransports,
             errorText = { routingFeedbackText(it, regionLanguageTag) },
         ),
-        actions = RoutingPolicyGroupActions(
-            onToggle = { group, value -> state.setEnabled(group.id, value) },
-            onMove = { group, delta -> state.move(group.id, delta) },
-            onRemove = { group ->
-                state.remove(group.id)
-                state.config.groups.none { it.id == group.id }
-            },
-            onSave = { draft, isCreating ->
-                val error = saveDraft(state, draft, isCreating, regionLanguageTag)
-                editor.fail(error)
-                if (error == null) editor.cancel()
-            },
-        ),
+        actions = desktopRoutingGroupActions(state, editor, regionLanguageTag),
         slots = RoutingPolicyScreenSlots(
             header = {
                 RoutingScreenHeader(state, error, editingError, importError, selectedMode)
@@ -222,6 +184,64 @@ internal fun DesktopRoutingScreen(
         ),
     )
 }
+
+private fun desktopRoutingDefaults(
+    state: DesktopRoutingEditorState,
+    availableEngineIds: List<String>,
+    language: String,
+) = RoutingPolicyDefaultOptions(
+    engines = availableEngineIds.filterNot(::removedDesktopEngine),
+    transports = warpTransports,
+    directAllowed = state.directAllowed,
+    actionLabel = { routingActionLabel(it, language) },
+    labels = RoutingPolicyDefaultLabels(
+        heading = routingEditorText("policy_default", language),
+        privateLabel = routingEditorText("policy_private", language),
+    ),
+    onFinalAction = { state.setFinal(it) },
+    onDnsProvider = { state.setDnsProvider(it) },
+    onPrivateDirect = { state.setPrivateDirect(it) },
+    actionModifier = {
+        Modifier.testTag(DesktopRoutingScreenTags.FINAL_ACTION + DesktopRoutingScreenTags.actionKey(it))
+    },
+    privateModifier = Modifier.testTag(DesktopRoutingScreenTags.PRIVATE_DIRECT),
+)
+
+private fun desktopRoutingGroupSummary(
+    item: RoutingGroupListItem,
+    state: DesktopRoutingEditorState,
+    editingId: String?,
+    editingError: String?,
+    language: String,
+): String {
+    val group = item.group
+    return when {
+        !state.directAllowed &&
+            group.action.kind == RoutingGroupActionKind.DIRECT &&
+            (editingId != group.id || editingError != DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE) ->
+            routingFeedbackText(DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE, language)
+        item.showDetails -> routingGroupSummary(group, language)
+        else -> ""
+    }
+}
+
+private fun desktopRoutingGroupActions(
+    state: DesktopRoutingEditorState,
+    editor: RoutingPolicyDraftState,
+    language: String,
+) = RoutingPolicyGroupActions(
+    onToggle = { group, value -> state.setEnabled(group.id, value) },
+    onMove = { group, delta -> state.move(group.id, delta) },
+    onRemove = { group ->
+        state.remove(group.id)
+        state.config.groups.none { it.id == group.id }
+    },
+    onSave = { draft, isCreating ->
+        val error = saveDraft(state, draft, isCreating, language)
+        editor.fail(error)
+        if (error == null) editor.cancel()
+    },
+)
 
 private fun desktopRoutingPresets(
     state: DesktopRoutingEditorState,

@@ -7,6 +7,7 @@ import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.tooling.CompositionData
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -192,12 +193,6 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                 val appState = runOnIdle { data.rememberedAppState() }
                 onNode(hasText("Главная") and hasClickAction()).assertExists()
 
-                val destinations = listOf(
-                    "Auto-режим", "ByeDPI args", "DNS для TUN", "FPTN", "gfVPN",
-                    "Opera Proxy", "URnetwork", "WARP",
-                    "Sing-box", "Логи",
-                    "Статистика трафика", "Экспорт / Импорт", "Язык", "О приложении",
-                )
                 clickDock("Настройки")
                 assertTrue(onAllNodesWithText("Внешний вид").fetchSemanticsNodes().isEmpty())
                 assertTrue(onAllNodesWithText("Тема оформления").fetchSemanticsNodes().isEmpty())
@@ -208,39 +203,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                 assertTrue(onAllNodesWithText("Язык").fetchSemanticsNodes().isNotEmpty())
                 assertTrue(onAllNodesWithText("Режим интерфейса").fetchSemanticsNodes().isEmpty())
                 back()
-                for (destination in destinations) {
-                    println("navigation: $destination at ${System.currentTimeMillis()}")
-                    clickDock("Настройки")
-                    if (destination == "DNS для TUN") {
-                        clickText("Раздельное туннелирование")
-                        val dns = onAllNodesWithText(destination).filterToOne(hasClickAction() and !isSelectable())
-                        scrollToTarget(splitTunnelScroll, DESKTOP_SPLIT_TUNNEL_SCROLL_TAG, dns)
-                        dns.performSemanticsAction(SemanticsActions.OnClick)
-                        settle()
-                    } else {
-                        clickText(if (destination == "Статистика трафика") "История сессий" else destination)
-                    }
-                    val title = if (destination == "ByeDPI args") "ByeDPI" else destination
-                    assertTrue(onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty(), "Missing title: $title")
-                    if (destination == "gfVPN") {
-                        onAllNodesWithText(title).assertCountEquals(1)
-                        onNodeWithText("Встроенное стороннее ядро работает с правами приложения.").assertExists()
-                        onNodeWithText("Выбрать сервер Cyberportal").assertIsDisplayed()
-                        val empty = onNodeWithText("Добавьте ссылку на сервер или подписку.")
-                        scrollTo(appState.gfVpnSettingsScrollState, empty)
-                        empty.assertIsDisplayed()
-                    }
-                    if (destination == "DNS для TUN") {
-                        onNodeWithText(
-                            "Выбранный DNS используется для трафика через VPN в policy-TUN. Для правил DIRECT " +
-                                "используется отдельный DNS Яндекса.",
-                        )
-                            .assertIsDisplayed()
-                        onNodeWithText("DNS-сервер").assertIsDisplayed()
-                    }
-                    back()
-                    if (onAllNodesWithText("Главная").fetchSemanticsNodes().isEmpty()) back()
-                }
+                verifySettingsDestinations(splitTunnelScroll, appState.gfVpnSettingsScrollState)
 
                 clickDock("Параметры")
                 assertTrue(onAllNodesWithText("Auto-режим").fetchSemanticsNodes().isNotEmpty())
@@ -283,6 +246,46 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             }
         }
         assertTrue(Files.isDirectory(home))
+    }
+
+    private fun ComposeUiTest.verifySettingsDestinations(splitTunnelScroll: ScrollState, gfVpnScroll: LazyListState) {
+        val destinations = listOf(
+            "Auto-режим", "ByeDPI args", "DNS для TUN", "FPTN", "gfVPN",
+            "Opera Proxy", "URnetwork", "WARP", "Sing-box", "Логи",
+            "Статистика трафика", "Экспорт / Импорт", "Язык", "О приложении",
+        )
+        for (destination in destinations) {
+            println("navigation: $destination at ${System.currentTimeMillis()}")
+            clickDock("Настройки")
+            if (destination == "DNS для TUN") {
+                clickText("Раздельное туннелирование")
+                val dns = onAllNodesWithText(destination).filterToOne(hasClickAction() and !isSelectable())
+                scrollToTarget(splitTunnelScroll, DESKTOP_SPLIT_TUNNEL_SCROLL_TAG, dns)
+                dns.performSemanticsAction(SemanticsActions.OnClick)
+                settle()
+            } else {
+                clickText(if (destination == "Статистика трафика") "История сессий" else destination)
+            }
+            val title = if (destination == "ByeDPI args") "ByeDPI" else destination
+            assertTrue(onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty(), "Missing title: $title")
+            if (destination == "gfVPN") {
+                onAllNodesWithText(title).assertCountEquals(1)
+                onNodeWithText("Встроенное стороннее ядро работает с правами приложения.").assertExists()
+                onNodeWithText("Выбрать сервер Cyberportal").assertIsDisplayed()
+                val empty = onNodeWithText("Добавьте ссылку на сервер или подписку.")
+                scrollTo(gfVpnScroll, empty)
+                empty.assertIsDisplayed()
+            }
+            if (destination == "DNS для TUN") {
+                onNodeWithText(
+                    "Выбранный DNS используется для трафика через VPN в policy-TUN. Для правил DIRECT " +
+                        "используется отдельный DNS Яндекса.",
+                ).assertIsDisplayed()
+                onNodeWithText("DNS-сервер").assertIsDisplayed()
+            }
+            back()
+            if (onAllNodesWithText("Главная").fetchSemanticsNodes().isEmpty()) back()
+        }
     }
 
     @Test

@@ -214,20 +214,7 @@ internal fun SingboxProfileSettingsScreen(
         }
         SingboxAdvancedScreen(
             modifier = modifier,
-            state = SingboxAdvancedState(
-                sortByName = selection.sortSubscriptionProfilesByName,
-                dnsPresetId = dns.presetId,
-                dnsOptions = DnsPresets.ALL.map { it.id to it.name },
-                timeoutSeconds = subscriptionState.probe.timeoutSeconds,
-                canEdit = access.choicesAvailable && access.storeAvailable,
-                canRestore = access.canProbe,
-                canPing = access.canProbe && subscriptionState.subscriptions.isNotEmpty(),
-                canRefresh = access.canEditSubscriptions && subscriptionState.subscriptions.any { !it.local },
-                commitTimeoutOnRelease = true,
-                menuActions = desktopSingboxAdvancedMenu(
-                    importInputs, subscriptionState, selection, access, missingPin,
-                ),
-            ),
+            state = desktopSingboxAdvancedState(importInputs, subscriptionState, selection, access, dns, missingPin),
             labels = desktopSingboxAdvancedLabels(),
             extraDialogs = { DesktopSingboxDialogs(dialogs, inputs, actions) },
             snackbarHostState = snackbar,
@@ -267,6 +254,27 @@ internal fun SingboxProfileSettingsScreen(
         snackbarHostState = snackbar,
     )
 }
+
+@Composable
+private fun desktopSingboxAdvancedState(
+    imports: SingboxImportInputs,
+    state: SingboxSubscriptionState,
+    selection: SingboxSubscriptionSelection,
+    access: SingboxSettingsAccess,
+    dns: SingboxDnsSelection,
+    missingPin: String?,
+): SingboxAdvancedState = SingboxAdvancedState(
+    sortByName = selection.sortSubscriptionProfilesByName,
+    dnsPresetId = dns.presetId,
+    dnsOptions = DnsPresets.ALL.map { it.id to it.name },
+    timeoutSeconds = state.probe.timeoutSeconds,
+    canEdit = access.choicesAvailable && access.storeAvailable,
+    canRestore = access.canProbe,
+    canPing = access.canProbe && state.subscriptions.isNotEmpty(),
+    canRefresh = access.canEditSubscriptions && state.subscriptions.any { !it.local },
+    commitTimeoutOnRelease = true,
+    menuActions = desktopSingboxAdvancedMenu(imports, state, selection, access, missingPin),
+)
 
 @Composable
 private fun desktopSingboxAdvancedMenu(
