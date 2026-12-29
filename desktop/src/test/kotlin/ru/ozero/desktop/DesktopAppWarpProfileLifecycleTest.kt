@@ -85,46 +85,8 @@ class DesktopAppWarpProfileLifecycleTest {
                 openWarpSettings(settingsScroll)
                 assertWarpSelection("Home WARP")
 
-                val travelProfile = onAllNodesWithText("Travel WARP").filterToOne(isSelectable())
-                scrollToWarpTarget(travelProfile)
-                travelProfile.performSemanticsAction(SemanticsActions.OnClick)
-                settle()
-                assertWarpSelection("Travel WARP")
-                assertEquals("warp-profile-${second.id}", preferencesStore.load().selectedServerId)
-
-                val homeProfile = onAllNodesWithText("Home WARP").filterToOne(isSelectable())
-                scrollToWarpTarget(homeProfile)
-                homeProfile.performSemanticsAction(SemanticsActions.OnClick)
-                settle()
-                assertWarpSelection("Home WARP")
-
-                val edit = warpProfileAction("Home WARP", edit = true)
-                scrollToWarpTarget(edit)
-                edit.performClick()
-                settle()
-                onNodeWithTag("warp_edit_name").performTextReplacement("Discarded")
-                settle()
-                onNodeWithTag("warp_edit_back").assertIsDisplayed().performClick()
-                settle()
-                assertWarpSelection("Home WARP")
-                assertEquals(listOf(first.id, second.id), profileStore.load().map(DesktopWarpProfileSlot::id))
-                assertEquals(listOf(first.name, second.name), profileStore.load().map(DesktopWarpProfileSlot::name))
-
-                clickDeleteButton("Home WARP")
-                onNodeWithText("Удалить профиль?").assertDoesNotExist()
-                settle()
-                assertWarpSelection("Travel WARP")
-                assertEquals(listOf(second.id), profileStore.load().map(DesktopWarpProfileSlot::id))
-                assertEquals("warp-profile-${second.id}", preferencesStore.load().selectedServerId)
-
-                clickDeleteButton("Travel WARP")
-                onNodeWithText("Удалить профиль?").assertDoesNotExist()
-                settle()
-                val emptyMessage = onNodeWithText("Конфиг не сгенерирован")
-                scrollToWarpTarget(emptyMessage)
-                emptyMessage.assertIsDisplayed()
-                assertEquals(emptyList<DesktopWarpProfileSlot>(), profileStore.load())
-                assertEquals(null, preferencesStore.load().selectedServerId)
+                selectProfilesAndCancelEdit(first, second, profileStore, preferencesStore)
+                deleteProfiles(second, profileStore, preferencesStore)
             }
         }
 
@@ -146,6 +108,60 @@ class DesktopAppWarpProfileLifecycleTest {
                 assertEquals(null, preferencesStore.load().selectedServerId)
             }
         }
+    }
+
+    private fun ComposeUiTest.selectProfilesAndCancelEdit(
+        first: DesktopWarpProfileSlot,
+        second: DesktopWarpProfileSlot,
+        profileStore: DesktopWarpProfileStore,
+        preferencesStore: DesktopPreferencesStore,
+    ) {
+        val travelProfile = onAllNodesWithText("Travel WARP").filterToOne(isSelectable())
+        scrollToWarpTarget(travelProfile)
+        travelProfile.performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        assertWarpSelection("Travel WARP")
+        assertEquals("warp-profile-${second.id}", preferencesStore.load().selectedServerId)
+
+        val homeProfile = onAllNodesWithText("Home WARP").filterToOne(isSelectable())
+        scrollToWarpTarget(homeProfile)
+        homeProfile.performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        assertWarpSelection("Home WARP")
+
+        val edit = warpProfileAction("Home WARP", edit = true)
+        scrollToWarpTarget(edit)
+        edit.performClick()
+        settle()
+        onNodeWithTag("warp_edit_name").performTextReplacement("Discarded")
+        settle()
+        onNodeWithTag("warp_edit_back").assertIsDisplayed().performClick()
+        settle()
+        assertWarpSelection("Home WARP")
+        assertEquals(listOf(first.id, second.id), profileStore.load().map(DesktopWarpProfileSlot::id))
+        assertEquals(listOf(first.name, second.name), profileStore.load().map(DesktopWarpProfileSlot::name))
+    }
+
+    private fun ComposeUiTest.deleteProfiles(
+        second: DesktopWarpProfileSlot,
+        profileStore: DesktopWarpProfileStore,
+        preferencesStore: DesktopPreferencesStore,
+    ) {
+        clickDeleteButton("Home WARP")
+        onNodeWithText("Удалить профиль?").assertDoesNotExist()
+        settle()
+        assertWarpSelection("Travel WARP")
+        assertEquals(listOf(second.id), profileStore.load().map(DesktopWarpProfileSlot::id))
+        assertEquals("warp-profile-${second.id}", preferencesStore.load().selectedServerId)
+
+        clickDeleteButton("Travel WARP")
+        onNodeWithText("Удалить профиль?").assertDoesNotExist()
+        settle()
+        val emptyMessage = onNodeWithText("Конфиг не сгенерирован")
+        scrollToWarpTarget(emptyMessage)
+        emptyMessage.assertIsDisplayed()
+        assertEquals(emptyList<DesktopWarpProfileSlot>(), profileStore.load())
+        assertEquals(null, preferencesStore.load().selectedServerId)
     }
 
     private fun ComposeUiTest.assertWarpSelection(name: String) {

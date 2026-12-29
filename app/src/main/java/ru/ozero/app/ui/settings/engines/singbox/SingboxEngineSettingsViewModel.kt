@@ -2,7 +2,6 @@ package ru.ozero.app.ui.settings.engines.singbox
 
 import ru.ozero.app.ui.settings.engines.singboxMoveChain
 import android.content.Context
-import android.database.sqlite.SQLiteException
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
@@ -14,7 +13,6 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -30,7 +28,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import ru.ozero.app.di.bundledSingboxGroups
 import ru.ozero.enginewarp.DnsPresets
 import ru.ozero.enginescore.EngineConfig
@@ -42,9 +39,6 @@ import ru.ozero.enginesingbox.matchesSingboxPin
 import ru.ozero.enginesingbox.singboxPinIdentity
 import ru.ozero.enginesingbox.singboxExcludedCountriesKey
 import ru.ozero.enginesingbox.SingboxPrefs
-import ru.ozero.singboxconfig.BeanSupportDecision
-import ru.ozero.singboxconfig.ConfigBuilder
-import ru.ozero.singboxfmt.KryoSerializer
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
@@ -53,8 +47,6 @@ import ru.ozero.singboxroom.entity.SubscriptionGroup
 import ru.ozero.singboxsubscription.GroupSeeder
 import ru.ozero.singboxsubscription.RawUpdater
 import ru.ozero.singboxsubscription.isSupportedSubscriptionUrl
-import ru.ozero.singboxsubscription.parser.RawShareLinksParser
-import ru.ozero.singboxsubscription.parser.Base64BundleParser
 import javax.inject.Inject
 
 enum class SortOrder {
@@ -123,14 +115,13 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     private val rawUpdater: RawUpdater,
     private val groupSeeder: GroupSeeder,
     private val probeService: SingboxProbeService,
-) : ViewModel() {
+) : ViewModel(), SingboxManualImportActions {
 
     private val _uiState = MutableStateFlow(SingboxSettingsUiState())
     private val probes = SingboxSettingsProbes(viewModelScope, _uiState, groupDao, profileDao, probeService)
     private val insecureRetry = InsecureSubscriptionRetry(viewModelScope, _uiState) {
         refreshGroupInternal(it, allowInsecureRetry = true)
     }
-    private var manualImportJob: Job? = null
     private var expandedGroupProfilesJob: Job? = null
     private val refreshingGroups = mutableSetOf<Long>()
     private var refreshJob: Job? = null
@@ -215,6 +206,12 @@ class SingboxEngineSettingsViewModel @Inject constructor(
                 .normalizedSingboxProbeTimeoutMs() / 1_000,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SingboxSettingsUiState())
+
+    override val manualImport = SingboxManualImport(
+        viewModelScope, _uiState, groupDao, profileDao,
+        groupCount = { state.value.groups.size },
+        nextGroupOrder = { nextGroupOrder() },
+    )
 
     fun onGroupExpand(groupId: Long) {
         val isCollapsing = _uiState.value.expandedGroupId == groupId
@@ -505,113 +502,6 @@ class SingboxEngineSettingsViewModel @Inject constructor(
 
     fun onShowAddMenu(show: Boolean) = _uiState.update { it.copy(showAddMenu = show) }
 
-    fun onShowAddManualLinksDialog(show: Boolean) {
-        if (!show) manualImportJob?.cancel()
-        _uiState.update {
-            if (show) {
-                it.copy(showAddManualLinksDialog = true, showAddMenu = false)
-            } else {
-                it.copy(
-                    showAddManualLinksDialog = false,
-                    manualLinksInput = "",
-                    manualLinksGroupName = "",
-                    manualLinksError = null,
-                )
-            }
-        }
-    }
-
-    fun onManualLinksFieldChanged(input: String? = null, groupName: String? = null) = _uiState.update {
-        it.copy(
-            manualLinksInput = input ?: it.manualLinksInput,
-            manualLinksGroupName = groupName ?: it.manualLinksGroupName,
-            manualLinksError = if (input != null) null else it.manualLinksError,
-        )
-    }
-
-    fun onConfirmManualLinks(): Job? {
-        manualImportJob?.takeUnless { it.isCompleted }?.let { return it }
-        val draft = _uiState.value
-        if (draft.manualLinksInput.isBlank()) {
-            _uiState.update { it.copy(manualLinksError = "empty") }
-            return null
-        }
-        return viewModelScope.launch {
-            _uiState.update { it.copy(savingManualLinks = true) }
-            try {
-                saveManualDraft(draft)
-            } catch (_: SQLiteException) {
-                _uiState.update { it.copy(manualLinksError = "storage") }
-            } finally {
-                _uiState.update { it.copy(savingManualLinks = false) }
-            }
-        }.also { manualImportJob = it }
-    }
-
-    private suspend fun saveManualDraft(draft: SingboxSettingsUiState) {
-        val prepared = prepareLocalProfiles(draft.manualLinksInput)
-        if (prepared.isNullOrEmpty()) {
-            _uiState.update { it.copy(manualLinksError = if (prepared == null) "parse" else "unsupported") }
-            return
-        }
-        insertLocalProfiles(draft.manualLinksGroupName.trim().ifEmpty { null }, prepared)
-        _uiState.update {
-            it.copy(
-                showAddManualLinksDialog = false,
-                manualLinksInput = "",
-                manualLinksGroupName = "",
-                manualLinksError = null,
-            )
-        }
-    }
-
-    // Large lists from either the clipboard or a document are decoded off the UI thread.
-    private suspend fun prepareLocalProfiles(text: String): List<ProxyProfile>? = withContext(Dispatchers.Default) {
-        val parsed = RawShareLinksParser.parse(text).ifEmpty { Base64BundleParser.parse(text) }
-        if (parsed.isEmpty()) return@withContext null
-        parsed.asSequence()
-            .filter { ConfigBuilder.supportDecision(it) is BeanSupportDecision.Supported }
-            .take(MAX_IMPORT_PROFILES)
-            .mapIndexed { index, bean ->
-                ProxyProfile(
-                    groupId = 0L,
-                    name = bean.name.ifBlank { "Server ${index + 1}" },
-                    beanBlob = KryoSerializer.serialize(bean),
-                    protocolType = RawUpdater.protocolTypeOf(bean),
-                    userOrder = index,
-                )
-            }.toList()
-    }
-
-    suspend fun onImportFromFile(text: String, fileName: String?) {
-        val prepared = prepareLocalProfiles(text)
-        val name = fileName?.substringBeforeLast(".")?.trim()?.ifEmpty { null }
-        if (prepared.isNullOrEmpty()) {
-            _uiState.update {
-                it.copy(
-                    showAddManualLinksDialog = true,
-                    manualLinksInput = text.take(2000),
-                    manualLinksGroupName = name.orEmpty(),
-                    manualLinksError = if (prepared == null) "parse" else "unsupported",
-                )
-            }
-            return
-        }
-        insertLocalProfiles(name, prepared)
-    }
-
-    private suspend fun insertLocalProfiles(name: String?, prepared: List<ProxyProfile>) {
-        val group = SubscriptionGroup(
-            name = name ?: "Ozero-${state.value.groups.size + 1}",
-            subscriptionUrl = "",
-            autoUpdate = false,
-            userOrder = nextGroupOrder(),
-        )
-        groupDao.insertWithProfiles(group) { groupId ->
-            profileDao.insertAll(prepared.map { it.copy(groupId = groupId) })
-        }
-    }
-
     fun onSortOrderChanged(order: SortOrder) {
         viewModelScope.launch {
             dataStore.edit { prefs -> prefs[SORT_ORDER_KEY] = order.ordinal }
@@ -648,7 +538,6 @@ class SingboxEngineSettingsViewModel @Inject constructor(
         private const val TAG = "SingboxEngineSettings"
         private val SORT_ORDER_KEY = intPreferencesKey("singbox_sort_order")
         private val SINGBOX_DNS_SERVERS_KEY = stringSetPreferencesKey("singbox_dns_servers")
-        private const val MAX_IMPORT_PROFILES = 2_000
         private const val MAX_PROFILE_SCAN = 2_000
         private const val MAX_VISIBLE_PROFILES = MAX_PROFILE_SCAN
     }
