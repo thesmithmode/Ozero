@@ -233,6 +233,10 @@ def request(host, address, context):
                 return metadata(body, host) if len(body) <= 16384 else None
 
 
+def all_fake_answers(answers, network):
+    return all(answer and all(ipaddress.ip_address(ip) in network for ip in answer) for answer in answers)
+
+
 def resolve_host(host, owner, system_dns_verified):
     static_verified = False
     servers = None
@@ -245,8 +249,7 @@ def resolve_host(host, owner, system_dns_verified):
             if servers:
                 answers = [scoped_dns_a(host, server) for server in servers]
                 network = ipaddress.ip_network(fake_range)
-                static_verified = all(answer and all(ipaddress.ip_address(ip) in network for ip in answer)
-                                      for answer in answers)
+                static_verified = all_fake_answers(answers, network)
         except (OSError, ValueError):
             static_verified = False
         addresses = answers[0] if static_verified else scoped_dns_a(host)
