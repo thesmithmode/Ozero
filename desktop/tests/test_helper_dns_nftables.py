@@ -523,6 +523,14 @@ def _apply_mesh_guard():
     return operations
 
 
+def _reply_dns_queries(tunnel, uplink, direct, uplink6):
+    while True:
+        for server in select.select([tunnel, uplink, direct, uplink6], [], [])[0]:
+            payload, address = server.recvfrom(512)
+            prefix = b"tunnel:" if server is tunnel else b"direct:" if server is direct else b"uplink:"
+            server.sendto(prefix + payload, address)
+
+
 def _serve_dns_peer(ready_write, start_read):
     ip = _netns_ip
     try:
@@ -551,11 +559,7 @@ def _serve_dns_peer(ready_write, start_read):
             direct.bind(("77.88.8.8", 53))
             uplink6.bind(("fd42:1::1", 53))
             os.write(ready_write, b"S")
-            while True:
-                for server in select.select([tunnel, uplink, direct, uplink6], [], [])[0]:
-                    payload, address = server.recvfrom(512)
-                    prefix = b"tunnel:" if server is tunnel else b"direct:" if server is direct else b"uplink:"
-                    server.sendto(prefix + payload, address)
+            _reply_dns_queries(tunnel, uplink, direct, uplink6)
     except BaseException:
         os._exit(1)
 

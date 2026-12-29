@@ -129,10 +129,7 @@ OZERO_ENTRY_FIELDS = {
 }
 
 
-def verified_entry_name(label, path):
-    if path.is_symlink() or not path.is_file():
-        raise ValueError(f"Debian desktop {label} is missing or not a regular file")
-    lines = path.read_text(encoding="utf-8").splitlines()
+def desktop_entry_group(lines):
     start = lines.index("[Desktop Entry]") + 1
     end = next(
         (index for index in range(start, len(lines)) if lines[index].startswith("[") and lines[index].endswith("]")),
@@ -140,12 +137,23 @@ def verified_entry_name(label, path):
     )
     # Only the main group controls the entry's identity. Preserve legitimate
     # localized labels, comments, MIME associations, and action-group commands.
-    group = lines[start:end]
+    return lines[start:end]
+
+
+def verify_entry_fields(label, group):
     for key, expected in OZERO_ENTRY_FIELDS.items():
         values = [line.partition("=")[2] for line in group if line.startswith(key + "=")]
         allowed = [expected, f'"{expected}"'] if key == "Exec" else [expected]
         if len(values) != 1 or values[0] not in allowed:
             raise ValueError(f"Debian desktop {label} must declare the canonical {key} in [Desktop Entry]")
+
+
+def verified_entry_name(label, path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"Debian desktop {label} is missing or not a regular file")
+    lines = path.read_text(encoding="utf-8").splitlines()
+    group = desktop_entry_group(lines)
+    verify_entry_fields(label, group)
     name = [line.partition("=")[2] for line in group if line.startswith("Name=")]
     if len(name) != 1 or not name[0].strip():
         raise ValueError(f"Debian desktop {label} must declare one Name in [Desktop Entry]")

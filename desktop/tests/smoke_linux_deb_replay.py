@@ -213,7 +213,7 @@ def setup_loopback_namespace(namespace):
     run_privileged(IP, "netns", "exec", namespace, IP, "link", "set", "lo", "up")
 
 
-def validate_packaged_rulesets(bundled, regional):
+def validate_ruleset_manifests(bundled, regional):
     if len(bundled) != EXPECTED_BUNDLED_RULESETS:
         raise RuntimeError("Installed package has an unexpected bundled rule-set count")
     if len(regional) != EXPECTED_REGIONAL_GEOIP_RULESETS + EXPECTED_REGIONAL_GEOSITE_RULESETS:
@@ -222,6 +222,9 @@ def validate_packaged_rulesets(bundled, regional):
         raise RuntimeError("Installed package has duplicate rule-set filenames")
     if set(bundled) & set(regional):
         raise RuntimeError("Installed package has overlapping rule-set manifests")
+
+
+def validate_regional_rulesets(regional):
     regional_geoip = {name for name in regional if re.fullmatch(r"region-geoip-[a-z]{2}\.srs", name)}
     regional_geosite = {name for name in regional if name.startswith("region-geosite-") and name.endswith(".srs")}
     if len(regional_geoip) != EXPECTED_REGIONAL_GEOIP_RULESETS or regional_geosite != {
@@ -230,6 +233,10 @@ def validate_packaged_rulesets(bundled, regional):
     }:
         raise RuntimeError("Installed package has unexpected regional GeoIP or CN/IR GeoSite files")
 
+
+def validate_packaged_rulesets(bundled, regional):
+    validate_ruleset_manifests(bundled, regional)
+    validate_regional_rulesets(regional)
     files = bundled + regional
     if any(Path(name).name != name or not name.endswith(".srs") for name in files):
         raise RuntimeError("Installed package has an invalid rule-set filename")
