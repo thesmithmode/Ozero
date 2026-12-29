@@ -207,12 +207,34 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertNotIn("subprocess", script)
         self.assertNotIn("./gradlew", job)
 
-    def test_desktop_kotlin_coverage_merges_parallel_platform_results(self):
+
+class DesktopKotlinWorkflowTest(unittest.TestCase):
+    def test_linux_lint_runs_independently_and_blocks_the_final_gate(self):
         workflow = ".github/workflows/desktop.yml"
         linux = job_block(workflow, "desktop-kotlin-tests")
         lint = job_block(workflow, "desktop-kotlin-lint")
         coverage = job_block(workflow, "desktop-kotlin-coverage")
         final_gate = job_block(workflow, "desktop-final-gate")
+
+        self.assertNotIn("ktlintCheck detekt", linux)
+        self.assertIn("needs: [desktop-coverage-scope]", lint)
+        self.assertIn("needs.desktop-coverage-scope.outputs.required == 'true'", lint)
+        self.assertNotIn("desktop-kotlin-tests", lint)
+        self.assertIn("timeout --signal=TERM --kill-after=20s 20m", lint)
+        self.assertIn("./gradlew -p desktop ktlintCheck detekt", lint)
+        self.assertNotIn("continue-on-error", lint)
+        self.assertIn("needs: [desktop-coverage-scope, desktop-kotlin-tests, desktop-kotlin-lint, windows-tests, linux-deb]", coverage)
+        self.assertIn('LINUX_LINT_RESULT: ${{ needs.desktop-kotlin-lint.result }}', coverage)
+        self.assertRegex(coverage, r'if \[\[ "\$LINUX_LINT_RESULT" != success \]\]; then\s+echo [^\n]+\s+exit 1\s+fi')
+        self.assertIn('KOTLIN_COVERAGE_RESULT: ${{ needs.desktop-kotlin-coverage.result }}', final_gate)
+        self.assertIn('"Desktop Kotlin coverage:$KOTLIN_COVERAGE_RESULT"', final_gate)
+        self.assertIn('if [[ "$status" != success ]]; then failed=1; fi', final_gate)
+        self.assertIn('exit "$failed"', final_gate)
+
+    def test_desktop_kotlin_coverage_merges_parallel_platform_results(self):
+        workflow = ".github/workflows/desktop.yml"
+        linux = job_block(workflow, "desktop-kotlin-tests")
+        coverage = job_block(workflow, "desktop-kotlin-coverage")
 
         self.assertIn("needs: [desktop-coverage-scope, native-linux-test-runtimes, native-artifact-reuse]", linux)
         self.assertNotIn("windows-tests", linux)
@@ -224,10 +246,6 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("name: native-linux-hev", linux)
         self.assertIn("path: desktop/src/main/resources/native", linux)
         self.assertIn("tasks=(test :shared-routing-ui:jvmTest)", linux)
-        self.assertNotIn("ktlintCheck detekt", linux)
-        self.assertIn("needs: [desktop-coverage-scope]", lint)
-        self.assertIn("./gradlew -p desktop ktlintCheck detekt", lint)
-        self.assertNotIn("continue-on-error", lint)
         self.assertIn("name: desktop-jacoco-linux", linux)
         self.assertIn("shared-routing-ui/build/jacoco/jvmTest.exec", linux)
         self.assertIn("desktop/build/classes/kotlin/main", linux)
@@ -248,7 +266,6 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("desktop/build/test-results/test", package)
         self.assertIn("!cancelled() && steps.linux-jacoco-package.outcome == 'success'", upload)
         self.assertIn("if-no-files-found: error", upload)
-        self.assertIn("needs: [desktop-coverage-scope, desktop-kotlin-tests, desktop-kotlin-lint, windows-tests, linux-deb]", coverage)
         self.assertIn('INSTALLED_LINUX_RESULT: ${{ needs.linux-deb.result }}', coverage)
         self.assertIn('if [[ "$INSTALLED_LINUX_RESULT" != success ]]', coverage)
         self.assertIn("name: desktop-jacoco-installed-linux", coverage)
@@ -258,12 +275,6 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn('WINDOWS_TESTS_RESULT: ${{ needs.windows-tests.result }}', coverage)
         self.assertIn('LINUX_TESTS_RESULT: ${{ needs.desktop-kotlin-tests.result }}', coverage)
         self.assertIn('if [[ "$LINUX_TESTS_RESULT" != success || "$WINDOWS_TESTS_RESULT" != success ]]', coverage)
-        self.assertIn('LINUX_LINT_RESULT: ${{ needs.desktop-kotlin-lint.result }}', coverage)
-        self.assertRegex(coverage, r'if \[\[ "\$LINUX_LINT_RESULT" != success \]\]; then\s+echo [^\n]+\s+exit 1\s+fi')
-        self.assertIn('KOTLIN_COVERAGE_RESULT: ${{ needs.desktop-kotlin-coverage.result }}', final_gate)
-        self.assertIn('"Desktop Kotlin coverage:$KOTLIN_COVERAGE_RESULT"', final_gate)
-        self.assertIn('if [[ "$status" != success ]]; then failed=1; fi', final_gate)
-        self.assertIn('exit "$failed"', final_gate)
         self.assertIn("scripts/coverage/windows_shards.json", coverage)
         self.assertIn('for name in ("test.exec", "coverage-origin.txt")', coverage)
         self.assertIn('file.stat().st_size', coverage)
@@ -283,6 +294,8 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("jacocoTestReport jacocoTestCoverageVerification -x test -x :shared-routing-ui:jvmTest", coverage)
         self.assertIn("Generate and verify desktop JaCoCo report from completed tests", coverage)
 
+
+class DesktopNativeWorkflowTest(unittest.TestCase):
     def test_native_fptn_builds_keep_their_artifacts_but_do_not_block_independent_smokes(self):
         workflow = ".github/workflows/desktop.yml"
         linux = job_block(workflow, "native-linux")
@@ -529,6 +542,8 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
                 self.assertIn(expected, block)
                 self.assertNotIn(job, package)
 
+
+class DesktopValidationWorkflowTest(unittest.TestCase):
     def test_each_desktop_validation_job_records_its_immutable_source_and_tree_sha(self):
         for job in (
             "desktop-linux-helper-tests",
@@ -764,6 +779,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertNotIn("needs:", contract)
 
 
+class DesktopInstalledDebWorkflowTest(unittest.TestCase):
     def test_installed_deb_vpn_smoke_does_not_depend_on_jvm_tests(self):
         package = job_block(".github/workflows/desktop.yml", "linux-deb")
         kotlin = job_block(".github/workflows/desktop.yml", "desktop-kotlin-coverage")

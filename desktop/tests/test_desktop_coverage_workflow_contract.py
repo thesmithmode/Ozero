@@ -1,5 +1,4 @@
 from pathlib import Path
-import re
 import unittest
 
 
@@ -56,23 +55,6 @@ class DesktopCoverageWorkflowContractTest(unittest.TestCase):
         self.assertNotIn("verify_coverage_baseline.py", workflow)
         self.assertIn("tasks=(test :shared-routing-ui:jvmTest)", workflow)
         self.assertIn("Generate and verify desktop JaCoCo report from completed tests", workflow)
-
-    def test_linux_lint_runs_independently_and_remains_required(self):
-        workflow = WORKFLOW.read_text(encoding="utf-8")
-        def job(name):
-            return re.search(rf"(?ms)^  {name}:\n(.*?)(?=^  [\w-]+:|\Z)", workflow).group(1)
-
-        tests = job("desktop-kotlin-tests")
-        lint = job("desktop-kotlin-lint")
-        coverage = job("desktop-kotlin-coverage")
-        self.assertNotIn("ktlintCheck detekt", tests)
-        self.assertIn("ktlintCheck detekt", lint)
-        self.assertIn("needs.desktop-coverage-scope.outputs.required == 'true'", lint)
-        self.assertNotIn("desktop-kotlin-tests", lint)
-        self.assertIn("timeout --signal=TERM --kill-after=20s 20m", lint)
-        self.assertIn("desktop-kotlin-lint", coverage.split("    if:", 1)[0])
-        self.assertIn("${{ needs.desktop-kotlin-lint.result }}", coverage)
-        self.assertIn('"$LINUX_LINT_RESULT" != success', coverage)
 
     def test_linux_helper_coverage_is_measured_with_a_ninety_five_percent_gate(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
