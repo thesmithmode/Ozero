@@ -8,6 +8,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
+import ru.ozero.desktop.engines.singbox.isPeriodicProbe
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 
 /** Called by the local connection monitor. */

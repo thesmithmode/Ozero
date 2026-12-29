@@ -487,24 +487,13 @@ class DesktopSingboxProcess(
             terminateProcess(process, config)
             return null
         }
-        var stage = "output"
-        val timedOut = try {
-            captureOutput(process)
-            throwIfInterrupted()
-            input.deliver(process) { stage = it }
-            stage = "wait"
-            !process.waitFor(startupTimeoutSeconds, TimeUnit.SECONDS)
-        } catch (error: InterruptedException) {
-            Thread.currentThread().interrupt()
-            terminateProcess(process, config)
-            throw error
-        } catch (_: IOException) {
-            terminateProcess(process, config)
-            throw ValidationStageIOException(stage)
-        } catch (error: Exception) {
-            terminateProcess(process, config)
-            throw error
-        }
+        val timedOut = awaitSingboxValidation(
+            process = process,
+            timeoutSeconds = startupTimeoutSeconds,
+            capture = { captureOutput(it) },
+            deliver = input::deliver,
+            terminate = { terminateProcess(it, config) },
+        )
         if (timedOut) terminateProcess(process, config)
         clearStartupProcess(operation, process)
         return if (timedOut) CheckResult(true, null) else CheckResult(false, process.exitValue())
@@ -646,7 +635,6 @@ private fun captureOutput(process: Process, onLine: (String) -> Unit = {}): Thre
     drainSingboxOutput(process.inputStream, onLine)
 
 private class ValidationLaunchIOException(val original: IOException) : IOException()
-private class ValidationStageIOException(val stage: String) : IOException()
 
 /** Retain only a bounded Windows error code; process errors can contain private paths. */
 internal fun safeProcessFailure(error: Exception): String {
@@ -679,9 +667,6 @@ private fun configuredProcessBuilder(executable: Path, workingDirectory: Path, v
     return builder
 }
 
-private fun throwIfInterrupted() {
-    if (Thread.currentThread().isInterrupted) throw InterruptedException("sing-box startup interrupted")
-}
 private fun writePrivateConfig(json: String, directory: Path): Path {
     val privateDirectory = directory.toAbsolutePath().normalize()
     Files.createDirectories(privateDirectory)

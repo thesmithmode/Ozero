@@ -13,6 +13,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession
 import ru.ozero.desktop.engines.singbox.REALITY_VERIFICATION_FAILURE
+import ru.ozero.desktop.engines.singbox.attachProbe
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController

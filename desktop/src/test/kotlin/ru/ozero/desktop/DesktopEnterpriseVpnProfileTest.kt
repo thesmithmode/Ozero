@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.singbox.createDesktopSingboxAutomaticPlan
 import ru.ozero.desktop.settings.DesktopSubscriptionClient
@@ -111,11 +112,34 @@ internal class DesktopEnterpriseVpnProfileTest : MainDesktopActionFixture() {
     }
 
     @Test
-    fun `proxy-only profiles never enter the tunnel`() {
+    fun `proxy-only profiles require manual selection and cannot create a tunnel engine`(@TempDir directory: Path) {
+        val psiphon = """{"type":"psiphon","PropagationChannelId":"channel","SponsorId":"sponsor",""" +
+            """"TargetServerEntry":"${"ab".repeat(16)}"}"""
+        val runtime = BundledSingboxRuntime(directory.resolve("missing"), directory)
         with(desktop) {
-            profile = SingboxDesktopProfile.parse("""{"type":"tor","port":9050}""")
-            userPreferences = userPreferences.copy(manualEngineId = "SINGBOX", singboxAutoSelect = false)
-            assertTrue(resolveConfiguredSingbox().isFailure)
+            val prefs = userPreferences.copy(
+                manualEngineId = "SINGBOX",
+                singboxAutoSelect = false,
+                desktopProxyChainEnabled = false,
+                singboxChainProfileIds = emptyList(),
+            )
+            for (source in listOf("""{"type":"tor","port":9050}""", psiphon)) {
+                profile = SingboxDesktopProfile.parse(source)
+                userPreferences = prefs
+                val selected = resolveConfiguredSingbox().getOrThrow()
+                assertEquals(profile, selected)
+                assertTrue(selected.isLocalProxy)
+                assertThrows(IllegalArgumentException::class.java) { runtime.createEngine(selected) }
+                assertTrue(resolveConfiguredSingbox(requireChainConfig = true).isFailure)
+                for (invalid in listOf(
+                    prefs.copy(manualEngineId = null),
+                    prefs.copy(desktopProxyChainEnabled = true),
+                    prefs.copy(singboxChainProfileIds = listOf("wrapper")),
+                )) {
+                    userPreferences = invalid
+                    assertTrue(resolveConfiguredSingbox().isFailure)
+                }
+            }
         }
     }
 
@@ -124,7 +148,8 @@ internal class DesktopEnterpriseVpnProfileTest : MainDesktopActionFixture() {
         MockWebServer().use { server ->
             server.start()
             val group = DesktopSubscriptionGroup(id = "sub-a", name = "Office", url = server.url("/sub").toString())
-            val psiphon = """{"type":"psiphon","PropagationChannelId":"channel","SponsorId":"sponsor","TargetServerEntry":"${"ab".repeat(16)}"}"""
+            val psiphon = """{"type":"psiphon","PropagationChannelId":"channel","SponsorId":"sponsor",""" +
+                """"TargetServerEntry":"${"ab".repeat(16)}"}"""
             for (body in listOf(ike, openConnect, """{"type":"tor","port":9050}""", psiphon)) {
                 assertTrue(SingboxDesktopProfile.parse(body).manualOnly)
                 for (encoded in listOf(body, Base64.getEncoder().encodeToString(body.toByteArray()))) {

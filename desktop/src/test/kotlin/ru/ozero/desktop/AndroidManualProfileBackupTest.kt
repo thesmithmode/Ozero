@@ -20,7 +20,10 @@ import ru.ozero.singboxfmt.PortableProfileJson
 
 class AndroidManualProfileBackupTest {
     private fun profiles(): List<Pair<AbstractBean, String>> {
-        val tor = LocalProxyBean().apply { protocol = "tor"; serverPort = 9050 }
+        val tor = LocalProxyBean().apply {
+            protocol = "tor"
+            serverPort = 9050
+        }
         val psiphon = LocalProxyBean().apply {
             protocol = "psiphon"
             propagationChannelId = "channel"
@@ -32,7 +35,7 @@ class AndroidManualProfileBackupTest {
             EnterpriseVpnBean().apply {
                 protocol = type
                 name = "Office"
-                serverAddress = "192.0.2.1"
+                serverAddress = "8.8.8.8"
                 serverPort = if (type == "ikev2") 500 else 443
                 serverName = "vpn.example.org"
                 username = "fixture-user"

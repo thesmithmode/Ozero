@@ -94,6 +94,7 @@ internal class DesktopPolicyRuntime(
     internal var disconnecting = false
     private val operations = PolicyRuntimeOperations(lock)
     private val shutdown = PolicyRuntimeShutdown(lock, executor, operations, ::cancelConnect, ::disconnect)
+    internal val isClosedForProbe: Boolean get() = shutdown.closed
     internal var errorMessage: String? = null
     internal val diagnostics = PolicyRuntimeDiagnostics(lock)
     private val classifierRecovery = PolicyClassifierRecovery(lock, executor, diagnostics::record)
@@ -126,20 +127,6 @@ internal class DesktopPolicyRuntime(
             val ready = verified && !operationPending && !disconnecting && !shutdown.closed
             val active = runner?.state() == SingboxPolicyTunRunner.State.Active
             sameOwner && ready && active
-        }
-    }
-
-    fun attachProbe(session: PolicySession, job: Job): Boolean {
-        val revisions = session.proof.revisions()
-        return synchronized(lock) {
-            val runtimeBusy = verified || operationPending || shutdown.closed
-            if (policySession !== session || session.probe != null || runtimeBusy) {
-                return@synchronized false
-            }
-            session.probe = job
-            session.probeNetworkGeneration = session.networkProof.generation
-            session.proof.capture(revisions)
-            true
         }
     }
 
@@ -231,10 +218,6 @@ internal class DesktopPolicyRuntime(
             )
         },
     )
-
-    fun isPeriodicProbe(session: PolicySession, job: Job): Boolean = synchronized(lock) {
-        policySession === session && session.probe === job && session.autoWatch.active
-    }
 
     fun completeRecheck(
         session: PolicySession, job: Job, result: LinuxPolicyProbeResult, now: PolicyTime = PolicyTime.now(),
@@ -474,8 +457,8 @@ internal fun prepareStartupRouting(
     val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
     val planned = (
         liveTargets.map(PolicyTunTarget::engineId) +
-        targetFactories.map(PolicyTunTargetFactory::engineId)
-    ).toSet()
+            targetFactories.map(PolicyTunTargetFactory::engineId)
+        ).toSet()
     require(!consentHandover || handoverIdentity == null || desktopIdentityBoundPolicySupported(linux, planned)) {
         "The routing policy requires manual VPN handover before native targets start."
     }

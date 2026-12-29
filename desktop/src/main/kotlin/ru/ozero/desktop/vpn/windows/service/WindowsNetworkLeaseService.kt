@@ -196,7 +196,7 @@ internal class WindowsNetworkLeaseService(
         (
             configurator as? WindowsRouteConfigurator
                 ?: error("Windows protected route transfer is unavailable")
-        ).activateUnderGuard(
+            ).activateUnderGuard(
             plan,
             guard,
         )

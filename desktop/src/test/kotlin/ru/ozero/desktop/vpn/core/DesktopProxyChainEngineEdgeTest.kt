@@ -156,7 +156,9 @@ class DesktopProxyChainEngineEdgeTest {
                 closed += "$name session"
                 if (failSession && failTail) throw sessionFailure
             }
-            override fun close() { closed += "$name engine" }
+            override fun close() {
+                closed += "$name engine"
+            }
         }
         val chain = DesktopProxyChainEngine(
             engine("head", false), engine("tail", true), "{}",

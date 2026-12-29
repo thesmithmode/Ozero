@@ -20,6 +20,7 @@ import ru.ozero.desktop.DesktopIpInfo
 import ru.ozero.desktop.desktopPolicyTestStore
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetProxy
+import ru.ozero.desktop.engines.singbox.attachProbe
 import ru.ozero.desktop.engines.singbox.desktopPolicyRuntimeFakeRunner
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
