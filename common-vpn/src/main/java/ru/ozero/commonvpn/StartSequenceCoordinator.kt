@@ -330,7 +330,9 @@ class StartSequenceCoordinator(
 
     private fun recordCandidateFailure(engineId: EngineId, network: Any?, revision: Long) {
         if (network == null || !candidateEngineFailed || !chainRuntime.cleanupConfirmed) return
-        if (configRevision() == revision && physicalNetwork() == network) attemptHistory?.failed(network, engineId)
+        if (configRevision() == revision && physicalNetwork() == network) {
+            attemptHistory?.recordIfCurrent(revision, configRevision, network, engineId, false)
+        }
     }
 
     private fun terminalTunFailure(killswitch: Boolean, manualEngine: EngineId?): Boolean {
@@ -360,7 +362,9 @@ class StartSequenceCoordinator(
             return
         }
         val network = round.network ?: return
-        if (networkStable && configRevision() == round.revision) attemptHistory?.succeeded(network, round.engine)
+        if (networkStable && configRevision() == round.revision) {
+            attemptHistory?.recordIfCurrent(round.revision, configRevision, network, round.engine, true)
+        }
         val canContinue = manualEngine == null && networkStable && round.remaining.isNotEmpty()
         if (canContinue && configRevision() == round.revision) {
             autoRound.set(round)
@@ -392,7 +396,7 @@ class StartSequenceCoordinator(
         currentCoroutineContext().ensureActive()
         if (state.stopping.get()) return
         if (!retryAllowed(engineId, round, network, cleaned = true)) return
-        attemptHistory?.failed(network, engineId)
+        attemptHistory?.recordIfCurrent(round.revision, configRevision, network, engineId, false)
         startCandidates(
             round.remaining, null, round.settings, round.split,
             round.mode, round.killswitch, round.network, round.revision,
