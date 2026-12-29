@@ -345,39 +345,7 @@ class EngineWarp(
                 resolvedIni = it.ini
             }?.config
             ?: return null
-        val v4Addr = cfg.interfaceAddressV4.substringBefore('/').takeIf { it.isNotBlank() }
-            ?: return null
-        val v4Prefix = cfg.interfaceAddressV4.substringAfter('/', missingDelimiterValue = "32")
-            .toIntOrNull() ?: 32
-        val ipv6Allowed = cfg.interfaceAddressV6.isNotBlank() && ipv6EnabledProvider()
-        val v6Addr = if (ipv6Allowed) {
-            cfg.interfaceAddressV6.substringBefore('/').takeIf { it.isNotBlank() }
-        } else {
-            WARP_IPV6_BLACKHOLE_ADDRESS
-        }
-        val v6Prefix = cfg.interfaceAddressV6.substringAfter('/', missingDelimiterValue = "128")
-            .toIntOrNull() ?: 128
-        val allowedV4 = cfg.allowedIps.filter { it.isIpv4Cidr() }
-        val allowedV6 = cfg.allowedIps.filter { it.isIpv6Cidr() && ipv6Allowed }
-        val routeAllV4 = allowedV4.any { it.isFullTunnelV4() }
-        val routeAllV6 = v6Addr != null && (!ipv6Allowed || allowedV6.any { it.isFullTunnelV6() })
-        return TunSpec(
-            sessionName = "WARP",
-            mtu = cfg.mtu,
-            blocking = true,
-            ipv4Address = v4Addr,
-            ipv4PrefixLength = v4Prefix,
-            dnsServers = cfg.dnsServers.filter { ipv6Allowed || !it.contains(':') },
-            allowFamilyV4 = true,
-            allowFamilyV6 = v6Addr != null,
-            ipv6Address = v6Addr,
-            ipv6PrefixLength = if (ipv6Allowed) v6Prefix else WARP_IPV6_BLACKHOLE_PREFIX,
-            excludeRfc1918 = false,
-            routeAllV4 = routeAllV4,
-            routeAllV6 = routeAllV6,
-            routeCidrsV4 = if (routeAllV4) emptyList() else allowedV4,
-            routeCidrsV6 = if (routeAllV6) emptyList() else allowedV6,
-        )
+        return warpTunSpec(cfg, ipv6EnabledProvider)
     }
 
     override suspend fun attachTun(tunFd: Int): TunAttachResult {
@@ -542,34 +510,6 @@ class EngineWarp(
         return ResolvedWarp(config = iniConfig, ini = ini, iniSource = iniSource)
     }
 
-    private fun stripIpv6FromIni(ini: String): String {
-        val out = StringBuilder()
-        ini.lineSequence().forEachIndexed { idx, line ->
-            if (idx > 0) out.append('\n')
-            val eq = line.indexOf('=')
-            if (eq <= 0) {
-                out.append(line)
-                return@forEachIndexed
-            }
-            val key = line.substring(0, eq).trim().lowercase()
-            if (key != "address" && key != "allowedips" && key != "dns") {
-                out.append(line)
-                return@forEachIndexed
-            }
-            val value = line.substring(eq + 1)
-            val ipv4Items = value.split(',')
-                .map { it.trim() }
-                .filter { it.isNotEmpty() && !it.contains(':') }
-            if (ipv4Items.isEmpty()) {
-                return@forEachIndexed
-            }
-            val indent = line.takeWhile { it.isWhitespace() }
-            val keyText = line.substring(indent.length, eq).trimEnd()
-            out.append(indent).append(keyText).append(" = ").append(ipv4Items.joinToString(", "))
-        }
-        return out.toString()
-    }
-
     private suspend fun resolveEndpointHost(cfg: WarpConfig): WarpConfig {
         val ep = cfg.peerEndpoint
         val sep = ep.lastIndexOf(':')
@@ -643,17 +583,6 @@ class EngineWarp(
         }
     }
 
-    private fun applyEndpointToRawIni(rawIni: String, resolvedEndpoint: String): String =
-        rawIni.lineSequence().joinToString("\n") { line ->
-            val eqIdx = line.indexOf('=')
-            if (eqIdx > 0 && line.substring(0, eqIdx).trim().equals("Endpoint", ignoreCase = true)) {
-                val indent = line.takeWhile { it.isWhitespace() }
-                "${indent}Endpoint = $resolvedEndpoint"
-            } else {
-                line
-            }
-        }
-
     private suspend fun proxyProbe(): ProbeResult =
         runCatching {
             Socks5HandshakeProbe.probe("127.0.0.1", activeSocksPort, SOCKS_PROBE_TIMEOUT_MS)
@@ -661,19 +590,6 @@ class EngineWarp(
             onSuccess = { ProbeResult.Success(it) },
             onFailure = { ProbeResult.Failure("WARP proxy probe failed: ${it.message}", it) },
         )
-
-    private fun appendSocks5Inbound(ini: String, socksPort: Int): String {
-        val trimmed = ini.trimEnd()
-        return "$trimmed\n\n[Socks5]\nBindAddress = 127.0.0.1:$socksPort\n"
-    }
-
-    private fun String.isIpv4Cidr(): Boolean = '/' in this && ':' !in this
-
-    private fun String.isIpv6Cidr(): Boolean = '/' in this && ':' in this
-
-    private fun String.isFullTunnelV4(): Boolean = trim() == "0.0.0.0/0"
-
-    private fun String.isFullTunnelV6(): Boolean = trim() == "::/0"
 
     internal companion object {
         fun isLikelyIpAddress(host: String): Boolean {

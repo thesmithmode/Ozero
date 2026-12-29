@@ -639,34 +639,13 @@ class SingboxEngine @Inject constructor(
     }
 
     private suspend fun probeRoute(generation: Long, port: Int): ProbeResult {
-        val session = manualSession
-        if (!isCurrentLifecycle(generation)) return ProbeResult.Failure("stale sing-box probe")
-        val result = if (session == null) {
-            routedProbe.probe(port)
-        } else {
-            try {
-                session.probe(port, routedProbe)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                RoutedProbeResult.Failure(RoutedProbeResult.Reason.IO)
-            }
-        }
-        if (!isCurrentLifecycle(generation)) return ProbeResult.Failure("stale sing-box probe")
-        return when (result) {
-            is RoutedProbeResult.Success -> ProbeResult.Success(latencyMs = result.latencyMs)
-            is RoutedProbeResult.Failure -> {
-                PersistentLoggers.warn(
-                    TAG,
-                    "probe failed: reason=${result.reason} port=$port " +
-                        "chainMode=$chainMode runtimeRunning=true",
-                )
-                ProbeResult.Failure(
-                    result.reason.probeFailureMessage(),
-                    code = ProbeResult.Failure.Code.ROUTED_PROBE_FAILED,
-                )
-            }
-        }
+        return probeSingboxRoute(
+            port = port,
+            session = manualSession,
+            routedProbe = { routedProbe },
+            isCurrent = { isCurrentLifecycle(generation) },
+            chainMode = { chainMode },
+        )
     }
 
     private suspend fun failLocalProbe(generation: Long, reason: String): ProbeResult.Failure =
@@ -714,23 +693,7 @@ class SingboxEngine @Inject constructor(
         pollIntervalMs = STATS_POLL_MS,
     )
 
-    override suspend fun tunSpec(): TunSpec = TunSpec(
-        sessionName = "Sing-box",
-        mtu = 9000,
-        blocking = false,
-        ipv4Address = "172.19.0.1",
-        ipv4PrefixLength = 30,
-        dnsServers = buildList {
-            add(TUN_DNS_V4)
-            if (runtimeIpv6Enabled) add(TUN_DNS_V6)
-        },
-        allowFamilyV4 = true,
-        allowFamilyV6 = runtimeIpv6Enabled,
-        ipv6Address = "fdfe:dcba:9876::1".takeIf { runtimeIpv6Enabled },
-        ipv6PrefixLength = 126,
-        routeAllV4 = true,
-        routeAllV6 = runtimeIpv6Enabled,
-    )
+    override suspend fun tunSpec(): TunSpec = singboxTunSpec { runtimeIpv6Enabled }
 
     override suspend fun exitNodeStrategy(socksPort: Int): ExitNodeStrategy {
         val port = activeSocksPort.takeIf { it > 0 }
@@ -970,8 +933,6 @@ class SingboxEngine @Inject constructor(
     }
 
     companion object {
-        private const val TUN_DNS_V4 = "172.19.0.2"
-        private const val TUN_DNS_V6 = "fdfe:dcba:9876::2"
         private const val CONNECT_TIMEOUT_S = 15L
         private const val STATS_POLL_MS = 1_000L
         private const val REMOTE_STOP_TIMEOUT_MS = 3_000L
