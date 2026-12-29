@@ -1,7 +1,12 @@
 package ru.ozero.desktop.engines.warp
 
+import java.net.ConnectException
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -45,11 +50,22 @@ class WarpRoutedSocksServerPublicAddressPolicyTest {
         assertFalse(isPublicUnicast("ff02::1"))
     }
 
-    private fun isPublicUnicast(address: String): Boolean {
-        val method = WarpRoutedSocksServer.Companion::class.java.getDeclaredMethod(
-            "isPublicUnicast",
-            InetAddress::class.java,
-        ).apply { isAccessible = true }
-        return method.invoke(WarpRoutedSocksServer.Companion, InetAddress.getByName(address)) as Boolean
+    @Test
+    fun `default server rejects a reachable loopback target`() {
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { target ->
+            WarpRoutedSocksServer(routeActive = { true }).use { server ->
+                val endpoint = server.start()
+                val factory = WarpSocksSocketFactory(endpoint.port, endpoint.username, endpoint.password)
+                factory.createSocket().use { client ->
+                    val failure = assertThrows(ConnectException::class.java) {
+                        client.connect(InetSocketAddress("127.0.0.1", target.localPort), 2_000)
+                    }
+                    assertEquals("WARP SOCKS connect failed with status 4", failure.message)
+                }
+            }
+        }
     }
+
+    private fun isPublicUnicast(address: String): Boolean =
+        WarpPublicAddressPolicy.isPublicUnicast(InetAddress.getByName(address))
 }
