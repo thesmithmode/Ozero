@@ -1,7 +1,5 @@
 package ru.ozero.desktop.vpn.linux
 
-import java.io.EOFException
-import java.io.InputStream
 import java.util.UUID
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
@@ -40,28 +38,10 @@ internal class LinuxHelperSessionBrokerClient(
     private val requestNanoTime: () -> Long = System::nanoTime,
     private val onBrokerFailure: ((Boolean) -> Unit)? = null,
 ) : AutoCloseable {
-    private class LeaseState(val mode: String, val cancelRequested: AtomicBoolean? = null) {
-        val exitSignal = CompletableFuture<Int>()
-        var stopFuture: CompletableFuture<Unit>? = null
-        var stopped = false
-        var startPending = true
-        var startRequestSent = false
-        var classifierQuiesceRequested = false
-        val cancelledBeforeRequest = CompletableFuture<Unit>()
-        var cancellationFailure: LinuxHelperBrokerException? = null
-    }
-
-    private data class PendingStartCancellation(
-        val accepted: Boolean = false,
-        val leasesToStop: List<String> = emptyList(),
-        val startupFailure: LinuxHelperBrokerException? = null,
-    )
-
     private val stateLock = Any()
-    private val writeLock = Any()
     private val processLock = Any()
     private val pending = ConcurrentHashMap<String, CompletableFuture<LinuxHelperBrokerResponse>>()
-    private val leases = ConcurrentHashMap<String, LeaseState>()
+    private val leases = ConcurrentHashMap<String, LinuxHelperBrokerLeaseState>()
     private val yieldingLeases = ConcurrentHashMap.newKeySet<String>()
 
     fun markYieldForActiveLeases() {
@@ -96,6 +76,42 @@ internal class LinuxHelperSessionBrokerClient(
 
     @Volatile
     private var readyReceived = false
+
+    private val startCancellation = LinuxHelperBrokerStartCancellation(
+        stateLock,
+        leases,
+        failure,
+        { readyReceived },
+        processShutdown::terminateUnready,
+        { completeBrokerFailure(it, recordDiagnostic = false) },
+        ::stop,
+    )
+
+    private val requestExchange = LinuxHelperBrokerRequestExchange(
+        pending,
+        { process },
+        ::checkAvailable,
+        ::await,
+        ::awaitNanos,
+        requestNanoTime,
+        { closed.get() },
+        { failBroker(it) },
+        processShutdown::signal,
+        { failure.get() },
+        ::recordFailure,
+    )
+
+    private val responseReader = LinuxHelperBrokerResponseReader(
+        { process },
+        ready,
+        pending,
+        ::handleEvent,
+        { readyReceived },
+        { authorizationReceived },
+        { closed.get() },
+        { failBroker(it) },
+        processShutdown::signal,
+    )
 
     init {
         require(
@@ -138,7 +154,7 @@ internal class LinuxHelperSessionBrokerClient(
     ): LinuxHelperSessionLease {
         validateLinuxHelperLeaseId(leaseId)
         require(timeoutMillis > 0)
-        val leaseState = LeaseState(payload.optString("mode"), cancelRequested)
+        val leaseState = LinuxHelperBrokerLeaseState(payload.optString("mode"), cancelRequested)
         synchronized(stateLock) {
             // A cancellation before registration sees no lease. Later cancellations use the
             // same lock in markPendingStartsCancelled and will see the registered start.
@@ -205,7 +221,7 @@ internal class LinuxHelperSessionBrokerClient(
             ) {
                 "Only an exited owned Linux classifier can be restarted"
             }
-            LeaseState(previous.mode).also { leases[leaseId] = it }
+            LinuxHelperBrokerLeaseState(previous.mode).also { leases[leaseId] = it }
         }
         try {
             val metadata = parseLinuxHelperReady(
@@ -296,7 +312,7 @@ internal class LinuxHelperSessionBrokerClient(
     private fun recoverAfterStopFailure(
         leaseId: String,
         timeoutMillis: Long,
-        leaseState: LeaseState,
+        leaseState: LinuxHelperBrokerLeaseState,
         stopFuture: CompletableFuture<Unit>,
         stopFailure: Throwable,
     ): Boolean {
@@ -312,7 +328,11 @@ internal class LinuxHelperSessionBrokerClient(
         }
     }
 
-    private fun completeLeaseStop(leaseId: String, leaseState: LeaseState, stopFuture: CompletableFuture<Unit>) {
+    private fun completeLeaseStop(
+        leaseId: String,
+        leaseState: LinuxHelperBrokerLeaseState,
+        stopFuture: CompletableFuture<Unit>,
+    ) {
         synchronized(stateLock) {
             leaseState.stopped = true
             yieldingLeases.remove(leaseId)
@@ -340,117 +360,21 @@ internal class LinuxHelperSessionBrokerClient(
         request("stop", leaseId, payload, timeoutMillis)
     }
 
-    fun cancelPendingStarts(modes: Set<String>, timeoutMillis: Long = defaultRequestTimeoutMillis): Boolean {
-        val cancellation = markPendingStartsCancelled(modes, timeoutMillis)
-        if (!cancellation.accepted) return false
-        finishPendingStartCancellation(cancellation, timeoutMillis)
-        return true
-    }
+    fun cancelPendingStarts(modes: Set<String>, timeoutMillis: Long = defaultRequestTimeoutMillis): Boolean =
+        startCancellation.cancel(modes, timeoutMillis)
 
-    fun cancelPendingStartsAsync(modes: Set<String>, timeoutMillis: Long = defaultRequestTimeoutMillis): Boolean {
-        val cancellation = markPendingStartsCancelled(modes, timeoutMillis)
-        return finishPendingStartCancellationAsync(cancellation, timeoutMillis)
-    }
+    fun cancelPendingStartsAsync(modes: Set<String>, timeoutMillis: Long = defaultRequestTimeoutMillis): Boolean =
+        startCancellation.cancelAsync(modes, timeoutMillis)
 
-    fun cancelPendingStartAsync(owner: AtomicBoolean, timeoutMillis: Long = defaultRequestTimeoutMillis): Boolean {
-        require(timeoutMillis > 0)
-        val cancellation = markPendingStartsCancelled(timeoutMillis) { it.cancelRequested === owner }
-        return finishPendingStartCancellationAsync(cancellation, timeoutMillis)
-    }
-
-    private fun finishPendingStartCancellationAsync(
-        cancellation: PendingStartCancellation,
-        timeoutMillis: Long,
-    ): Boolean {
-        if (!cancellation.accepted) return false
-        if (cancellation.startupFailure == null && cancellation.leasesToStop.isEmpty()) return true
-        Thread(
-            { finishPendingStartCancellation(cancellation, timeoutMillis) },
-            "ozero-linux-helper-broker-cancel",
-        ).apply {
-            isDaemon = true
-            start()
-        }
-        return true
-    }
-
-    private fun markPendingStartsCancelled(modes: Set<String>, timeoutMillis: Long): PendingStartCancellation {
-        require(modes.isNotEmpty())
-        return markPendingStartsCancelled(timeoutMillis) { it.mode in modes }
-    }
-
-    private fun markPendingStartsCancelled(
-        timeoutMillis: Long,
-        matches: (LeaseState) -> Boolean,
-    ): PendingStartCancellation {
-        require(timeoutMillis > 0)
-        var signalsToComplete: List<LeaseState> = emptyList()
-        val cancellation = synchronized(stateLock) {
-            val candidates = leases.entries.filter { (_, state) ->
-                state.startPending && matches(state) && !state.stopped && state.cancellationFailure == null
-            }
-            if (candidates.isEmpty()) return PendingStartCancellation()
-
-            val cancelledBeforeRequest = mutableListOf<LeaseState>()
-            val leasesToStop = mutableListOf<String>()
-            candidates.forEach { (leaseId, state) ->
-                if (state.startRequestSent) {
-                    leasesToStop += leaseId
-                } else {
-                    state.cancellationFailure = cancelledBeforeAuthorization()
-                    cancelledBeforeRequest += state
-                }
-            }
-
-            val anotherUncancelledStartIsWaiting = leases.values.any { state ->
-                state.startPending && !state.startRequestSent && !state.stopped && state.cancellationFailure == null
-            }
-            val shouldAbortStartup =
-                !readyReceived &&
-                    cancelledBeforeRequest.isNotEmpty() &&
-                    !anotherUncancelledStartIsWaiting
-            val startupFailure = if (shouldAbortStartup) {
-                val original = requireNotNull(cancelledBeforeRequest.first().cancellationFailure)
-                LinuxHelperBrokerException(
-                    original.message ?: "Linux helper start was cancelled before authorization",
-                    original.cause,
-                    helperDidNotRun = true,
-                    discardBroker = true,
-                ).also { failure -> cancelledBeforeRequest.forEach { it.cancellationFailure = failure } }
-            } else {
-                null
-            }
-            val claimedStartupFailure = startupFailure?.takeIf { failure.compareAndSet(null, it) }
-            if (claimedStartupFailure == null) signalsToComplete = cancelledBeforeRequest
-            PendingStartCancellation(
-                accepted = true,
-                leasesToStop = leasesToStop,
-                startupFailure = claimedStartupFailure,
-            )
-        }
-        signalsToComplete.forEach { state ->
-            state.cancellationFailure?.let { state.cancelledBeforeRequest.completeExceptionally(it) }
-        }
-        return cancellation
-    }
-
-    private fun finishPendingStartCancellation(cancellation: PendingStartCancellation, timeoutMillis: Long) {
-        cancellation.startupFailure?.let { startupFailure ->
-            try {
-                processShutdown.terminateUnready()
-            } finally {
-                completeBrokerFailure(startupFailure, recordDiagnostic = false)
-            }
-        }
-        cancellation.leasesToStop.forEach { leaseId -> runCatching { stop(leaseId, timeoutMillis) } }
-    }
+    fun cancelPendingStartAsync(owner: AtomicBoolean, timeoutMillis: Long = defaultRequestTimeoutMillis): Boolean =
+        startCancellation.cancelOwnerAsync(owner, timeoutMillis)
 
     private fun request(
         operation: String,
         leaseId: String,
         payload: JSONObject?,
         timeoutMillis: Long,
-        leaseState: LeaseState? = null,
+        leaseState: LinuxHelperBrokerLeaseState? = null,
     ): JSONObject {
         require(
             operation in setOf(
@@ -461,90 +385,20 @@ internal class LinuxHelperSessionBrokerClient(
         require(timeoutMillis > 0)
         ensureReady(leaseState)
         checkAvailable()
-        val requestId = UUID.randomUUID().toString()
-        val responseFuture = CompletableFuture<LinuxHelperBrokerResponse>()
-        check(pending.putIfAbsent(requestId, responseFuture) == null)
-        val requestStartedAtNanos = requestNanoTime()
-        val request = JSONObject()
-            .put("requestId", requestId)
-            .put("operation", operation)
-            .put("leaseId", leaseId)
-            .put("payload", payload ?: JSONObject.NULL)
-        var requestWriter: Thread? = null
-        try {
-            val writeFuture = CompletableFuture<Unit>()
-            requestWriter = Thread(
-                {
-                    try {
-                        synchronized(writeLock) {
-                            checkAvailable()
-                            val cancellationBeforeWrite = synchronized(stateLock) {
-                                leaseState?.cancellationFailure.also { cancellation ->
-                                    val startsLease = operation == "start" || operation == "restart-singbox"
-                                    if (cancellation == null && leaseState != null && startsLease) {
-                                        leaseState.startRequestSent = true
-                                    }
-                                }
-                            }
-                            if (cancellationBeforeWrite != null) throw cancellationBeforeWrite
-                            val output = requireNotNull(process).outputStream
-                            output.write(request.toString().toByteArray(Charsets.UTF_8))
-                            output.write('\n'.code)
-                            output.flush()
-                        }
-                        writeFuture.complete(Unit)
-                    } catch (writeFailure: Throwable) {
-                        writeFuture.completeExceptionally(writeFailure)
+        return requestExchange.request(operation, leaseId, payload, timeoutMillis) {
+            val cancellationBeforeWrite = synchronized(stateLock) {
+                leaseState?.cancellationFailure.also { cancellation ->
+                    val startsLease = operation == "start" || operation == "restart-singbox"
+                    if (cancellation == null && leaseState != null && startsLease) {
+                        leaseState.startRequestSent = true
                     }
-                },
-                "ozero-linux-helper-broker-write",
-            ).apply {
-                isDaemon = true
-                start()
+                }
             }
-            await(
-                writeFuture,
-                minOf(timeoutMillis, MAX_REQUEST_WRITE_TIMEOUT_MILLIS),
-                "Linux helper $operation request write",
-            )
-        } catch (writeFailure: Throwable) {
-            pending.remove(requestId, responseFuture)
-            if (writeFailure is LinuxHelperBrokerException && writeFailure.helperDidNotRun) throw writeFailure
-            requestWriter?.interrupt()
-            val timedOut = writeFailure is LinuxHelperBrokerException &&
-                writeFailure.cause is TimeoutException
-            val brokerFailure = if (timedOut) {
-                writeFailure
-            } else {
-                LinuxHelperBrokerException("Could not write to the Linux helper session broker", writeFailure)
-            }
-            if (!closed.get()) {
-                failBroker(brokerFailure)
-                processShutdown.signal()
-            }
-            // A response can fail validation before flush returns. Closing the failed
-            // helper's stdin must not replace the first protocol error with a write error.
-            throw (failure.get() as? LinuxHelperBrokerException ?: brokerFailure)
-        }
-        return try {
-            val remainingNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis) -
-                (requestNanoTime() - requestStartedAtNanos)
-            if (remainingNanos <= 0L) {
-                throw LinuxHelperBrokerException(
-                    "Linux helper $operation timed out",
-                    TimeoutException("Linux helper $operation timed out"),
-                )
-            }
-            awaitNanos(responseFuture, remainingNanos, "Linux helper $operation").result
-        } catch (requestFailure: Throwable) {
-            recordFailure("Linux helper $operation failed", requestFailure)
-            throw requestFailure
-        } finally {
-            pending.remove(requestId, responseFuture)
+            if (cancellationBeforeWrite != null) throw cancellationBeforeWrite
         }
     }
 
-    private fun ensureReady(leaseState: LeaseState? = null) {
+    private fun ensureReady(leaseState: LinuxHelperBrokerLeaseState? = null) {
         synchronized(processLock) {
             if (!launchAttempted) {
                 synchronized(stateLock) {
@@ -555,16 +409,19 @@ internal class LinuxHelperSessionBrokerClient(
                     launchAttempted = true
                 }
                 val launched = launchProcess()
-                Thread(::readResponses, "ozero-linux-helper-broker-output").apply {
+                Thread(responseReader::read, "ozero-linux-helper-broker-output").apply {
                     isDaemon = true
                     start()
                 }
-                Thread({ drainDiagnostics(launched.errorStream) }, "ozero-linux-helper-broker-error").apply {
+                Thread(
+                    { drainLinuxHelperDiagnostics(launched.errorStream, ::recordFailure, engineLogLogger) },
+                    "ozero-linux-helper-broker-error",
+                ).apply {
                     isDaemon = true
                     start()
                 }
                 launched.onExit().thenAccept { exited ->
-                    if (!closed.get()) failBroker(brokerExitFailure(exited.exitValue()))
+                    if (!closed.get()) failBroker(responseReader.brokerExitFailure(exited.exitValue()))
                 }
             }
         }
@@ -612,7 +469,7 @@ internal class LinuxHelperSessionBrokerClient(
     }
 
     private fun awaitStartupStage(
-        leaseState: LeaseState?,
+        leaseState: LinuxHelperBrokerLeaseState?,
         signal: CompletableFuture<Unit>,
         timeoutMillis: Long,
         action: String,
@@ -628,15 +485,7 @@ internal class LinuxHelperSessionBrokerClient(
         } catch (stageFailure: LinuxHelperBrokerException) {
             checkStartupCancellation(leaseState)
             if (received()) throw stageFailure
-            val noLeaseFailure = if (stageFailure.helperDidNotRun) {
-                stageFailure
-            } else {
-                LinuxHelperBrokerException(
-                    "${stageFailure.message ?: "$action failed"}; no lease was created",
-                    stageFailure,
-                    helperDidNotRun = true,
-                )
-            }
+            val noLeaseFailure = stageFailure.withNoLease(action)
             failBroker(noLeaseFailure)
             processShutdown.terminateUnready()
             throw noLeaseFailure
@@ -644,42 +493,8 @@ internal class LinuxHelperSessionBrokerClient(
         checkStartupCancellation(leaseState)
     }
 
-    private fun checkStartupCancellation(leaseState: LeaseState?) {
+    private fun checkStartupCancellation(leaseState: LinuxHelperBrokerLeaseState?) {
         synchronized(stateLock) { leaseState?.cancellationFailure }?.let { throw it }
-    }
-
-    private fun readResponses() {
-        val launched = process ?: return
-        try {
-            while (true) {
-                val line = readLinuxHelperBoundedLine(launched.inputStream, MAX_FRAME_BYTES)
-                val frame = try {
-                    parseHelperFrame(line)
-                } catch (invalid: Throwable) {
-                    throw LinuxHelperBrokerException("Linux helper returned an invalid protocol frame", invalid)
-                }
-                if (frame.has("event")) handleEvent(frame) else handleLinuxHelperResponse(frame, ready, pending)
-            }
-        } catch (readFailure: Throwable) {
-            val exitCode = if (!readyReceived && readFailure is EOFException) {
-                runCatching {
-                    if (launched.waitFor(EXIT_STATUS_WAIT_MILLIS, TimeUnit.MILLISECONDS)) launched.exitValue() else null
-                }.getOrNull()
-            } else {
-                null
-            }
-            val brokerFailure = if (exitCode != null && isLinuxHelperAuthorizationExit(exitCode)) {
-                brokerExitFailure(exitCode, readFailure)
-            } else {
-                readFailure
-            }
-            if (!closed.get()) {
-                failBroker(brokerFailure)
-                // The failed client is discarded. A helper still reading stdin would otherwise
-                // keep its leases alive indefinitely, blocking the next connection.
-                if (readyReceived && launched.isAlive) processShutdown.signal()
-            }
-        }
     }
 
     private fun handleEvent(frame: JSONObject) {
@@ -765,7 +580,7 @@ internal class LinuxHelperSessionBrokerClient(
             closed.set(true)
             launchAttempted
         }
-        if (launching) awaitLaunchForShutdown()
+        if (launching) processShutdown.awaitLaunch(launchFinished)
         process?.let { launched ->
             if (readyReceived) {
                 processShutdown.signal()
@@ -773,67 +588,12 @@ internal class LinuxHelperSessionBrokerClient(
                 failBroker(LinuxHelperBrokerException("Linux helper session broker closed"), recordDiagnostic = false)
                 processShutdown.terminateUnready()
             }
-            awaitProcessShutdown(launched)
+            cleanupCompleted = processShutdown.awaitProcess(launched, { failBroker(it) }) {
+                (failure.get() as? LinuxHelperBrokerException)?.helperDidNotRun == true && !readyReceived
+            }
         }
         failBroker(LinuxHelperBrokerException("Linux helper session broker closed"), recordDiagnostic = false)
         closeCompleted = true
-    }
-
-    private fun awaitLaunchForShutdown() {
-        try {
-            launchFinished.get(shutdownTimeoutMillis, TimeUnit.MILLISECONDS)
-        } catch (_: TimeoutException) {
-            throw LinuxHelperBrokerException("Linux helper launch is still in progress during shutdown")
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            throw LinuxHelperBrokerException("Linux helper shutdown was interrupted during launch")
-        }
-    }
-
-    private fun awaitProcessShutdown(launched: Process) {
-        val exited = try {
-            launched.waitFor(shutdownTimeoutMillis, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-            failBroker(LinuxHelperBrokerException("Linux helper cleanup was interrupted during shutdown"))
-            Thread.currentThread().interrupt()
-            throw LinuxHelperBrokerException(
-                "Linux helper cleanup was interrupted; helper remains alive to finish cleanup",
-            )
-        }
-        if (!exited) {
-            val cleanupFailure = LinuxHelperBrokerException("Linux helper did not finish lease cleanup before shutdown")
-            failBroker(cleanupFailure)
-            throw cleanupFailure
-        }
-        checkProcessShutdown(launched)
-    }
-
-    private fun checkProcessShutdown(launched: Process) {
-        val helperNeverRan = (failure.get() as? LinuxHelperBrokerException)?.helperDidNotRun == true &&
-            !readyReceived
-        if (launched.exitValue() != 0 && !helperNeverRan) {
-            val cleanupFailure = LinuxHelperBrokerException(
-                "Linux helper reported failed lease cleanup during shutdown",
-            )
-            failBroker(cleanupFailure)
-            throw cleanupFailure
-        }
-        cleanupCompleted = launched.exitValue() == 0 && !helperNeverRan
-    }
-
-    private fun brokerExitFailure(exitCode: Int, cause: Throwable? = null): LinuxHelperBrokerException {
-        val code = if (authorizationReceived) null else linuxHelperAuthorizationExitCode(exitCode)
-        return LinuxHelperBrokerException(
-            code?.let { linuxHelperFailureText(it, JSONObject()) }
-                ?: "Linux helper session broker exited with status $exitCode",
-            cause,
-            helperDidNotRun = !readyReceived && isLinuxHelperAuthorizationExit(exitCode),
-            errorCode = code,
-        )
-    }
-
-    private fun drainDiagnostics(input: InputStream) {
-        drainLinuxHelperDiagnostics(input, ::recordFailure, engineLogLogger)
     }
 
     private fun <T> await(future: CompletableFuture<T>, timeoutMillis: Long, action: String): T =
@@ -858,9 +618,6 @@ internal class LinuxHelperSessionBrokerClient(
     }
 
     private companion object {
-        const val MAX_FRAME_BYTES = 1_048_576
-        const val EXIT_STATUS_WAIT_MILLIS = 250L
-        const val MAX_REQUEST_WRITE_TIMEOUT_MILLIS = 5_000L
         const val CLEANUP_TIMEOUT_MILLIS = 120_000L
         const val MAX_DIAGNOSTIC_FRAME_BYTES = 8_192
     }

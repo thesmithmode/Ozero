@@ -23,6 +23,17 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 
 class LinuxHelperSessionBrokerLaunchBoundaryTest {
     @Test
+    fun `no lease failure preserves original exception and cause`() {
+        val original = LinuxHelperBrokerException("authorization failed")
+        val wrapped = original.withNoLease("authorization")
+        assertTrue(wrapped.helperDidNotRun)
+        assertTrue(wrapped.discardBroker)
+        assertSame(original, wrapped.cause)
+        assertEquals("authorization failed; no lease was created", wrapped.message)
+        assertSame(wrapped, wrapped.withNoLease("authorization"))
+    }
+
+    @Test
     fun `engine messages and broker errors share one lazy private log store`(@TempDir directory: Path) {
         val path = directory.resolve("logs/desktop.log")
         var stores = 0

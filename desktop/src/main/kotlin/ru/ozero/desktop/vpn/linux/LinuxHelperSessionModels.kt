@@ -86,4 +86,15 @@ internal class LinuxHelperBrokerException(
     val conflictOwner: String? = null,
     val handoverManager: String? = null,
     val residualRule: LinuxResidualRoutingRule? = null,
-) : IOException(message, cause)
+) : IOException(message, cause) {
+    fun withNoLease(action: String): LinuxHelperBrokerException =
+        if (helperDidNotRun) {
+            this
+        } else {
+            LinuxHelperBrokerException(
+                "${message ?: "$action failed"}; no lease was created",
+                this,
+                helperDidNotRun = true,
+            )
+        }
+}

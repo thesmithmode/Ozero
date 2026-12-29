@@ -1,6 +1,8 @@
 package ru.ozero.desktop.vpn.linux
 
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Signals cleanup after readiness and limits termination to a helper that never became ready. */
@@ -60,6 +62,47 @@ internal class LinuxHelperBrokerProcessShutdown(
             isDaemon = true
             start()
         }
+    }
+
+    fun awaitLaunch(launchFinished: CompletableFuture<Unit>) {
+        try {
+            launchFinished.get(shutdownTimeoutMillis, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            throw LinuxHelperBrokerException("Linux helper launch is still in progress during shutdown")
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw LinuxHelperBrokerException("Linux helper shutdown was interrupted during launch")
+        }
+    }
+
+    fun awaitProcess(
+        launched: Process,
+        failBroker: (LinuxHelperBrokerException) -> Unit,
+        helperNeverRan: () -> Boolean,
+    ): Boolean {
+        val exited = try {
+            launched.waitFor(shutdownTimeoutMillis, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            failBroker(LinuxHelperBrokerException("Linux helper cleanup was interrupted during shutdown"))
+            Thread.currentThread().interrupt()
+            throw LinuxHelperBrokerException(
+                "Linux helper cleanup was interrupted; helper remains alive to finish cleanup",
+            )
+        }
+        if (!exited) {
+            val cleanupFailure = LinuxHelperBrokerException("Linux helper did not finish lease cleanup before shutdown")
+            failBroker(cleanupFailure)
+            throw cleanupFailure
+        }
+        val neverRan = helperNeverRan()
+        if (launched.exitValue() != 0 && !neverRan) {
+            val cleanupFailure = LinuxHelperBrokerException(
+                "Linux helper reported failed lease cleanup during shutdown",
+            )
+            failBroker(cleanupFailure)
+            throw cleanupFailure
+        }
+        return launched.exitValue() == 0 && !neverRan
     }
 
     private fun closeInput(launched: Process): Boolean {
