@@ -105,10 +105,7 @@ def check_net_wm_icon(data):
     return has_contrasting_icon(net_wm_icon_frames(data))
 
 
-def ozero_icon_diagnostic(pixels, width, height):
-    """Return aggregate counts and failed criteria, never pixel values."""
-    if width <= 0 or height <= 0:
-        return (0, 0, 0, 0, 0), ["dimensions"]
+def count_ozero_icon_pixels(pixels, width, height):
     dark = white = left = right = lower = 0
     for index, pixel in enumerate(pixels):
         if pixel >> 24 < 240:
@@ -123,6 +120,14 @@ def ozero_icon_diagnostic(pixels, width, height):
                 right += width * 52 <= x * 100 < width * 92
             if height * 68 <= y * 100 < height * 90:
                 lower += 1
+    return dark, white, left, right, lower
+
+
+def ozero_icon_diagnostic(pixels, width, height):
+    """Return aggregate counts and failed criteria, never pixel values."""
+    if width <= 0 or height <= 0:
+        return (0, 0, 0, 0, 0), ["dimensions"]
+    dark, white, left, right, lower = count_ozero_icon_pixels(pixels, width, height)
     area = width * height
     failures = []
     if width != height or width < 24 or len(pixels) != area:
@@ -219,20 +224,7 @@ def handle_wm_event(event, x, wm_state):
         configure_wm_window(event, x)
 
 
-def advertise_ewmh_capability(receipt):
-    # An isolated, deliberately minimal WM: it handles only normal map/configure requests.
-    # It never writes an application's icon or pretends to be Cinnamon.
-    import select
-    import signal
-    from Xlib import X, Xatom, display, error
-
-    if not Path("/run/.containerenv").is_file() or os.environ.get("DISPLAY") != ":91":
-        raise ValueError("The EWMH fixture requires the isolated Mint display")
-    connection = display.Display()
-    root = connection.screen().root
-    check = connection.intern_atom("_NET_SUPPORTING_WM_CHECK")
-    supported = connection.intern_atom("_NET_SUPPORTED")
-    selection = connection.intern_atom("WM_S0")
+def acquire_wm_redirect(connection, root, check, selection, X, Xatom, error):
     owner = connection.get_selection_owner(selection)
     if root.get_full_property(check, Xatom.WINDOW) is not None or getattr(owner, "id", owner):
         raise ValueError("A window manager already exists")
@@ -243,6 +235,14 @@ def advertise_ewmh_capability(receipt):
     connection.sync()
     if failure.get_error():
         raise RuntimeError("Could not own window manager redirect")
+
+
+def initialize_ewmh_capability(connection, X, Xatom, error):
+    root = connection.screen().root
+    check = connection.intern_atom("_NET_SUPPORTING_WM_CHECK")
+    supported = connection.intern_atom("_NET_SUPPORTED")
+    selection = connection.intern_atom("WM_S0")
+    acquire_wm_redirect(connection, root, check, selection, X, Xatom, error)
     anchor = root.create_window(0, 0, 1, 1, 0, 0, X.InputOnly, X.CopyFromParent)
     anchor.set_selection_owner(selection, X.CurrentTime)
     anchor.change_property(check, Xatom.WINDOW, 32, [anchor.id])
@@ -256,6 +256,20 @@ def advertise_ewmh_capability(receipt):
     if getattr(connection.get_selection_owner(selection), "id", 0) != anchor.id:
         raise RuntimeError("Could not own window manager selection")
     require_ewmh_icon_capability(connection)
+    return root, check, supported, anchor
+
+
+def advertise_ewmh_capability(receipt):
+    # An isolated, deliberately minimal WM: it handles only normal map/configure requests.
+    # It never writes an application's icon or pretends to be Cinnamon.
+    import select
+    import signal
+    from Xlib import X, Xatom, display, error
+
+    if not Path("/run/.containerenv").is_file() or os.environ.get("DISPLAY") != ":91":
+        raise ValueError("The EWMH fixture requires the isolated Mint display")
+    connection = display.Display()
+    root, check, supported, anchor = initialize_ewmh_capability(connection, X, Xatom, error)
     receipt.write_text("ready\n", encoding="ascii")
     running = True
 
@@ -307,6 +321,27 @@ def check_icccm_icon(connection, window):
     return contrasting_icon(pixels)
 
 
+def verify_required_ewmh_icon(connection, icon, frames):
+    require_ewmh_icon_capability(connection)
+    assert icon is not None and icon.format == 32, "Missing EWMH window icon"
+    dimensions = net_wm_icon_dimensions(frames)
+    matches = ozero_icon_matches(frames)
+    sizes = sorted({item[0] for item in matches})
+    observed = sorted(set(dimensions or []))
+    safe_sizes = ",".join(f"{width}x{height}" for width, height in observed[:16]) or "none"
+    print("OZERO_MINT_EWMH_ICON_DIAG entries=" + str(len(dimensions or [])) +
+          " sizes=" + safe_sizes + " artwork_sizes=" + str(len(sizes)), flush=True)
+    for line in ozero_icon_diagnostic_lines(frames):
+        print(line, flush=True)
+    assert len(sizes) >= 2 and sizes[-1] >= 64, "Missing Ozero artwork at multiple sizes"
+    largest = max(matches, key=lambda entry: entry[0])
+    area = largest[0] * largest[0]
+    print("OZERO_MINT_EWMH_ICON_OK sizes=" + str(len(sizes)) +
+          " min=" + str(sizes[0]) + " max=" + str(sizes[-1]) +
+          " dark_pct=" + str(100 * largest[1] // area) +
+          " white_pct=" + str(100 * largest[2] // area), flush=True)
+
+
 def verify_window_icon(window_id, expected_pid):
     from Xlib import Xatom, display
 
@@ -322,24 +357,7 @@ def verify_window_icon(window_id, expected_pid):
         icon = window.get_full_property(connection.intern_atom("_NET_WM_ICON"), Xatom.CARDINAL)
         frames = net_wm_icon_frames(icon.value) if icon is not None and icon.format == 32 else None
         if os.environ.get("OZERO_MINT_EWMH_REQUIRED") == "1":
-            require_ewmh_icon_capability(connection)
-            assert icon is not None and icon.format == 32, "Missing EWMH window icon"
-            dimensions = net_wm_icon_dimensions(frames)
-            matches = ozero_icon_matches(frames)
-            sizes = sorted({item[0] for item in matches})
-            observed = sorted(set(dimensions or []))
-            safe_sizes = ",".join(f"{width}x{height}" for width, height in observed[:16]) or "none"
-            print("OZERO_MINT_EWMH_ICON_DIAG entries=" + str(len(dimensions or [])) +
-                  " sizes=" + safe_sizes + " artwork_sizes=" + str(len(sizes)), flush=True)
-            for line in ozero_icon_diagnostic_lines(frames):
-                print(line, flush=True)
-            assert len(sizes) >= 2 and sizes[-1] >= 64, "Missing Ozero artwork at multiple sizes"
-            largest = max(matches, key=lambda entry: entry[0])
-            area = largest[0] * largest[0]
-            print("OZERO_MINT_EWMH_ICON_OK sizes=" + str(len(sizes)) +
-                  " min=" + str(sizes[0]) + " max=" + str(sizes[-1]) +
-                  " dark_pct=" + str(100 * largest[1] // area) +
-                  " white_pct=" + str(100 * largest[2] // area), flush=True)
+            verify_required_ewmh_icon(connection, icon, frames)
         if icon is not None:
             assert icon.format == 32 and has_contrasting_icon(frames), "Window EWMH icon missing or black"
             backend = "EWMH"
