@@ -86,6 +86,9 @@ internal class MainRootEffectsTest : MainOrchestrationFixture() {
                 onNodeWithText("Сохранённый сервер подписки больше не поддерживается desktop.").assertIsDisplayed()
                 assertNull(state.profile)
                 runOnIdle { state.subscriptionGroups = listOf(group) }
+                awaitState {
+                    runOnIdle { state.profile?.sourceJson == server.profileJson && state.subscriptionError == null }
+                }
                 settle()
                 onNodeWithText("Сохранённый сервер подписки больше не поддерживается desktop.").assertDoesNotExist()
                 assertNull(state.subscriptionError)
