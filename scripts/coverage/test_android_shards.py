@@ -1,4 +1,5 @@
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
@@ -17,6 +18,45 @@ def artifacts(root: Path) -> None:
 
 
 class AndroidShardsTest(unittest.TestCase):
+    def test_android_diagnostics_use_declarations_and_format_suppressed_failures_safely(self):
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            (project / 'settings.gradle').write_text("rootProject.name = 'diagnostics-fixture'\n")
+            (project / 'build.gradle').write_text('')
+            source = project / 'sources'
+            source.mkdir()
+            (source / 'DifferentFile.kt').write_text(
+                'package ru.ozero.fixture\nclass FirstTest\nclass SecondTest\n')
+            init = project / 'diagnostics.gradle'
+            init.write_text((root / '.github/scripts/android-coverage.init.gradle').read_text() + r'''
+gradle.projectsEvaluated {
+    def owners = AndroidTestDiagnostics.classes(new File(gradle.rootProject.projectDir, 'sources'))
+    assert AndroidTestDiagnostics.owner('ru.ozero.fixture.SecondTest', owners) == 'ru.ozero.fixture.SecondTest'
+    assert AndroidTestDiagnostics.owner('ru.ozero.fixture.Secret', owners) == 'unknown'
+    assert AndroidTestDiagnostics.exceptionName('kotlinx.coroutines.test.UncaughtExceptionsBeforeTest') == 'kotlinx.coroutines.test.UncaughtExceptionsBeforeTest'
+    assert AndroidTestDiagnostics.exceptionName('private.value') == 'unknown'
+    def failure = new AssertionError((Object) 'private message')
+    failure.stackTrace = [new StackTraceElement('ru.ozero.fixture.FirstTest', 'private', '/private/path', 17)] as StackTraceElement[]
+    def suppressed = new IllegalStateException('secret')
+    suppressed.stackTrace = [new StackTraceElement('ru.ozero.fixture.SecondTest', 'private', '/private/path', 42)] as StackTraceElement[]
+    failure.addSuppressed(suppressed)
+    assert AndroidTestDiagnostics.failure('ru.ozero.fixture.SecondTest', owners, [failure]) ==
+        'ANDROID_TEST_FAILURE class=ru.ozero.fixture.SecondTest exceptions=java.lang.AssertionError:17,java.lang.IllegalStateException:42'
+    def unlisted = new RuntimeException('private')
+    unlisted.stackTrace = [new StackTraceElement('ru.ozero.fixture.FirstTest', 'private', '/private/path', 1000001)] as StackTraceElement[]
+    assert AndroidTestDiagnostics.failure('ru.ozero.fixture.FirstTest', owners, [unlisted]) ==
+        'ANDROID_TEST_FAILURE class=ru.ozero.fixture.FirstTest exceptions=unknown:unknown'
+    def many = (1..30).collect { new IllegalArgumentException('private') }
+    def bounded = AndroidTestDiagnostics.failure('ru.ozero.fixture.Secret', owners, many)
+    assert bounded.startsWith('ANDROID_TEST_FAILURE class=unknown ')
+    assert bounded.count(',') == 15
+    assert !bounded.contains('private')
+}
+''')
+            subprocess.run([str(root / 'gradlew'), '--no-configuration-cache', '-p', str(project),
+                            '--init-script', str(init), 'help'], check=True, capture_output=True, timeout=120)
+
     def test_app_ci_has_time_for_tests_and_reports_without_changing_other_modules(self):
         root = Path(__file__).resolve().parents[2]
         init = (root / '.github/scripts/android-coverage.init.gradle').read_text()

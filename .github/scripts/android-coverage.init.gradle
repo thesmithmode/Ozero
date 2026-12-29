@@ -3,6 +3,53 @@ import org.gradle.api.tasks.TaskProvider
 import org.gradle.api.tasks.testing.Test
 import org.gradle.testing.jacoco.tasks.JacocoReport
 
+class AndroidTestDiagnostics {
+    private static final Set<String> EXCEPTIONS = [
+        'java.lang.AssertionError', 'java.lang.IllegalArgumentException',
+        'java.lang.IllegalStateException', 'java.lang.NullPointerException',
+        'java.util.concurrent.TimeoutException', 'org.opentest4j.AssertionFailedError',
+        'kotlinx.coroutines.test.UncaughtExceptionsBeforeTest',
+        'kotlinx.coroutines.JobCancellationException',
+    ] as Set
+
+    static Set<String> classes(File root) {
+        def result = [] as Set
+        if (!root.isDirectory()) return result
+        root.eachFileRecurse { file ->
+            if (!file.isFile() || !file.name.endsWith('.kt')) return
+            def source = file.getText('UTF-8')
+            def pkg = source =~ /(?m)^\s*package\s+(ru\.ozero(?:\.[A-Za-z_][A-Za-z0-9_]*)+)\s*$/
+            if (!pkg.find()) return
+            def declarations = source =~ /(?m)^[ \t]*(?:(?:public|internal|private|open|abstract|data|sealed|enum|annotation|value)\s+)*class\s+([A-Za-z_][A-Za-z0-9_]*)\b/
+            while (declarations.find()) result.add(pkg.group(1) + '.' + declarations.group(1))
+        }
+        result
+    }
+
+    static String owner(String name, Set<String> classes) {
+        classes.contains(name) ? name : 'unknown'
+    }
+
+    static String exceptionName(String name) {
+        EXCEPTIONS.contains(name) ? name : 'unknown'
+    }
+
+    static String failure(String name, Set<String> classes, Collection<Throwable> exceptions) {
+        def seen = Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>())
+        def pending = new ArrayDeque<Throwable>(exceptions)
+        def errors = []
+        while (!pending.isEmpty() && errors.size() < 16) {
+            def error = pending.removeFirst()
+            if (!seen.add(error)) continue
+            def frame = error.stackTrace.find { it.className.startsWith('ru.ozero.') && it.lineNumber > 0 && it.lineNumber <= 1000000 }
+            errors.add(exceptionName(error.class.name) + ':' + (frame ? frame.lineNumber : 'unknown'))
+            if (error.cause != null) pending.addLast(error.cause)
+            error.suppressed.take(16).each { pending.addLast(it) }
+        }
+        'ANDROID_TEST_FAILURE class=' + owner(name, classes) + ' exceptions=' + (errors ? errors.join(',') : 'none')
+    }
+}
+
 gradle.projectsEvaluated {
     gradle.rootProject.allprojects.each { project ->
         def tasks = project.tasks
@@ -12,6 +59,32 @@ gradle.projectsEvaluated {
         if (!(tests instanceof Test)) return
         if (project.path == ':app' && tests.name == 'testDebugUnitTest') {
             tests.timeout.set(java.time.Duration.ofMinutes(35))
+            def classes
+            try {
+                classes = AndroidTestDiagnostics.classes(project.file('src/test/java'))
+            } catch (Exception ignored) {
+                classes = [] as Set
+            }
+            def safeClass = { name -> AndroidTestDiagnostics.owner(name, classes) }
+            def started = Collections.synchronizedSet(new HashSet())
+            tests.beforeTest { descriptor ->
+                def owner = safeClass(descriptor.className)
+                if (started.add(owner)) logger.lifecycle("ANDROID_TEST_CLASS class=${owner}")
+            }
+            tests.afterSuite { descriptor, result ->
+                long duration = result.endTime - result.startTime
+                if (descriptor.className && duration >= 30000 && duration <= 86400000) {
+                    logger.lifecycle("ANDROID_TEST_SLOW_CLASS class=${safeClass(descriptor.className)} duration_ms=${duration}")
+                }
+            }
+            tests.afterTest { descriptor, result ->
+                if (result.resultType != org.gradle.api.tasks.testing.TestResult.ResultType.FAILURE) return
+                try {
+                    logger.lifecycle(AndroidTestDiagnostics.failure(descriptor.className, classes, result.exceptions))
+                } catch (Exception ignored) {
+                    logger.lifecycle('ANDROID_TEST_FAILURE diagnostic=unavailable')
+                }
+            }
         }
 
         def buildDir = project.layout.buildDirectory.get().asFile
