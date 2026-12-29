@@ -1095,6 +1095,21 @@ class SharedSingboxAndSettingsRoutes(unittest.TestCase):
         desktop = read(DESKTOP + 'settings/SingboxProfileSettingsScreen.kt')
         adapter = read(DESKTOP + 'settings/DesktopSingboxMainAdapter.kt')
         shared = read(SHARED + 'settings/engines/SingboxMainScreen.kt')
+        sections = read(SHARED + 'settings/engines/SingboxMainSections.kt')
+        for source, function, callee in (
+            (shared, 'SingboxMainScreen', 'SingboxMainChain'),
+            (sections, 'SingboxMainChain', 'SingboxChainAddDialog'),
+        ):
+            require_call(source, function, callee, nested=True)
+            require_call_mutations(source, function, callee, nested=True)
+        picker = body(sections, 'SingboxChainAddDialog')
+        for pattern in (
+            r'\bAlertDialog\s*\(',
+            r'\btext\s*=\s*\{\s*LazyColumn\s*\(\s*modifier\s*=\s*Modifier\.heightIn\(max\s*=\s*360\.dp\)\s*\)',
+            r'\bitems\s*\(\s*state\.chainAddable\s*,\s*key\s*=\s*\{\s*it\.id\s*\}\s*\)',
+            r'\bactions\.chainAdd\s*\(\s*entry\.id\s*\)',
+        ):
+            self.assertRegex(picker, pattern)
         self.assertNotRegex(clean(shared), r'\b(?:extraContent|extraTopActions)\b')
         for source, function, renderer, allowed in (
             (android, 'SingboxEngineSettingsScreen', 'SingboxMainScreen', ()),

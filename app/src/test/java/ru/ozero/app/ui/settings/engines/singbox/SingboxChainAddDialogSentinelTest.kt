@@ -14,11 +14,24 @@ class SingboxChainAddDialogSentinelTest {
             root,
             "shared-ui/src/main/kotlin/ru/ozero/app/ui/settings/engines/SingboxMainScreen.kt",
         ).readText(Charsets.UTF_8)
+        val sections = File(
+            root,
+            "shared-ui/src/main/kotlin/ru/ozero/app/ui/settings/engines/SingboxMainSections.kt",
+        ).readText(Charsets.UTF_8)
 
-        val chainDialog = source.substringAfter("if (addChain) {")
+        val screen = source.substringAfter("internal fun SingboxMainScreen(")
+            .substringBefore("internal fun SingboxMainGroupItem(")
+        val chain = sections.substringAfter("internal fun SingboxMainChain(")
+            .substringBefore("private fun SingboxChainAddDialog(")
+        val chainDialog = sections.substringAfter("private fun SingboxChainAddDialog(")
             .substringBefore("confirmButton =")
         assertTrue(
-            source.contains("if (addChain) {") &&
+            source.contains("internal fun SingboxMainScreen(") &&
+                screen.contains("SingboxMainChain(state, labels, actions, addChain) { addChain = it }") &&
+                sections.contains("internal fun SingboxMainChain(") &&
+                chain.contains("if (state.showChain) {") &&
+                chain.contains("if (addChain) SingboxChainAddDialog(state, labels, actions, onAddChainChange)") &&
+                sections.contains("private fun SingboxChainAddDialog(") &&
                 chainDialog.contains("LazyColumn(modifier = Modifier.heightIn(max = 360.dp))") &&
                 chainDialog.contains("items(state.chainAddable, key = { it.id })") &&
                 chainDialog.contains("actions.chainAdd"),
