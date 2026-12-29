@@ -257,6 +257,10 @@ def generate_third_party_notice(
             }
         )
 
+    return render_third_party_notice(normalized_entries, collected_texts), normalized_entries, sorted(collected_texts)
+
+
+def render_third_party_notice(normalized_entries: list[dict], collected_texts: dict[str, str]) -> str:
     lines = [
         "Third-party component notices for the URnetwork SDK C ABI.",
         "Generated from the pinned SDK license_data.json for this desktop target.",
@@ -277,7 +281,7 @@ def generate_third_party_notice(
     lines.extend(["", "License texts:"])
     for text_id, text in sorted(collected_texts.items()):
         lines.extend(["", f"===== catalog text {text_id} =====", text.rstrip()])
-    return "\n".join(lines) + "\n", normalized_entries, sorted(collected_texts)
+    return "\n".join(lines) + "\n"
 
 
 def go_sum_hash_manifest(go_sum_path: Path) -> list[dict[str, str]]:
@@ -410,6 +414,29 @@ def install_control_pins(sources: dict[str, Path], lock: dict) -> str:
         fail("Pinned SDK control DNS anchors changed")
     patched = original.replace(field, field + "\tozeroControlPins map[string][]string\n")
     patched = patched.replace(update, "self.clientStrategy.SetInternalDohSettings(self.ozeroDohSettings(&current))")
+    patched = apply_control_pin_replacements(patched)
+    source.write_text(patched, encoding="utf-8", newline="\n")
+    for name, target in (
+        ("ozero_control_pins.go", sources["sdk"] / "ozero_control_pins.go"),
+        ("ozero_control_pins_test.go", sources["sdk"] / "ozero_control_pins_test.go"),
+        ("ozero_control_pins_cgo.go", sources["sdk"] / "cgo" / "ozero_control_pins_cgo.go"),
+    ):
+        if target.exists():
+            fail("Pinned SDK already contains the Ozero control pin source")
+        shutil.copyfile(Path(__file__).with_name(name), target)
+    return hashlib.sha256(patched.encode("utf-8")).hexdigest()
+
+
+def apply_control_pin_replacements(patched: str) -> str:
+    replacements = control_pin_constructor_replacements() + control_pin_manager_replacements()
+    for before, after in replacements:
+        if patched.count(before) != 1:
+            fail("Pinned SDK early control-pin anchors changed")
+        patched = patched.replace(before, after, 1)
+    return patched
+
+
+def control_pin_constructor_replacements() -> list[tuple[str, str]]:
     signature = """func newNetworkSpaceWithConnectSettingsAndApiAlt(
 	ctx context.Context,
 	key NetworkSpaceKey,
@@ -441,7 +468,7 @@ func ozeroNewNetworkSpace(
 	apiAltEnabled bool,
 	pins map[string][]string,
 ) *NetworkSpace {"""
-    replacements = [
+    return [
         (signature, replacement),
         (
             "\tclientStrategySettings.DohSettings = spaceControlDohSettings(&values)\n",
@@ -459,6 +486,11 @@ func ozeroNewNetworkSpace(
             "\t\tclientStrategySettings:        clientStrategySettings,\n"
             "\t\thostedIncompatible:            hostedIncompatible,\n",
         ),
+    ]
+
+
+def control_pin_manager_replacements() -> list[tuple[str, str]]:
+    return [
         ("\tapiAltDisabled bool\n", "\tapiAltDisabled bool\n\tozeroControlPins map[string][]string\n"),
         (
             "func newNetworkSpaceManagerWithContextAndApiAlt(ctx context.Context, storagePath string, apiAltEnabled bool) *NetworkSpaceManager {\n",
@@ -524,20 +556,6 @@ func ozeroNewNetworkSpace(
             "\tif replacement == nil { return }\n\treplacement.setNetworkSpaceManager(self)\n",
         ),
     ]
-    for before, after in replacements:
-        if patched.count(before) != 1:
-            fail("Pinned SDK early control-pin anchors changed")
-        patched = patched.replace(before, after, 1)
-    source.write_text(patched, encoding="utf-8", newline="\n")
-    for name, target in (
-        ("ozero_control_pins.go", sources["sdk"] / "ozero_control_pins.go"),
-        ("ozero_control_pins_test.go", sources["sdk"] / "ozero_control_pins_test.go"),
-        ("ozero_control_pins_cgo.go", sources["sdk"] / "cgo" / "ozero_control_pins_cgo.go"),
-    ):
-        if target.exists():
-            fail("Pinned SDK already contains the Ozero control pin source")
-        shutil.copyfile(Path(__file__).with_name(name), target)
-    return hashlib.sha256(patched.encode("utf-8")).hexdigest()
 
 
 def install_client_registration(sources: dict[str, Path], lock: dict) -> None:
@@ -648,7 +666,15 @@ def apply_sdk_module_path_compatibility_patch(sources: dict[str, Path], lock: di
                 fail(f"Pinned URnetwork module file contains a non-canonical path for {old_path}")
         go_mod_path.write_text(contents, encoding="utf-8", newline="\n")
 
-    source_roots = (sources["sdk"], sources["connect"])
+    normalize_sdk_source_paths((sources["sdk"], sources["connect"]))
+
+    patch_description = SDK_MODULE_PATH_COMPATIBILITY_PATCH + json.dumps(
+        configured_lock, sort_keys=True, separators=(",", ":")
+    )
+    return hashlib.sha256(patch_description.encode("utf-8")).hexdigest()
+
+
+def normalize_sdk_source_paths(source_roots: tuple[Path, Path]) -> None:
     for source_root in source_roots:
         nested_modules = {
             module_file.parent
@@ -666,11 +692,6 @@ def apply_sdk_module_path_compatibility_patch(sources: dict[str, Path], lock: di
             for old_path in SDK_CANONICAL_MODULE_PATHS:
                 if re.search(re.escape(old_path) + r"(?!/v2026)", normalized):
                     fail(f"Pinned URnetwork source retains a non-canonical import for {old_path}")
-
-    patch_description = SDK_MODULE_PATH_COMPATIBILITY_PATCH + json.dumps(
-        configured_lock, sort_keys=True, separators=(",", ":")
-    )
-    return hashlib.sha256(patch_description.encode("utf-8")).hexdigest()
 
 
 def dns_test_overlay(connect: Path, temp: Path, native_test: Path) -> Path:
@@ -891,6 +912,108 @@ def build_windows(lock: dict, sources: dict[str, Path], temp: Path) -> tuple[Pat
     }
 
 
+def collect_staging_source_files(
+    sdk_root: Path, sdk_entry: dict, sources: dict[str, Path], lock: dict,
+    toolchain: dict, target: str,
+) -> tuple[Path, Path, dict, dict]:
+    module_dir = sdk_root / sdk_entry["cgoModulePath"]
+    go_sum_path = module_dir / "go.sum"
+    source_lock = lock["upstream"]["buildSourceLock"]
+    source_lock_root = sources["build-source-lock"]
+    source_lock_modules = source_lock_root / ".gitmodules"
+    source_files = {
+        "urnetworkModulePathCompatibilityPatchSha256": toolchain["modulePathCompatibilitySha256"],
+        "urnetworkBootstrapDnsSourceSha256": toolchain["bootstrapDnsSourceSha256"],
+        "urnetworkControlPinsSourceSha256": toolchain["controlPinsSourceSha256"],
+        "urnetworkControlPinsSdkSha256": sha256_file(Path(__file__).with_name("ozero_control_pins.go")),
+        "urnetworkControlPinsCgoSha256": sha256_file(Path(__file__).with_name("ozero_control_pins_cgo.go")),
+        "urnetworkControlPinsTestSha256": sha256_file(Path(__file__).with_name("ozero_control_pins_test.go")),
+        "urnetworkProvideSdkSha256": sha256_file(Path(__file__).with_name("ozero_provide.go")),
+        "urnetworkProvideCgoSha256": sha256_file(Path(__file__).with_name("ozero_provide_cgo.go")),
+        "urnetworkRegistrationCgoSha256": sha256_file(Path(__file__).with_name("ozero_registration_cgo.go")),
+        "urnetworkProvideTestSha256": sha256_file(Path(__file__).with_name("ozero_provide_test.go")),
+        "urnetworkBootstrapDnsTestSha256": sha256_file(Path(__file__).with_name("ozero_bootstrap_dns_test.go")),
+        "cgoMakefileSha256": sha256_file(module_dir / "Makefile"),
+        "cgoHeaderSha256": sha256_file(module_dir / "include/urnetwork_sdk.h"),
+        "sdkGoModSha256": sha256_file(sdk_root / "go.mod"),
+        "buildSourceLockGitmodulesSha256": sha256_file(source_lock_modules),
+        "connectGoModSha256": sha256_file(sources["connect"] / "go.mod"),
+        "connectSctpGoModSha256": sha256_file(sources["connect"] / "sctp/go.mod"),
+    }
+    if target == "linux-x86_64":
+        source_files.update({
+            "urnetworkProviderSnapshotSourceSha256": toolchain["providerSnapshotSourceSha256"],
+            "urnetworkProviderSnapshotSdkSha256": sha256_file(Path(__file__).with_name("ozero_provider_ready.go")),
+            "urnetworkProviderSnapshotCgoSha256": sha256_file(Path(__file__).with_name("ozero_provider_ready_cgo.go")),
+            "urnetworkProviderSnapshotTestSha256": sha256_file(Path(__file__).with_name("ozero_provider_ready_test.go")),
+        })
+    if target == "windows-x86_64":
+        windows_script = sources["windows-build"] / lock["upstream"]["windowsBuildScript"]["path"]
+        source_files["windowsBuildScriptSha256"] = sha256_file(windows_script)
+    return module_dir, go_sum_path, source_lock, source_files
+
+
+def write_staging_manifest(
+    staged_directory: Path, target: str, target_info: dict, sdk_entry: dict,
+    sdk_root: Path, sdk_license: Path, module_dir: Path, go_sum_path: Path,
+    source_lock: dict, source_files: dict, pinned_gitlinks: dict[str, str],
+    revisions: dict[str, str], toolchain: dict, lock_bytes: bytes,
+    staged_artifact: Path, notice_path: Path, notice_entries: list[dict],
+    license_text_ids: list[str],
+) -> None:
+    manifest = {
+        "schemaVersion": 1,
+        "target": target,
+        "sdk": {
+            "repository": sdk_entry["repository"],
+            "commit": sdk_entry["commit"],
+            "cgoGoModSha256": sha256_file(module_dir / "go.mod"),
+            "cgoGoSumSha256": sha256_file(module_dir / "go.sum"),
+            "licenseSha256": sha256_file(sdk_license),
+            "licenseCatalogSha256": sha256_file(sdk_root / sdk_entry["licenseCatalogPath"]),
+        },
+        "sourceLock": {
+            "repository": source_lock["repository"],
+            "commit": source_lock["commit"],
+            "pinnedSubmodules": dict(sorted(pinned_gitlinks.items())),
+            "dependenciesUsed": {
+                name: revisions[name]
+                for name in sorted(source_lock["dependencies"])
+            },
+            "sdkLocalReplacementOverrides": source_lock.get(
+                "sdkLocalReplacementOverrides", {}
+            ),
+            "sdkSubmoduleIgnored": pinned_gitlinks.get("sdk"),
+        },
+        "sourceRevisions": revisions,
+        "buildInputs": {
+            "sourceFiles": source_files,
+            "goModuleHashes": go_sum_hash_manifest(go_sum_path),
+        },
+        "toolchains": toolchain,
+        "stager": {
+            "scriptSha256": sha256_file(SCRIPT_PATH),
+            "lockSha256": hashlib.sha256(lock_bytes).hexdigest(),
+        },
+        "artifact": {
+            "file": target_info["artifact"],
+            "sha256": sha256_file(staged_artifact),
+            "sizeBytes": staged_artifact.stat().st_size,
+        },
+        "notices": {
+            "file": "THIRD-PARTY-LICENSES.txt",
+            "sha256": sha256_file(notice_path),
+            "components": notice_entries,
+            "includedLicenseTexts": license_text_ids,
+        },
+    }
+    (staged_directory / "build-manifest.json").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", choices=sorted(TARGETS), required=True)
@@ -940,90 +1063,14 @@ def main() -> int:
         notice_path = staged_directory / "THIRD-PARTY-LICENSES.txt"
         notice_path.write_text(notice, encoding="utf-8", newline="\n")
 
-        module_dir = sdk_root / sdk_entry["cgoModulePath"]
-        go_sum_path = module_dir / "go.sum"
-        source_lock = lock["upstream"]["buildSourceLock"]
-        source_lock_root = sources["build-source-lock"]
-        source_lock_modules = source_lock_root / ".gitmodules"
-        source_files = {
-            "urnetworkModulePathCompatibilityPatchSha256": toolchain["modulePathCompatibilitySha256"],
-            "urnetworkBootstrapDnsSourceSha256": toolchain["bootstrapDnsSourceSha256"],
-            "urnetworkControlPinsSourceSha256": toolchain["controlPinsSourceSha256"],
-            "urnetworkControlPinsSdkSha256": sha256_file(Path(__file__).with_name("ozero_control_pins.go")),
-            "urnetworkControlPinsCgoSha256": sha256_file(Path(__file__).with_name("ozero_control_pins_cgo.go")),
-            "urnetworkControlPinsTestSha256": sha256_file(Path(__file__).with_name("ozero_control_pins_test.go")),
-            "urnetworkProvideSdkSha256": sha256_file(Path(__file__).with_name("ozero_provide.go")),
-            "urnetworkProvideCgoSha256": sha256_file(Path(__file__).with_name("ozero_provide_cgo.go")),
-            "urnetworkRegistrationCgoSha256": sha256_file(Path(__file__).with_name("ozero_registration_cgo.go")),
-            "urnetworkProvideTestSha256": sha256_file(Path(__file__).with_name("ozero_provide_test.go")),
-            "urnetworkBootstrapDnsTestSha256": sha256_file(Path(__file__).with_name("ozero_bootstrap_dns_test.go")),
-            "cgoMakefileSha256": sha256_file(module_dir / "Makefile"),
-            "cgoHeaderSha256": sha256_file(module_dir / "include/urnetwork_sdk.h"),
-            "sdkGoModSha256": sha256_file(sdk_root / "go.mod"),
-            "buildSourceLockGitmodulesSha256": sha256_file(source_lock_modules),
-            "connectGoModSha256": sha256_file(sources["connect"] / "go.mod"),
-            "connectSctpGoModSha256": sha256_file(sources["connect"] / "sctp/go.mod"),
-        }
-        if target == "linux-x86_64":
-            source_files.update({
-                "urnetworkProviderSnapshotSourceSha256": toolchain["providerSnapshotSourceSha256"],
-                "urnetworkProviderSnapshotSdkSha256": sha256_file(Path(__file__).with_name("ozero_provider_ready.go")),
-                "urnetworkProviderSnapshotCgoSha256": sha256_file(Path(__file__).with_name("ozero_provider_ready_cgo.go")),
-                "urnetworkProviderSnapshotTestSha256": sha256_file(Path(__file__).with_name("ozero_provider_ready_test.go")),
-            })
-        if target == "windows-x86_64":
-            windows_script = sources["windows-build"] / lock["upstream"]["windowsBuildScript"]["path"]
-            source_files["windowsBuildScriptSha256"] = sha256_file(windows_script)
-        manifest = {
-            "schemaVersion": 1,
-            "target": target,
-            "sdk": {
-                "repository": sdk_entry["repository"],
-                "commit": sdk_entry["commit"],
-                "cgoGoModSha256": sha256_file(module_dir / "go.mod"),
-                "cgoGoSumSha256": sha256_file(module_dir / "go.sum"),
-                "licenseSha256": sha256_file(sdk_license),
-                "licenseCatalogSha256": sha256_file(sdk_root / sdk_entry["licenseCatalogPath"]),
-            },
-            "sourceLock": {
-                "repository": source_lock["repository"],
-                "commit": source_lock["commit"],
-                "pinnedSubmodules": dict(sorted(pinned_gitlinks.items())),
-                "dependenciesUsed": {
-                    name: revisions[name]
-                    for name in sorted(source_lock["dependencies"])
-                },
-                "sdkLocalReplacementOverrides": source_lock.get(
-                    "sdkLocalReplacementOverrides", {}
-                ),
-                "sdkSubmoduleIgnored": pinned_gitlinks.get("sdk"),
-            },
-            "sourceRevisions": revisions,
-            "buildInputs": {
-                "sourceFiles": source_files,
-                "goModuleHashes": go_sum_hash_manifest(go_sum_path),
-            },
-            "toolchains": toolchain,
-            "stager": {
-                "scriptSha256": sha256_file(SCRIPT_PATH),
-                "lockSha256": hashlib.sha256(lock_bytes).hexdigest(),
-            },
-            "artifact": {
-                "file": target_info["artifact"],
-                "sha256": sha256_file(staged_artifact),
-                "sizeBytes": staged_artifact.stat().st_size,
-            },
-            "notices": {
-                "file": "THIRD-PARTY-LICENSES.txt",
-                "sha256": sha256_file(notice_path),
-                "components": notice_entries,
-                "includedLicenseTexts": license_text_ids,
-            },
-        }
-        (staged_directory / "build-manifest.json").write_text(
-            json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-            newline="\n",
+        module_dir, go_sum_path, source_lock, source_files = collect_staging_source_files(
+            sdk_root, sdk_entry, sources, lock, toolchain, target
+        )
+        write_staging_manifest(
+            staged_directory, target, target_info, sdk_entry, sdk_root, sdk_license,
+            module_dir, go_sum_path, source_lock, source_files, pinned_gitlinks,
+            revisions, toolchain, lock_bytes, staged_artifact, notice_path,
+            notice_entries, license_text_ids,
         )
         try:
             publish_staged_directory(staged_directory, destination)
