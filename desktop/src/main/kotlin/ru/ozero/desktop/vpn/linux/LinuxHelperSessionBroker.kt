@@ -668,7 +668,7 @@ internal class LinuxHelperSessionBrokerClient(
             } else {
                 null
             }
-            val brokerFailure = if (exitCode != null && isAuthorizationExit(exitCode)) {
+            val brokerFailure = if (exitCode != null && isLinuxHelperAuthorizationExit(exitCode)) {
                 brokerExitFailure(exitCode, readFailure)
             } else {
                 readFailure
@@ -822,24 +822,12 @@ internal class LinuxHelperSessionBrokerClient(
     }
 
     private fun brokerExitFailure(exitCode: Int, cause: Throwable? = null): LinuxHelperBrokerException {
-        val code = when {
-            authorizationReceived -> null
-            exitCode == 80 -> AUTH_AGENT_DISPLAY_UNAVAILABLE
-            exitCode == 81 -> AUTH_AGENT_REGISTRATION_FAILED
-            exitCode == 82 -> AUTH_AGENT_SECURITY_FAILED
-            exitCode == 83 -> AUTH_AGENT_LAUNCH_FAILED
-            exitCode == 84 -> AUTH_AGENT_REQUEST_REJECTED
-            exitCode == 85 -> AUTH_AGENT_NO_PROMPT
-            exitCode == 86 -> AUTH_AGENT_AUTHENTICATION_FAILED
-            exitCode == PKEXEC_AUTHORIZATION_DENIED -> POLKIT_CANCELLED
-            exitCode == PKEXEC_ERROR -> POLKIT_FAILED
-            else -> null
-        }
+        val code = if (authorizationReceived) null else linuxHelperAuthorizationExitCode(exitCode)
         return LinuxHelperBrokerException(
             code?.let { linuxHelperFailureText(it, JSONObject()) }
                 ?: "Linux helper session broker exited with status $exitCode",
             cause,
-            helperDidNotRun = !readyReceived && isAuthorizationExit(exitCode),
+            helperDidNotRun = !readyReceived && isLinuxHelperAuthorizationExit(exitCode),
             errorCode = code,
         )
     }
@@ -871,18 +859,10 @@ internal class LinuxHelperSessionBrokerClient(
 
     private companion object {
         const val MAX_FRAME_BYTES = 1_048_576
-        val AUTH_AGENT_EXIT_CODES = 80..86
-        const val PKEXEC_AUTHORIZATION_DENIED = 126
-        const val PKEXEC_ERROR = 127
         const val EXIT_STATUS_WAIT_MILLIS = 250L
         const val MAX_REQUEST_WRITE_TIMEOUT_MILLIS = 5_000L
         const val CLEANUP_TIMEOUT_MILLIS = 120_000L
         const val MAX_DIAGNOSTIC_FRAME_BYTES = 8_192
-
-        fun isAuthorizationExit(exitCode: Int): Boolean =
-            exitCode in AUTH_AGENT_EXIT_CODES ||
-                exitCode == PKEXEC_AUTHORIZATION_DENIED ||
-                exitCode == PKEXEC_ERROR
     }
 }
 
