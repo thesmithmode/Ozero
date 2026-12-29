@@ -38,20 +38,28 @@ internal class MainWarpRegistrationActionsTest : MainDesktopActionFixture() {
     private val standaloneStarts = AtomicInteger()
     private val egressStarts = AtomicInteger()
 
-    @Test
-    fun `registered profile preserves existing catalog entries`() = runBlocking {
-        val existing = localWarpSlot("Existing")
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `registered profile preserves existing catalog entries`(crlf: Boolean) = runBlocking {
+        val original = localWarpSlot("Existing")
+        val text = original.profile.render().let { if (crlf) it.replace("\n", "\r\n") else it }
+        val parsed = DesktopWarpProfile.parse(text) as DesktopWarpProfileResult.Parsed
+        val existing = original.copy(profile = parsed.profile)
         val generated = DesktopWarpProfile.parse(
             existing.profile.render().replace("198.51.100.11:2408", "198.51.100.12:2408"),
         ) as DesktopWarpProfileResult.Parsed
         desktop.warpProfiles = listOf(existing)
         desktop.warpProfileStore.save(listOf(existing))
+        val saved = desktop.warpProfileStore.load().single()
 
         val added = desktop.persistRegisteredWarpProfile(generated.profile)
 
         assertEquals(listOf(existing.id, added.id), desktop.warpProfiles.map { it.id })
         assertEquals(listOf(existing.id, added.id), desktop.warpProfileStore.load().map { it.id })
-        assertEquals(existing.profile.render(), desktop.warpProfileStore.load().first().profile.render())
+        val retained = desktop.warpProfileStore.load().first()
+        assertEquals(existing.name, retained.name)
+        assertTrue(existing.profile.config == retained.profile.config)
+        assertTrue(saved.profile.render() == retained.profile.render())
     }
 
     @Test
