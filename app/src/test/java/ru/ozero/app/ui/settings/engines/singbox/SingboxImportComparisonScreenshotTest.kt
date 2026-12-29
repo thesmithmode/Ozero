@@ -29,6 +29,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.LooperMode
 import ru.ozero.app.ui.saveComparisonScreenshot
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.singboxroom.entity.SubscriptionGroup
@@ -41,6 +42,7 @@ class SingboxImportComparisonScreenshotTest {
     private lateinit var view: View
 
     @Test
+    @LooperMode(LooperMode.Mode.LEGACY)
     fun emptyScreenAndImportDialogs() {
         val state = MutableStateFlow(SingboxSettingsUiState(isAutoSelectMode = true))
         val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
