@@ -18,6 +18,7 @@ import ru.ozero.desktop.settings.DesktopBackupData
 import ru.ozero.desktop.settings.DesktopFptnTokenStore
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopProtectedStoreCodec
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
@@ -230,7 +231,8 @@ internal class MainOfflineBackupTest : MainOrchestrationFixture() {
             blockWrites(DesktopPaths.current.byeDpi()) {
                 confirmBackupImport()
                 awaitMessage("Не удалось записать настройки. Предыдущие настройки сохранены.")
-                assertEquals(damaged, Files.readString(subscriptionPath))
+                val subscriptionBytes = DesktopProtectedStoreCodec.current().decode(Files.readAllBytes(subscriptionPath))
+                assertTrue(damaged.toByteArray().contentEquals(subscriptionBytes))
                 assertTrue(unreadable.contentEquals(Files.readAllBytes(fptnPath)))
                 if (damagedWarp) {
                     assertTrue(priorPreferences.contentEquals(Files.readAllBytes(preferencesPath)))

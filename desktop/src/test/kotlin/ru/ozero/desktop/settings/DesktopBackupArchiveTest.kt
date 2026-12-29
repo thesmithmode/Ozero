@@ -516,7 +516,7 @@ class DesktopBackupArchiveTest {
         val restored = DesktopBackupArchive.decrypt(archive, password)
 
         assertTrue(archive.isNotEmpty())
-        assertEquals(9, archive[4].toInt() and 0xff)
+        assertEquals(22, archive[4].toInt() and 0xff)
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains(PRIVATE_KEY))
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains(SINGBOX_UUID))
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains("masque-secret-token"))

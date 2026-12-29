@@ -159,8 +159,20 @@ internal class DesktopPaths(
         private fun isReadableLegacyFile(source: Path, legacyName: String): Boolean = try {
             when (legacyName.substringAfterLast('.')) {
                 "json" -> {
-                    val parser = JSONTokener(Files.readString(source))
-                    parser.nextValue() is JSONObject && parser.nextClean() == 0.toChar()
+                    val stored = Files.readAllBytes(source)
+                    val codec = DesktopProtectedStoreCodec.current()
+                    val decoded = try {
+                        codec.decode(stored)
+                    } finally {
+                        stored.fill(0)
+                    }
+                    try {
+                        val text = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(decoded)).toString()
+                        val parser = JSONTokener(text)
+                        parser.nextValue() is JSONObject && parser.nextClean() == 0.toChar()
+                    } finally {
+                        decoded.fill(0)
+                    }
                 }
 
                 "properties" -> {

@@ -2,6 +2,8 @@ package ru.ozero.desktop.settings
 
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -65,6 +67,22 @@ class DesktopPathsTest {
         assertEquals("{", Files.readString(legacy))
         Files.writeString(legacy, "{}")
         assertEquals("{}", Files.readString(paths().subscriptions()))
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `protected legacy subscription catalogue migrates without changing its bytes`() {
+        val legacy = home.resolve("roaming/OzeroVPN/desktop-subscriptions.json")
+        val group = DesktopSubscriptionGroup(id = "a", name = "Group", url = "https://example.org/sub")
+        DesktopSubscriptionStore(legacy).save(listOf(group))
+        val original = Files.readAllBytes(legacy)
+        val paths = DesktopPaths("Windows", home, mapOf("APPDATA" to home.resolve("roaming").toString()))
+
+        val migrated = paths.subscriptions()
+
+        assertTrue(original.contentEquals(Files.readAllBytes(migrated)))
+        assertTrue(original.contentEquals(Files.readAllBytes(legacy)))
+        assertEquals(listOf(group), DesktopSubscriptionStore(migrated).load())
     }
 
     @Test
