@@ -80,7 +80,12 @@ internal class RemoteRuleSetsEditorDesktopTest {
     @Test
     fun `group editor passes selected language to remote list form and validation`() = runComposeUiTest {
         var draft by mutableStateOf(
-            RoutingGroupDraft(RoutingGroup("group", "Group", true, RoutingGroupAction.Block, RoutingGroupSources())),
+            RoutingGroupDraft(
+                RoutingGroup(
+                    "group", "Group", true, RoutingGroupAction.Block,
+                    RoutingGroupSources(domains = listOf("example.org")),
+                ),
+            ),
         )
         setContent {
             MaterialTheme {

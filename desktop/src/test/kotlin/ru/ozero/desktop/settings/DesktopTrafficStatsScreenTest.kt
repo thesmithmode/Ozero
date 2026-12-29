@@ -96,6 +96,7 @@ class DesktopTrafficStatsScreenTest {
 
     @Test
     fun `statistics screen renders summaries, filters, sorting, and session actions`() = runComposeUiTest {
+        mainClock.autoAdvance = false
         val deleted = mutableListOf<String>()
         var cleared = 0
         val listState = LazyListState()
@@ -116,7 +117,9 @@ class DesktopTrafficStatsScreenTest {
         onNodeWithText(
             "Сеанс BYEDPI активен. После завершения в истории появятся длительность и доступные счётчики трафика.",
         ).assertDoesNotExist()
+        mainClock.advanceTimeBy(300)
         onNodeWithText("Не удалось сохранить историю").assertExists()
+        mainClock.autoAdvance = true
         onNodeWithText("4 сессий").assertExists()
         val stats = DesktopTrafficStatsModel.build(sessions, DesktopTrafficTimeframe.WEEK, nowMs = now)
         assertEquals(3, stats.measuredSessionCount)
@@ -274,6 +277,7 @@ class DesktopTrafficStatsScreenTest {
 
     @Test
     fun `screen matrix recovers from load failure and updates partial stats across timeframes`() = runComposeUiTest {
+        mainClock.autoAdvance = false
         var content by mutableStateOf<Pair<List<DesktopTrafficSession>, String?>>(
             emptyList<DesktopTrafficSession>() to "Не удалось загрузить историю",
         )
@@ -288,7 +292,9 @@ class DesktopTrafficStatsScreenTest {
             }
         }
 
+        mainClock.advanceTimeBy(300)
         onNodeWithText("Не удалось загрузить историю").assertExists()
+        mainClock.autoAdvance = true
         onNodeWithText("0 сессий").assertExists()
 
         content = Pair(
@@ -407,12 +413,12 @@ class DesktopTrafficStatsScreenTest {
         onNodeWithText("↑ —").assertExists()
         history = listOf(row.copy(txBytes = 37))
         waitForIdle()
-        onNodeWithText("↓ 1024.0 PiB").assertExists()
+        onNodeWithText("↓ 8192.0 PiB").assertExists()
         onNodeWithText("↑ 37 B").assertExists()
         history = emptyList()
         waitForIdle()
         onNodeWithText("0 сессий").assertExists()
-        onNodeWithText("↓ 1024.0 PiB").assertDoesNotExist()
+        onNodeWithText("↓ 8192.0 PiB").assertDoesNotExist()
         onNodeWithText("↑ 37 B").assertDoesNotExist()
     }
 

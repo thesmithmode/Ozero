@@ -273,7 +273,7 @@ internal class MainHomeSessionContentTest : MainAppContentFixture() {
             onNodeWithText("Отключено").assertExists()
             click("Параметры")
             assertEquals(SettingsDestination.Fptn, state.settingsDestination)
-            click(onNodeWithContentDescription("Назад"))
+            click(onNodeWithTag("fptn_back"))
             assertEquals(DesktopTab.Home, state.selectedTab)
             assertEquals("FPTN", state.userPreferences.manualEngineId)
         }

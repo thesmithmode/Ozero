@@ -305,7 +305,7 @@ class DesktopSettingsScreenBranchMatrixTest {
             val expiry = onNodeWithText("Подписка до:", substring = true)
             if (group.expiryDate > 0) expiry.assertExists() else expiry.assertDoesNotExist()
             onNodeWithText(
-                if (group.lastRefreshErrorCode == null) "успешно" else "ошибка",
+                if (group.lastRefreshErrorCode == null) " · успешно" else " · ошибка",
                 substring = true,
             ).assertExists()
             onNodeWithText("Отмена").performClick()

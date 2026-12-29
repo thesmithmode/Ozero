@@ -53,6 +53,7 @@ internal class DesktopViewportTest : OzeroDesktopAppNavigationTestFixture() {
                         SettingsDestination.ByeDpi -> onNodeWithTag("byedpi_back")
                         SettingsDestination.Fptn -> onNodeWithTag("fptn_back")
                         SettingsDestination.Singbox -> onNodeWithTag("singbox_back_button")
+                        SettingsDestination.Urnetwork -> onNodeWithTag("urnetwork_back")
                         else -> onNodeWithContentDescription("Назад")
                     }
                     try {

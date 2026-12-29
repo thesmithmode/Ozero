@@ -198,7 +198,7 @@ internal class WarpProfileSettingsDraftAndRuntimeTest : WarpProfileSettingsScree
         onNodeWithTag("warp_import_button").assertIsNotEnabled()
         assertEquals(emptyList<String>(), calls.events)
         update(initial)
-        click("Импорт из файла .conf")
+        onNodeWithTag("warp_import_button").assertIsEnabled().performClick()
         assertEquals(listOf("import"), calls.events)
     }
 

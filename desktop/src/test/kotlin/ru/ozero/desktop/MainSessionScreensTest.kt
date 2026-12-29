@@ -151,7 +151,7 @@ internal class MainSessionScreensTest : MainAppContentFixture() {
             })
         }) { state ->
             click(onNodeWithTag("singbox_add_button"))
-            val importButton = onNodeWithText("Импортировать JSON-профиль")
+            val importButton = onNodeWithText("Загрузить из файла")
             val warp = state.warpConnectionSnapshot
             val fptn = state.fptnSnapshot
             val transitions = listOf<DesktopAppState.() -> Unit>(

@@ -68,7 +68,7 @@ class DesktopLogStoreTest {
             "system interrupted" to "Подключение отменено.",
             "operating system failure" to generic,
             "cooperative failure" to generic,
-            "Ошибка подключения" to "Ошибка подключения",
+            "Ошибка подключения" to generic,
         )
 
         cases.forEach { (message, expected) ->
@@ -80,13 +80,15 @@ class DesktopLogStoreTest {
     }
 
     @Test
-    fun `connection diagnostics cap Russian messages after sanitizing`() {
-        val message = "Ошибка" + "я".repeat(3_000)
+    fun `connection diagnostics limit classification input and hide arbitrary Russian messages`() {
+        val prefix = "я".repeat(2_048)
+        val generic = "Не удалось выполнить операцию VPN. Подробности и причина ошибки доступны в журнале."
 
-        val sanitized = DesktopConnectionDiagnostics.sanitizeMessage(message, "fallback")
-
-        assertEquals(2_048, sanitized.length)
-        assertTrue(sanitized.startsWith("Ошибка"))
+        assertEquals(generic, DesktopConnectionDiagnostics.sanitizeMessage(prefix + "MASQUE", "fallback"))
+        assertEquals(
+            "Не удалось запустить MASQUE. Подробности и причина ошибки доступны в журнале.",
+            DesktopConnectionDiagnostics.sanitizeMessage("MASQUE" + prefix, "fallback"),
+        )
     }
 
     @Test

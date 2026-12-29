@@ -116,10 +116,13 @@ class DesktopBackupScreenTest {
             }
         }
         onNodeWithText("Импортировать настройки").performScrollTo()
+        mainClock.autoAdvance = false
         runOnIdle { message = "Не удалось восстановить копию." }
+        mainClock.advanceTimeBy(300)
         onNodeWithText("Не удалось восстановить копию.").assertIsDisplayed()
         onNodeWithText("Импортировать настройки").assertIsNotEnabled()
         mainClock.advanceTimeBy(6000)
+        mainClock.autoAdvance = true
         waitForIdle()
         onNodeWithText("Импортировать настройки").performScrollTo().performClick()
         onNodeWithText("Что восстановить?").assertDoesNotExist()
@@ -197,8 +200,10 @@ class DesktopBackupScreenTest {
         onNodeWithText("Импортировать настройки").assertDoesNotExist()
         runOnIdle { assertEquals(emptyList<String>(), actions) }
 
+        mainClock.autoAdvance = false
         busy = false
         message = "Не удалось открыть копию. Проверьте пароль и повторите попытку."
+        mainClock.advanceTimeBy(300)
         waitForIdle()
 
         onNodeWithTag("backup-progress").assertDoesNotExist()
@@ -206,6 +211,7 @@ class DesktopBackupScreenTest {
             .assertIsDisplayed()
         onNodeWithText("Импортировать настройки").assertIsNotEnabled()
         mainClock.advanceTimeBy(6000)
+        mainClock.autoAdvance = true
         waitForIdle()
         onNodeWithText("Экспортировать настройки")
             .assertIsEnabled()

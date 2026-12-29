@@ -413,11 +413,15 @@ class FptnDesktopSettingsScreenTest {
             accept = true
         }
         onNodeWithTag("fptn_token_edit").performScrollTo().performClick()
-        onNodeWithTag("fptn_token_field").assertTextContains(original).performTextReplacement(replacement)
+        onNodeWithTag("fptn_token_field").assertTextContains("•".repeat(original.length))
+        onNodeWithTag("fptn_token_save").performClick()
+        runOnIdle { assertEquals(original, submitted.last()) }
+        onNodeWithTag("fptn_token_edit").performScrollTo().performClick()
+        onNodeWithTag("fptn_token_field").performTextReplacement(replacement)
         onNodeWithTag("fptn_token_save").performClick()
         onNodeWithTag("fptn_token_edit").assertExists()
         runOnIdle {
-            assertEquals(listOf(replacement, replacement), submitted)
+            assertEquals(listOf(replacement, original, replacement), submitted)
             assertEquals(replacement, saved)
         }
     }
@@ -496,9 +500,12 @@ class FptnDesktopSettingsScreenTest {
         onNodeWithText("Ключ сохранён").assertDoesNotExist()
         onNodeWithText("Токен сохранён").assertDoesNotExist()
         tokenField.performTextReplacement("  valid-draft  ")
+        mainClock.autoAdvance = false
         saveToken.performClick()
+        mainClock.advanceTimeBy(300)
         onNodeWithText("Токен сохранён").assertExists()
         onNodeWithText("Ключ сохранён").assertDoesNotExist()
         onNodeWithTag("fptn_token_edit").assertIsEnabled()
+        mainClock.autoAdvance = true
     }
 }

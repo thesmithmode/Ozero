@@ -172,8 +172,11 @@ class DesktopHistoryUiRecoveryTest {
             }
             val old = Files.move(file, file.resolveSibling("old.json"))
             Files.createDirectory(file)
+            mainClock.autoAdvance = false
             clear()
+            mainClock.advanceTimeBy(300)
             onNodeWithText("История не сохранена").assertIsDisplayed()
+            mainClock.autoAdvance = true
             assertEquals(first, store.load().single().id)
             Files.delete(file)
             Files.move(old, file)

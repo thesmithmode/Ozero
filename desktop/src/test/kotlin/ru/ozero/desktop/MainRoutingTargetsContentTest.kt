@@ -1,11 +1,16 @@
 package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.runComposeUiTest
 import java.awt.GraphicsEnvironment
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -58,7 +63,7 @@ internal class MainRoutingTargetsContentTest : MainAppContentFixture() {
     }
 
     @Test
-    fun `a failed log clear retains the entries and a confirmed retry clears the view and storage`() {
+    fun `a failed log clear retains the entries and a retry clears the view and storage`() {
         content(SettingsDestination.Logs, configure = {
             desktopLogStore.append(DesktopLogStore.Level.INFO, "Desktop", "Local event")
             desktopLogEntries = desktopLogStore.readRecent()
@@ -66,25 +71,85 @@ internal class MainRoutingTargetsContentTest : MainAppContentFixture() {
             val original = state.desktopLogEntries
             assertTrue(original.isNotEmpty())
             if (GraphicsEnvironment.isHeadless()) {
-                click("Копировать всё")
+                onNodeWithTag("logs_copy_menu").performClick()
+                onNodeWithTag("logs_copy_level_TRACE").performClick()
                 onNodeWithText("Не удалось скопировать журнал.").assertExists()
             }
-            click("Очистить")
-            click("Отмена")
-            assertEquals(original, state.desktopLogStore.readRecent())
             blockWrites(state.desktopLogStore.location()) {
-                click("Очистить")
-                click("Очистить журнал")
+                onNodeWithTag("logs_clear_footer").performClick()
                 awaitMessage("Не удалось очистить журнал на этом устройстве.")
                 assertEquals(original, state.desktopLogEntries)
             }
-            click("Очистить")
-            click("Очистить журнал")
+            onNodeWithTag("logs_clear_footer").performClick()
             awaitState { state.desktopLogEntries.isEmpty() }
             settle()
-            onNodeWithText("Копировать всё").assertIsNotEnabled()
+            onNodeWithText("Записей нет").assertExists()
             assertTrue(state.desktopLogStore.readRecent().isEmpty())
             assertNull(state.desktopLogError)
         }
+    }
+
+    @Test
+    fun `leaving logs preserves saved entries`() {
+        content(SettingsDestination.Logs, configure = {
+            desktopLogStore.append(DesktopLogStore.Level.INFO, "Desktop", "Local event")
+            desktopLogEntries = desktopLogStore.readRecent()
+        }) { state ->
+            val original = state.desktopLogStore.readRecent()
+            assertTrue(original.isNotEmpty())
+            onNodeWithTag("logs_back").performClick()
+            assertEquals(original, state.desktopLogStore.readRecent())
+        }
+    }
+
+    @Test
+    fun `top log clear acts once and preserves later entries`() = checkLogClear("logs_clear_top")
+
+    @Test
+    fun `footer log clear acts once and preserves later entries`() = checkLogClear("logs_clear_footer")
+
+    private fun checkLogClear(clearTag: String) = runComposeUiTest {
+        var entries by mutableStateOf(listOf("original"))
+        var clears = 0
+        var backs = 0
+        var copied: String? = null
+        var exported: String? = null
+        val routeEvents = MutableStateFlow(emptyList<ru.ozero.enginescore.RouteLogEvent>())
+        setContent {
+            DesktopLogsScreen(
+                entries = entries,
+                error = null,
+                actionMessage = null,
+                logLocation = "test",
+                onRefresh = {},
+                onClear = {
+                    clears++
+                    entries = emptyList()
+                },
+                onCopy = { copied = it },
+                onExport = { exported = it },
+                onBack = { backs++ },
+                routeEventFlow = routeEvents,
+            )
+        }
+        onNodeWithTag("logs_back").performClick()
+        assertEquals(1, backs)
+        assertEquals(listOf("original"), entries)
+        assertEquals(0, clears)
+        onNodeWithTag(clearTag).performClick()
+        assertEquals(1, clears)
+        assertTrue(entries.isEmpty())
+        onNodeWithTag("logs_copy_menu").performClick()
+        onNodeWithTag("logs_copy_level_TRACE").performClick()
+        assertEquals("", copied)
+        onNodeWithTag("logs_share_menu").performClick()
+        onNodeWithTag("logs_share_level_TRACE").performClick()
+        assertEquals("\n", exported)
+        onNodeWithTag(clearTag).performClick()
+        assertEquals(2, clears)
+        assertTrue(entries.isEmpty())
+        runOnIdle { entries = listOf("fresh") }
+        assertEquals(listOf("fresh"), entries)
+        assertEquals(2, clears)
     }
 }

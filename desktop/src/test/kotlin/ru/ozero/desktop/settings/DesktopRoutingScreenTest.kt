@@ -596,6 +596,7 @@ class DesktopRoutingScreenTest {
         waitUntil(timeoutMillis = 5_000) {
             onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
         }
-        onNodeWithTag(DesktopRoutingScreenTags.CHECK_RESULT).assertTextEquals("Не удалось проверить.")
+        onNodeWithTag(DesktopRoutingScreenTags.CHECK_RESULT)
+            .assertTextEquals("Не удалось проверить правило. Повторите попытку.")
     }
 }

@@ -106,7 +106,7 @@ class DesktopSettingsRecompositionTest {
         onNodeWithTag("singbox_advanced_back").performClick()
         runOnIdle { disconnecting = false }
         addMenu.assertIsEnabled().performClick()
-        onNodeWithText("Импортировать JSON-профиль").assertIsEnabled().performClick()
+        onNodeWithText("Загрузить из файла").assertIsEnabled().performClick()
         runOnIdle { id = "new" }
         onNodeWithTag("singbox_advanced_settings_button").performClick()
         onNodeWithTag("singbox_advanced_more_button").performClick()

@@ -3,6 +3,7 @@ package ru.ozero.desktop
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import java.awt.HeadlessException
@@ -56,6 +57,7 @@ internal class MainExportActionsTest : MainAppContentFixture() {
             runOnIdle { state.userPreferences = state.userPreferences.copy(languageTag = "en") }
             settle()
             onNodeWithText("Could not copy the log.").assertExists()
+            awaitState { onAllNodesWithText("Не удалось скопировать журнал.").fetchSemanticsNodes().isEmpty() }
             onNodeWithText("Не удалось скопировать журнал.").assertDoesNotExist()
             runOnIdle { state.userPreferences = state.userPreferences.copy(languageTag = "ru") }
             settle()

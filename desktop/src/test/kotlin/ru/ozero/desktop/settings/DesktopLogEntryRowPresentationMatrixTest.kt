@@ -11,6 +11,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlin.test.Test
 import ru.ozero.desktop.DesktopLogsScreen
 import ru.ozero.desktop.OzeroDesktopTheme
@@ -24,7 +27,7 @@ class DesktopLogEntryRowPresentationMatrixTest {
             OzeroDesktopTheme {
                 DesktopLogsScreen(
                     modifier = Modifier.size(460.dp, 600.dp),
-                    entries = listOf("2026-12-06T14:00:00Z $level [component-name-longer-than-limit] diagnostic body"),
+                    entries = listOf("2026-12-06T14:00:00Z $level [component-name-long] diagnostic body"),
                     error = null, actionMessage = null, logLocation = "log",
                     onRefresh = {}, onClear = {}, onCopy = {}, onExport = {},
                 )
@@ -35,6 +38,9 @@ class DesktopLogEntryRowPresentationMatrixTest {
             check(onAllNodesWithText(next).fetchSemanticsNodes().isNotEmpty())
             onNodeWithText("diagnostic body").assertIsDisplayed()
         }
+        val timestamp = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
+            .withZone(ZoneId.systemDefault()).format(Instant.parse("2026-12-06T14:00:00Z"))
+        onNodeWithText(timestamp).assertIsDisplayed()
         onNodeWithText("component-na").assertIsDisplayed()
     }
 }

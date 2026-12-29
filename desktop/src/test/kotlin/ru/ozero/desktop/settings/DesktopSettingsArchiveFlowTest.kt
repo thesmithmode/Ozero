@@ -128,26 +128,35 @@ class DesktopSettingsArchiveFlowTest {
             onNodeWithText(restore).assertDoesNotExist()
             busy = false
             onNodeWithText(export).performScrollTo().performClick()
+            mainClock.autoAdvance = false
             onNodeWithText("Продолжить").performClick()
+            mainClock.advanceTimeBy(300)
             onNodeWithText("Копия сохранена").assertIsDisplayed()
             mainClock.advanceTimeBy(6000)
+            mainClock.autoAdvance = true
             waitForIdle()
             assertTrue(Files.size(archive) > 0)
             showBackup = false
             onNodeWithText("HTTP/3").performScrollTo().performClick()
             onNodeWithText("HTTP/3").assertIsSelected()
             showBackup = true
+            mainClock.autoAdvance = false
             onNodeWithText(restore).performScrollTo().performClick()
+            mainClock.advanceTimeBy(300)
             onNodeWithText("Что восстановить?").assertDoesNotExist()
             onNodeWithText("Не удалось открыть копию").assertIsDisplayed()
             mainClock.advanceTimeBy(6000)
+            mainClock.autoAdvance = true
             waitForIdle()
             assertEquals(MasqueTransport.H3, store.load().transport)
             attempt = password
             onNodeWithText(restore).performScrollTo().performClick()
             onNodeWithText("Что восстановить?").assertIsDisplayed()
+            mainClock.autoAdvance = false
             onNodeWithText("Продолжить").performClick()
+            mainClock.advanceTimeBy(300)
             onNodeWithText("Настройки восстановлены").assertIsDisplayed()
+            mainClock.autoAdvance = true
             showBackup = false
             onNodeWithText("HTTP/2").performScrollTo().assertIsSelected()
             val restored = DesktopMasqueProfileStore(file).load()
@@ -231,6 +240,6 @@ class DesktopSettingsArchiveFlowTest {
             val saved = DesktopSubscriptionStore(file).load().single()
             assertEquals(initial.copy(name = "Новый источник", url = "https://b.example/catalog"), saved)
             openEdit()
-            onNode(hasSetTextAction() and hasText(saved.url)).performScrollTo().assertIsDisplayed()
+            onNode(hasSetTextAction() and hasText(saved.url)).assertIsDisplayed()
         }
 }

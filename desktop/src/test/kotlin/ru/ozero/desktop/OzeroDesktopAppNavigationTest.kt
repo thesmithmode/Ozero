@@ -16,7 +16,9 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
@@ -284,6 +286,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                 onNodeWithText("DNS-сервер").assertIsDisplayed()
             }
             back()
+            if (destination == "DNS для TUN") back()
             if (onAllNodesWithText("Главная").fetchSemanticsNodes().isEmpty()) back()
         }
     }
@@ -560,7 +563,12 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             )
             withApp {
                 clickDock("Параметры")
-                onNodeWithText(destinationTitle).assertIsDisplayed()
+                if (destinationTitle == "WARP") {
+                    onNode(hasText(destinationTitle) and hasAnySibling(hasContentDescription("Назад")))
+                        .assertIsDisplayed()
+                } else {
+                    onNodeWithText(destinationTitle).assertIsDisplayed()
+                }
                 backControl().assertIsDisplayed().assertIsEnabled()
                 back()
                 onNode(hasText("Главная") and hasClickAction()).assertExists()

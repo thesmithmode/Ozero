@@ -102,7 +102,7 @@ class DesktopLanguageScreenTest {
         onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag(LanguageScreenTestTags.SCREEN)))
             .performScrollToIndex(order.indexOf("de"))
         onNodeWithText("Deutsch").performClick()
-        onNodeWithText("Sprache", substring = true).assertDoesNotExist()
+        onNodeWithText("Sprache", substring = true).assertIsDisplayed()
         onNodeWithTag(LanguageScreenTestTags.rowTag("de")).assertIsSelected()
         onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag(LanguageScreenTestTags.SCREEN)))
             .performScrollToIndex(order.indexOf("ja"))

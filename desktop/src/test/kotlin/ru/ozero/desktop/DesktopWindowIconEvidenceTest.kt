@@ -35,6 +35,15 @@ internal class DesktopWindowIconEvidenceTest {
             print(json.dumps({
                 "sizes": [item[0] for item in matches],
                 "diagnostics": module["ozero_icon_diagnostic_lines"](frames),
+                "lower_levels": [
+                    [width, [sum(
+                        1 for index, pixel in enumerate(pixels)
+                        if height * 68 <= (index // width) * 100 < height * 90
+                        and pixel >> 24 >= 240
+                        and min((pixel >> 16) & 255, (pixel >> 8) & 255, pixel & 255) >= level
+                    ) for level in (50, 100, 150, 200, 220)]]
+                    for width, height, pixels in frames
+                ],
             }))
         """.trimIndent()
         val process = ProcessBuilder("/usr/bin/python3", "-I", "-B", "-c", program, script.toString())
@@ -49,7 +58,10 @@ internal class DesktopWindowIconEvidenceTest {
             val widths = (0 until sizes.length()).map(sizes::getInt).toSet()
             val diagnostics = result.getJSONArray("diagnostics")
             val details = (0 until diagnostics.length()).joinToString("\n") { diagnostics.getString(it) }
-            assertTrue(widths.size >= 2 && widths.any { it >= 64 }, "Actual artwork did not match:\n$details")
+            assertTrue(
+                widths.size >= 2 && widths.any { it >= 64 },
+                "Actual artwork did not match:\n$details\nLower brightness counts: ${result.getJSONArray("lower_levels")}",
+            )
         } finally {
             if (process.isAlive) process.destroyForcibly()
         }

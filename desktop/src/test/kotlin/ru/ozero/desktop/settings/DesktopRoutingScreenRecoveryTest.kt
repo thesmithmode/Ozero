@@ -160,7 +160,7 @@ class DesktopRoutingScreenRecoveryTest {
             val state = DesktopRoutingEditorState(store(), "Linux")
             show(state)
             onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performScrollTo().performClick()
-            onNode(hasSetTextAction() and hasText("Название")).performScrollTo().performTextReplacement("Retry")
+            onNode(hasSetTextAction() and hasText("Название группы")).performScrollTo().performTextReplacement("Retry")
             runOnIdle {
                 Files.delete(policyFile)
                 Files.createDirectory(policyFile)
@@ -169,7 +169,7 @@ class DesktopRoutingScreenRecoveryTest {
             waitForIdle()
             assertFalse(state.valid)
             assertEquals(initial, state.config)
-            onNode(hasSetTextAction() and hasText("Название")).assertExists()
+            onNode(hasSetTextAction() and hasText("Название группы")).assertExists()
             runOnIdle { Files.delete(policyFile) }
             onNodeWithText("Сохранить").performScrollTo().performClick()
             waitForIdle()

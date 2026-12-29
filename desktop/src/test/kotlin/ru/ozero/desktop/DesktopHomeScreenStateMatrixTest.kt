@@ -327,8 +327,13 @@ class DesktopHomeScreenStateMatrixTest {
         assertEquals(DesktopConnectPhase.STARTING, attempt.phase)
         onNodeWithText("Подключение…").assertIsDisplayed()
         val before = discPixels()
+        val bounds = onNodeWithTag("power_disc").getUnclippedBoundsInRoot()
+        // The translucent disc is composited over the halo, whose reverse cycle is 4,400 ms.
         mainClock.advanceTimeBy(1_100)
+        assertEquals(bounds, onNodeWithTag("power_disc").getUnclippedBoundsInRoot())
+        mainClock.advanceTimeBy(3_300)
         assertArrayEquals(before, discPixels())
+        assertEquals(bounds, onNodeWithTag("power_disc").getUnclippedBoundsInRoot())
         mainClock.advanceTimeBy(9_000)
         onNodeWithText("Для отмены нажмите", substring = true).assertDoesNotExist()
         onNodeWithContentDescription("Отменить подключение").performClick()
@@ -344,6 +349,31 @@ class DesktopHomeScreenStateMatrixTest {
         onNodeWithTag("desktop-connect-progress").assertDoesNotExist()
         onNodeWithContentDescription("Отменить подключение").assertDoesNotExist()
         onNodeWithText("Отключено").assertIsDisplayed()
+    }
+
+    @Test
+    fun `Opera startup animates the connecting halo without resizing the disc`() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        val attempt = DesktopConnectProgress("OPERA", { _, _, _ -> }, { _, _, _ -> })
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(340.dp, 640.dp).background(Color(0xFF10141F))) {
+                    HomePage(model = startupModel(true, false, attempt), actions = actions())
+                }
+            }
+        }
+        mainClock.advanceTimeBy(1_000)
+        val disc = onNodeWithTag("power_disc")
+        val bounds = disc.getUnclippedBoundsInRoot()
+        val before = disc.captureToImage().let { image ->
+            IntArray(image.width * image.height).also { image.readPixels(it) }
+        }
+        mainClock.advanceTimeBy(1_100)
+        val after = disc.captureToImage().let { image ->
+            IntArray(image.width * image.height).also { image.readPixels(it) }
+        }
+        assertEquals(bounds, disc.getUnclippedBoundsInRoot())
+        assertTrue(!before.contentEquals(after))
     }
 
     private fun startupModel(active: Boolean, stopping: Boolean, attempt: DesktopConnectProgress) = model(
