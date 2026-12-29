@@ -48,16 +48,9 @@ class UrnetworkLocationSelectionComposeTest {
     @Test
     fun offlineAndConnectedActionsFollowLocationSelection() {
         val settings = settingsViewModel(insufficientBalance = false)
-        val country = object : UrnetworkSdkBridge.LocationToken { override val countryCode = "DE" }
-        val match = object : UrnetworkSdkBridge.LocationToken {
-            override val countryCode = "DE"
-            override val region = "Berlin"
-            override val city = "Berlin"
-        }
-        val automatic = object : UrnetworkSdkBridge.LocationToken {
-            override val countryCode = "DE"
-            override val bestAvailable = true
-        }
+        val country = LocationToken()
+        val match = LocationToken(region = "Berlin", city = "Berlin")
+        val automatic = LocationToken(bestAvailable = true)
         val countryItem = UrnetworkLocationItem(country, "Germany", "Germany", "DE", "", 1)
         val matchItem = UrnetworkLocationItem(match, "Best Berlin", "Best Berlin", "DE", "", 1)
         val ready = UrnetworkSettingsUiState.Ready(
@@ -111,15 +104,8 @@ class UrnetworkLocationSelectionComposeTest {
     @Test
     fun regionAndCitySelectionAndReturnToBestAvailable() {
         val settings = settingsViewModel(insufficientBalance = true)
-        val region = object : UrnetworkSdkBridge.LocationToken {
-            override val countryCode = "DE"
-            override val region = "Berlin"
-        }
-        val city = object : UrnetworkSdkBridge.LocationToken {
-            override val countryCode = "DE"
-            override val region = "Berlin"
-            override val city = "Berlin"
-        }
+        val region = LocationToken(region = "Berlin")
+        val city = LocationToken(region = "Berlin", city = "Berlin")
         val regionItem = UrnetworkLocationItem(region, "Berlin region", "Berlin region", "DE", "", 0)
         val cityItem = UrnetworkLocationItem(city, "Berlin city", "Berlin city", "DE", "", 1)
         val initial = UrnetworkSettingsUiState.Ready(
@@ -154,6 +140,13 @@ class UrnetworkLocationSelectionComposeTest {
         rule.onNodeWithText(best).assertIsNotSelected().performClick().assertIsSelected()
         verify(exactly = 1) { locations.selectLocation(null) }
     }
+
+    private class LocationToken(
+        override val countryCode: String = "DE",
+        override val region: String? = null,
+        override val city: String? = null,
+        override val bestAvailable: Boolean = false,
+    ) : UrnetworkSdkBridge.LocationToken
 
     private fun settingsViewModel(insufficientBalance: Boolean): UrnetworkEngineSettingsViewModel {
         val settings = mockk<UrnetworkEngineSettingsViewModel>(relaxed = true)
