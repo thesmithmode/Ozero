@@ -131,74 +131,84 @@ private fun settingsOverviewModel(
     )
     return SettingsOverviewModel(
         connection = connection.copy(links = connection.links + autoLink),
-        engines = SettingsEngineLinks(
-            byeDpi = EngineSettingsLink(
-                stringResource(R.string.settings_byedpi_title),
-                stringResource(R.string.settings_byedpi_summary),
-                onOpen = nav.onOpenByeDpiEngineSettings,
-            ),
-            urnetwork = EngineSettingsLink(
-                stringResource(R.string.settings_urnetwork_title),
-                stringResource(R.string.settings_urnetwork_summary),
-                onOpen = nav.onOpenUrnetworkSettings,
-            ),
-            warp = EngineSettingsLink(
-                stringResource(R.string.settings_warp_title),
-                stringResource(R.string.settings_warp_summary),
-                onOpen = nav.onOpenWarpSettings,
-            ),
-            masque = null,
-            fptn = EngineSettingsLink(
-                stringResource(R.string.settings_fptn_title),
-                stringResource(R.string.settings_fptn_summary),
-                onOpen = nav.onOpenFptnSettings,
-            ),
-            singbox = EngineSettingsLink(
-                stringResource(R.string.settings_singbox_title),
-                stringResource(R.string.settings_singbox_summary),
-                onOpen = nav.onOpenSingboxSettings,
-            ),
-            opera = EngineSettingsLink(
-                "Opera Proxy",
-                stringResource(R.string.settings_opera_summary),
-                onOpen = nav.onOpenOperaSettings,
-            ),
-            gfVpn = EngineSettingsLink(
-                EngineId.GFVPN.displayName,
-                stringResource(R.string.gfvpn_summary),
-                onOpen = nav.onOpenGfVpnSettings,
-            ),
-        ),
+        engines = engineLinks(nav),
         network = networkModel(model.ipv6Enabled, onIpv6Toggle, nav.onOpenAllowedApps),
         security = securityModel(model, onAutoStartToggle, onKillswitchToggle, onAlwaysOnBannerDismissed),
-        links = SettingsOverviewLinks(
-            history = SettingsOverviewLink(
-                stringResource(R.string.stats_history_title),
-                stringResource(R.string.stats_history_summary),
-                nav.onOpenStatsHistory,
-                "settings_stats_history_row",
-            ),
-            backup = SettingsOverviewLink(
-                stringResource(R.string.backup_title),
-                stringResource(R.string.backup_summary),
-                nav.onOpenBackup,
-                "settings_backup_row",
-            ),
-            language = SettingsOverviewLink(
-                stringResource(R.string.settings_language_title),
-                languageLabel(model.uiLocaleTag),
-                nav.onOpenLanguage,
-                SettingsTestTags.LANGUAGE_ROW,
-            ),
-            logs = SettingsOverviewLink(
-                stringResource(R.string.settings_logs), "", nav.onOpenLogs, SettingsTestTags.LOGS_ROW,
-            ),
-            about = SettingsOverviewLink(
-                stringResource(R.string.about_title), "", nav.onOpenAbout, "settings_about_row",
-            ),
-            aboutHeading = stringResource(R.string.settings_section_about),
-            aboutHeadingTag = SettingsTestTags.SECTION_ABOUT,
+        links = overviewLinks(model.uiLocaleTag, nav),
+    )
+}
+
+@Composable
+private fun engineLinks(nav: SettingsNavActions): SettingsEngineLinks {
+    return SettingsEngineLinks(
+        byeDpi = EngineSettingsLink(
+            stringResource(R.string.settings_byedpi_title),
+            stringResource(R.string.settings_byedpi_summary),
+            onOpen = nav.onOpenByeDpiEngineSettings,
         ),
+        urnetwork = EngineSettingsLink(
+            stringResource(R.string.settings_urnetwork_title),
+            stringResource(R.string.settings_urnetwork_summary),
+            onOpen = nav.onOpenUrnetworkSettings,
+        ),
+        warp = EngineSettingsLink(
+            stringResource(R.string.settings_warp_title),
+            stringResource(R.string.settings_warp_summary),
+            onOpen = nav.onOpenWarpSettings,
+        ),
+        masque = null,
+        fptn = EngineSettingsLink(
+            stringResource(R.string.settings_fptn_title),
+            stringResource(R.string.settings_fptn_summary),
+            onOpen = nav.onOpenFptnSettings,
+        ),
+        singbox = EngineSettingsLink(
+            stringResource(R.string.settings_singbox_title),
+            stringResource(R.string.settings_singbox_summary),
+            onOpen = nav.onOpenSingboxSettings,
+        ),
+        opera = EngineSettingsLink(
+            "Opera Proxy",
+            stringResource(R.string.settings_opera_summary),
+            onOpen = nav.onOpenOperaSettings,
+        ),
+        gfVpn = EngineSettingsLink(
+            EngineId.GFVPN.displayName,
+            stringResource(R.string.gfvpn_summary),
+            onOpen = nav.onOpenGfVpnSettings,
+        ),
+    )
+}
+
+@Composable
+private fun overviewLinks(localeTag: String?, nav: SettingsNavActions): SettingsOverviewLinks {
+    return SettingsOverviewLinks(
+        history = SettingsOverviewLink(
+            stringResource(R.string.stats_history_title),
+            stringResource(R.string.stats_history_summary),
+            nav.onOpenStatsHistory,
+            "settings_stats_history_row",
+        ),
+        backup = SettingsOverviewLink(
+            stringResource(R.string.backup_title),
+            stringResource(R.string.backup_summary),
+            nav.onOpenBackup,
+            "settings_backup_row",
+        ),
+        language = SettingsOverviewLink(
+            stringResource(R.string.settings_language_title),
+            languageLabel(localeTag),
+            nav.onOpenLanguage,
+            SettingsTestTags.LANGUAGE_ROW,
+        ),
+        logs = SettingsOverviewLink(
+            stringResource(R.string.settings_logs), "", nav.onOpenLogs, SettingsTestTags.LOGS_ROW,
+        ),
+        about = SettingsOverviewLink(
+            stringResource(R.string.about_title), "", nav.onOpenAbout, "settings_about_row",
+        ),
+        aboutHeading = stringResource(R.string.settings_section_about),
+        aboutHeadingTag = SettingsTestTags.SECTION_ABOUT,
     )
 }
 
