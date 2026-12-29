@@ -300,7 +300,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertNotIn("Pointer.createConstant(-2)", authentication)
 
     def test_installed_healthcheck_is_authenticated_and_has_no_network_mutation(self):
-        host = (SERVICE_SOURCE / "WindowsBrokerRequestHandler.kt").read_text(encoding="utf-8")
+        host = (SERVICE_SOURCE / "BrokerRequestHandler.kt").read_text(encoding="utf-8")
         client = (SERVICE_SOURCE / "WindowsNetworkBrokerClient.kt").read_text(encoding="utf-8")
         main = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/Main.kt").read_text(encoding="utf-8")
         lease = (SERVICE_SOURCE / "WindowsNetworkLeaseService.kt").read_text(encoding="utf-8")

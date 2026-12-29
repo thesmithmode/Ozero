@@ -66,7 +66,8 @@ internal class BrokerRequestHandler(
                 leases.stopHevGuard(authenticatedCaller, request.leaseId)
             is WindowsNetworkBrokerProtocol.Request.StartPacket ->
                 leases.startPacket(authenticatedCaller, request.leaseId, request.kind)
-            is WindowsNetworkBrokerProtocol.Request.StopPacket -> leases.stopPacket(authenticatedCaller, request.leaseId)
+            is WindowsNetworkBrokerProtocol.Request.StopPacket ->
+                leases.stopPacket(authenticatedCaller, request.leaseId)
             else -> error("Unexpected tunnel request")
         }
     }

@@ -162,12 +162,14 @@ class SingboxImportComparisonScreenshotTest {
                 val roots = listOfNotNull(compose.activity.window.decorView, window?.decorView)
                 buildString {
                     append("subscription idle diagnostic: menu=${state.showAddMenu} dialog=${state.showAddGroupDialog}")
-                    append(" showing=${dialog?.isShowing} window=${window?.attributes?.width}x${window?.attributes?.height}")
+                    append(" showing=${dialog?.isShowing}")
+                    append(" window=${window?.attributes?.width}x${window?.attributes?.height}")
                     var remaining = 0
                     fun record(node: View, depth: Int) {
                         if (remaining-- <= 0) return
                         append("\n${" ".repeat(depth)}${node.javaClass.simpleName}")
-                        append(" size=${node.width}x${node.height} measured=${node.measuredWidth}x${node.measuredHeight}")
+                        append(" size=${node.width}x${node.height}")
+                        append(" measured=${node.measuredWidth}x${node.measuredHeight}")
                         append(" layoutRequested=${node.isLayoutRequested} attached=${node.isAttachedToWindow}")
                         if (node is ViewGroup && depth < 8) {
                             for (i in 0 until minOf(node.childCount, 16)) record(node.getChildAt(i), depth + 1)

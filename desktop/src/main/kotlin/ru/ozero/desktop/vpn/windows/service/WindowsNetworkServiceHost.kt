@@ -60,7 +60,6 @@ internal class JnaWindowsNetworkServiceNativeCalls : WindowsNetworkServiceNative
     override fun lastError(): Int = Native.getLastError()
 }
 
-
 /** LocalSystem SCM process and named-pipe endpoint for privileged route/DNS/WFP changes. */
 internal object WindowsNetworkServiceHost {
     private const val SERVICE_NAME = "OzeroNetworkBroker"
