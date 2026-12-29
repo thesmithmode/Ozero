@@ -121,15 +121,21 @@ private fun localAuthorizationFailureText(code: String): String = when (code) {
 
 internal fun linuxHelperFailureText(code: String, params: JSONObject): String = when (code) {
     in linuxLocalAuthorizationErrorCodes -> localAuthorizationFailureText(code)
-    "START_CANCELLED" -> "Подключение отменено."
     "ROUTE_CONFLICT" -> routeConflictFailureText(params)
+    "ROUTING_POLICY_UNVERIFIED" -> residualRoutingFailureText(params)
+    "ROUTES_UNAVAILABLE" -> "Не удалось проверить таблицу маршрутов. Проверьте iproute2 и системный журнал."
+    "ROUTE_TABLE_IN_USE" -> "Таблица маршрутов Ozero уже занята. Проверьте активные VPN-подключения."
+    else -> linuxHelperGeneralFailureText(code, params)
+}
+
+private fun linuxHelperGeneralFailureText(code: String, params: JSONObject): String = when (code) {
+    "START_CANCELLED" -> "Подключение отменено."
     "RESOLVER_UNAVAILABLE" ->
         "Не удалось проверить состояние DNS для VPN. Проверьте состояние systemd-resolved " +
             "командой systemctl status systemd-resolved и журнал Ozero, затем повторите подключение. " +
             "Ozero не переключал системный резолвер."
     "RESOLVER_ACCESS_DENIED" ->
         "systemd-resolved отказал в доступе к DNS через D-Bus. Проверьте права службы и журнал."
-    "ROUTING_POLICY_UNVERIFIED" -> residualRoutingFailureText(params)
     "TUN_UNAVAILABLE" ->
         "Устройство Linux TUN недоступно или не разрешает чтение и запись. Проверьте поддержку TUN в системе и повторите подключение."
     "FPTN_TUN_ADDRESS_CONFLICT" ->
@@ -145,10 +151,8 @@ internal fun linuxHelperFailureText(code: String, params: JSONObject): String = 
         "Системный помощник обнаружил небезопасные права системного компонента. Проверьте владельца и права доступа."
     "STATE_UNAVAILABLE" ->
         "Системный помощник не может прочитать или сохранить состояние маршрутизации. Проверьте системный журнал и права доступа."
-    "ROUTES_UNAVAILABLE" -> "Не удалось проверить таблицу маршрутов. Проверьте iproute2 и системный журнал."
     "DNS_SETUP_FAILED" ->
         "Не удалось настроить или проверить DNS через VPN. Проверьте настройки DNS и системный журнал."
-    "ROUTE_TABLE_IN_USE" -> "Таблица маршрутов Ozero уже занята. Проверьте активные VPN-подключения."
     "PORT_IN_USE" -> "Порт ByeDPI уже занят. Закройте приложение, использующее этот порт, и повторите попытку."
     "SESSION_ACTIVE" -> "Уже активно другое подключение Ozero. Отключите его и повторите попытку."
     else -> linuxHelperFailureTextTail(code, params)
@@ -365,21 +369,7 @@ private fun residualRoutingFailureText(params: JSONObject): String {
 
 internal fun hasSafeErrorParams(code: String, params: JSONObject): Boolean = when (code) {
     "ROUTING_POLICY_UNVERIFIED" -> params.length() == 0 || residualRoutingRule(params) != null
-    "ROUTE_CONFLICT" -> params.length() == 0 ||
-        run {
-            val keys = params.keys().asSequence().toSet()
-            val interfaceName = params.optString("interface")
-            val owner = params.optString("owner")
-            val manager = params.optString("handoverManager")
-            keys.contains("interface") &&
-                interfaceName.matches(Regex("[A-Za-z0-9_.-]{1,15}")) &&
-                ("owner" !in keys || owner.matches(Regex("[A-Za-z0-9_.-]{1,128}"))) &&
-                (
-                    "handoverManager" !in keys ||
-                        manager in setOf("network-manager", "systemd-openvpn", "systemd-wg-quick", "systemd-awg-quick")
-                    ) &&
-                keys.all { it in setOf("interface", "owner", "handoverManager") && params.opt(it) is String }
-        }
+    "ROUTE_CONFLICT" -> hasSafeRouteConflictParams(params)
     "PORT_IN_USE" -> params.keys().asSequence().toSet() == setOf("engine") &&
         params.optString("engine") == "byedpi"
     "DEPENDENCY_MISSING" -> LinuxHelperDependency.fromCode(code, params) != null
@@ -389,3 +379,19 @@ internal fun hasSafeErrorParams(code: String, params: JSONObject): Boolean = whe
         params.optString("engine") in HELPER_ENGINE_NAMES
     else -> params.length() == 0
 }
+
+private fun hasSafeRouteConflictParams(params: JSONObject): Boolean = params.length() == 0 ||
+    run {
+        val keys = params.keys().asSequence().toSet()
+        val interfaceName = params.optString("interface")
+        val owner = params.optString("owner")
+        val manager = params.optString("handoverManager")
+        keys.contains("interface") &&
+            interfaceName.matches(Regex("[A-Za-z0-9_.-]{1,15}")) &&
+            ("owner" !in keys || owner.matches(Regex("[A-Za-z0-9_.-]{1,128}"))) &&
+            (
+                "handoverManager" !in keys ||
+                    manager in setOf("network-manager", "systemd-openvpn", "systemd-wg-quick", "systemd-awg-quick")
+                ) &&
+            keys.all { it in setOf("interface", "owner", "handoverManager") && params.opt(it) is String }
+    }
