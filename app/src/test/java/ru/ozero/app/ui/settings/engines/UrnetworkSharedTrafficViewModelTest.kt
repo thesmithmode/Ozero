@@ -1,10 +1,15 @@
 package ru.ozero.app.ui.settings.engines
 
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
@@ -15,6 +20,7 @@ import ru.ozero.app.urnetwork.UrnetworkSharedTrafficHistory
 import ru.ozero.engineurnetwork.UrnetworkSdkBridge
 import java.time.LocalDate
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -37,66 +43,91 @@ class UrnetworkSharedTrafficViewModelTest {
         Dispatchers.resetMain()
     }
 
+    private fun runViewModelTest(block: suspend TestScope.() -> Unit) = runTest(dispatcher) {
+        try {
+            block()
+        } finally {
+            if (::vm.isInitialized) vm.viewModelScope.cancel()
+        }
+    }
+
     @Test
-    fun `после init показывает unpaidByteCount из bridge`() = runTest(dispatcher) {
+    fun `после init показывает unpaidByteCount из bridge`() = runViewModelTest {
         bridge.unpaidBytes = 123_456_789L
         vm = UrnetworkSharedTrafficViewModel(bridge, history)
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(123_456_789L, vm.unpaidBytes.value)
     }
 
     @Test
-    fun `isLoading false после загрузки`() = runTest(dispatcher) {
+    fun `isLoading false после загрузки`() = runViewModelTest {
         vm = UrnetworkSharedTrafficViewModel(bridge, history)
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(false, vm.isLoading.value)
     }
 
     @Test
-    fun `refresh вызывает fetchTransferStats повторно`() = runTest(dispatcher) {
+    fun `refresh вызывает fetchTransferStats повторно`() = runViewModelTest {
         vm = UrnetworkSharedTrafficViewModel(bridge, history)
-        advanceUntilIdle()
+        runCurrent()
         val callsBefore = bridge.fetchTransferStatsCalls
         vm.refresh()
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(callsBefore + 1, bridge.fetchTransferStatsCalls)
     }
 
     @Test
-    fun `unpaidBytes 0 при старте`() = runTest(dispatcher) {
+    fun `polling stops when view model scope is cancelled`() = runViewModelTest {
+        vm = UrnetworkSharedTrafficViewModel(bridge, history)
+        runCurrent()
+        val polling = requireNotNull(vm.viewModelScope.coroutineContext[Job]).children.single()
+        assertTrue(polling.isActive)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertTrue(polling.isActive)
+        vm.viewModelScope.cancel()
+        runCurrent()
+        assertFalse(polling.isActive)
+        assertTrue(polling.isCompleted)
+        assertEquals(1, bridge.fetchTransferStatsCalls)
+        assertEquals(1, history.recordCalls.size)
+    }
+
+    @Test
+    fun `unpaidBytes 0 при старте`() = runViewModelTest {
         bridge.unpaidBytes = 0L
         vm = UrnetworkSharedTrafficViewModel(bridge, history)
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(0L, vm.unpaidBytes.value)
     }
 
     @Test
-    fun `unpaidBytes обновляется после refresh`() = runTest(dispatcher) {
+    fun `unpaidBytes обновляется после refresh`() = runViewModelTest {
         bridge.unpaidBytes = 1_000_000L
         vm = UrnetworkSharedTrafficViewModel(bridge, history)
-        advanceUntilIdle()
+        runCurrent()
         bridge.unpaidBytes = 2_000_000L
         vm.refresh()
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(2_000_000L, vm.unpaidBytes.value)
     }
 
     @Test
-    fun `init записывает unpaidBytes в историю`() = runTest(dispatcher) {
+    fun `init записывает unpaidBytes в историю`() = runViewModelTest {
         bridge.unpaidBytes = 5_000L
         vm = UrnetworkSharedTrafficViewModel(bridge, history)
-        advanceUntilIdle()
+        runCurrent()
         assertTrue(history.recordCalls.isNotEmpty())
         assertEquals(5_000L, history.recordCalls.last())
     }
 
     @Test
-    fun `dailyBytes exposes 30 day window from history`() = runTest(dispatcher) {
+    fun `dailyBytes exposes 30 day window from history`() = runViewModelTest {
         history.preset = (29 downTo 0).map { offset ->
             DayBytes(LocalDate.of(2026, 1, 1).plusDays(offset.toLong()), 100L * offset)
         }
         vm = UrnetworkSharedTrafficViewModel(bridge, history)
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(30, vm.dailyBytes.value.size)
     }
 
