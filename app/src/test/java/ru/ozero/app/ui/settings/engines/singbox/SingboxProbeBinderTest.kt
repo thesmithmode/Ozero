@@ -41,6 +41,13 @@ import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
+private fun candidate(id: Int) = VLESSBean().apply {
+    uuid = "12345678-1234-1234-1234-123456789abc"
+    serverAddress = "192.0.2.$id"
+    serverPort = 443
+    type = "tcp"
+}
+
 class SingboxProbeBinderTest {
     private val context = mockk<Context>()
     private val binder = mockk<IBinder>()
@@ -80,13 +87,6 @@ class SingboxProbeBinderTest {
     }
 
     private val settings = SingboxProfileProbeSettings(3_000, listOf("1.1.1.1"), ipv6Enabled = true)
-
-    private fun candidate(id: Int) = VLESSBean().apply {
-        uuid = "12345678-1234-1234-1234-123456789abc"
-        serverAddress = "192.0.2.$id"
-        serverPort = 443
-        type = "tcp"
-    }
 
     private suspend fun batch(
         targets: List<SingboxProfileProbeTarget>,

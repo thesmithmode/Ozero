@@ -49,6 +49,9 @@ private fun secureHostnameResolver(ipv4Only: Boolean): WarpRoutedSocksServer.Own
 internal fun sameWarpSocksAddress(left: InetAddress, right: InetAddress): Boolean =
     normalizeWarpSocksAddress(left).address.contentEquals(normalizeWarpSocksAddress(right).address)
 
+private fun isUdpClientAddress(source: InetAddress, client: Socket): Boolean =
+    source.isLoopbackAddress && sameWarpSocksAddress(source, client.inetAddress)
+
 internal fun normalizeWarpSocksAddress(address: InetAddress): InetAddress {
     val bytes = address.address
     if (address !is Inet6Address || bytes.size != 16) return address
@@ -438,9 +441,7 @@ internal class WarpRoutedSocksServer(
             val sourceAddress = normalizeWarpSocksAddress(packet.address)
             val source = InetSocketAddress(sourceAddress, packet.port)
             if (clientEndpoint == null || source == clientEndpoint) {
-                if (!sourceAddress.isLoopbackAddress ||
-                    !sameWarpSocksAddress(sourceAddress, client.inetAddress)
-                ) {
+                if (!isUdpClientAddress(sourceAddress, client)) {
                     continue
                 }
                 val frame = packet.data.copyOfRange(packet.offset, packet.offset + packet.length)

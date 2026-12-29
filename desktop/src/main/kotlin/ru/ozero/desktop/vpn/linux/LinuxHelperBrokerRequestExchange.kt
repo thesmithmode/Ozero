@@ -88,14 +88,7 @@ internal class LinuxHelperBrokerRequestExchange(
             throw (failure() as? LinuxHelperBrokerException ?: brokerFailure)
         }
         return try {
-            val remainingNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis) -
-                (nanoTime() - requestStartedAtNanos)
-            if (remainingNanos <= 0L) {
-                throw LinuxHelperBrokerException(
-                    "Linux helper $operation timed out",
-                    TimeoutException("Linux helper $operation timed out"),
-                )
-            }
+            val remainingNanos = remainingResponseTime(operation, timeoutMillis, requestStartedAtNanos)
             awaitResponse(responseFuture, remainingNanos, "Linux helper $operation").result
         } catch (requestFailure: Throwable) {
             recordFailure("Linux helper $operation failed", requestFailure)
@@ -103,6 +96,17 @@ internal class LinuxHelperBrokerRequestExchange(
         } finally {
             pending.remove(requestId, responseFuture)
         }
+    }
+
+    private fun remainingResponseTime(operation: String, timeoutMillis: Long, startedAtNanos: Long): Long {
+        val remainingNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis) - (nanoTime() - startedAtNanos)
+        if (remainingNanos <= 0L) {
+            throw LinuxHelperBrokerException(
+                "Linux helper $operation timed out",
+                TimeoutException("Linux helper $operation timed out"),
+            )
+        }
+        return remainingNanos
     }
 
     private companion object {
