@@ -156,6 +156,12 @@
     "desktop_class": "ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest"
   },
   {
+    "file": "singbox-scrolled-360.png",
+    "width": 360,
+    "height": 720,
+    "desktop_class": "ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest"
+  },
+  {
     "file": "singbox-empty-360.png",
     "width": 360,
     "height": 720,

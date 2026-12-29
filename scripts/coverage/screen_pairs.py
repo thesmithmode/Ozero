@@ -40,6 +40,7 @@ EXPECTED_PAIRS = (
     ('warp-masque-settings-360.png', 360, 720, 'ru.ozero.desktop.settings.WarpMasqueSettingsScreenshotTest'),
     ('singbox-confirm-dialog-360.png', 360, 208, 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest'),
     ('singbox-screen-360.png', 360, 720, 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest'),
+    ('singbox-scrolled-360.png', 360, 720, 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest'),
     ('singbox-empty-360.png', 360, 720, 'ru.ozero.desktop.settings.SingboxImportComparisonScreenshotTest'),
     ('singbox-failed-group-360.png', 360, 720, 'ru.ozero.desktop.settings.SingboxImportComparisonScreenshotTest'),
     ('singbox-windows/import-menu.png', None, None, 'ru.ozero.desktop.settings.SingboxImportComparisonScreenshotTest'),

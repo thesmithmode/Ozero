@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -194,8 +195,8 @@ class SingboxSelectionComparisonScreenshotTest {
         actions: MutableList<String>,
         viewport: SemanticsNodeInteraction,
     ) {
-        checkDesktopChainInitialState(groupId)
-        saveComparisonScreenshot(viewport, "singbox-screen-360.png")
+        checkDesktopChainInitialState(groupId, viewport)
+        saveComparisonScreenshot(viewport, "singbox-scrolled-360.png")
         checkMissingChain(chainProfiles, viewport)
         checkPinnedProfile(pinnedProfile, actions)
         checkMissingPinnedProfile(pinnedProfile, actions)
@@ -218,7 +219,7 @@ class SingboxSelectionComparisonScreenshotTest {
         ),
     )
 
-    private fun ComposeUiTest.checkDesktopChainInitialState(groupId: String) {
+    private fun ComposeUiTest.checkDesktopChainInitialState(groupId: String, viewport: SemanticsNodeInteraction) {
         onNodeWithText("Sing-box").assertIsDisplayed()
         onNodeWithText(
             "Connects to the server with lowest ping, switches automatically when latency degrades",
@@ -226,6 +227,9 @@ class SingboxSelectionComparisonScreenshotTest {
         onNodeWithText("Sing-box → ByeDPI").assertIsDisplayed()
         onNodeWithText("Fixture subscription").assertIsDisplayed()
         toggleSingboxGroup(groupId)
+        onNodeWithTag("singbox_auto_mode_item").assertIsDisplayed()
+        saveComparisonScreenshot(viewport, "singbox-screen-360.png")
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("chain")
         onNodeWithTag("desktop-subscription-profile-fixture:primary").assertIsSelected()
         onAllNodesWithText("Berlin").assertCountEquals(2)
         onAllNodesWithText("Berlin")[0].assertIsDisplayed()

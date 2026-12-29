@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isPopup
@@ -25,6 +26,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import io.mockk.every
@@ -174,13 +176,16 @@ class SingboxSelectionComparisonScreenshotTest {
         ).assertDoesNotExist()
         compose.onNodeWithText("Sing-box → ByeDPI").assertIsDisplayed()
         compose.onNodeWithText("Fixture subscription").assertIsDisplayed()
+        compose.onNodeWithTag("singbox_auto_mode_item").assertIsDisplayed()
+        val bounds = viewport.fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-screen-360.png") }
+        compose.onNode(hasScrollToIndexAction()).performScrollToKey("chain")
         compose.onNodeWithText("Primary").assertIsSelected()
         compose.onAllNodesWithText("Berlin").assertCountEquals(2)
         compose.onAllNodesWithText("Berlin")[0].assertIsDisplayed()
         compose.onAllNodesWithText("Berlin")[1].assertIsDisplayed()
-        val bounds = viewport.fetchSemanticsNode().boundsInRoot
         compose.checkSingboxToolbar()
-        compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-screen-360.png") }
+        compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-scrolled-360.png") }
         checkMissingChain(screenState, state, bounds)
         checkPinnedProfile(screenState, state, profiles, model)
         checkMissingPinnedProfile(screenState, state, model)
