@@ -834,6 +834,19 @@ def report_busy_account_processes(uid):
         stage("OZERO_POLKIT_ACCOUNT_PROCESS_UNAVAILABLE")
 
 
+def report_retained_process_state(pid):
+    category = "UNKNOWN"
+    try:
+        status = Path(f"/proc/{pid}/status").read_text(encoding="ascii", errors="replace")
+        match = re.search(r"^State:[ \t]*(\S+)", status, re.MULTILINE)
+        if match:
+            category = {"R": "RUNNING", "S": "SLEEPING", "D": "SLEEPING",
+                        "Z": "ZOMBIE", "T": "STOPPED", "t": "STOPPED"}.get(match.group(1), "OTHER")
+    except OSError:
+        pass
+    stage("OZERO_POLKIT_RETAINED_STATE_" + category)
+
+
 def report_retained_processes(pids):
     # No command lines, arbitrary process names, user names or PIDs in CI.
     for pid in pids.split():
@@ -844,6 +857,7 @@ def report_retained_processes(pids):
         except OSError:
             continue
         stage("OZERO_POLKIT_RETAINED_" + retained_process_category(name))
+        report_retained_process_state(pid)
 
 
 def installed_fixture(launcher, menu_script):

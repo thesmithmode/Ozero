@@ -153,11 +153,27 @@ class PolkitFixtureTest(unittest.TestCase):
 
     def test_retained_process_diagnostics_never_emit_names_or_pids(self):
         with patch.object(lab.Path, "read_bytes", side_effect=[b"Xvfb\n", b"java\n", b"private-data\n", FileNotFoundError]), \
+             patch.object(lab, "report_retained_process_state") as state, \
              patch.object(lab, "stage") as stage:
             lab.report_retained_processes("123\n456\n789\n101\n")
         self.assertEqual(stage.call_args_list, [call("OZERO_POLKIT_RETAINED_XVFB"),
                                                 call("OZERO_POLKIT_RETAINED_JAVA"),
                                                 call("OZERO_POLKIT_RETAINED_OTHER")])
+        self.assertEqual(state.call_args_list, [call("123"), call("456"), call("789")])
+
+    def test_retained_process_state_diagnostics_are_fixed_and_fail_closed(self):
+        for status, expected in (("State:\tZ (zombie)\n", "ZOMBIE"),
+                                 ("State:\tS (sleeping)\n", "SLEEPING"),
+                                 ("State:\tR (running)\n", "RUNNING"),
+                                 ("State:\tT (stopped)\n", "STOPPED"),
+                                 ("State:\tprivate\n", "OTHER"),
+                                 ("private data", "UNKNOWN"),
+                                 (FileNotFoundError(), "UNKNOWN")):
+            with self.subTest(expected=expected), \
+                 patch.object(lab.Path, "read_text", side_effect=status if isinstance(status, Exception) else None,
+                              return_value=status), patch.object(lab, "stage") as stage:
+                lab.report_retained_process_state("123")
+                stage.assert_called_once_with("OZERO_POLKIT_RETAINED_STATE_" + expected)
 
     def test_busy_account_diagnostics_only_report_fixture_uid_and_fixed_roles(self):
         entries = [lab.Path("/proc/123"), lab.Path("/proc/456"), lab.Path("/proc/789"),
