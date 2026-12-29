@@ -2,8 +2,6 @@ package ru.ozero.desktop.engines.singbox
 
 import org.json.JSONArray
 import org.json.JSONObject
-import ru.ozero.desktop.engines.singbox.SingboxPolicyTunConfig.DIRECT_DNS_TAG
-import ru.ozero.desktop.engines.singbox.SingboxPolicyTunConfig.FAKEIP_DNS_TAG
 import ru.ozero.shared.routing.matchesSingboxServer
 import ru.ozero.shared.routingui.DnsProvider
 
@@ -20,7 +18,7 @@ internal fun hasDirectDns(value: Any?, depth: Int = 0): Boolean = when {
     depth >= 32 && (value is JSONObject || value is JSONArray) -> true
     value is JSONObject -> value.keys().asSequence().any { key ->
         (key == "tag" || key == "server") &&
-            value.opt(key) == DIRECT_DNS_TAG ||
+            value.opt(key) == SingboxPolicyTunConfig.DIRECT_DNS_TAG ||
             hasDirectDns(value.opt(key), depth + 1)
     }
     value is JSONArray -> (0 until value.length()).any { hasDirectDns(value.opt(it), depth + 1) }
@@ -47,7 +45,7 @@ internal fun validateDnsEndpointProfiles(
     ) {
         "The policy DNS resolver configuration is invalid."
     }
-    val directDns = serverObjects.singleOrNull { it.optString("tag") == DIRECT_DNS_TAG }
+    val directDns = serverObjects.singleOrNull { it.optString("tag") == SingboxPolicyTunConfig.DIRECT_DNS_TAG }
     val operaDefaultDns = usesOperaEngineDns(target) &&
         DnsProvider.CLOUDFLARE.matchesSingboxServer(resolveServer)
     require(!target.enterpriseDns || (directDns == null && !hasDirectDns(dns))) {
@@ -57,7 +55,13 @@ internal fun validateDnsEndpointProfiles(
         validateDirectDnsProfile(directDns, resolveServer, validLegacyDns || operaDefaultDns, legacyKeys)
     }
     require(
-        serverObjects.all { it.optString("tag") in setOf(FAKEIP_DNS_TAG, realDnsTag, DIRECT_DNS_TAG) } &&
+        serverObjects.all {
+            it.optString("tag") in setOf(
+                SingboxPolicyTunConfig.FAKEIP_DNS_TAG,
+                realDnsTag,
+                SingboxPolicyTunConfig.DIRECT_DNS_TAG,
+            )
+        } &&
             (serverObjects.size == 2 || directDns != null),
     ) {
         "The policy DNS server tags are invalid."

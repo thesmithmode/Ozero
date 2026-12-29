@@ -98,9 +98,11 @@ class SingboxImportComparisonScreenshotTest {
             id = 8, name = "Fixture subscription", subscriptionUrl = "https://example.org/sub",
             lastRefreshErrorCode = "network",
         )
-        val state = MutableStateFlow(SingboxSettingsUiState(
-            groups = listOf(group), expandedGroupId = group.id, isAutoSelectMode = true,
-        ))
+        val state = MutableStateFlow(
+            SingboxSettingsUiState(
+                groups = listOf(group), expandedGroupId = group.id, isAutoSelectMode = true,
+            ),
+        )
         val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
         val chain = mockk<ByeDpiChainViewModel>(relaxed = true)
         every { model.state } returns state
