@@ -53,66 +53,11 @@ internal object DesktopBackupSubscriptionSections {
     }
 
     fun decode(array: JSONArray): List<DesktopSubscriptionGroup> {
-        if (array.length() > DesktopSubscriptionStore.MAX_GROUPS) {
-            throw IOException("Backup has too many subscription groups")
-        }
-        if (array.toString().toByteArray(Charsets.UTF_8).size > MAX_BACKUP_SUBSCRIPTION_BYTES) {
-            throw IOException("Backup subscription data exceeds the size limit")
-        }
+        validateArray(array)
         val groups = buildList {
             for (index in 0 until array.length()) {
                 val item = array.optJSONObject(index) ?: throw IOException("Backup subscription group is invalid")
-                if (item.keys().asSequence().toSet() != SUBSCRIPTION_GROUP_FIELDS) {
-                    throw IOException("Backup subscription group format is not supported")
-                }
-                val profilesJson = item.optJSONArray("profiles")
-                    ?: throw IOException("Backup subscription profiles are invalid")
-                if (profilesJson.length() > DesktopSubscriptionStore.MAX_PROFILES_PER_GROUP) {
-                    throw IOException("Backup has too many profiles in a subscription group")
-                }
-                val profiles = buildList {
-                    for (profileIndex in 0 until profilesJson.length()) {
-                        val profile = profilesJson.optJSONObject(profileIndex)
-                            ?: throw IOException("Backup subscription profile is invalid")
-                        if (profile.keys().asSequence().toSet() != SUBSCRIPTION_PROFILE_FIELDS ||
-                            profile.opt("id") !is String ||
-                            profile.opt("name") !is String ||
-                            profile.opt("profileJson") !is String
-                        ) {
-                            throw IOException("Backup subscription profile format is not supported")
-                        }
-                        add(
-                            DesktopSubscriptionProfile(
-                                id = profile.getString("id"),
-                                name = profile.getString("name"),
-                                profileJson = profile.getString("profileJson"),
-                            ),
-                        )
-                    }
-                }
-                add(
-                    DesktopSubscriptionGroup(
-                        id = requiredString(item, "id"),
-                        name = requiredString(item, "name"),
-                        url = requiredString(item, "url"),
-                        allowInsecureTls = requiredBoolean(item, "allowInsecureTls"),
-                        autoUpdate = requiredBoolean(item, "autoUpdate"),
-                        autoUpdateDelayMinutes = requiredInt(item, "autoUpdateDelayMinutes"),
-                        lastUpdated = requiredLong(item, "lastUpdated"),
-                        lastAttemptAt = requiredLong(item, "lastAttemptAt"),
-                        lastRefreshErrorCode = when (val value = item.opt("lastRefreshErrorCode")) {
-                            JSONObject.NULL -> null
-                            is String -> value
-                            else -> throw IOException("Backup subscription error code is invalid")
-                        },
-                        serverCount = requiredInt(item, "serverCount"),
-                        bytesUsed = requiredLong(item, "bytesUsed"),
-                        bytesRemaining = requiredLong(item, "bytesRemaining"),
-                        expiryDate = requiredLong(item, "expiryDate"),
-                        userOrder = requiredInt(item, "userOrder"),
-                        profiles = profiles,
-                    ),
-                )
+                add(decodeGroup(item))
             }
         }
         try {
@@ -121,6 +66,77 @@ internal object DesktopBackupSubscriptionSections {
             throw IOException("Backup subscription data is invalid")
         }
         return groups
+    }
+
+    private fun validateArray(array: JSONArray) {
+        if (array.length() > DesktopSubscriptionStore.MAX_GROUPS) {
+            throw IOException("Backup has too many subscription groups")
+        }
+        if (array.toString().toByteArray(Charsets.UTF_8).size > MAX_BACKUP_SUBSCRIPTION_BYTES) {
+            throw IOException("Backup subscription data exceeds the size limit")
+        }
+    }
+
+    private fun decodeGroup(item: JSONObject): DesktopSubscriptionGroup {
+        if (item.keys().asSequence().toSet() != SUBSCRIPTION_GROUP_FIELDS) {
+            throw IOException("Backup subscription group format is not supported")
+        }
+        val profilesJson = item.optJSONArray("profiles")
+            ?: throw IOException("Backup subscription profiles are invalid")
+        val profiles = decodeProfiles(profilesJson)
+        return DesktopSubscriptionGroup(
+            id = requiredString(item, "id"),
+            name = requiredString(item, "name"),
+            url = requiredString(item, "url"),
+            allowInsecureTls = requiredBoolean(item, "allowInsecureTls"),
+            autoUpdate = requiredBoolean(item, "autoUpdate"),
+            autoUpdateDelayMinutes = requiredInt(item, "autoUpdateDelayMinutes"),
+            lastUpdated = requiredLong(item, "lastUpdated"),
+            lastAttemptAt = requiredLong(item, "lastAttemptAt"),
+            lastRefreshErrorCode = when (val value = item.opt("lastRefreshErrorCode")) {
+                JSONObject.NULL -> null
+                is String -> value
+                else -> throw IOException("Backup subscription error code is invalid")
+            },
+            serverCount = requiredInt(item, "serverCount"),
+            bytesUsed = requiredLong(item, "bytesUsed"),
+            bytesRemaining = requiredLong(item, "bytesRemaining"),
+            expiryDate = requiredLong(item, "expiryDate"),
+            userOrder = requiredInt(item, "userOrder"),
+            profiles = profiles,
+        )
+    }
+
+    private fun decodeProfiles(profilesJson: JSONArray): List<DesktopSubscriptionProfile> {
+        if (profilesJson.length() > DesktopSubscriptionStore.MAX_PROFILES_PER_GROUP) {
+            throw IOException("Backup has too many profiles in a subscription group")
+        }
+        return buildList {
+            for (index in 0 until profilesJson.length()) {
+                val profile = profilesJson.optJSONObject(index)
+                    ?: throw IOException("Backup subscription profile is invalid")
+                validateProfile(profile)
+                add(
+                    DesktopSubscriptionProfile(
+                        id = profile.getString("id"),
+                        name = profile.getString("name"),
+                        profileJson = profile.getString("profileJson"),
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun validateProfile(profile: JSONObject) {
+        if (profile.keys().asSequence().toSet() != SUBSCRIPTION_PROFILE_FIELDS) {
+            throw IOException("Backup subscription profile format is not supported")
+        }
+        if (profile.opt("id") !is String ||
+            profile.opt("name") !is String ||
+            profile.opt("profileJson") !is String
+        ) {
+            throw IOException("Backup subscription profile format is not supported")
+        }
     }
 
     private const val MAX_BACKUP_SUBSCRIPTION_BYTES = 4 * 1024 * 1024

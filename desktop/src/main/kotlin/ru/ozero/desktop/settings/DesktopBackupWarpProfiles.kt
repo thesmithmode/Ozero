@@ -60,13 +60,20 @@ internal object DesktopBackupWarpProfiles {
         val id = item.optString("id")
         val name = item.optString("name")
         val config = item.optString("config")
-        if (item.opt("id") !is String || item.opt("name") !is String || item.opt("config") !is String ||
-            !isUuid(id) || !ids.add(id) || !isSafeDesktopWarpProfileName(name) ||
+        if (item.opt("id") !is String || item.opt("name") !is String || item.opt("config") !is String) {
+            invalidProfile()
+        }
+        if (!isUuid(id) || !ids.add(id)) {
+            invalidProfile()
+        }
+        if (!isSafeDesktopWarpProfileName(name) ||
             config.toByteArray(Charsets.UTF_8).size > maxProfileBytes
         ) {
-            throw IOException("Backup WARP profile is invalid")
+            invalidProfile()
         }
     }
+
+    private fun invalidProfile(): Nothing = throw IOException("Backup WARP profile is invalid")
 
     private fun parseProfile(config: String): DesktopWarpProfile =
         when (val result = DesktopWarpProfile.parse(config)) {
