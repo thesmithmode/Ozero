@@ -75,6 +75,16 @@ class WindowsServiceSmokeChecks:
         self.assertIn("health-rpc-entered", sanitizer)
         self.assertIn("service-identity-process", sanitizer)
         self.assertIn("generated-warp-runtime-stop-started", sanitizer)
+        for stage in ("ok", "access-denied", "other-error", "invalid-handles", "close-failed", "unavailable"):
+            self.assertIn(f"'pipe-probe-{stage}'", sanitizer)
+        smoke_source = (
+            ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt"
+        ).read_text(encoding="utf-8")
+        self.assertIn("WindowsPipeProbe.report(reportStage)", smoke_source)
+        self.assertLess(
+            smoke_source.index("WindowsPipeProbe.report(reportStage)"),
+            smoke_source.index("InstalledWindowsDirectSmoke.run(reportStage)"),
+        )
         self.assertIn("warp-(installed|synthetic)-cleanup-attempt-[12]", sanitizer)
         self.assertIn("scm-config", sanitizer)
         self.assertNotIn("Get-Content -LiteralPath $stagePath -Raw", helper)
@@ -89,10 +99,42 @@ class WindowsServiceSmokeChecks:
         self.assertIn("foreach ($kind in @('urnetwork', 'fptn'))", stages)
         self.assertIn("@('device-ready', 'echo-verified', 'routes-restored')", stages)
         self.assertIn(".Count -ne 2", stages)
+        self.assertIn("$pipeProbeStages.Count -ne 1", stages)
         self.assertIn("repeat(2) { runScenario(scenario, routesBefore, reportStage) }", smoke)
         self.assertIn("WindowsPacketTunnelKind.URNETWORK", smoke)
         self.assertIn("WindowsPacketTunnelKind.FPTN", smoke)
         self.assertIn("fptn-packet-echo-verified", stages)
+
+    def test_pipe_probe_stage_requires_one_exact_known_result(self):
+        powershell = shutil.which("pwsh")
+        if powershell is None:
+            self.skipTest("PowerShell is unavailable")
+        script = str(ROOT / "desktop/tests/Get-SafeSmokeStages.ps1").replace("'", "''")
+        stages = [
+            f"package:{kind}-packet-{stage}"
+            for kind in ("urnetwork", "fptn")
+            for stage in ("device-ready", "echo-verified", "routes-restored")
+            for _ in range(2)
+        ] + [
+            f"package:{stage}"
+            for stage in ("direct-policy-active", "direct-https-dns-verified", "direct-routes-restored")
+        ]
+        categories = ("ok", "access-denied", "other-error", "invalid-handles", "close-failed", "unavailable")
+        cases = [([f"package:pipe-probe-{category}"], True) for category in categories]
+        cases += [([], False), (["package:pipe-probe-ok"] * 2, False),
+                  (["package:pipe-probe-ok-private"], False)]
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = pathlib.Path(directory) / "stages.txt"
+            for extra, expected in cases:
+                with self.subTest(extra=extra):
+                    fixture.write_text("\n".join(stages + extra), encoding="utf-8")
+                    safe_fixture = str(fixture).replace("'", "''")
+                    result = subprocess.run(
+                        [powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                         f"$ErrorActionPreference = 'Stop'; . '{script}'; Assert-PacketSmokeStages -Path '{safe_fixture}'"],
+                        check=False, capture_output=True, text=True, timeout=30,
+                    )
+                    self.assertEqual(result.returncode == 0, expected, result.stderr)
 
     def _stage_matcher(self, sanitizer):
         declared_patterns = re.findall(
@@ -135,6 +177,8 @@ class WindowsServiceSmokeChecks:
         accepted = self._stage_matcher(sanitizer)
 
         for line in (
+            "package:pipe-probe-ok",
+            "package:pipe-probe-access-denied",
             "package:generated-warp-runtime-stop-started",
             "package:warp-installed-result-ACTIVE",
             "package:warp-rollback-failure-ROUTE_CONFIGURATION",
@@ -164,6 +208,7 @@ class WindowsServiceSmokeChecks:
         ):
             self.assertTrue(accepted(line), line)
         for line in (
+            "package:pipe-probe-access-denied-private-secret",
             r"C:\Users" r"\runner\secret.txt",
             "https://private.example/profile?token=secret",
             "package:../../secret.txt",

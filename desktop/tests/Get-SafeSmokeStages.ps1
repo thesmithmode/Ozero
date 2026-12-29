@@ -16,6 +16,11 @@ function Assert-PacketSmokeStages {
             throw 'Required Windows Direct smoke stages are incomplete.'
         }
     }
+    $pipeProbeStages = @($lines | Where-Object {
+        $_ -cin @('package:pipe-probe-ok', 'package:pipe-probe-access-denied', 'package:pipe-probe-other-error',
+            'package:pipe-probe-invalid-handles', 'package:pipe-probe-close-failed', 'package:pipe-probe-unavailable')
+    })
+    if ($pipeProbeStages.Count -ne 1) { throw 'Required Windows pipe probe stage is incomplete.' }
 }
 
 function Get-SafeSmokeStages {
@@ -55,6 +60,8 @@ function Get-SafeSmokeStages {
         'fptn-packet-service-start-requested', 'fptn-packet-service-start-accepted',
         'fptn-packet-data-open-started', 'fptn-packet-data-open-completed',
         'fptn-packet-device-ready', 'fptn-packet-echo-verified', 'fptn-packet-routes-restored',
+        'pipe-probe-ok', 'pipe-probe-access-denied', 'pipe-probe-other-error',
+        'pipe-probe-invalid-handles', 'pipe-probe-close-failed', 'pipe-probe-unavailable',
         'direct-extracting', 'direct-configuring', 'direct-starting', 'direct-dns-verified',
         'direct-failed-classifier-rpc', 'direct-failed-classifier-prepare', 'direct-failed-classifier-timeout',
         'direct-failed-classifier-rejected', 'direct-failed-classifier-state', 'direct-failed-classifier-start',

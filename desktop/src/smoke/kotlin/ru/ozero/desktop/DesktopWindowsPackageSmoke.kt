@@ -144,6 +144,7 @@ internal object DesktopWindowsPackageSmoke {
         override fun verifyHevTraffic(reportStage: (String) -> Unit) {
             verifyInstalledHevTraffic(reportStage)
             InstalledWindowsPacketSmoke.run(reportStage)
+            WindowsPipeProbe.report(reportStage)
             InstalledWindowsDirectSmoke.run(reportStage)
         }
 
