@@ -51,7 +51,27 @@ internal object ModernProtocolParser {
         val parsed = URI("https://example.invalid$suffix")
         require(parsed.rawPath.isNullOrEmpty() || parsed.rawPath == "/")
         val q = query(parsed.rawQuery)
-        val bean: ModernTlsBean = when (scheme) {
+        val bean = uriBean(scheme, user, q)
+        require(!bool(q["insecure"]) && !bool(q["allow_insecure"]))
+        bean.serverAddress = host
+        val ports = portText.ifEmpty { "443" }
+        val firstPort = ports.substringBefore(',').substringBefore('-').toInt()
+        require(firstPort in 1..65535)
+        bean.serverPort = firstPort
+        if (ports.contains(',') || ports.contains('-')) {
+            require(bean is Hysteria2Bean)
+            bean.serverPorts = ports
+        } else {
+            require(ports.toInt() == firstPort)
+        }
+        bean.sni = q["sni"].orEmpty()
+        bean.alpn = q["alpn"].orEmpty()
+        bean.name = remainder.substringAfter('#', "").let(::decode)
+        return bean
+    }
+
+    private fun uriBean(scheme: String, user: String, q: Map<String, String>): ModernTlsBean =
+        when (scheme) {
             "hy2", "hysteria2" -> Hysteria2Bean().apply {
                 require(q.keys.all { it in setOf("sni", "obfs", "obfs-password", "insecure", "alpn") })
                 password = decode(user)
@@ -92,23 +112,6 @@ internal object ModernProtocolParser {
             }
             else -> error("Unknown protocol")
         }
-        require(!bool(q["insecure"]) && !bool(q["allow_insecure"]))
-        bean.serverAddress = host
-        val ports = portText.ifEmpty { "443" }
-        val firstPort = ports.substringBefore(',').substringBefore('-').toInt()
-        require(firstPort in 1..65535)
-        bean.serverPort = firstPort
-        if (ports.contains(',') || ports.contains('-')) {
-            require(bean is Hysteria2Bean)
-            bean.serverPorts = ports
-        } else {
-            require(ports.toInt() == firstPort)
-        }
-        bean.sni = q["sni"].orEmpty()
-        bean.alpn = q["alpn"].orEmpty()
-        bean.name = remainder.substringAfter('#', "").let(::decode)
-        return bean
-    }
 
     fun json(outbound: JSONObject): ModernTlsBean {
         val fields = outbound.keys().asSequence().associateWith { key -> jsonValue(outbound.get(key)) }
@@ -177,12 +180,7 @@ internal object ModernProtocolParser {
             "anytls" -> common + setOf("idle-session-check-interval", "idle-session-timeout", "min-idle-session")
             else -> error("Unknown protocol")
         }
-        require(fields.keys.all { it in allowed })
-        require(!bool(fields["skip-cert-verify"]) && !bool(fields["allowInsecure"]))
-        require(!(fields.containsKey("sni") && fields.containsKey("servername")))
-        require(!(fields.containsKey("congestion-controller") && fields.containsKey("congestion-control")))
-        require(!(fields.containsKey("udp") && fields.containsKey("network")))
-        if (type == "anytls" && fields.containsKey("udp")) require(bool(fields["udp"]))
+        validateYaml(fields, type, allowed)
         val bean: ModernTlsBean = when (type) {
             "hy2", "hysteria2" -> Hysteria2Bean().apply {
                 serverPorts = fields.textList("ports")
@@ -218,6 +216,15 @@ internal object ModernProtocolParser {
         bean.sni = fields.text("sni").ifEmpty { fields.text("servername") }
         bean.alpn = fields.textList("alpn")
         return bean
+    }
+
+    private fun validateYaml(fields: Map<String, Any?>, type: String, allowed: Set<String>) {
+        require(fields.keys.all { it in allowed })
+        require(!bool(fields["skip-cert-verify"]) && !bool(fields["allowInsecure"]))
+        require(!(fields.containsKey("sni") && fields.containsKey("servername")))
+        require(!(fields.containsKey("congestion-controller") && fields.containsKey("congestion-control")))
+        require(!(fields.containsKey("udp") && fields.containsKey("network")))
+        if (type == "anytls" && fields.containsKey("udp")) require(bool(fields["udp"]))
     }
 
     private fun Map<String, Any?>.text(key: String): String = when (val value = this[key]) {
