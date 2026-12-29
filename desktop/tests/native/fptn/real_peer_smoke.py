@@ -267,14 +267,22 @@ def require_unprivileged_attachment(process, runner, namespace, user):
         raise RuntimeError("The FPTN runner did not attach its precreated named TUN")
 
 
-def run_session(namespace, runner, user, username, password, fingerprint, expected, processes):
+def handshake_failure(event, server_process):
+    code = event.get("code")
+    if event.get("event") != "ERROR" or type(code) is not int or code not in range(1, 11):
+        code = "unknown"
+    upstream = "running" if server_process.poll() is None else "exited"
+    return f"FPTN handshake failed (code {code}; upstream {upstream})"
+
+
+def run_session(namespace, runner, user, username, password, fingerprint, expected, processes, server_process):
     index = prepare_owned_tun(namespace, user)
     process = None
     try:
         process = start_unprivileged_runner(namespace, runner, user, username, password, fingerprint, processes)
         ready = event(process)
         if ready.get("event") != "READY" or ready.get("interfaceName") != TUN:
-            raise RuntimeError(f"FPTN handshake failed (code {ready.get('code')})")
+            raise RuntimeError(handshake_failure(ready, server_process))
         if ready.get("version") != 1:
             raise RuntimeError("Unexpected FPTN route plan version")
         require_unprivileged_attachment(process, runner, namespace, user)
@@ -398,7 +406,8 @@ def main(runner, server, passwd):
                 verify_refused_tun(client_ns, runner, user, username, password, fingerprint, processes, wrong_mtu)
             print("OZERO_FPTN_NATIVE_MISSING_AND_WRONG_TUN_REFUSED_OK", flush=True)
             for _ in range(2):
-                run_session(client_ns, runner, user, username, password, fingerprint, expected, processes)
+                run_session(client_ns, runner, user, username, password, fingerprint, expected, processes,
+                            server_process)
             run_scoped_startup(sys.modules[__name__], client_ns, server_ns, runner, user,
                                username, password, fingerprint, expected)
             if server_process.poll() is not None:
