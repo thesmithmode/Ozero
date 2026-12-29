@@ -249,6 +249,19 @@ class SingboxProbeBinderTest {
     }
 
     @Test
+    fun successfulProbeFailsWhenDeathRecipientCannotBeUnlinked() {
+        every { process.runtimeRunning() } returns true
+        every { binder.unlinkToDeath(any(), 0) } returns false
+        mockkConstructor(SingboxHttp204RoutedProbe::class) {
+            every { anyConstructed<SingboxHttp204RoutedProbe>().probeUntil(any(), any(), any()) } returns
+                RoutedProbeResult.Success(37)
+            val latency = runBlocking { runtimeProbe.probeLatencyMs(candidate(1), settings) }
+            assertEquals(SingboxProbeService.LATENCY_FAILED, latency)
+        }
+        assertCleanup(true)
+    }
+
+    @Test
     fun oversizedConfigurationIsIsolatedBeforeBindingForItsHealthyNeighbour() = runBlocking {
         val oversized = candidate(1).apply {
             type = "ws"
