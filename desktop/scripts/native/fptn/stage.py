@@ -1023,111 +1023,11 @@ def build(
         patch_external_build_files(source, dependencies)
         copy_overlay(source)
 
-        build_dir = workspace / "build"
-        env = os.environ.copy()
-        env["FPTN_VERSION"] = "0.0.0"
-        env["OZERO_FPTN_BORINGSSL_SOURCE"] = str(dependencies["boringssl"])
-        env["OZERO_FPTN_YAFF_SOURCE"] = str(dependencies["yaff"])
-        env["CONAN_HOME"] = str(workspace / "c")
-
-        run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
-             f"conan=={PINS['conan']['version']}",
-             f"cmake=={PINS['cmake']['pythonPackageVersion']}"], env=env)
-        if target.startswith("linux"):
-            run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
-                 "ninja==1.13.0"], env=env)
-        if conan_cache_archive is not None and restore_conan_dependency_cache(
-            conan_cache_archive,
-            workspace / "r",
-            env,
-        ):
-            env["CONAN_HOME"] = str(workspace / "r")
-        run(["conan", "profile", "detect", "--force"], env=env)
-        stage_pinned_conan_recipes(workspace / "conan-center-index", env)
-        conan_source_cache = workspace / "conan-source-cache"
-        stage_conan_source_cache(conan_source_cache)
-        print("FPTN phase: Conan dependency install")
-        run(
-            [
-                "conan",
-                "install",
-                str(source),
-                "--output-folder",
-                str(build_dir),
-                "--build=missing",
-                "-s",
-                "compiler.cppstd=17",
-                "-o",
-                "fptn/*:build_only_fptn_lib=False",
-                "-o",
-                "fptn/*:with_gui_client=False",
-                *conan_build_profile_args(target),
-                "-c",
-                "tools.cmake.cmaketoolchain:generator="
-                + ("Ninja" if target.startswith("linux") else "Visual Studio 17 2022"),
-                *conan_source_cache_core_conf_args(conan_source_cache),
-            ],
-            env=env,
-        )
-        run(["conan", "cache", "check-integrity", "*"], env=env)
-        if save_conan_cache and conan_cache_archive is not None:
-            save_conan_dependency_cache(conan_cache_archive, env)
-
-        cmake_build = workspace / "cmake-build"
-        configure = [
-            "cmake",
-            "-S",
-            str(source),
-            "-B",
-            str(cmake_build),
-            "-DCMAKE_TOOLCHAIN_FILE=" + str(build_dir / "conan_toolchain.cmake"),
-            "-DCMAKE_BUILD_TYPE=Release",
-            "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
-            "-DFPTN_VERSION=0.0.0",
-            "-DFPTN_BUILD_ONLY_FPTN_LIB=OFF",
-            "-DFPTN_BUILD_WITH_GUI_CLIENT=OFF",
-            "-DFETCHCONTENT_SOURCE_DIR_BASE64=" + str(dependencies["base64"]),
-            "-DFETCHCONTENT_SOURCE_DIR_NTP_CLIENT=" + str(dependencies["ntp_client"]),
-            "-DFETCHCONTENT_SOURCE_DIR_CAMOUFLAGETLS=" + str(dependencies["camouflage_tls"]),
-        ]
-        if target.startswith("linux"):
-            configure += [
-                "-G",
-                "Ninja",
-                "-DFETCHCONTENT_SOURCE_DIR_LIBTUNTAP=" + str(dependencies["libtuntap"]),
-            ]
-        else:
-            configure += [
-                "-G",
-                "Visual Studio 17 2022",
-                "-A",
-                "x64",
-                "-DFETCHCONTENT_SOURCE_DIR_WINTUN=" + str(wintun_root),
-            ]
-        run(configure, env=env)
-        run(
-            [
-                "cmake",
-                "--build",
-                str(cmake_build),
-                "--config",
-                "Release",
-                "--target",
-                "fptn-desktop-host",
-                "fptn-desktop-runner",
-                "--parallel",
-                "2",
-            ],
-            env=env,
+        build_dir, env = install_build_dependencies(
+            target, workspace, source, dependencies, conan_cache_archive, save_conan_cache
         )
 
-        if target.startswith("windows"):
-            run(["cmake", "--build", str(cmake_build), "--config", "Release",
-                 "--target", "fptn-packet-fixture", "--parallel", "2"], env=env)
-            fixtures = list(cmake_build.rglob("fptn-packet-fixture.exe"))
-            if len(fixtures) != 1:
-                raise RuntimeError("Windows FPTN packet fixture build did not produce one executable")
-            run([sys.executable, str(OVERLAY / "windows_packet_fixture_smoke.py"), str(fixtures[0])], env=env)
+        cmake_build = compile_fptn(target, workspace, source, dependencies, wintun_root, build_dir, env)
 
         library_name = "fptn_desktop_host.dll" if target.startswith("windows") else "libfptn_desktop_host.so"
         matches = list(cmake_build.rglob(library_name))
@@ -1151,54 +1051,193 @@ def build(
         shutil.copy2(fptn_license, output / "FPTN-LICENSE.txt")
         copy_licenses(dict(dependencies), wintun_root, output)
 
-        provenance = {
-            "target": target,
-            "upstream": FPTN_PIN,
-            "dependencies": DEPENDENCY_PINS,
-            "overlay": {
-                str(path.relative_to(ROOT)): sha256(path)
-                for path in sorted(OVERLAY.iterdir())
-                if path.is_file()
-            },
-            "built_library": {
-                "file": library_name,
-                "sha256": sha256(output / library_name),
-            },
-            "built_runner": {
-                "file": runner_name,
-                "sha256": sha256(output / runner_name),
-            },
-            "toolchain": {
-                "python": platform.python_version(),
-                "conan": run(["conan", "--version"], env=env, capture_output=True),
-                "cmake": run(["cmake", "--version"], env=env, capture_output=True).splitlines()[0],
-            },
-            "conan_package_revisions": (
-                "Upstream conanfile.py pins package versions; Conan package revisions "
-                "are resolved by the configured remote during this build."
-            ),
+        write_build_provenance(target, output, env, library_name, runner_name, wintun_archive, wintun_dll)
+
+
+def compile_fptn(
+    target: str,
+    workspace: Path,
+    source: Path,
+    dependencies: dict[str, Path],
+    wintun_root: Path,
+    build_dir: Path,
+    env: dict[str, str],
+) -> Path:
+    cmake_build = workspace / "cmake-build"
+    configure = [
+        "cmake",
+        "-S",
+        str(source),
+        "-B",
+        str(cmake_build),
+        "-DCMAKE_TOOLCHAIN_FILE=" + str(build_dir / "conan_toolchain.cmake"),
+        "-DCMAKE_BUILD_TYPE=Release",
+        "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
+        "-DFPTN_VERSION=0.0.0",
+        "-DFPTN_BUILD_ONLY_FPTN_LIB=OFF",
+        "-DFPTN_BUILD_WITH_GUI_CLIENT=OFF",
+        "-DFETCHCONTENT_SOURCE_DIR_BASE64=" + str(dependencies["base64"]),
+        "-DFETCHCONTENT_SOURCE_DIR_NTP_CLIENT=" + str(dependencies["ntp_client"]),
+        "-DFETCHCONTENT_SOURCE_DIR_CAMOUFLAGETLS=" + str(dependencies["camouflage_tls"]),
+    ]
+    if target.startswith("linux"):
+        configure += [
+            "-G",
+            "Ninja",
+            "-DFETCHCONTENT_SOURCE_DIR_LIBTUNTAP=" + str(dependencies["libtuntap"]),
+        ]
+    else:
+        configure += [
+            "-G",
+            "Visual Studio 17 2022",
+            "-A",
+            "x64",
+            "-DFETCHCONTENT_SOURCE_DIR_WINTUN=" + str(wintun_root),
+        ]
+    run(configure, env=env)
+    run(
+        [
+            "cmake",
+            "--build",
+            str(cmake_build),
+            "--config",
+            "Release",
+            "--target",
+            "fptn-desktop-host",
+            "fptn-desktop-runner",
+            "--parallel",
+            "2",
+        ],
+        env=env,
+    )
+
+    if target.startswith("windows"):
+        run(["cmake", "--build", str(cmake_build), "--config", "Release",
+             "--target", "fptn-packet-fixture", "--parallel", "2"], env=env)
+        fixtures = list(cmake_build.rglob("fptn-packet-fixture.exe"))
+        if len(fixtures) != 1:
+            raise RuntimeError("Windows FPTN packet fixture build did not produce one executable")
+        run([sys.executable, str(OVERLAY / "windows_packet_fixture_smoke.py"), str(fixtures[0])], env=env)
+    return cmake_build
+
+
+def install_build_dependencies(
+    target: str,
+    workspace: Path,
+    source: Path,
+    dependencies: dict[str, Path],
+    conan_cache_archive: Path | None,
+    save_conan_cache: bool,
+) -> tuple[Path, dict[str, str]]:
+    build_dir = workspace / "build"
+    env = os.environ.copy()
+    env["FPTN_VERSION"] = "0.0.0"
+    env["OZERO_FPTN_BORINGSSL_SOURCE"] = str(dependencies["boringssl"])
+    env["OZERO_FPTN_YAFF_SOURCE"] = str(dependencies["yaff"])
+    env["CONAN_HOME"] = str(workspace / "c")
+
+    run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
+         f"conan=={PINS['conan']['version']}",
+         f"cmake=={PINS['cmake']['pythonPackageVersion']}"], env=env)
+    if target.startswith("linux"):
+        run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
+             "ninja==1.13.0"], env=env)
+    if conan_cache_archive is not None and restore_conan_dependency_cache(
+        conan_cache_archive,
+        workspace / "r",
+        env,
+    ):
+        env["CONAN_HOME"] = str(workspace / "r")
+    run(["conan", "profile", "detect", "--force"], env=env)
+    stage_pinned_conan_recipes(workspace / "conan-center-index", env)
+    conan_source_cache = workspace / "conan-source-cache"
+    stage_conan_source_cache(conan_source_cache)
+    print("FPTN phase: Conan dependency install")
+    run(
+        [
+            "conan",
+            "install",
+            str(source),
+            "--output-folder",
+            str(build_dir),
+            "--build=missing",
+            "-s",
+            "compiler.cppstd=17",
+            "-o",
+            "fptn/*:build_only_fptn_lib=False",
+            "-o",
+            "fptn/*:with_gui_client=False",
+            *conan_build_profile_args(target),
+            "-c",
+            "tools.cmake.cmaketoolchain:generator="
+            + ("Ninja" if target.startswith("linux") else "Visual Studio 17 2022"),
+            *conan_source_cache_core_conf_args(conan_source_cache),
+        ],
+        env=env,
+    )
+    run(["conan", "cache", "check-integrity", "*"], env=env)
+    if save_conan_cache and conan_cache_archive is not None:
+        save_conan_dependency_cache(conan_cache_archive, env)
+    return build_dir, env
+
+
+def write_build_provenance(
+    target: str,
+    output: Path,
+    env: dict[str, str],
+    library_name: str,
+    runner_name: str,
+    wintun_archive: Path | None,
+    wintun_dll: Path | None,
+) -> None:
+    provenance = {
+        "target": target,
+        "upstream": FPTN_PIN,
+        "dependencies": DEPENDENCY_PINS,
+        "overlay": {
+            str(path.relative_to(ROOT)): sha256(path)
+            for path in sorted(OVERLAY.iterdir())
+            if path.is_file()
+        },
+        "built_library": {
+            "file": library_name,
+            "sha256": sha256(output / library_name),
+        },
+        "built_runner": {
+            "file": runner_name,
+            "sha256": sha256(output / runner_name),
+        },
+        "toolchain": {
+            "python": platform.python_version(),
+            "conan": run(["conan", "--version"], env=env, capture_output=True),
+            "cmake": run(["cmake", "--version"], env=env, capture_output=True).splitlines()[0],
+        },
+        "conan_package_revisions": (
+            "Upstream conanfile.py pins package versions; Conan package revisions "
+            "are resolved by the configured remote during this build."
+        ),
+    }
+    if wintun_archive is not None:
+        provenance["wintun_archive_sha256"] = sha256(wintun_archive)
+    if wintun_dll is not None:
+        if wintun_archive is None:
+            raise RuntimeError("Official Wintun archive provenance is unavailable")
+        provenance["wintun_runtime"] = {
+            "file": "wintun.dll",
+            "sha256": sha256(output / "wintun.dll"),
+            "source_archive_sha256": sha256(wintun_archive),
         }
-        if wintun_archive is not None:
-            provenance["wintun_archive_sha256"] = sha256(wintun_archive)
-        if wintun_dll is not None:
-            if wintun_archive is None:
-                raise RuntimeError("Official Wintun archive provenance is unavailable")
-            provenance["wintun_runtime"] = {
-                "file": "wintun.dll",
-                "sha256": sha256(output / "wintun.dll"),
-                "source_archive_sha256": sha256(wintun_archive),
-            }
-        (output / "provenance.json").write_text(
-            json.dumps(provenance, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
-        checksum_files = [output / library_name, output / runner_name, output / "FPTN-LICENSE.txt"]
-        if wintun_dll is not None:
-            checksum_files.append(output / "wintun.dll")
-        checksum_files.extend(sorted((output / "licenses").iterdir()))
-        with (output / "SHA256SUMS").open("w", encoding="utf-8", newline="\n") as checksums:
-            for path in checksum_files:
-                checksums.write(f"{sha256(path)}  {path.relative_to(output).as_posix()}\n")
+    (output / "provenance.json").write_text(
+        json.dumps(provenance, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    checksum_files = [output / library_name, output / runner_name, output / "FPTN-LICENSE.txt"]
+    if wintun_dll is not None:
+        checksum_files.append(output / "wintun.dll")
+    checksum_files.extend(sorted((output / "licenses").iterdir()))
+    with (output / "SHA256SUMS").open("w", encoding="utf-8", newline="\n") as checksums:
+        for path in checksum_files:
+            checksums.write(f"{sha256(path)}  {path.relative_to(output).as_posix()}\n")
 
 
 def main() -> int:
