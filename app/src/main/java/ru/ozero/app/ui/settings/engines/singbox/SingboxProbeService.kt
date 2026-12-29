@@ -23,6 +23,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.LogSanitizer
 import ru.ozero.enginescore.PersistentLoggers
@@ -716,7 +717,9 @@ internal class SingboxServiceProfileProbe(
 
     private suspend fun isProbeRuntimeReady(binding: SingboxProbeProcessBinding.Binding): Boolean {
         coroutineContext.ensureActive()
-        if (!processBinding.waitWhileProcessAlive(binding, PROBE_START_DELAY_MS) || binding.processDied.get()) return false
+        if (!processBinding.waitWhileProcessAlive(binding, PROBE_START_DELAY_MS) ||
+            binding.processDied.get()
+        ) return false
         val running = try {
             binding.process.runtimeRunning()
         } catch (error: CancellationException) {
