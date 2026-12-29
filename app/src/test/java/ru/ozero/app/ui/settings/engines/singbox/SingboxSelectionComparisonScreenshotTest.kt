@@ -238,7 +238,7 @@ class SingboxSelectionComparisonScreenshotTest {
         screenState.value = state.copy(pinnedProfileId = 1, pinnedProfile = profiles.first())
         compose.onNodeWithTag("singbox-profile-menu-1").assertIsDisplayed().performClick()
         val unpin = compose.onNode(hasText("Unpin") and hasClickAction()).assertIsDisplayed()
-        saveSingboxStateScreenshot(compose.onNode(isPopup()), "pinned-menu")
+        saveSingboxStateScreenshot(compose, compose.onNode(isPopup()), "pinned-menu")
         unpin.performClick()
         verify(exactly = 1) { model.onUnpinProfile(1) }
     }
@@ -252,7 +252,7 @@ class SingboxSelectionComparisonScreenshotTest {
         compose.onNodeWithTag("singbox_advanced_settings_button").performClick()
         compose.onNodeWithTag("singbox_advanced_more_button").performClick()
         val missingUnpin = compose.onNode(hasText("Unpin") and hasClickAction()).assertIsDisplayed()
-        saveSingboxStateScreenshot(compose.onNode(isPopup()), "missing-pin-menu")
+        saveSingboxStateScreenshot(compose, compose.onNode(isPopup()), "missing-pin-menu")
         missingUnpin.performClick()
         verify(exactly = 1) { model.onUnpinProfile(99) }
         compose.onNodeWithTag("singbox_advanced_back").performClick()
@@ -270,7 +270,7 @@ class SingboxSelectionComparisonScreenshotTest {
         compose.onNodeWithTag("singbox-country-DE").assertIsOn().assertIsDisplayed()
         compose.onNodeWithText("Save").assertIsDisplayed()
         compose.onNodeWithText("Cancel").assertIsDisplayed()
-        saveSingboxStateScreenshot(compose.onNode(isDialog()), "country-excluded-dialog")
+        saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "country-excluded-dialog")
         compose.onNodeWithText("Cancel").performClick()
         verify(exactly = 0) { model.onSetExcludedCountries(any(), any()) }
         compose.onNodeWithTag("singbox-group-menu-8").performClick()

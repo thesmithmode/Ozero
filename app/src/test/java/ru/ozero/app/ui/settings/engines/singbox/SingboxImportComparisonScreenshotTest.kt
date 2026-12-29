@@ -74,20 +74,20 @@ class SingboxImportComparisonScreenshotTest {
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-empty-360.png") }
         compose.onNodeWithTag("singbox_add_button").performClick()
         compose.onNodeWithText("Import from file").assertIsDisplayed()
-        saveSingboxStateScreenshot(compose.onNode(isPopup()), "import-menu")
+        saveSingboxStateScreenshot(compose, compose.onNode(isPopup()), "import-menu")
         compose.onNodeWithText("Add subscription").performClick()
         compose.onNodeWithText("New subscription").assertIsDisplayed()
         compose.onNodeWithTag("singbox_add_group_confirm").assertIsEnabled()
-        saveSingboxStateScreenshot(compose.onNode(isDialog()), "subscription-empty-dialog")
+        saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "subscription-empty-dialog")
         compose.onNodeWithTag("singbox_add_group_name").performTextInput("Fixture")
         compose.onNodeWithTag("singbox_add_group_url").performTextInput("https://example.org/sub")
-        saveSingboxStateScreenshot(compose.onNode(isDialog()), "subscription-dialog")
+        saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "subscription-dialog")
         compose.onNodeWithText("Cancel").performClick()
         verify(exactly = 1) { model.onAddGroupDialog(false) }
         compose.onNodeWithTag("singbox_add_button").performClick()
         compose.onNodeWithText("Add links manually").performClick()
         compose.onNodeWithText("Add links manually").assertIsDisplayed()
-        saveSingboxStateScreenshot(compose.onNode(isDialog()), "manual-links-dialog")
+        saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "manual-links-dialog")
         compose.onNodeWithText("Cancel").performClick()
         verify(exactly = 1) { model.onShowAddManualLinksDialog(false) }
     }
