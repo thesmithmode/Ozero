@@ -597,6 +597,31 @@ def verify_native_workspaces_retired():
     print("OZERO_INSTALLED_NATIVE_NOEXEC_TRAFFIC_AND_CLEANUP_OK", flush=True)
 
 
+def require_policy_markers(lines, groups, gfvpn):
+    require("OZERO_INSTALLED_LINUX_POLICY_TUN_OK" in lines, "Missing application marker")
+    if groups:
+        for marker in ("OZERO_INSTALLED_LINUX_POLICY_GROUPS_OK",
+                       "OZERO_POLICY_PROCESS_NAME_PATH_BLOCK_OK", "OZERO_POLICY_PROCESS_NAME_PATH_AUTO_OK",
+                       "OZERO_POLICY_TUN_BIDIRECTIONAL_BYTES_OK"):
+            require(marker in lines, "Missing policy group/process marker: " + marker)
+        require(lines.count("OZERO_POLICY_TUN_BIDIRECTIONAL_BYTES_OK") == 2,
+                "Both rule-order cycles must carry traffic in both TUN directions")
+        require(lines.count("OZERO_POLICY_UNMARKED_DIRECT_DNS_OK") == 2,
+                "Both rule-order cycles must check unmarked DNS to the direct resolver")
+    elif gfvpn:
+        for marker in ("OZERO_GFVPN_SECONDARY_TRAFFIC_OK", "OZERO_GFVPN_SECONDARY_CLEANUP_OK",
+                       "OZERO_SINGBOX_AUTOMATIC_EGRESS_OK", "OZERO_POLICY_PROCESS_ENGINE_PRECEDENCE_OK"):
+            require(marker in lines, "Missing gfVPN policy marker: " + marker)
+    else:
+        for marker in (
+            "OZERO_INSTALLED_URNETWORK_TUN_FAILED_PREPARATION_CLEANUP_OK",
+            "OZERO_INSTALLED_URNETWORK_TUN_PREPARATION_RECONNECT_OK",
+            "OZERO_INSTALLED_JVM_GUARDED_POLICY_TRAFFIC_CLEANUP_OK",
+            "OZERO_POLICY_DNS_UDP_AND_SYSTEM_OK", "OZERO_POLICY_UPSTREAM_LOSS_CONFIRMED",
+        ):
+            require(marker in lines, "Missing policy assertion marker: " + marker)
+
+
 def exercise(uid, launcher, groups=False, gfvpn=False, prepare_https=None, coverage_scenario=None, static=False):
     user = pwd.getpwuid(uid)
     client, server = lab.create_pair()
@@ -640,28 +665,7 @@ def exercise(uid, launcher, groups=False, gfvpn=False, prepare_https=None, cover
             result = https_fixture.run_app(command)
         print(result.stdout, flush=True)
         result.check_returncode()
-        require("OZERO_INSTALLED_LINUX_POLICY_TUN_OK" in result.stdout.splitlines(), "Missing application marker")
-        if groups:
-            for marker in ("OZERO_INSTALLED_LINUX_POLICY_GROUPS_OK",
-                           "OZERO_POLICY_PROCESS_NAME_PATH_BLOCK_OK", "OZERO_POLICY_PROCESS_NAME_PATH_AUTO_OK",
-                           "OZERO_POLICY_TUN_BIDIRECTIONAL_BYTES_OK"):
-                require(marker in result.stdout.splitlines(), "Missing policy group/process marker: " + marker)
-            require(result.stdout.splitlines().count("OZERO_POLICY_TUN_BIDIRECTIONAL_BYTES_OK") == 2,
-                    "Both rule-order cycles must carry traffic in both TUN directions")
-            require(result.stdout.splitlines().count("OZERO_POLICY_UNMARKED_DIRECT_DNS_OK") == 2,
-                    "Both rule-order cycles must check unmarked DNS to the direct resolver")
-        elif gfvpn:
-            for marker in ("OZERO_GFVPN_SECONDARY_TRAFFIC_OK", "OZERO_GFVPN_SECONDARY_CLEANUP_OK",
-                           "OZERO_SINGBOX_AUTOMATIC_EGRESS_OK", "OZERO_POLICY_PROCESS_ENGINE_PRECEDENCE_OK"):
-                require(marker in result.stdout.splitlines(), "Missing gfVPN policy marker: " + marker)
-        else:
-            for marker in (
-                "OZERO_INSTALLED_URNETWORK_TUN_FAILED_PREPARATION_CLEANUP_OK",
-                "OZERO_INSTALLED_URNETWORK_TUN_PREPARATION_RECONNECT_OK",
-                "OZERO_INSTALLED_JVM_GUARDED_POLICY_TRAFFIC_CLEANUP_OK",
-                "OZERO_POLICY_DNS_UDP_AND_SYSTEM_OK", "OZERO_POLICY_UPSTREAM_LOSS_CONFIRMED",
-            ):
-                require(marker in result.stdout.splitlines(), "Missing policy assertion marker: " + marker)
+        require_policy_markers(result.stdout.splitlines(), groups, gfvpn)
         require(upstream.wait(timeout=5) == 0, "The policy peer did not serve all markers")
         if groups:
             require(direct_peer.poll() is None, "Direct peer failed")

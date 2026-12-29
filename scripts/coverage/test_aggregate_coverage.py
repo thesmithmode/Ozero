@@ -17,6 +17,42 @@ from scripts.coverage import aggregate_coverage as coverage
 from scripts.coverage import windows_thread_dump
 
 
+class WindowsThreadDumpTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.report = Path(temporary.name) / "threads.txt"
+
+    def test_thread_dump_retains_only_stack_frames_and_states_of_gradle_test_workers(self):
+        workers = (
+            "10 org.gradle.launcher.daemon.bootstrap.GradleDaemon 8.9\n"
+            "11 worker.org.gradle.process.internal.worker.GradleWorkerMain 'Gradle Test Executor 1'\n"
+            "12 example.Main Gradle Test Executor 1\n"
+            "13 worker.org.gradle.process.internal.worker.GradleWorkerMain 'Gradle Test Executor 2'\n"
+        )
+        dump = (
+            '"private thread name" #1\n'
+            "   java.lang.Thread.State: WAITING (parking)\n"
+            "\tat java.base@17.0.2/java.lang.Object.wait(Native Method)\n"
+            "\tat ru.ozero.desktop.Sample$1.run(Sample.kt:20)\n"
+            "\tat invalid.data(/private/path/File.kt:12)\n"
+            "private payload\n"
+        )
+        with patch.object(windows_thread_dump, "jcmd", side_effect=[workers, dump]) as command:
+            windows_thread_dump.capture(self.report, {"11", "12"})
+        command.assert_called_with("11", "Thread.print")
+        output = self.report.read_text()
+        self.assertIn("WAITING", output)
+        self.assertIn("Object.wait(Native Method)", output)
+        self.assertIn("Sample.kt:20", output)
+        self.assertNotIn("private", output)
+
+    def test_failed_thread_dump_does_not_log_command_or_child_output(self):
+        with patch.object(windows_thread_dump, "jcmd", side_effect=OSError("private command")):
+            windows_thread_dump.capture(self.report, {"11", "12"})
+        self.assertEqual(self.report.read_text().strip(), "Thread dump unavailable: OSError")
+
+
 class AggregateTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -258,37 +294,6 @@ class AggregateTest(unittest.TestCase):
         job = desktop.split("  windows-tests:", 1)[1].split("  windows-service-package-contract:", 1)[0]
         matrix = re.search(r"^ +shard: \[(.+)\]$", job, re.MULTILINE).group(1).split(", ")
         self.assertCountEqual(matrix, list(coverage.WINDOWS_SHARDS))
-
-    def test_thread_dump_retains_only_stack_frames_and_states_of_gradle_test_workers(self):
-        workers = (
-            "10 org.gradle.launcher.daemon.bootstrap.GradleDaemon 8.9\n"
-            "11 worker.org.gradle.process.internal.worker.GradleWorkerMain 'Gradle Test Executor 1'\n"
-            "12 example.Main Gradle Test Executor 1\n"
-            "13 worker.org.gradle.process.internal.worker.GradleWorkerMain 'Gradle Test Executor 2'\n"
-        )
-        dump = (
-            '"private thread name" #1\n'
-            "   java.lang.Thread.State: WAITING (parking)\n"
-            "\tat java.base@17.0.2/java.lang.Object.wait(Native Method)\n"
-            "\tat ru.ozero.desktop.Sample$1.run(Sample.kt:20)\n"
-            "\tat invalid.data(/private/path/File.kt:12)\n"
-            "private payload\n"
-        )
-        report = self.root / "threads.txt"
-        with patch.object(windows_thread_dump, "jcmd", side_effect=[workers, dump]) as command:
-            windows_thread_dump.capture(report, {"11", "12"})
-        command.assert_called_with("11", "Thread.print")
-        output = report.read_text()
-        self.assertIn("WAITING", output)
-        self.assertIn("Object.wait(Native Method)", output)
-        self.assertIn("Sample.kt:20", output)
-        self.assertNotIn("private", output)
-
-    def test_failed_thread_dump_does_not_log_command_or_child_output(self):
-        report = self.root / "threads.txt"
-        with patch.object(windows_thread_dump, "jcmd", side_effect=OSError("private command")):
-            windows_thread_dump.capture(report, {"11", "12"})
-        self.assertEqual(report.read_text().strip(), "Thread dump unavailable: OSError")
 
     def test_go_requires_each_source_and_complete_branch_pairs(self):
         self.assertEqual(coverage.GO_TARGETS, ("desktop/scripts/native/masque/ready-hook/main.go",))

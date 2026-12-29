@@ -597,44 +597,44 @@ class FptnPrePublicationCleanupTest {
             connection.connectAsync(token, server, "example.test", bypassLan = fullTunnel)
         }.get(5, TimeUnit.SECONDS)
     }
+}
 
-    private class ExitingHost(
-        errorCode: Int? = null,
-        private val waitFailures: Int = 0,
-        eventStream: InputStream? = null,
-    ) : Process() {
-        var waits = 0
-        var alive = true
-        private val control = ByteArrayOutputStream()
-        fun request(): JSONObject = JSONObject(control.toString(Charsets.UTF_8).substringBefore('\n'))
-        fun controlLines(): List<String> =
-            control.toString(Charsets.UTF_8).lineSequence().filter(String::isNotEmpty).toList()
-        fun continuation(): JSONObject =
-            JSONObject(control.toString(Charsets.UTF_8).substringAfter('\n').substringBefore('\n'))
-        private val exit = CompletableFuture<Process>()
-        private val events = eventStream ?: if (errorCode != null) {
-            ("""{"event":"AUTHENTICATED"}""" + "\n" + """{"event":"ERROR","code":$errorCode}""").byteInputStream()
-        } else {
-            """
-            {"event":"AUTHENTICATED"}
-            {"event":"READY","interfaceName":"ozero-fptn","mtu":1420,"addresses":["10.7.0.2/32"],"tunnelRoutes":["0.0.0.0/1","128.0.0.0/1"],"bypassRoutes":["192.0.2.1/32"],"dnsServers":["1.1.1.1","8.8.8.8"]}
-            """.trimIndent().byteInputStream()
-        }
-        override fun isAlive() = alive
-        override fun getOutputStream() = control
-        override fun getInputStream() = events
-        override fun getErrorStream(): InputStream = InputStream.nullInputStream()
-        override fun onExit() = exit
-        override fun waitFor() = 1
-        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
-            assertEquals(10L, unit.toSeconds(timeout))
-            if (++waits <= waitFailures) return false
-            alive = false
-            return true
-        }
-        override fun exitValue() = 1
-        override fun destroy() {
-            alive = false
-        }
+private class ExitingHost(
+    errorCode: Int? = null,
+    private val waitFailures: Int = 0,
+    eventStream: InputStream? = null,
+) : Process() {
+    var waits = 0
+    var alive = true
+    private val control = ByteArrayOutputStream()
+    fun request(): JSONObject = JSONObject(control.toString(Charsets.UTF_8).substringBefore('\n'))
+    fun controlLines(): List<String> =
+        control.toString(Charsets.UTF_8).lineSequence().filter(String::isNotEmpty).toList()
+    fun continuation(): JSONObject =
+        JSONObject(control.toString(Charsets.UTF_8).substringAfter('\n').substringBefore('\n'))
+    private val exit = CompletableFuture<Process>()
+    private val events = eventStream ?: if (errorCode != null) {
+        ("""{"event":"AUTHENTICATED"}""" + "\n" + """{"event":"ERROR","code":$errorCode}""").byteInputStream()
+    } else {
+        """
+        {"event":"AUTHENTICATED"}
+        {"event":"READY","interfaceName":"ozero-fptn","mtu":1420,"addresses":["10.7.0.2/32"],"tunnelRoutes":["0.0.0.0/1","128.0.0.0/1"],"bypassRoutes":["192.0.2.1/32"],"dnsServers":["1.1.1.1","8.8.8.8"]}
+        """.trimIndent().byteInputStream()
+    }
+    override fun isAlive() = alive
+    override fun getOutputStream() = control
+    override fun getInputStream() = events
+    override fun getErrorStream(): InputStream = InputStream.nullInputStream()
+    override fun onExit() = exit
+    override fun waitFor() = 1
+    override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+        assertEquals(10L, unit.toSeconds(timeout))
+        if (++waits <= waitFailures) return false
+        alive = false
+        return true
+    }
+    override fun exitValue() = 1
+    override fun destroy() {
+        alive = false
     }
 }

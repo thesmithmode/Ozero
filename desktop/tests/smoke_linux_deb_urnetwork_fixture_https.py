@@ -403,6 +403,50 @@ def serve(descriptor, uid, event_fd):
                 print("OZERO_URNETWORK_FIXTURE_LOCAL_IPV6_DROPPED=" + str(local_ipv6_dropped[0]), flush=True)
 
 
+def report_startup_failure(log):
+    log.flush()
+    log.seek(0)
+    prefix = "OZERO_URNETWORK_FIXTURE_APP_STAGE="
+    allowed = {"entry", "lab_validation", "tun_lease", "tun_open", "metadata", "target", "bundle",
+               "policy_start", "policy_started", "policy_rejected", "policy_cancelled", "policy_failed",
+               "fixture_session", "fixture_bridge_ready", "route_check", "await_https"}
+    lines = [line.strip() for line in log]
+    observed = [line[len(prefix):] for line in lines if line.startswith(prefix)]
+    safe_stage = observed[-1] if observed and observed[-1] in allowed else "not_entered"
+    print("OZERO_URNETWORK_FIXTURE_APP_LAST_STAGE=" + safe_stage, flush=True)
+    print("OZERO_URNETWORK_FIXTURE_SESSION_ENTERED=" + str("fixture_session" in observed).lower(), flush=True)
+    print("OZERO_URNETWORK_FIXTURE_BRIDGE_READY=" + str("fixture_bridge_ready" in observed).lower(), flush=True)
+    report_helper_failure(lines)
+
+
+def report_helper_failure(lines):
+    detail_prefix = "OZERO_URNETWORK_FIXTURE_FAILURE="
+    allowed_codes = {"NONE", "OTHER", "ROUTE_CONFLICT", "ROUTE_SETUP_FAILED", "TUN_UNAVAILABLE",
+                     "ENGINE_START_FAILED", "ROUTING_POLICY_UNVERIFIED", "RESOLVER_UNAVAILABLE",
+                     "SESSION_ACTIVE", "STALE_SESSION", "INSTALLATION_INVALID", "HELPER_FAILED"}
+    allowed_categories = {"none", "helper", "route", "argument", "io", "other"}
+    location_prefix = "OZERO_URNETWORK_FIXTURE_HELPER_LOCATION="
+    reason_prefix = "OZERO_URNETWORK_FIXTURE_HELPER_REASON="
+    reasons = {"unavailable", "parent_unavailable", "parent_inactive", "parent_identity", "foreign_lease",
+               "parent_required", "guard_parent_conflict", "guard_owner", "guard_unavailable",
+               "bridge_return_in_use"}
+    for line in lines:
+        if line.startswith(reason_prefix):
+            if line[len(reason_prefix):] in reasons:
+                print(line, flush=True)
+            continue
+        if line.startswith(location_prefix):
+            if safe_helper_location(line[len(location_prefix):]):
+                print(line, flush=True)
+            continue
+        if not line.startswith(detail_prefix):
+            continue
+        parts = line[len(detail_prefix):].split(":")
+        if (len(parts) == 3 and parts[0] in allowed_codes and parts[1] in allowed_categories
+                and parts[2] in {"true", "false"}):
+            print(line, flush=True)
+
+
 def exercise(uid, launcher, channel, gate, handover_fixture=False):
     global stage, restoration
     user = pwd.getpwuid(uid)
@@ -457,43 +501,7 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
             try:
                 probe.wait_ready(control / "ready", app)
             except Exception:
-                log.flush()
-                log.seek(0)
-                prefix = "OZERO_URNETWORK_FIXTURE_APP_STAGE="
-                allowed = {"entry", "lab_validation", "tun_lease", "tun_open", "metadata", "target", "bundle",
-                           "policy_start", "policy_started", "policy_rejected", "policy_cancelled", "policy_failed",
-                           "fixture_session", "fixture_bridge_ready", "route_check", "await_https"}
-                lines = [line.strip() for line in log]
-                observed = [line[len(prefix):] for line in lines if line.startswith(prefix)]
-                safe_stage = observed[-1] if observed and observed[-1] in allowed else "not_entered"
-                print("OZERO_URNETWORK_FIXTURE_APP_LAST_STAGE=" + safe_stage, flush=True)
-                print("OZERO_URNETWORK_FIXTURE_SESSION_ENTERED=" + str("fixture_session" in observed).lower(), flush=True)
-                print("OZERO_URNETWORK_FIXTURE_BRIDGE_READY=" + str("fixture_bridge_ready" in observed).lower(), flush=True)
-                detail_prefix = "OZERO_URNETWORK_FIXTURE_FAILURE="
-                allowed_codes = {"NONE", "OTHER", "ROUTE_CONFLICT", "ROUTE_SETUP_FAILED", "TUN_UNAVAILABLE",
-                                 "ENGINE_START_FAILED", "ROUTING_POLICY_UNVERIFIED", "RESOLVER_UNAVAILABLE",
-                                 "SESSION_ACTIVE", "STALE_SESSION", "INSTALLATION_INVALID", "HELPER_FAILED"}
-                allowed_categories = {"none", "helper", "route", "argument", "io", "other"}
-                location_prefix = "OZERO_URNETWORK_FIXTURE_HELPER_LOCATION="
-                reason_prefix = "OZERO_URNETWORK_FIXTURE_HELPER_REASON="
-                reasons = {"unavailable", "parent_unavailable", "parent_inactive", "parent_identity", "foreign_lease",
-                           "parent_required", "guard_parent_conflict", "guard_owner", "guard_unavailable",
-                           "bridge_return_in_use"}
-                for line in lines:
-                    if line.startswith(reason_prefix):
-                        if line[len(reason_prefix):] in reasons:
-                            print(line, flush=True)
-                        continue
-                    if line.startswith(location_prefix):
-                        if safe_helper_location(line[len(location_prefix):]):
-                            print(line, flush=True)
-                        continue
-                    if not line.startswith(detail_prefix):
-                        continue
-                    parts = line[len(detail_prefix):].split(":")
-                    if (len(parts) == 3 and parts[0] in allowed_codes and parts[1] in allowed_categories
-                            and parts[2] in {"true", "false"}):
-                        print(line, flush=True)
+                report_startup_failure(log)
                 raise
             stage = "owner_and_route"
             require_link_mtu(lab.deb.run_ip(client, "-j", "link", "show", "dev", "ozero-urnet"),
