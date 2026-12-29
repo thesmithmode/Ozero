@@ -213,9 +213,7 @@ def setup_loopback_namespace(namespace):
     run_privileged(IP, "netns", "exec", namespace, IP, "link", "set", "lo", "up")
 
 
-def packaged_ruleset_check_config(bundled_names, regional_names, ruleset_directory=RULESET_DIRECTORY):
-    bundled = sorted(bundled_names)
-    regional = sorted(regional_names)
+def validate_packaged_rulesets(bundled, regional):
     if len(bundled) != EXPECTED_BUNDLED_RULESETS:
         raise RuntimeError("Installed package has an unexpected bundled rule-set count")
     if len(regional) != EXPECTED_REGIONAL_GEOIP_RULESETS + EXPECTED_REGIONAL_GEOSITE_RULESETS:
@@ -235,6 +233,13 @@ def packaged_ruleset_check_config(bundled_names, regional_names, ruleset_directo
     files = bundled + regional
     if any(Path(name).name != name or not name.endswith(".srs") for name in files):
         raise RuntimeError("Installed package has an invalid rule-set filename")
+    return files
+
+
+def packaged_ruleset_check_config(bundled_names, regional_names, ruleset_directory=RULESET_DIRECTORY):
+    bundled = sorted(bundled_names)
+    regional = sorted(regional_names)
+    files = validate_packaged_rulesets(bundled, regional)
     rulesets = []
     references = []
     for index, name in enumerate(files):
@@ -937,6 +942,9 @@ class Replay:
         if baseline_policy is not None and final_policy != baseline_policy:
             raise RuntimeError("Installed app changed pre-existing IPv4 or IPv6 routing policy")
 
+        return self.assess_launcher_stage(policy_fixture, status, command_output, timed_out, lines)
+
+    def assess_launcher_stage(self, policy_fixture, status, command_output, timed_out, lines):
         if timed_out:
             raise RuntimeError("Installed launcher scenario timed out")
         if policy_fixture in {"effective-ipv4", "effective-ipv6"}:

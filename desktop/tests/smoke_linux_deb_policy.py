@@ -275,6 +275,16 @@ def gf_primary_peer():
     peer(expected={"203.0.113.7": b"policy-primary", GF_DEST: b"policy-primary-process"})
 
 
+def read_gf_marker_request(stream):
+    request = stream.readline(256)
+    for _ in range(32):
+        if stream.readline(2048) == b"\r\n":
+            break
+    else:
+        raise RuntimeError("Malformed gfVPN marker headers")
+    return request
+
+
 def gf_marker_peer(single=False):
     require(os.geteuid() != 0, "The gfVPN marker peer must be unprivileged")
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
@@ -291,12 +301,7 @@ def gf_marker_peer(single=False):
             require(source[0] in (GF_DEST, GF_PEER, lab.ENDPOINT, "127.0.0.1"), "gfVPN marker arrived from the client")
             with connection, connection.makefile("rb") as stream:
                 connection.settimeout(8)
-                request = stream.readline(256)
-                for _ in range(32):
-                    if stream.readline(2048) == b"\r\n":
-                        break
-                else:
-                    raise RuntimeError("Malformed gfVPN marker headers")
+                request = read_gf_marker_request(stream)
                 if request in (b"HEAD /ozero-auto-probe HTTP/1.1\r\n", b"GET /ozero-auto-probe HTTP/1.1\r\n"):
                     connection.sendall(b"HTTP/1.1 204 No Content\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
                     if not auto_probe:
@@ -432,6 +437,27 @@ def direct_dns_answer(data):
             + bytes.fromhex("c00c00010001000000000004") + socket.inet_aton(DIRECT_IP))
 
 
+def direct_http(http):
+    with http.accept()[0] as client, client.makefile("rb") as stream:
+        client.settimeout(8)
+        require(client.getpeername()[0] == "192.0.2.1", "Unexpected direct HTTP source")
+        require(stream.readline(256) == b"GET /ozero-vpn-smoke HTTP/1.1\r\n",
+                "Missing direct HTTP marker")
+        headers = []
+        for _ in range(32):
+            line = stream.readline(2048)
+            if line == b"\r\n":
+                break
+            headers.append(line)
+        else:
+            raise RuntimeError("Malformed direct HTTP headers")
+        require(b"Host: direct.ozero.test\r\n" in headers, "Unexpected direct HTTP host")
+        body = b"policy-direct"
+        client.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s"
+                       % (len(body), body))
+        print("http", flush=True)
+
+
 def direct(uid):
     # Both sockets are bound before dropping privileges. Only the private peer is reachable.
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as dns, socket.socket() as http:
@@ -451,24 +477,7 @@ def direct(uid):
                     dns.sendto(direct_dns_answer(data), source)
                     print("dns", flush=True)
                 else:
-                    with http.accept()[0] as client, client.makefile("rb") as stream:
-                        client.settimeout(8)
-                        require(client.getpeername()[0] == "192.0.2.1", "Unexpected direct HTTP source")
-                        require(stream.readline(256) == b"GET /ozero-vpn-smoke HTTP/1.1\r\n",
-                                "Missing direct HTTP marker")
-                        headers = []
-                        for _ in range(32):
-                            line = stream.readline(2048)
-                            if line == b"\r\n":
-                                break
-                            headers.append(line)
-                        else:
-                            raise RuntimeError("Malformed direct HTTP headers")
-                        require(b"Host: direct.ozero.test\r\n" in headers, "Unexpected direct HTTP host")
-                        body = b"policy-direct"
-                        client.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s"
-                                       % (len(body), body))
-                        print("http", flush=True)
+                    direct_http(http)
 
 
 def stub(uid):

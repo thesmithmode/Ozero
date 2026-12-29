@@ -420,6 +420,24 @@ def respond_to_prompt(window, password):
     run(["xdotool", "key", "Return"])
 
 
+def check_prompt_exit(process, service):
+    stage("OZERO_POLKIT_AGENT_EXIT_BEFORE_PROMPT=" + str(process.returncode))
+    # A service may be outside every active login session; deny it.
+    if service and process.returncode == 127 and not process.stdout.read():
+        stage("OZERO_POLKIT_SERVICE_CONTEXT_DENIED_BY_POLICY")
+        return
+    if process.returncode == 80:
+        if os.getuid() > 0x7fffffff:
+            raise RuntimeError("Fixture UID exceeds the Polkit range")
+        try:
+            stage("OZERO_POLKIT_DISPLAY_STILL_ACCESSIBLE" if display_accessible(os.environ)
+                  else "OZERO_POLKIT_DISPLAY_UNREACHABLE")
+        except subprocess.TimeoutExpired:
+            stage("OZERO_POLKIT_DISPLAY_UNRESPONSIVE")
+        raise RuntimeError("Agent GTK initialization failed")
+    raise RuntimeError("Authentication exited before a prompt")
+
+
 def check_prompt(password, service, cancel=False):
     with subprocess.Popen([AGENT], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, start_new_session=True) as process:
@@ -428,22 +446,8 @@ def check_prompt(password, service, cancel=False):
                 require_active_session(process.pid)
             window = wait_prompt(process)
             if window is None:
-                stage("OZERO_POLKIT_AGENT_EXIT_BEFORE_PROMPT=" + str(process.returncode))
-                # A service may be outside every active login session. Policy
-                # must continue to deny it rather than silently relaxing access.
-                if service and process.returncode == 127 and not process.stdout.read():
-                    stage("OZERO_POLKIT_SERVICE_CONTEXT_DENIED_BY_POLICY")
-                    return
-                if process.returncode == 80:
-                    if os.getuid() > 0x7fffffff:
-                        raise RuntimeError("Fixture UID exceeds the Polkit range")
-                    try:
-                        stage("OZERO_POLKIT_DISPLAY_STILL_ACCESSIBLE" if display_accessible(os.environ)
-                              else "OZERO_POLKIT_DISPLAY_UNREACHABLE")
-                    except subprocess.TimeoutExpired:
-                        stage("OZERO_POLKIT_DISPLAY_UNRESPONSIVE")
-                    raise RuntimeError("Agent GTK initialization failed")
-                raise RuntimeError("Authentication exited before a prompt")
+                check_prompt_exit(process, service)
+                return
             stage("OZERO_POLKIT_REAL_PROMPT_VISIBLE")
             if service or cancel:
                 focus_window(window)
@@ -551,6 +555,22 @@ def reject_unexpected_prompt(window, application):
     raise RuntimeError("Stored authorization unexpectedly prompted again")
 
 
+def inspect_lifecycle_window(window, application, submitted):
+    try:
+        pid = verify_lifecycle_agent(window, application)
+    except (OSError, subprocess.CalledProcessError, RuntimeError):
+        # Never submit input unless the window is still verified.
+        if window not in output_windows():
+            return False
+        raise
+    if pid in submitted and submitted[pid] != window:
+        raise RuntimeError("The real app authentication attempt was rejected")
+    if pid not in submitted:
+        submitted[pid] = window
+        reject_unexpected_prompt(window, application)
+    return True
+
+
 def run_lifecycle(launcher, password, namespace):
     require_private_network(namespace)
     require_active_session()
@@ -575,20 +595,8 @@ def run_lifecycle(launcher, password, namespace):
                         raise RuntimeError("Authentic Polkit VPN lifecycle did not finish")
                     windows = output_windows()
                     if windows:
-                        window = windows[0]
-                        try:
-                            pid = verify_lifecycle_agent(window, application)
-                        except (OSError, subprocess.CalledProcessError, RuntimeError):
-                            # A just-answered window may vanish between search and
-                            # inspection. Never submit input unless still verified.
-                            if window not in output_windows():
-                                continue
-                            raise
-                        if pid in submitted and submitted[pid] != window:
-                            raise RuntimeError("The real app authentication attempt was rejected")
-                        if pid not in submitted:
-                            submitted[pid] = window
-                            reject_unexpected_prompt(window, application)
+                        if not inspect_lifecycle_window(windows[0], application, submitted):
+                            continue
                     time.sleep(.1)
                 result = application.returncode
                 stage("OZERO_POLKIT_LIFECYCLE_PROCESS_EXIT=" + str(result))
@@ -885,6 +893,21 @@ def report_retained_processes(pids, service_unit, login_unit):
         report_retained_process_origin(pid, service_unit, login_unit)
 
 
+def retire_fixture_namespace(namespace, namespace_path, state, service_unit, login_unit):
+    # Even ip-netns-add can fail after creating the new path.
+    if Path(namespace_path).exists():
+        try:
+            result = run(["ip", "netns", "pids", namespace], capture_output=True, text=True)
+            if result.stdout.strip():
+                report_retained_processes(result.stdout, service_unit, login_unit)
+                raise RuntimeError("Owned fixture namespace retained processes after account retirement")
+        finally:
+            run(["ip", "netns", "del", namespace])
+    if state.exists() and any(entry.name not in {"lock", "broker-admission.lock"} for entry in state.iterdir()):
+        raise RuntimeError("Authentic Polkit VPN fixture left helper journal state")
+    stage("OZERO_POLKIT_PRIVATE_NAMESPACE_RETIRED")
+
+
 def installed_fixture(launcher, menu_script):
     if os.geteuid() != 0 or os.environ.get("GITHUB_ACTIONS") != "true" or Path("/proc/1/comm").read_text().strip() != "systemd":
         raise RuntimeError("This fixture may only run on a disposable GitHub systemd runner")
@@ -1005,19 +1028,7 @@ def installed_fixture(launcher, menu_script):
                         run(["/usr/bin/umount", str(target_sysfs)])
                         stage("OZERO_POLKIT_TARGET_SYSFS_RETIRED")
                 finally:
-                    # Even ip-netns-add can fail after creating the new path.
-                    # Its random name was verified absent before this fixture.
-                    if Path(namespace_path).exists():
-                        try:
-                            result = run(["ip", "netns", "pids", namespace], capture_output=True, text=True)
-                            if result.stdout.strip():
-                                report_retained_processes(result.stdout, service_unit, login_unit)
-                                raise RuntimeError("Owned fixture namespace retained processes after account retirement")
-                        finally:
-                            run(["ip", "netns", "del", namespace])
-                    if state.exists() and any(entry.name not in {"lock", "broker-admission.lock"} for entry in state.iterdir()):
-                        raise RuntimeError("Authentic Polkit VPN fixture left helper journal state")
-                    stage("OZERO_POLKIT_PRIVATE_NAMESPACE_RETIRED")
+                    retire_fixture_namespace(namespace, namespace_path, state, service_unit, login_unit)
 
 
 def main(args):
