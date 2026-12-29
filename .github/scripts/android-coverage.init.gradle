@@ -50,6 +50,40 @@ class AndroidTestDiagnostics {
     }
 }
 
+// Only source-declared class names and counts leave this tracker; test display names
+// can contain parameters and must never be logged.
+class AndroidTestProgress {
+    private final Set<String> owners
+    private final Map<String, Integer> classes = [:]
+    private final Map<String, Integer> tests = [:]
+
+    AndroidTestProgress(Set<String> owners) { this.owners = owners }
+
+    private void change(Map<String, Integer> active, String name, int delta) {
+        def owner = AndroidTestDiagnostics.owner(name, owners)
+        int count = (active[owner] ?: 0) + delta
+        if (count > 0) active[owner] = count
+        else active.remove(owner)
+    }
+
+    synchronized void startClass(String name) { change(classes, name, 1) }
+    synchronized void endClass(String name) { change(classes, name, -1) }
+    synchronized void startTest(String name) { change(tests, name, 1) }
+    synchronized void endTest(String name) { change(tests, name, -1) }
+
+    private static String format(Map<String, Integer> active) {
+        if (active.isEmpty()) return 'none'
+        def entries = active.keySet().toList().sort()
+        def visible = entries.take(32).collect { it + ':' + active[it] }
+        if (entries.size() > 32) visible.add('other:' + (entries.size() - 32))
+        visible.join(',')
+    }
+
+    synchronized String snapshot() {
+        'ANDROID_TEST_PROGRESS classes=' + format(classes) + ' tests=' + format(tests)
+    }
+}
+
 gradle.projectsEvaluated {
     gradle.rootProject.allprojects.each { project ->
         def tasks = project.tasks
@@ -67,17 +101,42 @@ gradle.projectsEvaluated {
             }
             def safeClass = { name -> AndroidTestDiagnostics.owner(name, classes) }
             def started = Collections.synchronizedSet(new HashSet())
+            def progress = new AndroidTestProgress(classes)
+            def watchdog = java.util.concurrent.Executors.newSingleThreadScheduledExecutor({ runnable ->
+                def thread = new Thread(runnable, 'android-test-progress')
+                thread.daemon = true
+                thread
+            } as java.util.concurrent.ThreadFactory)
+            tests.doFirst {
+                watchdog.scheduleAtFixedRate({
+                    try {
+                        logger.lifecycle(progress.snapshot())
+                    } catch (Exception ignored) {
+                        logger.lifecycle('ANDROID_TEST_PROGRESS diagnostic=unavailable')
+                    }
+                } as Runnable, 60, 60, java.util.concurrent.TimeUnit.SECONDS)
+            }
+            gradle.taskGraph.afterTask { task, state ->
+                if (task == tests) watchdog.shutdownNow()
+            }
+            gradle.buildFinished { watchdog.shutdownNow() }
+            tests.beforeSuite { descriptor ->
+                if (descriptor.className) progress.startClass(descriptor.className)
+            }
             tests.beforeTest { descriptor ->
                 def owner = safeClass(descriptor.className)
+                progress.startTest(descriptor.className)
                 if (started.add(owner)) logger.lifecycle("ANDROID_TEST_CLASS class=${owner}")
             }
             tests.afterSuite { descriptor, result ->
+                if (descriptor.className) progress.endClass(descriptor.className)
                 long duration = result.endTime - result.startTime
                 if (descriptor.className && duration >= 30000 && duration <= 86400000) {
                     logger.lifecycle("ANDROID_TEST_SLOW_CLASS class=${safeClass(descriptor.className)} duration_ms=${duration}")
                 }
             }
             tests.afterTest { descriptor, result ->
+                progress.endTest(descriptor.className)
                 if (result.resultType != org.gradle.api.tasks.testing.TestResult.ResultType.FAILURE) return
                 try {
                     logger.lifecycle(AndroidTestDiagnostics.failure(descriptor.className, classes, result.exceptions))

@@ -52,6 +52,26 @@ gradle.projectsEvaluated {
     assert bounded.startsWith('ANDROID_TEST_FAILURE class=unknown ')
     assert bounded.count(',') == 15
     assert !bounded.contains('private')
+    def progress = new AndroidTestProgress(owners)
+    progress.startClass('ru.ozero.fixture.FirstTest')
+    progress.startClass('ru.ozero.fixture.SecondTest')
+    progress.startTest('ru.ozero.fixture.FirstTest')
+    progress.startTest('ru.ozero.fixture.SecondTest')
+    progress.startTest('ru.ozero.fixture.Secret with private argument')
+    progress.endTest('ru.ozero.fixture.FirstTest')
+    progress.endClass('ru.ozero.fixture.FirstTest')
+    assert progress.snapshot() == 'ANDROID_TEST_PROGRESS classes=ru.ozero.fixture.SecondTest:1 tests=ru.ozero.fixture.SecondTest:1,unknown:1'
+    progress.endTest('ru.ozero.fixture.SecondTest')
+    progress.endTest('ru.ozero.fixture.Secret with private argument')
+    assert progress.snapshot() == 'ANDROID_TEST_PROGRESS classes=ru.ozero.fixture.SecondTest:1 tests=none'
+    progress.endClass('ru.ozero.fixture.SecondTest')
+    assert progress.snapshot() == 'ANDROID_TEST_PROGRESS classes=none tests=none'
+    assert !progress.snapshot().contains('private')
+    def manyOwners = (1..40).collect { 'ru.ozero.fixture.Test' + it } as Set
+    def crowded = new AndroidTestProgress(manyOwners)
+    manyOwners.each { crowded.startTest(it) }
+    assert crowded.snapshot().endsWith(',other:8')
+    assert crowded.snapshot().count(':') == 33
 }
 ''')
             subprocess.run([str(root / 'gradlew'), '--no-configuration-cache', '-p', str(project),
