@@ -536,7 +536,8 @@ private fun canConfirmSubscriptionEditor(
     source: DesktopSubscriptionGroup?,
     sourceUnchanged: Boolean,
     editor: SubscriptionEditor,
-): Boolean = access.canEditSubscriptions && sourceUnchanged &&
+): Boolean = access.canEditSubscriptions &&
+    sourceUnchanged &&
     (source == null || (editor.name.isNotBlank() && (source.local || editor.url.isNotBlank())))
 
 internal data class SingboxImportInputs(

@@ -119,7 +119,14 @@ internal class SingboxPolicyTunRunner(
             return@withLock currentState
         }
         val replacement = process.restartRetained()
-        val ready = replacement is PolicyTunProcess.State.Running && awaitInterface(RoutePlan.SINGBOX_LINUX_INTERFACE)
+        val ready = replacement is PolicyTunProcess.State.Running &&
+            PolicyTunReadiness.awaitInterface(
+                RoutePlan.SINGBOX_LINUX_INTERFACE,
+                process,
+                interfaceProbe,
+                startupTimeoutMillis,
+                pollIntervalMillis,
+            )
         if (ready && process.state() is PolicyTunProcess.State.Running && targets.none(PolicyTunTarget::isExited)) {
             classifierFailure = false
             currentState = State.Active
@@ -343,9 +350,6 @@ internal class SingboxPolicyTunRunner(
             }
         }
     }
-
-    private fun awaitInterface(name: String): Boolean =
-        PolicyTunReadiness.awaitInterface(name, process, interfaceProbe, startupTimeoutMillis, pollIntervalMillis)
 
     private fun observeExit() {
         val session = ++observedSession

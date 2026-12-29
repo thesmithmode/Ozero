@@ -30,9 +30,11 @@ class InstalledWindowsDirectSmokeTest {
             "Could not launch config validation (IOException; win32=740)." to "validation-launch-elevation-required",
             "Could not launch config validation (IOException; win32=1234)." to "validation-launch-win32-other",
             "Could not launch config validation (IOException; createpipe=5)." to "validation-launch-pipe-access-denied",
-            "Could not launch config validation (IOException; createpipe=6)." to "validation-launch-pipe-invalid-handle",
+            "Could not launch config validation (IOException; createpipe=6)." to
+                "validation-launch-pipe-invalid-handle",
             "Could not launch config validation (IOException; createpipe=8)." to "validation-launch-pipe-memory",
-            "Could not launch config validation (IOException; createpipe=87)." to "validation-launch-pipe-invalid-parameter",
+            "Could not launch config validation (IOException; createpipe=87)." to
+                "validation-launch-pipe-invalid-parameter",
             "Could not launch config validation (IOException; createpipe=1450)." to "validation-launch-pipe-resources",
             "Could not launch config validation (IOException; createpipe=1234)." to "validation-launch-pipe-other",
             "Could not launch config validation (AccessDeniedException)." to "validation-launch-other-io",

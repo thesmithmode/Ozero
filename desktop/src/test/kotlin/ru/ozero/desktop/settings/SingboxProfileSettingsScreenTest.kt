@@ -971,10 +971,12 @@ class SingboxSubscriptionSettingsScreenTest {
         update(initial)
         onNodeWithTag("singbox_refresh_all_button").assertIsEnabled()
         addAction("Добавить подписку").performClick()
-        update(initial.copy(
-            subscriptionError = "Manual failure", backgroundRefreshError = "Background failure",
-            addSubscriptionError = "Add failure",
-        ))
+        update(
+            initial.copy(
+                subscriptionError = "Manual failure", backgroundRefreshError = "Background failure",
+                addSubscriptionError = "Add failure",
+            ),
+        )
         onNodeWithText("Add failure").assertExists()
         onNodeWithText("Manual failure").assertDoesNotExist()
         onNodeWithText("Background failure").assertDoesNotExist()

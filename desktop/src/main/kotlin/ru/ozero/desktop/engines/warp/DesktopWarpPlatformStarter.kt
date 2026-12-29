@@ -13,7 +13,7 @@ import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 internal class DesktopWarpPlatformStarter(
     private val linuxWarpSessionProviderFactory: (AtomicBoolean) -> LinuxWarpSessionStarting,
     private val windowsWarpSessionStarter:
-        ((String, Boolean, Boolean, (String) -> Unit) -> WindowsNetworkBrokerClient.WindowsWarpBrokerSession)?,
+    ((String, Boolean, Boolean, (String) -> Unit) -> WindowsNetworkBrokerClient.WindowsWarpBrokerSession)?,
     private val windowsStartupStageReporter: (String) -> Unit,
     private val upstreamResolver: UpstreamBypassResolver?,
 ) {

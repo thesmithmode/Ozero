@@ -136,6 +136,7 @@ class DesktopWarpConnection internal constructor(
 
     private var exitCleanup: CompletableFuture<Unit>? = null
     private var closeTask: Future<Boolean>? = null
+
     @Volatile
     private var peerHandshakeConfirmed = false
 

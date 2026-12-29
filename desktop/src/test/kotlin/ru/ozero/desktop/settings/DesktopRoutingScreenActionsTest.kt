@@ -596,7 +596,6 @@ class DesktopRoutingScreenActionsTest {
         waitForIdle()
         assertFalse(state.config.groups.single().enabled)
     }
-
 }
 
 class DesktopRoutingLabelsTest {

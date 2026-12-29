@@ -11,14 +11,13 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.SingboxEditorDialog
 import ru.ozero.desktop.settings.SingboxSettingsAccess
-import ru.ozero.desktop.settings.SingboxSubscriptionActions
 import ru.ozero.desktop.settings.SingboxSubscriptionState
 import ru.ozero.desktop.settings.SubscriptionEditor
 
 @OptIn(ExperimentalTestApi::class)
 internal class SubscriptionEditorErrorIsolationTest : MainDesktopActionFixture() {
     @Test
-    fun `background failures do not appear in the add dialog or get cleared by editing and cancel`() = runComposeUiTest {
+    fun `background errors stay out of add dialog and survive editing and cancel`() = runComposeUiTest {
         desktop.userPreferences = desktop.userPreferences.copy(languageTag = "en")
         desktop.subscriptionError = "Existing save failure"
         desktop.backgroundRefreshError.value = "Existing refresh failure"
