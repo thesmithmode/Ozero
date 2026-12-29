@@ -675,10 +675,12 @@ def copy_overlay(source: Path) -> None:
         "fptn_host_runner.cpp",
         "ozero_linux_owned_tun_device.h",
         "ozero_windows_packet_tun_device.h",
-        "windows_packet_fixture.cpp",
         "windows_packet_fixture_smoke.py",
     ):
         shutil.copy2(OVERLAY / name, host_dir / name)
+
+    shutil.copy2(ROOT.parents[2] / "tests/native/fptn/windows_packet_fixture.cpp",
+                 host_dir / "windows_packet_fixture.cpp")
 
     shutil.copy2(
         ROOT.parents[3] / "engine-fptn/src/main/cpp/src/censorship_strategy.h",

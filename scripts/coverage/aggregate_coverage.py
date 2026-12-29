@@ -50,6 +50,7 @@ CORE_PARTS = tuple(
         "request-and-broker-manifests",
         "route-leases",
         "route-conflict-inspection",
+        "vpn-handover-network-manager",
         "vpn-handover",
         "route-plan",
         "route-observation-and-state",
@@ -60,10 +61,11 @@ CORE_PARTS = tuple(
         "warp-lease",
         "process-launch",
         "lease-supervision",
-        "tgwss-relay",
+        "warp-relay",
         "session-broker",
         "session-broker-lifecycle",
         "session-start",
+        "session-classifier-dns",
         "session-start-leases",
     )
 )
@@ -101,6 +103,7 @@ INSTALLED_LINUX_SCENARIOS = (
     "ipv6-block",
     "policy-gfvpn",
     "policy-groups",
+    "policy-direct-nft",
     "policy-ordinary",
     "fptn-fixture",
     "fptn-handover",

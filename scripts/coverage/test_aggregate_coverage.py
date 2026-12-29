@@ -108,6 +108,18 @@ class AggregateTest(unittest.TestCase):
         generated_line = next(i for i, line in enumerate(generated_lines, 1) if line.startswith(marker))
         self.assertEqual((source, source_line), coverage.helper_mapping(repo)[generated_line])
 
+    def test_helper_parts_match_assembler_and_map_new_sources(self):
+        tree = ast.parse(Path("desktop/scripts/assemble-linux-net-helper.py").read_text())
+        parts, = [ast.literal_eval(node.value) for node in tree.body
+                  if isinstance(node, ast.Assign) and any(
+                      isinstance(target, ast.Name) and target.id == "CORE_PARTS" for target in node.targets)]
+        self.assertEqual(tuple(Path(path).name for path in coverage.CORE_PARTS), parts)
+        mapping = coverage.helper_mapping(Path.cwd())
+        for name in ("core-vpn-handover-network-manager.template", "core-warp-relay.template",
+                     "core-session-classifier-dns.template"):
+            source = "desktop/linux/helper-src/" + name
+            self.assertIn((source, 1), mapping.values())
+
     def test_missing_standalone_probe_fails_closed(self):
         self.make_reports()
         del self.files[coverage.POLICY_PROBE]
@@ -278,18 +290,19 @@ class AggregateTest(unittest.TestCase):
             windows_thread_dump.capture(report, {"11", "12"})
         self.assertEqual(report.read_text().strip(), "Thread dump unavailable: OSError")
 
-    def test_go_requires_both_sources_and_complete_branch_pairs(self):
+    def test_go_requires_each_source_and_complete_branch_pairs(self):
+        self.assertEqual(coverage.GO_TARGETS, ("desktop/scripts/native/masque/ready-hook/main.go",))
         report = self.root / "go.json"
         files = [
             {"path": path, "lines": {"6": True}, "branches": {"6:5:true": True, "6:5:false": False}}
             for path in coverage.GO_TARGETS
         ]
-        report.write_text(json.dumps({"complete": True, "files": files[:1]}))
+        report.write_text(json.dumps({"complete": True, "files": []}))
         with self.assertRaisesRegex(ValueError, "missing Go"):
             coverage.add_go_lines(report, self.lines, self.branches)
         report.write_text(json.dumps({"complete": True, "files": files}))
         coverage.add_go_lines(report, self.lines, self.branches)
-        self.assertEqual(len(self.lines), 2)
+        self.assertEqual(len(self.lines), len(coverage.GO_TARGETS))
         self.assertEqual(self.branches[coverage.GO_TARGETS[0], 6], [(1, 2)])
         for metadata in ({"complete": False}, {}):
             with self.subTest(metadata=metadata):
@@ -303,6 +316,18 @@ class AggregateTest(unittest.TestCase):
         report.write_text(json.dumps({"complete": True, "files": files}))
         with self.assertRaisesRegex(ValueError, "incomplete Go"):
             coverage.add_go_lines(report, self.lines, self.branches)
+
+    def test_go_decision_inventory_rejects_partially_reported_multiple_sources(self):
+        report = self.root / "go.json"
+        paths = (coverage.GO_TARGETS[0], "desktop/scripts/native/masque/test-peer/main.go")
+        item = {"path": paths[0], "lines": {"6": True},
+                "branches": {"6:5:true": True, "6:5:false": False}}
+        report.write_text(json.dumps({"complete": True, "files": [item]}))
+        with self.assertRaisesRegex(ValueError, "missing Go"):
+            coverage.add_decision_lines(report, self.lines, self.branches, "Go", paths,
+                                        ({"true", "false"}, {"case"}))
+        self.assertFalse(self.lines)
+        self.assertFalse(self.branches)
 
     def test_powershell_requires_staged_scripts_and_complete_decisions(self):
         report = self.root / "coverage-powershell/powershell.json"
@@ -379,6 +404,8 @@ class AggregateTest(unittest.TestCase):
         for group, root in coverage.FPTN_ROOTS.items():
             sources = sorted(root.rglob("*.cpp"))
             self.assertEqual(len(sources), 7 if group == "fptn-android" else 2)
+            if group == "fptn-desktop":
+                self.assertEqual({path.name for path in sources}, {"fptn_host_api.cpp", "fptn_host_runner.cpp"})
             reports = [self.gcov(path.stem, str(path), [0, 1]) for path in sources]
             with self.assertRaisesRegex(ValueError, sources[-1].name):
                 coverage.add_native_reports(group, reports[:-1], defaultdict(list), defaultdict(list))
@@ -899,6 +926,7 @@ class AggregateTest(unittest.TestCase):
             )
         ]
         self.assertIsInstance(mapping, ast.Dict)
+        self.assertIn("policy-direct-nft", coverage.INSTALLED_LINUX_SCENARIOS)
         self.assertEqual(set(coverage.INSTALLED_LINUX_SCENARIOS), {ast.literal_eval(key) for key in mapping.keys})
 
     def test_installed_verification_receipt_requires_same_run_complete_exact_execution_bytes(self):

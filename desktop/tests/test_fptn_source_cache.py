@@ -26,6 +26,17 @@ loader.exec_module(stage)
 
 
 class FptnSourceCacheTest(unittest.TestCase):
+    def test_copy_overlay_stages_windows_fixture_from_test_sources(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            client = root / "src/fptn-client"
+            client.mkdir(parents=True)
+            (client / "CMakeLists.txt").write_text("project(test)\n")
+            stage.copy_overlay(root)
+            fixture = Path(__file__).parent / "native/fptn/windows_packet_fixture.cpp"
+            self.assertEqual((client / "host_api" / fixture.name).read_bytes(), fixture.read_bytes())
+            self.assertFalse((stage.OVERLAY / fixture.name).exists())
+
     def test_native_time_patch_disables_default_ntp_network_access(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -12,6 +12,16 @@ SPEC.loader.exec_module(cache)
 
 
 class RuntimeArtifactCacheTests(unittest.TestCase):
+    def test_platform_runtime_cache_keys_include_windows_fixture(self):
+        workflow = (SCRIPT.parents[1] / "workflows/desktop.yml").read_text(encoding="utf-8")
+        keys = [line for line in workflow.splitlines()
+                if "key: ozero-native-" in line and "-fptn-cmake-" in line]
+        self.assertEqual(len(keys), 2)
+        for platform in ("ubuntu-22.04", "windows-2022"):
+            key, = [line for line in keys if platform in line]
+            self.assertIn("'desktop/tests/native/fptn/windows_packet_fixture.cpp'", key)
+            self.assertIn("hashFiles(", key)
+
     def test_only_same_repository_pc_push_is_trusted(self):
         run = {
             "repository": {"full_name": "owner/repo"},
