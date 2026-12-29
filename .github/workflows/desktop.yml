@@ -2903,6 +2903,53 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  linux-deb-polkit-noble:
+    name: Installed Debian Polkit on Ubuntu 24.04
+    runs-on: ubuntu-24.04
+    needs: [linux-deb-build]
+    if: always() && !cancelled() && needs.linux-deb-build.result == 'success'
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        timeout-minutes: 5
+        with:
+          ref: ${{ inputs.desktop-ref || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/record-desktop-validation-sha
+        with:
+          block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
+          checkout_sha: ${{ inputs.desktop-ref || github.sha }}
+      - name: Download verified Debian candidate
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        timeout-minutes: 10
+        with:
+          artifact-ids: ${{ needs.linux-deb-build.outputs.candidate_artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/ozero-linux-deb-candidate
+      - name: Install verified Debian candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ozero-linux-deb-candidate"
+          sha256sum -c SHA256SUMS
+          shopt -s nullglob
+          packages=(*.deb)
+          test "${#packages[@]}" -eq 1
+          timeout 8m sudo apt-get update -o Acquire::Languages=none -o Acquire::Retries=2
+          sudo apt-get install -y xvfb xauth xdotool libglib2.0-bin dbus-daemon imagemagick python3-gi gir1.2-glib-2.0 python3-xlib fontconfig libpam-systemd polkitd procps passwd "$PWD/${packages[0]}"
+          package_name="$(dpkg-deb --field "${packages[0]}" Package)"
+          launcher="$(dpkg-query -L "$package_name" | awk '/\/bin\/Ozero$/ {print}')"
+          test -x "$launcher"
+          printf 'OZERO_INSTALLED_LAUNCHER=%s\n' "$launcher" >> "$GITHUB_ENV"
+      - name: Verify installed menu, real Polkit and controlled VPN traffic from an active login
+        timeout-minutes: 12
+        run: |
+          sudo env GITHUB_ACTIONS=true /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_polkit.py \
+            "$OZERO_INSTALLED_LAUNCHER" .github/scripts/linux-deb-menu-smoke.sh
+
   linux-deb-acceptance:
     name: Installed Debian acceptance
     needs: [linux-deb-build]
@@ -4096,6 +4143,7 @@ jobs:
       - linux-engine-contract-ci
       - linux-deb-build
       - linux-deb
+      - linux-deb-polkit-noble
       - linux-deb-replay
       - linux-deb-acceptance
       - linux-deb-distro-matrix
@@ -4156,6 +4204,7 @@ jobs:
           ENGINE_CONTRACT_RESULT: ${{ needs.linux-engine-contract-ci.result }}
           DEBIAN_BUILD_RESULT: ${{ needs.linux-deb-build.result }}
           DEBIAN_RESULT: ${{ needs.linux-deb.result }}
+          DEBIAN_POLKIT_NOBLE_RESULT: ${{ needs.linux-deb-polkit-noble.result }}
           DEBIAN_DISTRO_RESULT: ${{ needs.linux-deb-distro-matrix.result }}
           DEBIAN_REPLAY_RESULT: ${{ needs.linux-deb-replay.result }}
           DEBIAN_ACCEPTANCE_RESULT: ${{ needs.linux-deb-acceptance.result }}
@@ -4202,6 +4251,7 @@ jobs:
             "Linux functional traffic smokes:$LINUX_FUNCTIONAL_RESULT" \
             "Debian package build:$DEBIAN_BUILD_RESULT" \
             "Debian package install and lifecycle:$DEBIAN_RESULT" \
+            "Debian Polkit on Ubuntu 24.04:$DEBIAN_POLKIT_NOBLE_RESULT" \
             "Debian package on Ubuntu 22.04/24.04 and Debian 12:$DEBIAN_DISTRO_RESULT" \
             "Windows routing smokes:$WINDOWS_ROUTING_RESULT" \
             "Windows functional traffic smokes:$WINDOWS_FUNCTIONAL_RESULT" \
