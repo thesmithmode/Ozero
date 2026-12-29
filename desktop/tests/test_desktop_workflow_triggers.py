@@ -432,16 +432,11 @@ class DesktopNativeWorkflowTest(unittest.TestCase):
         self.assertIn('run_dpkg("--remove", package_name)', smoke_source)
         self.assertIn('start_active_vpn(namespace, arguments.owner_uid, shim)', smoke_source)
 
-    def test_network_functional_smokes_run_independently_of_package_builds(self):
+    def test_linux_network_smokes_run_independently_of_package_build(self):
         workflow = ".github/workflows/desktop.yml"
-        linux_route_preflight = job_block(workflow, "linux-route-preflight")
         linux_routing = job_block(workflow, "linux-routing-smokes")
         linux_functional = job_block(workflow, "linux-functional-smokes")
-        linux_helpers = job_block(workflow, "desktop-linux-helper-tests")
         linux_package = job_block(workflow, "linux-deb-build")
-        windows_routing = job_block(workflow, "windows-routing-smokes")
-        windows_functional = job_block(workflow, "windows-functional-smokes")
-        windows_package = job_block(workflow, "windows-package")
 
         for step, command in (
             (
@@ -473,6 +468,13 @@ class DesktopNativeWorkflowTest(unittest.TestCase):
                 self.assertIn(command, linux_functional)
                 self.assertNotIn(step, linux_routing)
                 self.assertNotIn(step, linux_package)
+        self.assertIn("smoke_full_warp.py", linux_routing)
+
+    def test_windows_network_smokes_run_independently_of_package_build(self):
+        workflow = ".github/workflows/desktop.yml"
+        windows_routing = job_block(workflow, "windows-routing-smokes")
+        windows_functional = job_block(workflow, "windows-functional-smokes")
+        windows_package = job_block(workflow, "windows-package")
 
         for step in (
             "Verify real sing-box process, domain, IP, and priority routing",
@@ -507,7 +509,13 @@ class DesktopNativeWorkflowTest(unittest.TestCase):
             windows_functional,
         )
         self.assertNotIn("windows-test-compile", windows_functional)
-        self.assertIn("smoke_full_warp.py", linux_routing)
+
+    def test_linux_route_preflight_and_warp_route_smokes_are_separate(self):
+        workflow = ".github/workflows/desktop.yml"
+        linux_route_preflight = job_block(workflow, "linux-route-preflight")
+        linux_routing = job_block(workflow, "linux-routing-smokes")
+        linux_helpers = job_block(workflow, "desktop-linux-helper-tests")
+        linux_package = job_block(workflow, "linux-deb-build")
 
         self.assertIn("Verify Linux RPDB preflight in an isolated namespace", linux_route_preflight)
         self.assertIn("smoke_linux_rpdb_preflight.py", linux_route_preflight)
@@ -518,7 +526,14 @@ class DesktopNativeWorkflowTest(unittest.TestCase):
         self.assertIn("smoke_warp_routes.py", linux_routing)
         self.assertNotIn("Verify Telegram WARP target route isolation and cleanup", linux_helpers)
 
+    def test_package_smokes_and_network_smoke_dependencies(self):
+        workflow = ".github/workflows/desktop.yml"
         linux_package = job_block(workflow, "linux-deb")
+        windows_package = job_block(workflow, "windows-package")
+        linux_routing = job_block(workflow, "linux-routing-smokes")
+        linux_functional = job_block(workflow, "linux-functional-smokes")
+        windows_routing = job_block(workflow, "windows-routing-smokes")
+        windows_functional = job_block(workflow, "windows-functional-smokes")
         self.assertIn("Install Debian package and verify its launcher opens", linux_package)
         self.assertIn("Exercise installed Windows network service lifecycle", windows_package)
         self.assertIn("$primaryFailure = $null", windows_package)
