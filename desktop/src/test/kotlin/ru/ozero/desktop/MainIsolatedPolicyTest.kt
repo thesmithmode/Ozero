@@ -119,20 +119,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                 try {
                     awaitState { calls.get() > 0 }
                     if (expected == "superseded") {
-                        // The previous lookup is still returning when the same engine claims a new generation.
-                        val state = runOnIdle { data.rememberedAppState() }
-                        val old = runOnIdle {
-                            state.desktopIpMetadataRequestGeneration.incrementAndGet()
-                            checkNotNull(
-                                state.desktopIpMetadataLookup
-                                    .getAndSet(DesktopIpMetadataLookup(replacement, "FPTN"))?.job,
-                            )
-                        }
-                        release.countDown()
-                        awaitState { old.isCompleted }
-                        assertSame(replacement, state.desktopIpMetadataLookup.get()?.job)
-                        assertEquals("FPTN", state.desktopIpMetadataLookup.get()?.engineId)
-                        assertNull(state.desktopConnectionIpMetadata)
+                        assertSupersededMetadata(data, replacement, release)
                     } else if (expected != "cancelled") {
                         awaitState { fixture.logStore.readRecent().any { "Connection IP metadata $expected" in it } }
                     }
@@ -156,11 +143,30 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                 assertEquals(DesktopVpnController.State.STOPPED, fptn.snapshot().state)
             }
         }
+        assertMetadataCleanup(events)
+    }
+
+    private fun assertMetadataCleanup(events: List<String>) {
         assertEquals(1, events.count { it == "process:stop" })
         assertEquals(1, events.count { it == "egress:routes" })
         assertEquals(1, events.count { it == "egress:tun" })
         assertEquals(1, events.count { it == "routes:close" })
         assertTrue(events.indexOf("routes:close") < events.indexOf("egress:tun"))
+    }
+
+    private fun ComposeUiTest.assertSupersededMetadata(data: CompositionData, replacement: Job, release: CountDownLatch) {
+        val state = runOnIdle { data.rememberedAppState() }
+        val old = runOnIdle {
+            state.desktopIpMetadataRequestGeneration.incrementAndGet()
+            checkNotNull(
+                state.desktopIpMetadataLookup.getAndSet(DesktopIpMetadataLookup(replacement, "FPTN"))?.job,
+            )
+        }
+        release.countDown()
+        awaitState { old.isCompleted }
+        assertSame(replacement, state.desktopIpMetadataLookup.get()?.job)
+        assertEquals("FPTN", state.desktopIpMetadataLookup.get()?.engineId)
+        assertNull(state.desktopConnectionIpMetadata)
     }
 
     private fun metadataClient(
@@ -473,34 +479,7 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
                 unknownAfterProbe = scenario == "restore-unknown",
                 restoreSucceeds = scenario.startsWith("manual-karing-"),
             )
-            policyProbe = DesktopPolicyProbe { session ->
-                events += "probe:${session.engineId}"
-                if (scenario in setOf("cancel", "manual-karing-cancel", "manual-karing-prompt-replaced")) {
-                    probeEntered.set(true)
-                    withContext(NonCancellable) { probeRelease.await() }
-                }
-                if (
-                    session.engineId == "fptn" &&
-                    scenario in setOf("restore-start", "restore-probe", "restore-unknown")
-                ) {
-                    LinuxPolicyProbeResult.Unavailable(
-                        "FPTN unreachable", LinuxPolicyProbeResult.UnavailableKind.PROBE_ENDPOINTS_UNREACHABLE,
-                    )
-                } else if (session.engineId == "warp" &&
-                    scenario !in setOf(
-                        "manual-karing-verified", "manual-karing-cancel", "cancel",
-                    )
-                ) {
-                    val kind = when (scenario) {
-                        "manual-karing-ambiguous" -> LinuxPolicyProbeResult.UnavailableKind.REGIONAL_RULE_AMBIGUOUS
-                        "manual-karing-partial" -> LinuxPolicyProbeResult.UnavailableKind.TUNNEL_TRAFFIC_CONFIRMED
-                        else -> LinuxPolicyProbeResult.UnavailableKind.PROBE_ENDPOINTS_UNREACHABLE
-                    }
-                    LinuxPolicyProbeResult.Unavailable("Unreachable", kind)
-                } else {
-                    LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.7", null, null, null))
-                }
-            }
+            policyProbe = handoverProbe(scenario, events, probeEntered, probeRelease)
         }
         fixture.use {
             runComposeUiTest {
@@ -513,6 +492,38 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
                 assertHandoverResult(state, events, scenario)
                 assertAttemptEvidence(fixture.logStore, scenario)
             }
+        }
+    }
+
+    private fun handoverProbe(
+        scenario: String,
+        events: MutableList<String>,
+        probeEntered: AtomicBoolean,
+        probeRelease: CompletableDeferred<Unit>,
+    ) = DesktopPolicyProbe { session ->
+        events += "probe:${session.engineId}"
+        if (scenario in setOf("cancel", "manual-karing-cancel", "manual-karing-prompt-replaced")) {
+            probeEntered.set(true)
+            withContext(NonCancellable) { probeRelease.await() }
+        }
+        if (
+            session.engineId == "fptn" &&
+            scenario in setOf("restore-start", "restore-probe", "restore-unknown")
+        ) {
+            LinuxPolicyProbeResult.Unavailable(
+                "FPTN unreachable", LinuxPolicyProbeResult.UnavailableKind.PROBE_ENDPOINTS_UNREACHABLE,
+            )
+        } else if (session.engineId == "warp" &&
+            scenario !in setOf("manual-karing-verified", "manual-karing-cancel", "cancel")
+        ) {
+            val kind = when (scenario) {
+                "manual-karing-ambiguous" -> LinuxPolicyProbeResult.UnavailableKind.REGIONAL_RULE_AMBIGUOUS
+                "manual-karing-partial" -> LinuxPolicyProbeResult.UnavailableKind.TUNNEL_TRAFFIC_CONFIRMED
+                else -> LinuxPolicyProbeResult.UnavailableKind.PROBE_ENDPOINTS_UNREACHABLE
+            }
+            LinuxPolicyProbeResult.Unavailable("Unreachable", kind)
+        } else {
+            LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.7", null, null, null))
         }
     }
 
@@ -543,6 +554,10 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
             identified && proofComplete && terminal && cancellationRecorded
         }
         val related = log.readRecent().filter { "attempt=$attempt " in it && "run=$run " in it }
+        assertFinalAttemptEvidence(related, expected)
+    }
+
+    private fun assertFinalAttemptEvidence(related: List<String>, expected: String) {
         if (expected == "completed") {
             assertTrue(related.any { "subject=https status=confirmed" in it })
             assertTrue(related.any { "subject=restore status=finish_skipped" in it })
