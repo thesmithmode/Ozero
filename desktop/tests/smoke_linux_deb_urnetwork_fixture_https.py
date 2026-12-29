@@ -236,7 +236,7 @@ PEER_STAGES.update(
     f"cleanup_{process}_{state}"
     for process in ("client", "relay", "app") for state in ("begin", "done", "failed")
 )
-CLIENT_STAGES = ("connect", "tls", "http")
+CLIENT_STAGES = ("connect", "tls", "http", "http_sent", "http_response")
 CLIENT_FAILURES = {"timeout", "eof", "http", "http_status", "io", "other"}
 
 

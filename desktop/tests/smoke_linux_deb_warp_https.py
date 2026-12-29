@@ -122,9 +122,11 @@ def check_https(target, progress=lambda _: None):
             progress("http")
             stream.sendall(b"HEAD / HTTP/1.1\r\nHost: github.com\r\n"
                            b"User-Agent: Ozero-Desktop-Smoke/1.0\r\nConnection: close\r\n\r\n")
+            progress("http_sent")
             response = http.client.HTTPResponse(stream)
             try:
                 response.begin()
+                progress("http_response")
                 require(response.status == 200, "Unexpected HTTP status from GitHub")
             finally:
                 response.close()

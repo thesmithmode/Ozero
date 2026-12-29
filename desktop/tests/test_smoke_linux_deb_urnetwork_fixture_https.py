@@ -70,6 +70,8 @@ class UrnetworkFixtureHttpsTest(unittest.TestCase):
         self.assertEqual("connect", stage("connect\n"))
         self.assertEqual("tls", stage("connect\ntls\n"))
         self.assertEqual("http", stage("connect\ntls\nhttp\n"))
+        self.assertEqual("http_sent", stage("connect\ntls\nhttp\nhttp_sent\n"))
+        self.assertEqual("http_response", stage("connect\ntls\nhttp\nhttp_sent\nhttp_response\n"))
         for data in ("http\n", "connect\nconnect\n", "connect\nprivate.example\n", "x" * 1025):
             self.assertEqual("invalid", stage(data))
 

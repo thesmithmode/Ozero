@@ -769,6 +769,7 @@ def retire_fixture_account(user, home, expected_gid, account):
         if result.returncode != 8 or remaining is None or remaining.pw_uid != account.pw_uid:
             raise FixtureAccountCleanupError("USERDEL_FAILED")
         if time.monotonic() >= deadline:
+            report_busy_account_processes(account.pw_uid)
             raise FixtureAccountCleanupError("USERDEL_BUSY")
         stage("OZERO_POLKIT_USERDEL_BUSY_RETRY")
         time.sleep(.25)
@@ -808,12 +809,33 @@ def cleanup_account(user, service_unit, login_unit, home, expected_gid):
     stage("OZERO_POLKIT_FIXTURE_ACCOUNT_RETIRED")
 
 
-def report_retained_processes(pids):
-    # No command lines, arbitrary process names, user names or PIDs in CI.
-    categories = {
+def retained_process_category(name):
+    # Emit only fixed roles, never arbitrary process names or command lines.
+    return {
         "Xvfb": "XVFB", "xdotool": "XDOTOOL", "Ozero": "LAUNCHER", "java": "JAVA",
         Path(AGENT).name[:15]: "AGENT", "pkexec": "PKEXEC", "dbus-daemon": "DBUS",
-    }
+        "python3": "PYTHON", "systemd": "SYSTEMD", "(sd-pam)": "PAM",
+        "sh": "SHELL", "bash": "SHELL", "sleep": "SLEEP", "runuser": "RUNUSER",
+    }.get(name, "OTHER")
+
+
+def report_busy_account_processes(uid):
+    try:
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdecimal():
+                continue
+            try:
+                name, _, uids = process_identity(int(entry.name))
+            except (OSError, ValueError, RuntimeError):
+                continue
+            if uids and uids[0] == uid:
+                stage("OZERO_POLKIT_ACCOUNT_PROCESS_" + retained_process_category(name))
+    except OSError:
+        stage("OZERO_POLKIT_ACCOUNT_PROCESS_UNAVAILABLE")
+
+
+def report_retained_processes(pids):
+    # No command lines, arbitrary process names, user names or PIDs in CI.
     for pid in pids.split():
         if not pid.isdecimal():
             continue
@@ -821,7 +843,7 @@ def report_retained_processes(pids):
             name = Path(f"/proc/{pid}/comm").read_bytes().rstrip(b"\n").decode("ascii", "replace")
         except OSError:
             continue
-        stage("OZERO_POLKIT_RETAINED_" + categories.get(name, "OTHER"))
+        stage("OZERO_POLKIT_RETAINED_" + retained_process_category(name))
 
 
 def installed_fixture(launcher, menu_script):

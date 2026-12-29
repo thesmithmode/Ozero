@@ -159,6 +159,19 @@ class PolkitFixtureTest(unittest.TestCase):
                                                 call("OZERO_POLKIT_RETAINED_JAVA"),
                                                 call("OZERO_POLKIT_RETAINED_OTHER")])
 
+    def test_busy_account_diagnostics_only_report_fixture_uid_and_fixed_roles(self):
+        entries = [lab.Path("/proc/123"), lab.Path("/proc/456"), lab.Path("/proc/789"),
+                   lab.Path("/proc/private")]
+        identities = [("python3", 1, (1234, 1234, 1234, 1234)),
+                      ("private-name", 1, (1234, 1234, 1234, 1234)),
+                      ("systemd", 1, (999, 999, 999, 999))]
+        with patch.object(lab.Path, "iterdir", return_value=entries), \
+             patch.object(lab, "process_identity", side_effect=identities), \
+             patch.object(lab, "stage") as stage:
+            lab.report_busy_account_processes(1234)
+        self.assertEqual(stage.call_args_list, [call("OZERO_POLKIT_ACCOUNT_PROCESS_PYTHON"),
+                                                call("OZERO_POLKIT_ACCOUNT_PROCESS_OTHER")])
+
     def test_session_env_alone_never_proves_actual_local_seat(self):
         actual = {"Active": "yes", "Remote": "no", "User": str(os.getuid()), "Seat": "seat0", "VTNr": "0"}
         seat = {"ActiveSession": "fixture", "CanTTY": "no"}
@@ -313,9 +326,11 @@ class PolkitFixtureTest(unittest.TestCase):
         with patch.object(lab, "synthetic_account", return_value=account), \
              patch.object(lab.subprocess, "run", return_value=SimpleNamespace(returncode=8)) as command, \
              patch.object(lab.time, "monotonic", side_effect=[0, 21]), patch.object(lab.time, "sleep") as sleep, \
+             patch.object(lab, "report_busy_account_processes") as diagnostic, \
              patch.object(lab, "stage"), self.assertRaisesRegex(lab.FixtureAccountCleanupError, "USERDEL_BUSY"):
             lab.retire_fixture_account("synthetic", lab.Path("/fixture/home"), 1234, account)
         command.assert_called_once()
+        diagnostic.assert_called_once_with(1234)
         sleep.assert_not_called()
 
     def test_final_account_retirement_attempted_after_unit_stop_timeout(self):

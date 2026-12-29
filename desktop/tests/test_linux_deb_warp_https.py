@@ -40,6 +40,31 @@ class WarpHttpsTest(unittest.TestCase):
                 connect.return_value.__enter__.return_value, server_hostname="github.com")
             stream.sendall.assert_called_once_with(b"HEAD / HTTP/1.1\r\nHost: github.com\r\nUser-Agent: Ozero-Desktop-Smoke/1.0\r\nConnection: close\r\n\r\n")
 
+    def test_https_progress_distinguishes_request_send_from_response_timeout(self):
+        progress = []
+        with mock.patch.object(lab.socket, "create_connection"), \
+                mock.patch.object(lab.ssl, "create_default_context") as context, \
+                mock.patch.object(lab.http.client, "HTTPResponse") as response:
+            stream = context.return_value.wrap_socket.return_value.__enter__.return_value
+            response.return_value.begin.side_effect = TimeoutError("private")
+            with self.assertRaises(TimeoutError):
+                lab.check_https("140.82.112.4", progress.append)
+            stream.sendall.assert_called_once()
+            response.return_value.close.assert_called_once()
+            self.assertEqual(["connect", "tls", "http", "http_sent"], progress)
+
+            progress.clear()
+            response.return_value.begin.side_effect = None
+            response.return_value.status = 200
+            lab.check_https("140.82.112.4", progress.append)
+            self.assertEqual(["connect", "tls", "http", "http_sent", "http_response"], progress)
+
+            progress.clear()
+            stream.sendall.side_effect = TimeoutError("private")
+            with self.assertRaises(TimeoutError):
+                lab.check_https("140.82.112.4", progress.append)
+            self.assertEqual(["connect", "tls", "http"], progress)
+
     def test_runner_refuses_privileged_egress_before_resolution(self):
         with mock.patch.object(lab.os, "geteuid", return_value=0), \
                 mock.patch.object(lab.socket, "getaddrinfo") as resolve:
