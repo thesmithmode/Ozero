@@ -784,9 +784,29 @@ class SharedRoutes(unittest.TestCase):
         host = read(engine + 'UrnetworkDesktopHostAdapter.kt')
         session = read(engine + 'UrnetworkDesktopSdkSession.kt')
         self.assertIn('vault: UrnetworkCredentialVault = urnetworkCredentialVault(storageDirectory)', bootstrap)
-        for source in (host, session):
-            self.assertIn('credentialVault: UrnetworkCredentialVault = urnetworkCredentialVault(storageDirectory)', source)
-        self.assertEqual(host.count('credentialVault = credentialVault'), 2)
+        self.assertIn('credentialVault: UrnetworkCredentialVault = urnetworkCredentialVault(storageDirectory)', session)
+
+        def require_host_vault(source):
+            code = clean(source)
+            self.assertRegex(code, r'credentialVault:\s*UrnetworkCredentialVault\?\s*=\s*null')
+            self.assertRegex(code, r'private\s+val\s+sessionCredentialVault\s+by\s+lazy\s*\{\s*'
+                                   r'credentialVault\s*\?:\s*urnetworkCredentialVault\(storageDirectory\)\s*\}')
+            for entry in ('start', 'prepareEgressTarget'):
+                entry_code = remove_dead_blocks(body(source, entry))
+                self.assertRegex(entry_code, r'UrnetworkDesktopSdkSession\.start\s*\([\s\S]*?'
+                                             r'credentialVault\s*=\s*sessionCredentialVault\s*,')
+
+        require_host_vault(host)
+        for changed in (
+            host.replace('by lazy { credentialVault ?: urnetworkCredentialVault(storageDirectory) }',
+                         '= urnetworkCredentialVault(storageDirectory)'),
+            host.replace('credentialVault = sessionCredentialVault', 'credentialVault = otherVault', 1),
+            'credentialVault = otherVault'.join(host.rsplit('credentialVault = sessionCredentialVault', 1)),
+            host.replace('UrnetworkDesktopSdkSession.start(', 'OtherSession.start(', 1),
+            'OtherSession.start('.join(host.rsplit('UrnetworkDesktopSdkSession.start(', 1)),
+        ):
+            with self.assertRaises(AssertionError):
+                require_host_vault(changed)
         self.assertIn('UrnetworkDesktopAuthBootstrapper(api, storageDirectory, appVersion, vault = credentialVault)', session)
 
     def test_urnetwork_release_paths_share_identity_and_do_not_persist_sessions(self):

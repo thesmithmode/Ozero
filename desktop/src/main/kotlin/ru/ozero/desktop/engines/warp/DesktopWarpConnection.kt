@@ -1,6 +1,5 @@
 package ru.ozero.desktop.engines.warp
 
-import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionStarting
@@ -17,7 +16,6 @@ import java.util.concurrent.CompletionStage
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -636,25 +634,12 @@ class DesktopWarpConnection internal constructor(
         }
         cancellation?.let(cancelLinuxStart)
         if (stopTask == null) {
-            executor.shutdown()
-            trafficExecutor.shutdownNow()
-            runCatching { executor.awaitTermination(STOP_WAIT_SECONDS, TimeUnit.SECONDS) }
+            shutdownDesktopWarpExecutors(executor, trafficExecutor, STOP_WAIT_SECONDS)
             return true
         }
-        var completed = false
-        val stopped = try {
-            stopTask.get(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS).also { completed = true }
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            false
-        } catch (failure: Exception) {
-            DesktopApplicationExceptionLogging.recordCaught("WARP", "Stop WARP connection", failure)
-            false
-        }
+        val (stopped, completed) = awaitDesktopWarpStop(stopTask)
         if (stopped) {
-            executor.shutdown()
-            trafficExecutor.shutdownNow()
-            runCatching { executor.awaitTermination(STOP_WAIT_SECONDS, TimeUnit.SECONDS) }
+            shutdownDesktopWarpExecutors(executor, trafficExecutor, STOP_WAIT_SECONDS)
         } else if (completed) {
             synchronized(lock) {
                 if (closeTask === stopTask) {
@@ -752,7 +737,6 @@ class DesktopWarpConnection internal constructor(
 
     private companion object {
         const val STOP_WAIT_SECONDS = 5L
-        private const val STOP_TIMEOUT_SECONDS = 20L
     }
 }
 

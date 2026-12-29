@@ -53,6 +53,25 @@ class PairedScreenTest(unittest.TestCase):
             for state in states:
                 self.capture_singbox_window(root, state, changed=changed)
 
+    def capture_singbox_pair(self, root, pair, changed=False):
+        name = pair["file"]
+        if name.startswith("singbox-windows/"):
+            return self.capture_singbox_window(root, Path(name).stem, changed=changed)
+        image = Image.new("RGB", (pair["width"], pair["height"]), "white")
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((4, 4, 40, 20), fill="black")
+        if changed:
+            draw.rectangle((300, 650, 324, 674), fill="black")
+        path = root / name
+        image.save(path)
+        return path
+
+    def singbox_pair_roots(self, pair):
+        shard = shard_for(pair["desktop_class"])
+        windows = self.windows / f"desktop-ui-screens-windows-{shard}"
+        windows.mkdir(parents=True, exist_ok=True)
+        return self.android, self.linux, windows
+
     def test_native_singbox_windows_are_compared_at_both_desktop_targets(self):
         manifest = json.loads((HERE / "screen_pairs.json").read_text(encoding="utf-8"))
         states = ("pinned-menu", "missing-pin-menu", "country-excluded-dialog")
@@ -93,47 +112,28 @@ class PairedScreenTest(unittest.TestCase):
                  "singbox-windows/subscription-empty-dialog.png", "singbox-windows/manual-links-dialog.png")
         pairs = [next(pair for pair in manifest if pair["file"] == name) for name in names]
 
-        def capture(root, pair, changed=False):
-            name = pair["file"]
-            if name.startswith("singbox-windows/"):
-                return self.capture_singbox_window(root, Path(name).stem, changed=changed)
-            image = Image.new("RGB", (pair["width"], pair["height"]), "white")
-            draw = ImageDraw.Draw(image)
-            draw.rectangle((4, 4, 40, 20), fill="black")
-            if changed:
-                draw.rectangle((300, 650, 324, 674), fill="black")
-            path = root / name
-            image.save(path)
-            return path
-
-        def roots(pair):
-            shard = shard_for(pair["desktop_class"])
-            windows = self.windows / f"desktop-ui-screens-windows-{shard}"
-            windows.mkdir(parents=True, exist_ok=True)
-            return self.android, self.linux, windows
-
         def run():
             return compare(pairs, self.android, self.linux, self.windows, self.output)
 
         for pair in pairs:
-            for root in roots(pair):
-                capture(root, pair)
+            for root in self.singbox_pair_roots(pair):
+                self.capture_singbox_pair(root, pair)
         self.assertEqual([], run())
         keys = {f"{platform}/{name}" for platform in ("linux", "windows") for name in names}
         report = json.loads((self.output / "comparison.json").read_text(encoding="utf-8"))
         self.assertEqual(keys, set(report["metrics"]))
 
         for pair in pairs:
-            capture(self.android, pair).unlink()
+            self.capture_singbox_pair(self.android, pair).unlink()
         self.assertEqual({f"android/{name}" for name in names}, {e.split(":")[0] for e in run()})
         for pair in pairs:
-            capture(self.android, pair)
-            for root in roots(pair)[1:]:
-                capture(root, pair).unlink()
+            self.capture_singbox_pair(self.android, pair)
+            for root in self.singbox_pair_roots(pair)[1:]:
+                self.capture_singbox_pair(root, pair).unlink()
         self.assertEqual(keys, {e.split(":")[0] for e in run()})
         for pair in pairs:
-            for root in roots(pair)[1:]:
-                capture(root, pair, changed=True)
+            for root in self.singbox_pair_roots(pair)[1:]:
+                self.capture_singbox_pair(root, pair, changed=True)
         self.assertEqual(keys, {e.split(":")[0] for e in run()})
 
     def test_manual_comparison_rejects_another_commit_workflow_or_unfinished_run(self):

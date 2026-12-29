@@ -1,5 +1,9 @@
 package ru.ozero.desktop.settings
 
+import ru.ozero.desktop.settings.DesktopBackupSubscriptionFields.requiredBoolean
+import ru.ozero.desktop.settings.DesktopBackupSubscriptionFields.requiredInt
+import ru.ozero.desktop.settings.DesktopBackupSubscriptionFields.requiredLong
+import ru.ozero.desktop.settings.DesktopBackupSubscriptionFields.requiredString
 import ru.ozero.desktop.vpn.routing.DesktopRoutingConfigJson
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.enginescore.settings.ByeDpiUiSettings
@@ -812,25 +816,6 @@ internal object DesktopBackupArchive {
             throw IOException("Backup subscription data is invalid")
         }
         return groups
-    }
-
-    private fun requiredString(value: JSONObject, key: String): String = value.opt(key) as? String
-        ?: throw IOException("Backup subscription string is invalid")
-
-    private fun requiredBoolean(value: JSONObject, key: String): Boolean = value.opt(key) as? Boolean
-        ?: throw IOException("Backup subscription boolean is invalid")
-
-    private fun requiredInt(value: JSONObject, key: String): Int = exactLong(value, key).let {
-        if (it < Int.MIN_VALUE || it > Int.MAX_VALUE) throw IOException("Backup subscription number is invalid")
-        it.toInt()
-    }
-
-    private fun requiredLong(value: JSONObject, key: String): Long = exactLong(value, key)
-
-    private fun exactLong(value: JSONObject, key: String): Long {
-        val number = value.opt(key) as? Number ?: throw IOException("Backup subscription number is invalid")
-        return number.toString().toLongOrNull()
-            ?: throw IOException("Backup subscription number is invalid")
     }
 
     private fun validateFptnToken(rawToken: String): String {

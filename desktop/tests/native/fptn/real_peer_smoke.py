@@ -332,6 +332,42 @@ def verify_refused_tun(namespace, runner, user, username, password, fingerprint,
             retire_owned_tun(namespace, index)
 
 
+def prepare_network_namespaces(server_ns, client_ns, namespaces):
+    for namespace in (server_ns, client_ns):
+        command(["ip", "netns", "add", namespace])
+        namespaces.append(namespace)
+        ip(namespace, "link", "set", "lo", "up")
+    ip(server_ns, "link", "add", "s0", "type", "veth", "peer", "name", "c0")
+    ip(server_ns, "link", "set", "c0", "netns", client_ns)
+    for namespace, interface, address in (
+        (server_ns, "s0", SERVER_IP + "/30"),
+        (client_ns, "c0", "10.77.0.2/30"),
+    ):
+        ip(namespace, "address", "add", address, "dev", interface)
+        ip(namespace, "link", "set", interface, "up")
+    ip(server_ns, "address", "add", TARGET_IP + "/32", "dev", "lo")
+    command(inside(server_ns, "sysctl", "-w", "net.ipv4.ip_forward=1",
+                   "net.ipv4.conf.all.rp_filter=0",
+                   "net.ipv4.conf.default.rp_filter=0"))
+    assert_detached(client_ns)
+
+
+def cleanup_isolation(processes, namespaces):
+    cleanup_errors = []
+    for process in reversed(processes):
+        try:
+            reap(process)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            cleanup_errors.append(type(error).__name__)
+    for namespace in reversed(namespaces):
+        try:
+            remove_namespace(namespace, cleanup_errors)
+        except (OSError, subprocess.SubprocessError) as error:
+            cleanup_errors.append(type(error).__name__)
+    if cleanup_errors:
+        raise RuntimeError("FPTN isolation cleanup failed: " + ", ".join(cleanup_errors))
+
+
 def main(runner, server, passwd):
     from scoped_startup_smoke import run_scoped_startup
 
@@ -346,23 +382,7 @@ def main(runner, server, passwd):
     with tempfile.TemporaryDirectory(prefix="ozero-fptn-") as directory:
         root = Path(directory)
         try:
-            for namespace in (server_ns, client_ns):
-                command(["ip", "netns", "add", namespace])
-                namespaces.append(namespace)
-                ip(namespace, "link", "set", "lo", "up")
-            ip(server_ns, "link", "add", "s0", "type", "veth", "peer", "name", "c0")
-            ip(server_ns, "link", "set", "c0", "netns", client_ns)
-            for namespace, interface, address in (
-                (server_ns, "s0", SERVER_IP + "/30"),
-                (client_ns, "c0", "10.77.0.2/30"),
-            ):
-                ip(namespace, "address", "add", address, "dev", interface)
-                ip(namespace, "link", "set", interface, "up")
-            ip(server_ns, "address", "add", TARGET_IP + "/32", "dev", "lo")
-            command(inside(server_ns, "sysctl", "-w", "net.ipv4.ip_forward=1",
-                           "net.ipv4.conf.all.rp_filter=0",
-                           "net.ipv4.conf.default.rp_filter=0"))
-            assert_detached(client_ns)
+            prepare_network_namespaces(server_ns, client_ns, namespaces)
             key, cert, users = root / "server.key", root / "server.crt", root / "users.list"
             command(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
                      "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=" + SNI])
@@ -419,19 +439,7 @@ def main(runner, server, passwd):
                 raise RuntimeError("FPTN peer interface survived shutdown")
             print("FPTN peer handshake, bidirectional traffic, reconnect and cleanup passed")
         finally:
-            cleanup_errors = []
-            for process in reversed(processes):
-                try:
-                    reap(process)
-                except (OSError, subprocess.TimeoutExpired) as error:
-                    cleanup_errors.append(type(error).__name__)
-            for namespace in reversed(namespaces):
-                try:
-                    remove_namespace(namespace, cleanup_errors)
-                except (OSError, subprocess.SubprocessError) as error:
-                    cleanup_errors.append(type(error).__name__)
-            if cleanup_errors:
-                raise RuntimeError("FPTN isolation cleanup failed: " + ", ".join(cleanup_errors))
+            cleanup_isolation(processes, namespaces)
 
 
 if __name__ == "__main__":
