@@ -124,7 +124,9 @@ internal class DesktopEnterpriseVpnProfileTest : MainDesktopActionFixture() {
         MockWebServer().use { server ->
             server.start()
             val group = DesktopSubscriptionGroup(id = "sub-a", name = "Office", url = server.url("/sub").toString())
-            for (body in listOf(ike, openConnect, """{"type":"tor","port":9050}""")) {
+            val psiphon = """{"type":"psiphon","PropagationChannelId":"channel","SponsorId":"sponsor","TargetServerEntry":"${"ab".repeat(16)}"}"""
+            for (body in listOf(ike, openConnect, """{"type":"tor","port":9050}""", psiphon)) {
+                assertTrue(SingboxDesktopProfile.parse(body).manualOnly)
                 for (encoded in listOf(body, Base64.getEncoder().encodeToString(body.toByteArray()))) {
                     server.enqueue(MockResponse().setBody(encoded))
                     val failure = assertThrows(DesktopSubscriptionRefreshException::class.java) {

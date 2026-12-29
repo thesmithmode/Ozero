@@ -36,6 +36,7 @@ class RouteLogBuffer(private val capacity: Int = 100, private val clock: () -> L
     }
 
     private var sequence = 0L
+    private var generation = 0L
     private var timedEvents = emptyList<Pair<Long, RouteLogEvent>>()
     private val mutableEvents = MutableStateFlow<List<RouteLogEvent>>(emptyList())
     val events: StateFlow<List<RouteLogEvent>> = mutableEvents.asStateFlow()
@@ -50,6 +51,14 @@ class RouteLogBuffer(private val capacity: Int = 100, private val clock: () -> L
     }
 
     @Synchronized
+    fun generation(): Long = generation
+
+    @Synchronized
+    fun recordIfCurrent(network: RouteNetwork, route: SingboxRoutes.Hop, generation: Long) {
+        if (generation == this.generation) record(network, route)
+    }
+
+    @Synchronized
     private fun append(
         network: RouteNetwork, path: RoutePath, outbound: RouteOutbound?, via: List<RouteOutbound>,
         clock: () -> Long,
@@ -61,6 +70,7 @@ class RouteLogBuffer(private val capacity: Int = 100, private val clock: () -> L
 
     @Synchronized
     fun clear() {
+        generation++
         timedEvents = emptyList()
         mutableEvents.value = emptyList()
     }
@@ -73,6 +83,7 @@ class RouteLogBuffer(private val capacity: Int = 100, private val clock: () -> L
 
     @Synchronized
     fun reset() {
+        generation++
         sequence = 0L
         timedEvents = emptyList()
         mutableEvents.value = emptyList()

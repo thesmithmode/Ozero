@@ -39,6 +39,48 @@ class DesktopProxyChainEngineTest {
     }
 
     @Test
+    fun `detour group must send every choice through the local upstream`() {
+        val first = """{"type":"vless","tag":"first","server":"a"}"""
+        val second = """{"type":"vless","tag":"second","server":"b"}"""
+        val last = """{"type":"vless","tag":"last","server":"c","detour":"group"}"""
+        for (type in listOf("selector", "urltest")) {
+            val group = """{"type":"$type","tag":"group","outbounds":["first","second"]}"""
+            val safe = """{"outbounds":[$first,$second,$group,$last]}"""
+            DesktopProxyChainEngine.withSocksUpstream(safe, "127.0.0.1", 43127)
+            val unsafeGroup = """{"type":"$type","tag":"group","outbounds":["first","direct"]}"""
+            val direct = """{"type":"direct","tag":"direct"}"""
+            val unsafe = """{"outbounds":[$first,$unsafeGroup,$last,$direct]}"""
+            assertThrows(IllegalArgumentException::class.java) {
+                DesktopProxyChainEngine.withSocksUpstream(unsafe, "127.0.0.1", 43127)
+            }
+            val cycle = """{"type":"$type","tag":"group","outbounds":["last"]}"""
+            assertThrows(IllegalArgumentException::class.java) {
+                DesktopProxyChainEngine.withSocksUpstream(
+                    """{"outbounds":[$first,$cycle,$last]}""", "127.0.0.1", 43127,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `rejects remote outbounds whose detours cannot reach the local chain upstream`() {
+        val unsafeOutbounds = listOf(
+            """{"type":"vless","tag":"bad","server":"b","detour":"direct"},{"type":"direct","tag":"direct"}""",
+            """{"type":"vless","tag":"bad","server":"b","detour":"missing"}""",
+            """{"type":"vless","tag":"bad","server":"b","detour":"bad"}""",
+            """{"type":"vless","tag":"bad","server":"b","detour":"ozero-chain-upstream"}""",
+            """{"type":"vless","tag":"ozero-chain-upstream","server":"b"}""",
+            """{"type":"vless","tag":"dup","server":"b"},{"type":"direct","tag":"dup"}""",
+        )
+        for (unsafe in unsafeOutbounds) {
+            val profile = """{"outbounds":[{"type":"vless","tag":"ok","server":"a"},$unsafe]}"""
+            assertThrows(IllegalArgumentException::class.java) {
+                DesktopProxyChainEngine.withSocksUpstream(profile, "127.0.0.1", 43127)
+            }
+        }
+    }
+
+    @Test
     fun `rejects non-loopback upstream`() {
         assertThrows(IllegalArgumentException::class.java) {
             DesktopProxyChainEngine.withSocksUpstream(

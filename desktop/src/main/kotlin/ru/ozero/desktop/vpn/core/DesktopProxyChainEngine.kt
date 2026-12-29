@@ -1,8 +1,6 @@
 package ru.ozero.desktop.vpn.core
 
 import java.util.concurrent.CompletableFuture
-import org.json.JSONArray
-import org.json.JSONObject
 
 class DesktopProxyChainEngine(
     private val head: DesktopProxyEngine,
@@ -89,33 +87,7 @@ class DesktopProxyChainEngine(
     }
 
     companion object {
-        fun withSocksUpstream(configJson: String, host: String, port: Int): String {
-            require(host == "127.0.0.1" || host == "::1") { "Chain upstream must be loopback" }
-            require(port in 1..65_535) { "Chain upstream port is invalid" }
-            val root = JSONObject(configJson)
-            val outbounds = root.opt("outbounds") as? JSONArray
-                ?: throw IllegalArgumentException("sing-box outbounds must be an array")
-            var changed = 0
-            for (index in 0 until outbounds.length()) {
-                val outbound = outbounds.opt(index) as? JSONObject
-                    ?: throw IllegalArgumentException("sing-box outbound entries must be objects")
-                val type = outbound.optString("type")
-                if (type in DIRECT_TYPES || !outbound.has("server") || outbound.has("detour")) continue
-                outbound.put("detour", UPSTREAM_TAG)
-                changed++
-            }
-            require(changed > 0) { "sing-box profile has no proxy outbound to chain" }
-            outbounds.put(
-                JSONObject()
-                    .put("type", "socks")
-                    .put("tag", UPSTREAM_TAG)
-                    .put("server", host)
-                    .put("server_port", port),
-            )
-            return root.toString()
-        }
-
-        private const val UPSTREAM_TAG = "ozero-chain-upstream"
-        private val DIRECT_TYPES = setOf("direct", "block", "dns", "selector", "urltest")
+        fun withSocksUpstream(configJson: String, host: String, port: Int): String =
+            DesktopProxyChainConfig.withSocksUpstream(configJson, host, port)
     }
 }

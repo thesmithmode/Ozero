@@ -10,6 +10,9 @@ import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.MAX_SINGBOX_CHAIN_PROFILES
 import ru.ozero.singboxconfig.ConfigBuilder
+import ru.ozero.singboxconfig.EnterpriseVpnConfig
+import ru.ozero.singboxfmt.EnterpriseVpnBean
+import ru.ozero.singboxfmt.LocalProxyBean
 import ru.ozero.singboxfmt.PortableProfileJson
 import ru.ozero.singboxfmt.StandardV2RayBean
 
@@ -196,6 +199,10 @@ internal class AndroidSingboxBackup private constructor(
 
         private fun decodeProfile(json: JSONObject): SingboxDesktopProfile {
             val bean = PortableProfileJson.decode(json)
+            when (bean) {
+                is LocalProxyBean -> return SingboxDesktopProfile.parse(bean.toJson())
+                is EnterpriseVpnBean -> return SingboxDesktopProfile.parse(EnterpriseVpnConfig.profile(bean))
+            }
             if (bean is StandardV2RayBean) bean.allowInsecure = false
             val canonical = requireNotNull(ConfigBuilder.supportedCanonicalBean(bean)) {
                 "Android profile is not supported by the desktop Sing-box runtime"

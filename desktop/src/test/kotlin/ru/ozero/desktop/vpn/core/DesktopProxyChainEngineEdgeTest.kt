@@ -55,7 +55,7 @@ class DesktopProxyChainEngineEdgeTest {
     @Test
     fun `rewrites only eligible outbounds and validates chain config shape`() {
         val original = """{"outbounds":[
-            {"type":"vless","server":"one.example"},
+            {"type":"vless","tag":"existing","server":"one.example"},
             {"type":"direct","server":"ignored.example"},
             {"type":"block","server":"ignored.example"},
             {"type":"dns","server":"ignored.example"},
@@ -143,6 +143,38 @@ class DesktopProxyChainEngineEdgeTest {
         assertEquals("Desktop proxy chain cleanup failed", failure.message)
         assertSame(tailFailure, failure.cause)
         assertEquals(listOf(headFailure), tailFailure.suppressed.toList())
+    }
+
+    @Test
+    fun `shutdown retries failed session before closing engines and resources`() {
+        val closed = mutableListOf<String>()
+        val sessionFailure = IllegalStateException("tail session")
+        var failTail = true
+        fun engine(name: String, failSession: Boolean) = object : DesktopProxyEngine, AutoCloseable {
+            override val id = name
+            override fun start(configJson: String) = ProxyEngineSession("127.0.0.1", 1080) {
+                closed += "$name session"
+                if (failSession && failTail) throw sessionFailure
+            }
+            override fun close() { closed += "$name engine" }
+        }
+        val chain = DesktopProxyChainEngine(
+            engine("head", false), engine("tail", true), "{}",
+            """{"outbounds":[{"type":"vless","server":"proxy.example"}]}""",
+            listOf(AutoCloseable { closed += "resource" }),
+        )
+        chain.start("ignored")
+
+        val failure = assertThrows(IllegalStateException::class.java) { chain.close() }
+
+        assertSame(sessionFailure, failure.cause)
+        assertEquals(listOf("tail session", "head session"), closed)
+        failTail = false
+        chain.close()
+        assertEquals(
+            listOf("tail session", "head session", "tail session", "tail engine", "head engine", "resource"),
+            closed,
+        )
     }
 
     @Test

@@ -25,6 +25,34 @@ class DesktopSingboxRoutesTest {
     private val finished = "connection: connection download finished"
 
     @Test
+    fun `clear and reset reject pending attempts while new attempts complete`() {
+        fun begin(id: Int) {
+            observer.accept("INFO[0000] [$id 0ms] $inbound")
+            observer.accept("INFO[0000] [$id 1ms] $direct")
+        }
+        fun finish(id: Int) = observer.accept("DEBUG[0000] [$id 2ms] $finished")
+        observer.start()
+        begin(1)
+        buffer.clear()
+        finish(1)
+        assertTrue(buffer.events.value.isEmpty())
+        begin(2)
+        finish(2)
+        assertEquals(listOf("#1 TCP DIRECT DIRECT"), buffer.events.value.map(::formatRouteLogEvent))
+        begin(3)
+        buffer.reset()
+        finish(3)
+        assertTrue(buffer.events.value.isEmpty())
+        begin(4)
+        finish(4)
+        assertEquals(listOf("#1 TCP DIRECT DIRECT"), buffer.events.value.map(::formatRouteLogEvent))
+        begin(5)
+        observer.close()
+        finish(5)
+        assertEquals(1, buffer.events.value.size)
+    }
+
+    @Test
     fun `only completed connections with observed hops produce one typed event each`() {
         observer.start()
         observer.accept("INFO[0000] [123 0ms] $inbound")

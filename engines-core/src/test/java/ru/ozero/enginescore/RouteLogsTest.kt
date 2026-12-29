@@ -7,6 +7,17 @@ import org.junit.jupiter.api.Test
 
 class RouteLogsTest {
     @Test
+    fun `cutoff clear does not invalidate later pending attempt`() {
+        val buffer = RouteLogBuffer(clock = { 30L })
+        val route = SingboxRoutes("""{"outbounds":[{"tag":"direct","type":"direct"}]}""")
+            .resolve("direct", "direct")!!
+        val generation = buffer.generation()
+        buffer.clearBefore(20L)
+        buffer.recordIfCurrent(RouteNetwork.TCP, route, generation)
+        assertEquals(listOf(1L), buffer.events.value.map { it.sequence })
+    }
+
+    @Test
     fun `buffer rejects nonpositive capacity`() {
         listOf(0, -1).forEach { capacity ->
             assertThrows(IllegalArgumentException::class.java) { RouteLogBuffer(capacity) }

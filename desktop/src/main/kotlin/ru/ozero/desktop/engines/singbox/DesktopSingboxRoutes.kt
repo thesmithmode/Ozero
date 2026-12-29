@@ -43,7 +43,7 @@ internal class DesktopSingboxRoutes(
             val ingress = inbound.matchEntire(body) ?: return
             pending.remove(id)
             if (pending.size >= MAX_PENDING) pending.remove(pending.keys.first())
-            pending[id] = Attempt(network(ingress.groupValues[1]))
+            pending[id] = Attempt(network(ingress.groupValues[1]), buffer.generation())
         } else if (body.startsWith("outbound/")) {
             val attempt = pending[id] ?: return
             val egress = outbound.matchEntire(body)
@@ -68,10 +68,10 @@ internal class DesktopSingboxRoutes(
         }
         val attempt = pending.remove(id) ?: return
         val route = attempt.confirmed(network) ?: return
-        buffer.record(network, route)
+        buffer.recordIfCurrent(network, route, attempt.generation)
     }
 
-    private class Attempt(private val network: RouteNetwork) {
+    private class Attempt(private val network: RouteNetwork, val generation: Long) {
         private val seen = linkedSetOf<SingboxRoutes.Hop>()
         private var next: SingboxRoutes.Hop? = null
 
