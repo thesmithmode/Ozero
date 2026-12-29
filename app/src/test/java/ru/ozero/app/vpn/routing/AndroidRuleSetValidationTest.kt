@@ -423,6 +423,25 @@ class AndroidRuleSetValidationTest {
         assertFalse(cache.isValid(file))
     }
 
+    @Test
+    fun `rejects empty sets and later corrupt or incompatible rules`() {
+        val validRule = testDefaultRuleBytes()
+        val cases = listOf(
+            Triple("empty set", 4, octets(0)),
+            Triple("invalid second rule", 4, octets(2) + validRule + octets(2)),
+            Triple("empty nested rule after valid child", 4, octets(1, 1, 0, 2) + validRule + octets(1, 0, 0)),
+            Triple("duplicate field after valid condition", 4, octets(1, 0, 19, 19, 255, 0)),
+            Triple("incompatible field after valid condition", 2, octets(1, 0, 1, 1, 1, 97, 19, 255, 0)),
+        )
+        val cache = RuleSetValidationCache()
+        for ((name, version, payload) in cases) {
+            file.writeBytes(testRuleSetBytes(version, payload))
+            assertFalse(isValidRuleSet(file), name)
+            assertFalse(cache.isValid(file), name)
+            assertFalse(cache.isValid(file), "repeated $name")
+        }
+    }
+
     private fun itemPayload(item: Int, data: ByteArray): ByteArray = octets(1, 0, item) + data + octets(255, 0)
 
     private fun matcher(leaves: List<Long>, bitmap: List<Long>, labels: ByteArray): ByteArray =
