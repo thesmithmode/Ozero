@@ -159,9 +159,7 @@ internal class DesktopPolicyRuntime(
             if (policySession !== session) return@synchronized false
             val currentRunner = runner
             val recoveryAllowed = !operationPending && !disconnecting && !shutdown.closed
-            val proofIsCurrent = verified &&
-                session.probeResult is LinuxPolicyProbeResult.Verified &&
-                session.proof.matches(revisions)
+            val proofIsCurrent = session.hasCurrentProof(verified, revisions)
             classifierRecovery.observeHealthy(
                 recoveryAllowed && proofIsCurrent && currentRunner?.state() == SingboxPolicyTunRunner.State.Active
             )
@@ -170,9 +168,9 @@ internal class DesktopPolicyRuntime(
             }
             verified = session.invalidateStaleProof(verified, revisions) { ++proofGeneration }
             val periodicDue = session.periodicAutoDue(periodicAuto, autoProtection.held, verified, revisions, now)
-            if (verified && !periodicDue || operationPending) return@synchronized false
-            if (disconnecting || shutdown.closed) return@synchronized false
-            if (runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized false
+            if (!recheckAllowed(verified, periodicDue, operationPending, disconnecting, shutdown.closed, runner)) {
+                return@synchronized false
+            }
             if (periodicDue && job == null) return@synchronized true
             if (periodicDue) {
                 session.startPeriodicAuto(now)
@@ -388,8 +386,8 @@ internal class DesktopPolicyRuntime(
             if (!autoLossTransferAllowed(transfer, expected, ::confirmedAutoLoss)) {
                 return CompletableFuture.completedFuture(false)
             }
-            retainGuard = transfer || (expected != null && prepareTakeover == null && autoProtection.continuing)
-            if (runner == null && pendingTargets.isEmpty() && !autoProtection.held) {
+            retainGuard = retainPolicyGuard(transfer, expected, prepareTakeover, autoProtection)
+            if (hasNoPolicyResources(runner, pendingTargets, autoProtection)) {
                 // A cleaned-up failed attempt can retain its engine ID for diagnostics, not ownership.
                 // Its standalone engine must still receive the caller's disconnect action.
                 if (owner != null || prepareTakeover != null) return null
@@ -425,6 +423,24 @@ internal class DesktopPolicyRuntime(
         stopAndClose()
     }
 }
+
+private fun DesktopPolicyRuntime.PolicySession.hasCurrentProof(verified: Boolean, revisions: List<String?>): Boolean =
+    verified && probeResult is LinuxPolicyProbeResult.Verified && proof.matches(revisions)
+
+private fun recheckAllowed(
+    verified: Boolean, periodicDue: Boolean, operationPending: Boolean, disconnecting: Boolean,
+    closed: Boolean, runner: SingboxPolicyTunRunner?,
+): Boolean = !(verified && !periodicDue || operationPending || disconnecting || closed) &&
+    runner?.state() == SingboxPolicyTunRunner.State.Active
+
+private fun retainPolicyGuard(
+    transfer: Boolean, expected: DesktopPolicyRuntime.PolicySession?, prepareTakeover: (() -> Boolean)?,
+    protection: PolicyAutoProtection,
+): Boolean = transfer || (expected != null && prepareTakeover == null && protection.continuing)
+
+private fun hasNoPolicyResources(
+    runner: SingboxPolicyTunRunner?, targets: List<PolicyTargetCleanup>, protection: PolicyAutoProtection,
+): Boolean = runner == null && targets.isEmpty() && !protection.held
 
 private fun scheduleDisconnectAfterProbe(
     runtime: DesktopPolicyRuntime,
