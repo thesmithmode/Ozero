@@ -247,6 +247,42 @@ class PolkitFixtureTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 lab.require_lifecycle_evidence(result, prompts, markers)
 
+    def test_unexpected_verified_prompt_is_cancelled_and_still_fails(self):
+        application = unittest.mock.Mock()
+        with patch.object(lab, "focus_window") as focus, patch.object(lab, "run") as command, \
+             patch.object(lab, "report_polkit_package_version") as diagnostic:
+            with self.assertRaisesRegex(RuntimeError, "Stored authorization unexpectedly prompted again"):
+                lab.reject_unexpected_prompt("123", application)
+        focus.assert_called_once_with("123")
+        command.assert_called_once_with(["xdotool", "key", "Escape"])
+        application.wait.assert_called_once_with(timeout=10)
+        diagnostic.assert_called_once_with()
+
+    def test_polkit_package_diagnostic_only_emits_fixed_version_categories(self):
+        for result, expected in (
+            (SimpleNamespace(returncode=0, stdout="0.105-33ubuntu0.1"), "OZERO_POLKIT_PACKAGE_VERSION_0_105"),
+            (SimpleNamespace(returncode=0, stdout="124-2"), "OZERO_POLKIT_PACKAGE_VERSION_OTHER"),
+            (SimpleNamespace(returncode=1, stdout="private account"), "OZERO_POLKIT_PACKAGE_VERSION_UNKNOWN"),
+            (SimpleNamespace(returncode=0, stdout="0.105-private account"), "OZERO_POLKIT_PACKAGE_VERSION_UNKNOWN"),
+        ):
+            with self.subTest(expected=expected), patch.object(lab.subprocess, "run", return_value=result), \
+                 patch.object(lab, "stage") as stage:
+                lab.report_polkit_package_version()
+                stage.assert_called_once_with(expected)
+
+    def test_grant_diagnostic_uses_unprivileged_polkit_account_and_fixed_output(self):
+        for result, marker in ((0, "OZERO_POLKIT_GRANT_POLKITD_READABLE"),
+                               (1, "OZERO_POLKIT_GRANT_POLKITD_UNREADABLE")):
+            with self.subTest(result=result), \
+                 patch.object(lab.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=999)), \
+                 patch.object(lab.subprocess, "run", return_value=SimpleNamespace(returncode=result)) as run, \
+                 patch.object(lab, "stage") as stage:
+                lab.report_polkit_grant_access("synthetic")
+                run.assert_called_once_with(
+                    ["/usr/sbin/runuser", "-u", "polkitd", "--", "/usr/libexec/ozero/ozero-auth-verify", "synthetic"],
+                    capture_output=True, timeout=5, check=False)
+                stage.assert_called_once_with(marker)
+
     def test_busy_synthetic_account_is_retried_without_forced_deletion(self):
         account = SimpleNamespace(pw_uid=1234)
         with patch.object(lab, "synthetic_account", side_effect=[account, account, account, None]), \
@@ -298,10 +334,12 @@ class PolkitFixtureTest(unittest.TestCase):
     def test_fixture_grant_is_revoked_only_after_identity_and_content_verification(self):
         account = SimpleNamespace(pw_uid=1234)
         with patch.object(lab, "synthetic_account", return_value=account), \
+             patch.object(lab, "report_polkit_grant_access") as diagnostic, \
              patch.object(lab.os.path, "lexists", side_effect=[False, True, False]), \
              patch.object(lab.subprocess, "run", side_effect=[SimpleNamespace(returncode=0),
                                                                SimpleNamespace(returncode=0)]) as command:
             lab.revoke_fixture_authorization("synthetic", lab.Path("/fixture/home"), 1234, account)
+        diagnostic.assert_called_once_with("synthetic")
         self.assertEqual([entry.args[0] for entry in command.call_args_list], [
             ["/usr/libexec/ozero/ozero-auth-verify", "synthetic"],
             ["/usr/libexec/ozero/ozero-net-helper", "revoke-authorization", "1234"],

@@ -528,6 +528,29 @@ def lifecycle_failure_category(message):
     }.get(message)
 
 
+def report_polkit_package_version():
+    category = "UNKNOWN"
+    try:
+        result = subprocess.run(["/usr/bin/dpkg-query", "-W", "-f=${Version}", "policykit-1"],
+                                capture_output=True, text=True, timeout=3, check=False)
+        version = result.stdout.strip()
+        if result.returncode == 0 and re.fullmatch(r"[0-9][A-Za-z0-9.+:~\-]{0,127}", version):
+            category = "0_105" if re.match(r"0\.105(?:[.+~\-]|$)", version) else "OTHER"
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    stage("OZERO_POLKIT_PACKAGE_VERSION_" + category)
+
+
+def reject_unexpected_prompt(window, application):
+    # Let the agent cancel its pkexec child before retiring the launcher.
+    focus_window(window)
+    run(["xdotool", "key", "Escape"])
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        application.wait(timeout=10)
+    report_polkit_package_version()
+    raise RuntimeError("Stored authorization unexpectedly prompted again")
+
+
 def run_lifecycle(launcher, password, namespace):
     require_private_network(namespace)
     require_active_session()
@@ -565,7 +588,7 @@ def run_lifecycle(launcher, password, namespace):
                             raise RuntimeError("The real app authentication attempt was rejected")
                         if pid not in submitted:
                             submitted[pid] = window
-                            raise RuntimeError("Stored authorization unexpectedly prompted again")
+                            reject_unexpected_prompt(window, application)
                     time.sleep(.1)
                 result = application.returncode
                 stage("OZERO_POLKIT_LIFECYCLE_PROCESS_EXIT=" + str(result))
@@ -680,6 +703,20 @@ class FixtureAccountCleanupError(RuntimeError):
     """Fixed cleanup stages, not raw account names, argv or command output."""
 
 
+def report_polkit_grant_access(user):
+    category = "UNKNOWN"
+    try:
+        account = pwd.getpwnam("polkitd")
+        if account.pw_uid > 0:
+            result = subprocess.run(
+                ["/usr/sbin/runuser", "-u", "polkitd", "--", "/usr/libexec/ozero/ozero-auth-verify", user],
+                capture_output=True, timeout=5, check=False)
+            category = "READABLE" if result.returncode == 0 else "UNREADABLE"
+    except (KeyError, OSError, subprocess.TimeoutExpired):
+        pass
+    stage("OZERO_POLKIT_GRANT_POLKITD_" + category)
+
+
 def revoke_fixture_authorization(user, home, expected_gid, account):
     current = synthetic_account(user, home, expected_gid)
     if current is None or current.pw_uid != account.pw_uid:
@@ -697,6 +734,7 @@ def revoke_fixture_authorization(user, home, expected_gid, account):
                                   timeout=15, check=False, capture_output=True)
         if verified.returncode != 0:
             raise FixtureAccountCleanupError("GRANT_IDENTITY_MISMATCH")
+        report_polkit_grant_access(user)
         result = subprocess.run(["/usr/libexec/ozero/ozero-net-helper", "revoke-authorization",
                                  str(account.pw_uid)], timeout=15, check=False, capture_output=True)
     except subprocess.TimeoutExpired:
