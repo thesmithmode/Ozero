@@ -5,6 +5,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -46,7 +47,7 @@ internal class MainOfflineHandoverTest : MainOrchestrationFixture() {
         saveLocalFptnToken()
         val fptn = bridgeConnection(events)
         val fixture = DesktopAppTestFixture(home, policy, policyRuntime = runtime, fptnConnection = fptn)
-        DesktopPreferencesStore().save(DesktopUserPreferences(engineAutoPriority = listOf("FPTN")))
+        DesktopPreferencesStore().save(DesktopUserPreferences(languageTag = "ru", engineAutoPriority = listOf("FPTN")))
         val state = fixture.contentState().apply {
             configureTestHandoverRoute()
             physicalNetwork = { listOf("fixture-network") }
@@ -60,9 +61,16 @@ internal class MainOfflineHandoverTest : MainOrchestrationFixture() {
                 }
                 settle()
                 declineAndRetry(state, attempts, events, release)
-                awaitMessage("Ошибка повторного запуска.")
+                val reason = "Не удалось выполнить операцию VPN. Подробности и причина ошибки доступны в журнале."
+                awaitState { !state.handoverRetryInProgress && state.handoverRetryError == reason }
+                assertEquals("Ошибка повторного запуска.", runtime.snapshot().diagnosticFailure?.message)
+                awaitMessage(reason)
+                onNodeWithText(reason).assertIsDisplayed()
+                onNodeWithText("Ошибка повторного запуска.").assertDoesNotExist()
                 click(DECLINE)
                 assertTrue(onAllNodesWithText(TITLE).fetchSemanticsNodes().isEmpty())
+                awaitMessage("Ошибка")
+                onNodeWithText("Ошибка").assertIsDisplayed()
                 assertEquals(DesktopVpnController.State.STOPPED, fptn.snapshot().state)
                 assertFalse(fptn.snapshot().operationPending)
                 assertEquals(3, attempts.get())

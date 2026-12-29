@@ -7,6 +7,7 @@ import androidx.compose.runtime.tooling.CompositionData
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -87,6 +88,7 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
         DesktopWarpProfileStore().save(listOf(slot))
         DesktopPreferencesStore().save(
             DesktopUserPreferences(
+                languageTag = "ru",
                 selectedServerId = "warp-profile-${slot.id}",
                 lastEngineId = "warp",
                 manualEngineId = "WARP",
@@ -405,9 +407,14 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
     @Test
     fun `closed WARP connection rejects the attempt without creating a classifier`() {
         assertTrue(connection.stopAndClose())
-        withWarp {
+        withWarp { fixture ->
             click(onNodeWithContentDescription("Подключить VPN"))
-            awaitMessage("Другое переключение уже выполняется.")
+            val reason = "Протокол не запустился: состояние сеанса изменилось."
+            awaitState { !appState.autoConnectPending && appState.profileError == reason }
+            awaitState { fixture.logStore.readRecent().any { reason in it } }
+            awaitMessage("Ошибка")
+            onNodeWithText("Ошибка").assertIsDisplayed()
+            onNodeWithText("Другое переключение уже выполняется.").assertDoesNotExist()
             assertNull(runtime.currentPolicySession)
             assertTrue(events.isEmpty())
         }
