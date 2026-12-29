@@ -297,16 +297,7 @@ internal fun SingboxMainScreen(
             onDismiss = { confirmProbe = false },
         )
     }
-    if (state.showAddGroup) {
-        SingboxSubscriptionEditorDialog(
-            name = state.addGroupName, url = state.addGroupUrl,
-            labels = SingboxSubscriptionFieldLabels(labels.groupName, labels.groupUrl, labels.groupNamePlaceholder),
-            title = labels.addGroupTitle, confirmLabel = labels.addGroupConfirm, cancelLabel = labels.cancel,
-            error = state.addGroupError, onNameChanged = actions.addGroupName, onUrlChanged = actions.addGroupUrl,
-            onConfirm = actions.confirmAddGroup, onDismiss = { actions.showAddGroup(false) },
-            confirmEnabled = state.addGroupConfirmEnabled,
-        )
-    }
+    SingboxAddGroupDialog(state, labels, actions)
     if (state.showManualLinks) {
         SingboxManualLinksDialog(state, labels, actions)
     }
@@ -511,6 +502,20 @@ internal fun SingboxMainScreen(
                     }
                 }
             }, trailing = { Spacer(Modifier.height(24.dp)) },
+        )
+    }
+}
+
+@Composable
+private fun SingboxAddGroupDialog(state: SingboxMainState, labels: SingboxMainLabels, actions: SingboxMainActions) {
+    if (state.showAddGroup) {
+        SingboxSubscriptionEditorDialog(
+            name = state.addGroupName, url = state.addGroupUrl,
+            labels = SingboxSubscriptionFieldLabels(labels.groupName, labels.groupUrl, labels.groupNamePlaceholder),
+            title = labels.addGroupTitle, confirmLabel = labels.addGroupConfirm, cancelLabel = labels.cancel,
+            error = state.addGroupError, onNameChanged = actions.addGroupName, onUrlChanged = actions.addGroupUrl,
+            onConfirm = actions.confirmAddGroup, onDismiss = { actions.showAddGroup(false) },
+            confirmEnabled = state.addGroupConfirmEnabled,
         )
     }
 }

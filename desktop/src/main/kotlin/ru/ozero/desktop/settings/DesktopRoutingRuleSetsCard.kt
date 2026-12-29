@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
 import ru.ozero.desktop.vpn.routing.RuleSetStatus
+import ru.ozero.desktop.vpn.routing.RuleSetUpdateReport
 import ru.ozero.shared.routing.routingEditorText
 import ru.ozero.shared.routingui.RoutingConfig
 
@@ -80,21 +81,7 @@ internal fun RuleSetsCard(
                     statuses = loadedStatuses.getOrDefault(statuses)
                     lastUpdate = loadedLastUpdate.getOrNull()
                     message = outcome.fold(
-                        onSuccess = { report ->
-                            if (report.failed.isEmpty()) {
-                                text("updated_count").replace("{count}", report.updated.size.toString())
-                            } else {
-                                val cacheIsFull = DesktopRuleSetStore.REMOTE_CACHE_FULL_MESSAGE in report.failed.values
-                                val fullCache = if (cacheIsFull) {
-                                    " " + text("cache_full")
-                                } else {
-                                    ""
-                                }
-                                text("partial")
-                                    .replace("{count}", report.updated.size.toString())
-                                    .replace("{lists}", report.failed.keys.joinToString(", ")) + fullCache
-                            }
-                        },
+                        onSuccess = { report -> ruleSetUpdateMessage(report, language) },
                         onFailure = {
                             text("update_failed")
                         },
@@ -106,6 +93,18 @@ internal fun RuleSetsCard(
         ) { Text(text(if (busy) "updating" else "update")) }
         message?.let { Text(it) }
     }
+}
+
+private fun ruleSetUpdateMessage(report: RuleSetUpdateReport, language: String): String {
+    fun text(key: String) = routingEditorText(key, language)
+    if (report.failed.isEmpty()) {
+        return text("updated_count").replace("{count}", report.updated.size.toString())
+    }
+    val cacheIsFull = DesktopRuleSetStore.REMOTE_CACHE_FULL_MESSAGE in report.failed.values
+    val fullCache = if (cacheIsFull) " " + text("cache_full") else ""
+    return text("partial")
+        .replace("{count}", report.updated.size.toString())
+        .replace("{lists}", report.failed.keys.joinToString(", ")) + fullCache
 }
 
 @Composable

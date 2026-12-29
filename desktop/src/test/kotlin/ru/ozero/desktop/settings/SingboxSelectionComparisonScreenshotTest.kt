@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.MutableState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -179,13 +180,17 @@ class SingboxSelectionComparisonScreenshotTest {
         checkDesktopDialogs(localProfile, diagnostic, importError)
         toggleSingboxGroup(group.id)
         checkExcludedCountry(excludedCountries, actions)
-        onNodeWithTag("singbox_bye_dpi_chain").performClick()
-        assertEquals(true, chainEnabled.value)
+        checkByeDpiChainEnabled(chainEnabled)
         saveComparisonScreenshot(viewport, "singbox-chain-enabled-360.png")
         selectAutomaticGroup(group.id, "primary")
         assertEquals(listOf("pin:primary:true", "auto:fixture"), actions)
         checkAutomaticGroup(group.id)
         saveComparisonScreenshot(viewport, "singbox-group-auto-360.png")
+    }
+
+    private fun ComposeUiTest.checkByeDpiChainEnabled(enabled: MutableState<Boolean>) {
+        onNodeWithTag("singbox_bye_dpi_chain").performClick()
+        assertEquals(true, enabled.value)
     }
 
     private fun desktopChainFixture() = DesktopSubscriptionGroup(

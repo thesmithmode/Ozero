@@ -15,13 +15,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -204,9 +201,8 @@ internal fun SingboxProfileSettingsScreen(
     val actions = DesktopSingboxMainActions(
         subscriptionActions, onSelectImportedProfile, onImport, onSaveSelection, isCurrentImportedProfile,
     )
-    val snackbar = remember { SnackbarHostState() }
     val dialogOpen = dialogs.profileDialog || dialogs.detailsId != null || dialogs.editor.showDialog || dialogs.statusDialog
-    desktopSingboxSnackbarEffects(importInputs.preferencesError, subscriptionState.subscriptionError, dialogOpen, snackbar)
+    val snackbar = rememberDesktopSingboxSnackbar(importInputs.preferencesError, subscriptionState.subscriptionError, dialogOpen)
     if (advanced) {
         val missingPin = selection.pinnedProfileId?.takeIf { id ->
             subscriptionState.subscriptions.none { group -> group.profiles.any { it.id == id } }
@@ -263,21 +259,6 @@ internal fun SingboxProfileSettingsScreen(
         extraDialogs = { DesktopSingboxDialogs(dialogs, inputs, actions) },
         snackbarHostState = snackbar,
     )
-}
-
-@Composable
-private fun desktopSingboxSnackbarEffects(
-    preferencesError: String?,
-    subscriptionError: String?,
-    dialogOpen: Boolean,
-    snackbar: SnackbarHostState,
-) {
-    LaunchedEffect(preferencesError, dialogOpen) {
-        if (preferencesError != null && !dialogOpen) snackbar.showSnackbar(preferencesError, duration = SnackbarDuration.Long)
-    }
-    LaunchedEffect(subscriptionError, dialogOpen) {
-        if (subscriptionError != null && !dialogOpen) snackbar.showSnackbar(subscriptionError, duration = SnackbarDuration.Long)
-    }
 }
 
 @Composable

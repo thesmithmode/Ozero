@@ -384,6 +384,66 @@ def wait_peer_line(relay, expected, timeout):
     require(line == expected, "Fixture peer did not reach the expected stage")
 
 
+def unexpected_packet_reason(packet):
+    version = packet[0] >> 4 if packet else 0
+    return "unexpected_ipv6" if version == 6 else "unexpected_ipv4" if version == 4 else "unexpected_packet"
+
+
+def pump_packets(tun, packets, stop, failures, counts, local_ipv6_dropped, event_fd):
+    remote = None
+    try:
+        while not stop.is_set():
+            readable, _, _ = select.select([tun, packets], [], [], .1)
+            if packets in readable:
+                packet, source = packets.recvfrom(65535)
+                require_fixture_packet(source[0] == lab.BRIDGE_CLIENT, "sender")
+                require_fixture_packet(remote is None or source == remote, "sender_changed")
+                if local_ipv6_control(packet):
+                    local_ipv6_dropped[0] += 1
+                    continue
+                require_fixture_packet(packet_matches(packet, TUNNEL_ADDRESS, DESTINATION),
+                                       unexpected_packet_reason(packet))
+                remote = source
+                os.write(tun.fileno(), packet)
+                counts[0] += 1
+            if tun in readable:
+                packet = os.read(tun.fileno(), 65535)
+                require_fixture_packet(remote is not None, "reply_before_request")
+                require_fixture_packet(packet_matches(packet, DESTINATION, TUNNEL_ADDRESS), "unexpected_reply")
+                packets.sendto(packet, remote)
+                counts[1] += 1
+    except Exception as failure:
+        reason = failure.reason if isinstance(failure, FixturePacketError) else "io_error"
+        event = "OZERO_URNETWORK_FIXTURE_PUMP_ERROR=" + reason
+        try:
+            write_peer_event(event_fd, event)
+        finally:
+            print(event, flush=True)
+            failures.append(failure)
+
+
+def relay_connection(listener, channel, event_fd):
+    connection, source = listener.accept()
+    with connection:
+        require(source[0] == TUNNEL_ADDRESS, "HTTPS did not arrive from the fixture TUN")
+        print("accepted", flush=True)
+        channel.settimeout(15)
+        proxy.read_egress_address(channel)
+        write_peer_event(event_fd, "channel_address")
+        channel.sendall(b"H")
+        write_peer_event(event_fd, "channel_handoff")
+        connection.settimeout(10)
+        event = lambda name: write_peer_event(event_fd, name)
+        event("relay_begin")
+        try:
+            https.bridge(ObservedRelayStream(connection, "client", event),
+                         ObservedRelayStream(channel, "channel", event))
+        except Exception:
+            event("relay_failed")
+            raise
+        event("relay_done")
+
+
 def serve(descriptor, uid, event_fd):
     user = pwd.getpwuid(int(uid))
     fd = os.open("/dev/net/tun", os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
@@ -411,63 +471,14 @@ def serve(descriptor, uid, event_fd):
             counts = [0, 0]
             local_ipv6_dropped = [0]
 
-            def pump():
-                remote = None
-                try:
-                    while not stop.is_set():
-                        readable, _, _ = select.select([tun, packets], [], [], .1)
-                        if packets in readable:
-                            packet, source = packets.recvfrom(65535)
-                            require_fixture_packet(source[0] == lab.BRIDGE_CLIENT, "sender")
-                            require_fixture_packet(remote is None or source == remote, "sender_changed")
-                            if local_ipv6_control(packet):
-                                local_ipv6_dropped[0] += 1
-                                continue
-                            version = packet[0] >> 4 if packet else 0
-                            reason = ("unexpected_ipv6" if version == 6 else
-                                      "unexpected_ipv4" if version == 4 else "unexpected_packet")
-                            require_fixture_packet(packet_matches(packet, TUNNEL_ADDRESS, DESTINATION), reason)
-                            remote = source
-                            os.write(tun.fileno(), packet)
-                            counts[0] += 1
-                        if tun in readable:
-                            packet = os.read(tun.fileno(), 65535)
-                            require_fixture_packet(remote is not None, "reply_before_request")
-                            require_fixture_packet(packet_matches(packet, DESTINATION, TUNNEL_ADDRESS), "unexpected_reply")
-                            packets.sendto(packet, remote)
-                            counts[1] += 1
-                except Exception as failure:
-                    reason = failure.reason if isinstance(failure, FixturePacketError) else "io_error"
-                    event = "OZERO_URNETWORK_FIXTURE_PUMP_ERROR=" + reason
-                    try:
-                        write_peer_event(event_fd, event)
-                    finally:
-                        print(event, flush=True)
-                        failures.append(failure)
-
-            thread = threading.Thread(target=pump, daemon=True)
+            thread = threading.Thread(
+                target=pump_packets, args=(tun, packets, stop, failures, counts, local_ipv6_dropped, event_fd),
+                daemon=True,
+            )
             thread.start()
             print("ready", flush=True)
             try:
-                connection, source = listener.accept()
-                with connection:
-                    require(source[0] == TUNNEL_ADDRESS, "HTTPS did not arrive from the fixture TUN")
-                    print("accepted", flush=True)
-                    channel.settimeout(15)
-                    proxy.read_egress_address(channel)
-                    write_peer_event(event_fd, "channel_address")
-                    channel.sendall(b"H")
-                    write_peer_event(event_fd, "channel_handoff")
-                    connection.settimeout(10)
-                    event = lambda name: write_peer_event(event_fd, name)
-                    event("relay_begin")
-                    try:
-                        https.bridge(ObservedRelayStream(connection, "client", event),
-                                     ObservedRelayStream(channel, "channel", event))
-                    except Exception:
-                        event("relay_failed")
-                        raise
-                    event("relay_done")
+                relay_connection(listener, channel, event_fd)
                 require(not failures and all(counts), "Fixture TUN did not carry packets both ways")
                 print("relayed", flush=True)
             finally:
@@ -519,6 +530,42 @@ def report_helper_failure(lines):
         if (len(parts) == 3 and parts[0] in allowed_codes and parts[1] in allowed_categories
                 and parts[2] in {"true", "false"}):
             print(line, flush=True)
+
+
+def run_https_probe(client_probe, relay, gate, peer_events, client_log):
+    global stage
+    try:
+        stage = "https_listener"
+        wait_peer_line(relay, "accepted", 10)
+        stage = "https_gate"
+        gate.sendall(b"G")
+        gate.close()
+        stage = "https_tls"
+        require(client_probe.wait(timeout=30) == 0, "GitHub TLS or HTTPS failed")
+        stage = "https_peer_completion"
+        relay_exit = relay.wait(timeout=10)
+        relay_result = relay.stdout.readline().strip()
+        if safe_peer_error(relay_result):
+            print(relay_result, flush=True)
+        require(relay_exit == 0 and relay_result == "relayed", "Fixture HTTPS relay did not complete")
+        local_control = relay.stdout.readline().strip()
+        prefix = "OZERO_URNETWORK_FIXTURE_LOCAL_IPV6_DROPPED="
+        count = local_control.removeprefix(prefix)
+        require(local_control.startswith(prefix) and count.isascii() and count.isdigit() and len(count) <= 9,
+                "Invalid local IPv6 control counter")
+        print(prefix + count, flush=True)
+    except Exception:
+        event = lambda name: write_peer_event(peer_events.fileno(), name)
+        try:
+            stop_with_diagnostics(client_probe, "client", event, lab.stop_process)
+            stop_with_diagnostics(relay, "relay", event, lab.stop_process)
+        finally:
+            report_client_stage(client_log)
+            output = relay.stdout.read(4097) if relay.poll() is not None else ""
+            report_peer_events(peer_events, output)
+        raise
+    report_client_stage(client_log)
+    report_peer_events(peer_events)
 
 
 def exercise(uid, launcher, channel, gate, handover_fixture=False):
@@ -593,38 +640,7 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
                                              *worker("client_https", DESTINATION)],
                                             stdout=client_log, stderr=subprocess.DEVNULL)
             stack.callback(lab.stop_process, client_probe)
-            try:
-                stage = "https_listener"
-                wait_peer_line(relay, "accepted", 10)
-                stage = "https_gate"
-                gate.sendall(b"G")
-                gate.close()
-                stage = "https_tls"
-                require(client_probe.wait(timeout=30) == 0, "GitHub TLS or HTTPS failed")
-                stage = "https_peer_completion"
-                relay_exit = relay.wait(timeout=10)
-                relay_result = relay.stdout.readline().strip()
-                if safe_peer_error(relay_result):
-                    print(relay_result, flush=True)
-                require(relay_exit == 0 and relay_result == "relayed", "Fixture HTTPS relay did not complete")
-                local_control = relay.stdout.readline().strip()
-                prefix = "OZERO_URNETWORK_FIXTURE_LOCAL_IPV6_DROPPED="
-                count = local_control.removeprefix(prefix)
-                require(local_control.startswith(prefix) and count.isascii() and count.isdigit() and len(count) <= 9,
-                        "Invalid local IPv6 control counter")
-                print(prefix + count, flush=True)
-            except Exception:
-                event = lambda name: write_peer_event(peer_events.fileno(), name)
-                try:
-                    stop_with_diagnostics(client_probe, "client", event, lab.stop_process)
-                    stop_with_diagnostics(relay, "relay", event, lab.stop_process)
-                finally:
-                    report_client_stage(client_log)
-                    output = relay.stdout.read(4097) if relay.poll() is not None else ""
-                    report_peer_events(peer_events, output)
-                raise
-            report_client_stage(client_log)
-            report_peer_events(peer_events)
+            run_https_probe(client_probe, relay, gate, peer_events, client_log)
             stage = "https_tunnel_counters"
             for name, before in ((policy.TUN, classifier_before), ("ozero-urnet", urnet_before)):
                 after = tunnel_counters(client, name)
