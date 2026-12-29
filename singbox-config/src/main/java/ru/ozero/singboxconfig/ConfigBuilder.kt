@@ -26,8 +26,6 @@ import ru.ozero.singboxfmt.hasSupportedModernOptions
 
 private const val VLESS_FLOW_XTLS_VISION = "xtls-rprx-vision"
 private const val REALITY_PUBLIC_KEY_BYTES = 32
-private const val DNS_LOCAL_TAG = "dns-local"
-private const val AUTO_SELECT_PROBE_URL = "https://www.gstatic.com/generate_204"
 enum class BeanSupportError {
     INVALID_PORT,
     INVALID_SERVER,
@@ -199,7 +197,7 @@ object ConfigBuilder {
 
     fun supportDecisionCanonical(bean: CanonicalBean): BeanSupportDecision = supportDecisionCanonicalValue(bean.value)
 
-    private fun supportDecisionCanonicalValue(bean: AbstractBean): BeanSupportDecision {
+    internal fun supportDecisionCanonicalValue(bean: AbstractBean): BeanSupportDecision {
         if (bean is LocalProxyBean) {
             return if (bean.isValid()) {
                 BeanSupportDecision.Supported
@@ -367,16 +365,6 @@ object ConfigBuilder {
         }
     }
 
-    private fun autoSelectOutbound(count: Int): String {
-        val tagList = (0 until count).joinToString(",") { jsonString("proxy-$it") }
-        return buildString {
-            append("""{"type":"urltest","tag":"proxy","outbounds":[$tagList],""")
-            append(""""url":"$AUTO_SELECT_PROBE_URL",""")
-            append(""""interval":"3m","tolerance":50,""")
-            append(""""interrupt_exist_connections":true,"idle_timeout":"30m"}""")
-        }
-    }
-
     fun buildProbeConfig(
         targets: List<ProbeTarget>,
         dnsServers: List<String> = EngineConfig.Singbox.DEFAULT_DNS_SERVERS,
@@ -495,179 +483,6 @@ object ConfigBuilder {
 
     data class ProbeTarget(val bean: AbstractBean, val socksPort: Int)
 
-    private fun profileChainOutbounds(
-        selected: AbstractBean,
-        wrappers: List<AbstractBean>,
-    ): List<String> = profileChainOutboundsCanonical(selected.canonicalBeanOrThrow(), wrappers)
-
-    private fun profileChainOutboundsCanonical(
-        canonicalSelected: AbstractBean,
-        wrappers: List<AbstractBean>,
-    ): List<String> {
-        val supportedWrappers = wrappers.map(AbstractBean::canonicalBeanOrThrow)
-        require(supportDecisionCanonicalValue(canonicalSelected) is BeanSupportDecision.Supported) {
-            "Unsupported selected transport"
-        }
-        require(supportedWrappers.all { supportDecisionCanonicalValue(it) is BeanSupportDecision.Supported }) {
-            "Unsupported wrapper transport"
-        }
-        val wrapperOutbounds = supportedWrappers.mapIndexed { index, bean ->
-            beanOutbound(bean, "chain-$index", if (index == 0) null else "chain-${index - 1}")
-        }
-        val selectedDetour = supportedWrappers.lastIndex.takeIf { it >= 0 }?.let { "chain-$it" }
-        return wrapperOutbounds + beanOutbound(canonicalSelected, "proxy", selectedDetour)
-    }
-
-    private fun beanOutbound(bean: AbstractBean, tag: String, detour: String? = null): String = when (bean) {
-        is VLESSBean -> vlessOutbound(bean, tag, detour)
-        is VMessBean -> vmessOutbound(bean, tag, detour)
-        is TrojanBean -> trojanOutbound(bean, tag, detour)
-        is ShadowsocksBean -> shadowsocksOutbound(bean, tag, detour)
-        is ModernTlsBean -> modernOutbound(bean, tag, detour)
-        is ManualProfileBean -> throw IllegalArgumentException("Manual profile requires a dedicated runtime")
-        else -> error("Unsupported bean type: ${bean::class.simpleName}")
-    }
-
-    private fun buildFullConfig(
-        proxyOutbounds: List<String>,
-        probeSocksPort: Int? = null,
-        dnsServers: List<String>,
-        ipv6Enabled: Boolean,
-        tunnelDnsOnly: Boolean = false,
-        enterpriseDns: Boolean = false,
-    ): String {
-        val sb = StringBuilder()
-        sb.append('{')
-        sb.append(""""log":{"level":"warn","timestamp":true},""")
-        sb.append(""""inbounds":[""")
-        sb.append(tunInbound(ipv6Enabled))
-        if (probeSocksPort != null && probeSocksPort > 0) {
-            sb.append(',')
-            sb.append(socksInbound(probeSocksPort))
-        }
-        sb.append("""],""")
-        sb.append(""""outbounds":[""")
-        proxyOutbounds.forEachIndexed { i, outbound ->
-            if (i > 0) sb.append(',')
-            sb.append(outbound)
-        }
-        sb.append(""",{"type":"direct","tag":"direct"}""")
-        sb.append("""],""")
-        sb.append(
-            if (enterpriseDns) {
-                enterpriseDnsConfig(ipv6Enabled)
-            } else {
-                dnsConfig(dnsServers, "proxy", ipv6Enabled, tunnelDnsOnly)
-            },
-        )
-        sb.append("\"route\":{")
-        sb.append(defaultDomainResolver(ipv6Enabled, if (tunnelDnsOnly || enterpriseDns) "dns-0" else DNS_LOCAL_TAG))
-        sb.append(""""final":"proxy",""")
-        sb.append(""""auto_detect_interface":true,""")
-        sb.append(""""rules":[{"action":"sniff"},{"protocol":"dns","action":"hijack-dns"}]""")
-        sb.append('}')
-        sb.append('}')
-        return sb.toString()
-    }
-
-    private fun buildChainFullConfig(
-        socksPort: Int,
-        proxyOutbounds: List<String>,
-        upstream: Upstream?,
-        dnsServers: List<String>,
-        ipv6Enabled: Boolean,
-        tunnelDnsOnly: Boolean = false,
-        enterpriseDns: Boolean = false,
-    ): String {
-        val sb = StringBuilder()
-        sb.append('{')
-        sb.append(""""log":{"level":"warn","timestamp":true},""")
-        sb.append(""""inbounds":[""")
-        sb.append(socksInbound(socksPort))
-        sb.append("""],""")
-        sb.append(""""outbounds":[""")
-        proxyOutbounds.forEachIndexed { i, outbound ->
-            if (i > 0) sb.append(',')
-            sb.append(outbound)
-        }
-        if (upstream != null) {
-            sb.append(',')
-            sb.append(socksOutbound("upstream", upstream.host, upstream.port))
-        }
-        sb.append(""",{"type":"direct","tag":"direct"}""")
-        sb.append("""],""")
-        sb.append(
-            if (enterpriseDns) {
-                enterpriseDnsConfig(ipv6Enabled)
-            } else {
-                dnsConfig(dnsServers, "proxy", ipv6Enabled, tunnelDnsOnly)
-            },
-        )
-        sb.append("\"route\":{")
-        sb.append(defaultDomainResolver(ipv6Enabled, if (tunnelDnsOnly || enterpriseDns) "dns-0" else DNS_LOCAL_TAG))
-        sb.append(""""final":"proxy",""")
-        sb.append(""""auto_detect_interface":true,""")
-        sb.append(""""rules":[{"action":"sniff"},{"protocol":"dns","action":"hijack-dns"}]""")
-        sb.append('}')
-        sb.append('}')
-        return sb.toString()
-    }
-
-    private fun buildProbeFullConfig(
-        inbounds: List<String>,
-        proxyOutbounds: List<String>,
-        routeRules: List<String>,
-        dnsServers: List<String>,
-        ipv6Enabled: Boolean,
-    ): String {
-        val sb = StringBuilder()
-        sb.append('{')
-        sb.append(""""log":{"level":"warn","timestamp":true},""")
-        sb.append(""""inbounds":[""")
-        sb.append(inbounds.joinToString(","))
-        sb.append("""],""")
-        sb.append(""""outbounds":[""")
-        sb.append(proxyOutbounds.joinToString(","))
-        sb.append(""",{"type":"direct","tag":"direct"}""")
-        sb.append("""],""")
-        sb.append(dnsConfig(dnsServers, detour = null, ipv6Enabled = ipv6Enabled))
-        sb.append("\"route\":{")
-        sb.append(defaultDomainResolver(ipv6Enabled))
-        sb.append(""""final":"direct","auto_detect_interface":true,"rules":[""")
-        sb.append("""{"action":"sniff"},{"protocol":"dns","action":"hijack-dns"}""")
-        routeRules.forEach { rule ->
-            sb.append(',')
-            sb.append(rule)
-        }
-        sb.append(""",{"action":"reject"}]}}""")
-        return sb.toString()
-    }
-
-    private fun defaultDomainResolver(ipv6Enabled: Boolean, tag: String = DNS_LOCAL_TAG): String =
-        if (ipv6Enabled) {
-            "\"default_domain_resolver\":\"$tag\","
-        } else {
-            "\"default_domain_resolver\":{\"server\":\"$tag\",\"strategy\":\"ipv4_only\"},"
-        }
-
-    private fun tunInbound(ipv6Enabled: Boolean): String {
-        val sb = StringBuilder()
-        sb.append('{')
-        sb.append(""""type":"tun",""")
-        sb.append(""""tag":"tun-in",""")
-        val addresses = if (ipv6Enabled) {
-            "\"172.19.0.1/30\",\"fdfe:dcba:9876::1/126\""
-        } else {
-            "\"172.19.0.1/30\""
-        }
-        sb.append("\"address\":[$addresses],")
-        sb.append(""""mtu":9000,""")
-        sb.append(""""auto_route":false,""")
-        sb.append(""""strict_route":false""")
-        sb.append('}')
-        return sb.toString()
-    }
-
     internal fun socksInbound(
         port: Int,
         tag: String = "socks-in",
@@ -681,35 +496,37 @@ object ConfigBuilder {
         }
         append('}')
     }
+}
 
-    private fun socksOutbound(
-        tag: String,
-        host: String,
-        port: Int,
-        username: String = "",
-        password: String = "",
-    ): String = buildString {
-        append("""{"type":"socks","tag":${jsonString(tag)},""")
-        append(""""server":${jsonString(host)},"server_port":$port""")
-        if (username.isNotEmpty()) {
-            append(""","username":${jsonString(username)},"password":${jsonString(password)}""")
-        }
-        append('}')
+private fun profileChainOutbounds(selected: AbstractBean, wrappers: List<AbstractBean>): List<String> =
+    profileChainOutboundsCanonical(selected.canonicalBeanOrThrow(), wrappers)
+
+private fun profileChainOutboundsCanonical(
+    canonicalSelected: AbstractBean,
+    wrappers: List<AbstractBean>,
+): List<String> {
+    val supportedWrappers = wrappers.map(AbstractBean::canonicalBeanOrThrow)
+    require(ConfigBuilder.supportDecisionCanonicalValue(canonicalSelected) is BeanSupportDecision.Supported) {
+        "Unsupported selected transport"
     }
+    require(supportedWrappers.all { ConfigBuilder.supportDecisionCanonicalValue(it) is BeanSupportDecision.Supported }) {
+        "Unsupported wrapper transport"
+    }
+    val wrapperOutbounds = supportedWrappers.mapIndexed { index, bean ->
+        beanOutbound(bean, "chain-$index", if (index == 0) null else "chain-${index - 1}")
+    }
+    val selectedDetour = supportedWrappers.lastIndex.takeIf { it >= 0 }?.let { "chain-$it" }
+    return wrapperOutbounds + beanOutbound(canonicalSelected, "proxy", selectedDetour)
+}
 
-    private fun wireGuardOutbound(wg: WireGuardOutboundConfig, tag: String, detour: String? = null): String =
-        buildString {
-            append("""{"type":"wireguard","tag":${jsonString(tag)},""")
-            append(""""server":${jsonString(wg.serverHost)},"server_port":${wg.serverPort},""")
-            val addrs = wg.localAddresses.joinToString(",") { jsonString(it) }
-            append(""""local_address":[$addrs],""")
-            append(""""private_key":${jsonString(wg.privateKey)},""")
-            append(""""peer_public_key":${jsonString(wg.peerPublicKey)},""")
-            append(""""mtu":${wg.mtu}""")
-            if (wg.keepaliveSeconds > 0) append(""","persistent_keepalive_interval":${wg.keepaliveSeconds}""")
-            if (detour != null) append(""","detour":${jsonString(detour)}""")
-            append('}')
-        }
+private fun beanOutbound(bean: AbstractBean, tag: String, detour: String? = null): String = when (bean) {
+    is VLESSBean -> vlessOutbound(bean, tag, detour)
+    is VMessBean -> vmessOutbound(bean, tag, detour)
+    is TrojanBean -> trojanOutbound(bean, tag, detour)
+    is ShadowsocksBean -> shadowsocksOutbound(bean, tag, detour)
+    is ModernTlsBean -> modernOutbound(bean, tag, detour)
+    is ManualProfileBean -> throw IllegalArgumentException("Manual profile requires a dedicated runtime")
+    else -> error("Unsupported bean type: ${bean::class.simpleName}")
 }
 
 private fun modernOutbound(bean: ModernTlsBean, tag: String, detour: String?): String = buildString {
