@@ -847,7 +847,31 @@ def report_retained_process_state(pid):
     stage("OZERO_POLKIT_RETAINED_STATE_" + category)
 
 
-def report_retained_processes(pids):
+def report_retained_process_origin(pid, service_unit, login_unit):
+    cgroup = "UNKNOWN"
+    try:
+        groups = [line.partition(":")[2].partition(":")[2].split("/")
+                  for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines() if line.count(":") >= 2]
+        if groups:
+            cgroup = "OTHER"
+            if any(service_unit in components for components in groups):
+                cgroup = "SERVICE"
+            elif any(login_unit in components for components in groups):
+                cgroup = "LOGIN"
+    except OSError:
+        pass
+    stage("OZERO_POLKIT_RETAINED_CGROUP_" + cgroup)
+    parent = "UNKNOWN"
+    try:
+        _, ppid, _ = process_identity(int(pid))
+        name, _, _ = process_identity(ppid)
+        parent = retained_process_category(name)
+    except (OSError, ValueError, RuntimeError):
+        pass
+    stage("OZERO_POLKIT_RETAINED_PARENT_" + parent)
+
+
+def report_retained_processes(pids, service_unit, login_unit):
     # No command lines, arbitrary process names, user names or PIDs in CI.
     for pid in pids.split():
         if not pid.isdecimal():
@@ -858,6 +882,7 @@ def report_retained_processes(pids):
             continue
         stage("OZERO_POLKIT_RETAINED_" + retained_process_category(name))
         report_retained_process_state(pid)
+        report_retained_process_origin(pid, service_unit, login_unit)
 
 
 def installed_fixture(launcher, menu_script):
@@ -986,7 +1011,7 @@ def installed_fixture(launcher, menu_script):
                         try:
                             result = run(["ip", "netns", "pids", namespace], capture_output=True, text=True)
                             if result.stdout.strip():
-                                report_retained_processes(result.stdout)
+                                report_retained_processes(result.stdout, service_unit, login_unit)
                                 raise RuntimeError("Owned fixture namespace retained processes after account retirement")
                         finally:
                             run(["ip", "netns", "del", namespace])

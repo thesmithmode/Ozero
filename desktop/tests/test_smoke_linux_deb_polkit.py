@@ -154,12 +154,32 @@ class PolkitFixtureTest(unittest.TestCase):
     def test_retained_process_diagnostics_never_emit_names_or_pids(self):
         with patch.object(lab.Path, "read_bytes", side_effect=[b"Xvfb\n", b"java\n", b"private-data\n", FileNotFoundError]), \
              patch.object(lab, "report_retained_process_state") as state, \
+             patch.object(lab, "report_retained_process_origin") as origin, \
              patch.object(lab, "stage") as stage:
-            lab.report_retained_processes("123\n456\n789\n101\n")
+            lab.report_retained_processes("123\n456\n789\n101\n", "service.service", "login.service")
         self.assertEqual(stage.call_args_list, [call("OZERO_POLKIT_RETAINED_XVFB"),
                                                 call("OZERO_POLKIT_RETAINED_JAVA"),
                                                 call("OZERO_POLKIT_RETAINED_OTHER")])
         self.assertEqual(state.call_args_list, [call("123"), call("456"), call("789")])
+        self.assertEqual(origin.call_args_list, [call("123", "service.service", "login.service"),
+                                                 call("456", "service.service", "login.service"),
+                                                 call("789", "service.service", "login.service")])
+
+    def test_retained_origin_only_reports_fixed_cgroup_and_parent_categories(self):
+        for cgroup, parent, expected in (
+            ("0::/system.slice/login.service\n", ("systemd", 1, (0,)), ("LOGIN", "SYSTEMD")),
+            ("0::/system.slice/service.service\n", ("private-name", 1, (0,)), ("SERVICE", "OTHER")),
+            ("0::/system.slice/login.service-extra\n", FileNotFoundError(), ("OTHER", "UNKNOWN")),
+            (FileNotFoundError(), FileNotFoundError(), ("UNKNOWN", "UNKNOWN")),
+        ):
+            with self.subTest(expected=expected), \
+                 patch.object(lab.Path, "read_text", side_effect=cgroup if isinstance(cgroup, Exception) else None,
+                              return_value=cgroup), \
+                 patch.object(lab, "process_identity", side_effect=[("private", 42, (0,)), parent]), \
+                 patch.object(lab, "stage") as stage:
+                lab.report_retained_process_origin("123", "service.service", "login.service")
+            self.assertEqual(stage.call_args_list, [call("OZERO_POLKIT_RETAINED_CGROUP_" + expected[0]),
+                                                    call("OZERO_POLKIT_RETAINED_PARENT_" + expected[1])])
 
     def test_retained_process_state_diagnostics_are_fixed_and_fail_closed(self):
         for status, expected in (("State:\tZ (zombie)\n", "ZOMBIE"),
