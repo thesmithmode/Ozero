@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.test.assertIsEnabled
@@ -27,6 +28,7 @@ import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.fptn.FptnRunnerSession
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
@@ -40,45 +42,15 @@ internal class MainOfflineHandoverTest : MainOrchestrationFixture() {
         val release = CountDownLatch(1)
         val policy = desktopPolicyTestStore()
         val events = CopyOnWriteArrayList<String>()
-        val runtime = DesktopPolicyRuntime(policy) {
-            if (attempts.incrementAndGet() <= 2) {
-                throw LinuxHelperBrokerException(
-                    "Конфликт маршрутов",
-                    errorCode = "ROUTE_CONFLICT",
-                    conflictInterface = "tun0",
-                    conflictOwner = "Office",
-                    handoverManager = "network-manager",
-                )
-            }
-            check(release.await(15, TimeUnit.SECONDS))
-            throw IOException("Ошибка повторного запуска.")
-        }
+        val runtime = conflictRuntime(policy, attempts, release)
         saveLocalFptnToken()
-        val fptn = FptnDesktopConnection.forTesting(
-            tunInterfaceExists = { true },
-            resolveServerIpv4 = { "192.0.2.3" },
-            runnerStarter = { _, _, _, _, mode ->
-                check(mode == FptnDesktopConnection.RoutingMode.EGRESS_ONLY)
-                events += "prepare"
-                val process = BridgeProcess()
-                FptnRunnerSession(
-                    process, "".reader().buffered(), process.outputStream,
-                    AutoCloseable { events += "routes" },
-                    AutoCloseable { events += "tun" },
-                    Files.createTempDirectory(home, "bridge"),
-                    DesktopFptnEgressTarget(
-                        RoutePlan.FPTN_WINDOWS_INTERFACE, listOf("10.0.0.2/32"), 1400,
-                        listOf("192.0.2.3"), null, CompletableFuture.completedFuture(Unit),
-                        CompletableFuture(), process::isAlive, { true },
-                    ),
-                )
-            },
-        )
+        val fptn = bridgeConnection(events)
         val fixture = DesktopAppTestFixture(home, policy, policyRuntime = runtime, fptnConnection = fptn)
-        val title = "Обнаружен активный VPN через интерфейс tun0 (владелец: Office)"
-        val decline = "Оставить как есть"
         DesktopPreferencesStore().save(DesktopUserPreferences(engineAutoPriority = listOf("FPTN")))
-        val state = fixture.contentState().apply { configureTestHandoverRoute() }
+        val state = fixture.contentState().apply {
+            configureTestHandoverRoute()
+            physicalNetwork = { listOf("fixture-network") }
+        }
         fixture.use {
             runComposeUiTest {
                 mainClock.autoAdvance = false
@@ -87,38 +59,86 @@ internal class MainOfflineHandoverTest : MainOrchestrationFixture() {
                     state.DesktopAppContent()
                 }
                 settle()
-                runOnIdle { state.autoConnectDesktopEngine() }
-                awaitMessage(title)
-                click(decline)
-                onNodeWithText(title).assertDoesNotExist()
-                assertEquals(1, attempts.get())
-                assertEquals(listOf("prepare", "routes", "tun"), events.toList())
-                runOnIdle { state.autoConnectDesktopEngine() }
-                awaitMessage(title)
-                try {
-                    if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
-                        // Linux FPTN does not carry an identity-bound handover yet.
-                        onNodeWithText("Отключить и продолжить").assertDoesNotExist()
-                        click("Повторить")
-                    } else {
-                        onNodeWithText("Повторить").assertDoesNotExist()
-                        click("Отключить и продолжить")
-                    }
-                    awaitState { attempts.get() == 3 }
-                    onNodeWithText(decline).assertDoesNotExist()
-                    onNodeWithText("Отменить подключение").assertIsEnabled()
-                    onNode(hasText("Подключение…") and hasClickAction()).assertIsNotEnabled()
-                } finally {
-                    release.countDown()
-                }
+                declineAndRetry(state, attempts, events, release)
                 awaitMessage("Ошибка повторного запуска.")
-                click(decline)
-                assertTrue(onAllNodesWithText(title).fetchSemanticsNodes().isEmpty())
+                click(DECLINE)
+                assertTrue(onAllNodesWithText(TITLE).fetchSemanticsNodes().isEmpty())
                 assertEquals(DesktopVpnController.State.STOPPED, fptn.snapshot().state)
                 assertFalse(fptn.snapshot().operationPending)
                 assertEquals(3, attempts.get())
                 assertEquals(List(3) { listOf("prepare", "routes", "tun") }.flatten(), events.toList())
             }
+        }
+    }
+
+    private fun conflictRuntime(
+        policy: DesktopRoutingPolicyStore,
+        attempts: AtomicInteger,
+        release: CountDownLatch,
+    ) = DesktopPolicyRuntime(policy) {
+        if (attempts.incrementAndGet() <= 2) {
+            throw LinuxHelperBrokerException(
+                "Конфликт маршрутов",
+                errorCode = "ROUTE_CONFLICT",
+                conflictInterface = "tun0",
+                conflictOwner = "Office",
+                handoverManager = "network-manager",
+            )
+        }
+        check(release.await(15, TimeUnit.SECONDS))
+        throw IOException("Ошибка повторного запуска.")
+    }
+
+    private fun bridgeConnection(events: CopyOnWriteArrayList<String>) = FptnDesktopConnection.forTesting(
+        tunInterfaceExists = { true },
+        resolveServerIpv4 = { "192.0.2.3" },
+        runnerStarter = { _, _, _, _, mode ->
+            check(mode == FptnDesktopConnection.RoutingMode.EGRESS_ONLY)
+            events += "prepare"
+            val process = BridgeProcess()
+            FptnRunnerSession(
+                process, "".reader().buffered(), process.outputStream,
+                AutoCloseable { events += "routes" },
+                AutoCloseable { events += "tun" },
+                Files.createTempDirectory(home, "bridge"),
+                DesktopFptnEgressTarget(
+                    RoutePlan.FPTN_WINDOWS_INTERFACE, listOf("10.0.0.2/32"), 1400,
+                    listOf("192.0.2.3"), null, CompletableFuture.completedFuture(Unit),
+                    CompletableFuture(), process::isAlive, { true },
+                ),
+            )
+        },
+    )
+
+    private fun ComposeUiTest.declineAndRetry(
+        state: DesktopAppState,
+        attempts: AtomicInteger,
+        events: CopyOnWriteArrayList<String>,
+        release: CountDownLatch,
+    ) {
+        runOnIdle { state.autoConnectDesktopEngine() }
+        awaitMessage(TITLE)
+        click(DECLINE)
+        onNodeWithText(TITLE).assertDoesNotExist()
+        assertEquals(1, attempts.get())
+        assertEquals(listOf("prepare", "routes", "tun"), events.toList())
+        runOnIdle { state.autoConnectDesktopEngine() }
+        awaitMessage(TITLE)
+        try {
+            if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+                // Linux FPTN does not carry an identity-bound handover yet.
+                onNodeWithText("Отключить и продолжить").assertDoesNotExist()
+                click("Повторить")
+            } else {
+                onNodeWithText("Повторить").assertDoesNotExist()
+                click("Отключить и продолжить")
+            }
+            awaitState { attempts.get() == 3 }
+            onNodeWithText(DECLINE).assertDoesNotExist()
+            onNodeWithText("Отменить подключение").assertIsEnabled()
+            onNode(hasText("Подключение…") and hasClickAction()).assertIsNotEnabled()
+        } finally {
+            release.countDown()
         }
     }
 
@@ -143,3 +163,6 @@ internal class MainOfflineHandoverTest : MainOrchestrationFixture() {
         }
     }
 }
+
+private const val TITLE = "Обнаружен активный VPN через интерфейс tun0 (владелец: Office)"
+private const val DECLINE = "Оставить как есть"
