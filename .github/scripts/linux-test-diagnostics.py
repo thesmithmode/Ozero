@@ -1,0 +1,73 @@
+"""Emit bounded, allowlisted Linux test failure diagnostics from a private stdin event."""
+
+import json
+from pathlib import Path
+import re
+import sys
+
+
+ROOT = Path(__file__).resolve().parents[2]
+ICON_CLASS = 'ru.ozero.desktop.DesktopWindowIconEvidenceTest'
+EXCEPTIONS = {
+    'java.lang.AssertionError', 'java.lang.IllegalArgumentException',
+    'java.lang.IllegalStateException', 'java.lang.NullPointerException',
+    'java.util.concurrent.TimeoutException', 'org.opentest4j.AssertionFailedError',
+    'org.junit.jupiter.api.extension.ParameterResolutionException',
+}
+IDENTIFIER = re.compile(r'ru\.ozero(?:\.[A-Za-z_][A-Za-z0-9_$]*)+')
+METRICS = re.compile(
+    r'OZERO_MINT_EWMH_ICON_FRAME width=(\d{1,3}) height=(\d{1,3}) area=(\d{1,5}) '
+    r'dark=(\d{1,5}) white=(\d{1,5}) left=(\d{1,5}) right=(\d{1,5}) lower=(\d{1,5}) '
+    r'reason=(?:ok|(?:dimensions|dark|white|left|right|lower)(?:,(?:dimensions|dark|white|left|right|lower))*)'
+    r'(?: ==> expected: <true> but was: <false>)?'
+)
+
+
+def format_failure(event, project_files):
+    owner = event.get('class')
+    owner = owner if isinstance(owner, str) and len(owner) <= 240 and IDENTIFIER.fullmatch(owner) else 'unknown'
+    method = event.get('method_id')
+    method = method if isinstance(method, str) and re.fullmatch(r'[0-9a-f]{12}', method) else 'unknown'
+    exception = event.get('exception')
+    exception = exception if isinstance(exception, str) and exception in EXCEPTIONS else 'unknown'
+    duration = event.get('duration_ms')
+    duration = str(duration) if type(duration) is int and 0 <= duration <= 86_400_000 else 'unknown'
+    frames = []
+    for frame in event.get('frames', [])[:100]:
+        if not isinstance(frame, dict):
+            continue
+        name, file, line = frame.get('class'), frame.get('file'), frame.get('line')
+        if (isinstance(name, str) and IDENTIFIER.fullmatch(name) and isinstance(file, str)
+                and file in project_files and type(line) is int and 0 < line <= 1_000_000):
+            frames.append(f'{file}:{line}')
+            if len(frames) == 4:
+                break
+    output = [f'LINUX_TEST_FAILURE class={owner} method_id={method} exception={exception} '
+              f'duration_ms={duration} frames={",".join(frames) or "none"}']
+    if owner == ICON_CLASS and isinstance(event.get('message'), str):
+        for line in event['message'].splitlines()[:30]:
+            match = METRICS.fullmatch(line)
+            if not match:
+                continue
+            width, height, area, dark, white, left, right, lower = map(int, match.groups())
+            if width not in (16, 24, 32, 48, 64, 96, 128) or height != width or area != width * height:
+                continue
+            if any(value > area for value in (dark, white, left, right, lower)):
+                continue
+            output.append(f'LINUX_ICON_METRICS width={width} height={height} area={area} dark={dark} '
+                          f'white={white} left={left} right={right} lower={lower}')
+    return '\n'.join(output)
+
+
+def main():
+    files = set()
+    for directory in ('desktop/src', 'shared-ui/src', 'shared-routing-ui/src',
+                      'shared-warp-settings/src', 'singbox-fmt/src', 'singbox-config/src',
+                      'singbox-subscription/src'):
+        files.update(path.name for path in (ROOT / directory).rglob('*.kt')
+                     if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*\.kt', path.name))
+    print(format_failure(json.load(sys.stdin), files), flush=True)
+
+
+if __name__ == '__main__':
+    main()

@@ -1,6 +1,7 @@
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import groovy.json.JsonOutput
 import org.gradle.api.tasks.testing.Test
 import org.gradle.api.tasks.testing.TestResult
 
@@ -55,6 +56,33 @@ gradle.rootProject { root ->
             }
             task.afterTest { descriptor, result ->
                 def entry = active.remove(safeClass(descriptor.className) + ':' + methodId(descriptor.name))
+                if (result.resultType == TestResult.ResultType.FAILURE) {
+                    def failure = result.exceptions ? result.exceptions.first() : null
+                    def owner = safeClass(descriptor.className)
+                    def event = [
+                        'class': owner,
+                        method_id: methodId(descriptor.name),
+                        exception: failure?.class?.name,
+                        duration_ms: result.endTime - result.startTime,
+                        frames: (failure?.stackTrace ?: []).take(100).collect {
+                            ['class': it.className, file: it.fileName, line: it.lineNumber]
+                        },
+                    ]
+                    if (owner == 'ru.ozero.desktop.DesktopWindowIconEvidenceTest') {
+                        event.message = (failure?.message ?: '').take(8192)
+                    }
+                    try {
+                        def filter = new File(root.projectDir.parentFile, '.github/scripts/linux-test-diagnostics.py')
+                        def process = new ProcessBuilder('/usr/bin/python3', '-I', '-B', filter.absolutePath)
+                            .redirectError(ProcessBuilder.Redirect.DISCARD).start()
+                        process.outputStream.withWriter('UTF-8') { it.write(JsonOutput.toJson(event)) }
+                        def output = process.inputStream.getText('UTF-8')
+                        if (process.waitFor() == 0) logger.lifecycle(output.trim())
+                        else logger.lifecycle('LINUX_TEST_FAILURE diagnostic=unavailable')
+                    } catch (Exception ignored) {
+                        logger.lifecycle('LINUX_TEST_FAILURE diagnostic=unavailable')
+                    }
+                }
                 if (active.isEmpty()) {
                     record('FINISHED', entry?.getAt(0) ?: safeClass(descriptor.className), entry?.getAt(1) ?: 'unknown')
                 }
