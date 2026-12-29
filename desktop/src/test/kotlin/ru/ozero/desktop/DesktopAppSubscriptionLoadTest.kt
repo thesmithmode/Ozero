@@ -7,8 +7,11 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -77,7 +80,8 @@ class DesktopAppSubscriptionLoadTest {
                 settle()
                 onNodeWithText("Состояние").performClick()
                 settle()
-                onNodeWithText("Не удалось загрузить подписки sing-box.").assertIsDisplayed()
+                onNode(hasText("Не удалось загрузить подписки sing-box.") and hasAnyAncestor(isDialog()))
+                    .assertIsDisplayed()
             }
         }
 

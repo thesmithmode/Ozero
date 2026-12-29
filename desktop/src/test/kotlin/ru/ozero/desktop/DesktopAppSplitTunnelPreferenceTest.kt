@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -7,7 +8,6 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -18,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.settings.DESKTOP_SPLIT_TUNNEL_SCROLL_TAG
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -56,11 +57,14 @@ class DesktopAppSplitTunnelPreferenceTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                setContent { fixture.Content() }
+                val splitTunnelScroll = ScrollState(0)
+                setContent { fixture.Content(splitTunnelScrollState = splitTunnelScroll) }
                 settle()
                 openSplitTunnel()
-                onNodeWithTag("split_tunnel_bypass_lan").assertIsOff()
-                onNodeWithTag("split_tunnel_bypass_lan").performScrollTo().performClick()
+                val bypassLan = onNodeWithTag("split_tunnel_bypass_lan")
+                bypassLan.assertIsOff()
+                scrollToTarget(splitTunnelScroll, DESKTOP_SPLIT_TUNNEL_SCROLL_TAG, bypassLan)
+                bypassLan.performClick()
                 settle()
 
                 onNodeWithTag("split_tunnel_bypass_lan").assertIsOn()
