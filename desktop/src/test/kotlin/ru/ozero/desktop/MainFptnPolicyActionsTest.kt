@@ -9,10 +9,27 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.engines.fptn.FptnDesktopToken
 import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.FptnDesktopServerSelection
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 internal class MainFptnPolicyActionsTest : MainDesktopActionFixture() {
+    @Test
+    fun `token error follows language changes without exposing token`() {
+        with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
+            assertFalse(saveFptnTokenText("fptn:!"))
+            assertEquals("Не удалось прочитать токен FPTN.", fptnImportError)
+            DesktopStrings.SUPPORTED_TAGS.filter(String::isNotEmpty).forEach { tag ->
+                userPreferences = userPreferences.copy(languageTag = tag)
+                assertEquals(DesktopStrings.get("desktop_engine_fptn_invalid", tag), fptnImportError)
+                assertFalse(checkNotNull(fptnImportError).contains("fptn:!"))
+            }
+            userPreferences = userPreferences.copy(languageTag = "ru")
+            assertEquals("Не удалось прочитать токен FPTN.", fptnImportError)
+        }
+    }
+
     @Test
     fun `server selection cannot change during startup or backup restoration`() {
         val first = FptnDesktopServer("First", "first.example", 443, "first-fingerprint", null)
@@ -65,6 +82,7 @@ internal class MainFptnPolicyActionsTest : MainDesktopActionFixture() {
     fun `failed token write preserves the current server and permits a retry`() {
         saveLocalFptnToken()
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             val saved = checkNotNull(fptnRawToken)
             val server = selectedFptnServer
             blockWrites(DesktopPaths.current.fptnToken()) {
@@ -104,6 +122,7 @@ internal class MainFptnPolicyActionsTest : MainDesktopActionFixture() {
     fun `cancel and unreadable imports preserve the selected FPTN server and token`() {
         saveLocalFptnToken()
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             val server = checkNotNull(selectedFptnServer)
             val stored = checkNotNull(fptnRawToken)
             val file = home.resolve("import.txt").toFile()

@@ -190,7 +190,7 @@ class DesktopSettingsScreenBranchMatrixTest {
         onNodeWithText("Отмена").performClick()
         onNodeWithTag("singbox_advanced_back").performClick()
         verifySubscriptionDiagnostics(groups)
-        verifySubscriptionErrorMessages()
+        verifySubscriptionErrorMessages(groups.filter { it.lastRefreshErrorCode != null })
 
         onNodeWithText("Обновить все").assertDoesNotExist()
         busyGroupId = AUTO_SUBSCRIPTIONS_REFRESH_ID
@@ -204,6 +204,7 @@ class DesktopSettingsScreenBranchMatrixTest {
         busyGroupId = null
         selectedProfileId = "main-profile"
         waitForIdle()
+        toggleSingboxGroup("chain-source")
         singboxText("Main profile").assertIsSelected().assertIsEnabled()
         singboxText("Звено 1").assertExists()
         openSingboxAdvancedMenu()
@@ -251,17 +252,20 @@ class DesktopSettingsScreenBranchMatrixTest {
         onNodeWithTag("singbox_advanced_more_button").performClick()
     }
 
-    private fun ComposeUiTest.verifySubscriptionErrorMessages() {
+    private fun ComposeUiTest.verifySubscriptionErrorMessages(groups: List<DesktopSubscriptionGroup>) {
         listOf(
-            "Не удалось проверить TLS-сертификат подписки.",
-            "Истекло время ожидания ответа подписки.",
-            "Не удалось найти сервер подписки.",
-            "Сервер подписки вернул ошибку HTTP.",
-            "В подписке не найдены поддерживаемые серверы.",
-            "Ответ подписки превышает допустимый размер.",
-            "URL подписки некорректен.",
-            "Не удалось обновить подписку.",
-        ).forEach { singboxText(it).assertExists() }
+            "сертификат TLS не прошёл проверку",
+            "сервер не ответил вовремя",
+            "адрес сервера не найден",
+            "сервер вернул ошибку HTTP",
+            "не найдено поддерживаемых серверов",
+            "ответ подписки слишком большой",
+            "некорректный URL подписки",
+            "неизвестная ошибка",
+        ).forEachIndexed { index, message ->
+            toggleSingboxGroup(groups[index].id)
+            singboxText("Ошибка обновления: $message").assertExists()
+        }
         onNodeWithText(
             "Пропущено серверов, не поддерживаемых desktop-версией sing-box:",
             substring = true,

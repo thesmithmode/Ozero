@@ -47,6 +47,7 @@ internal class MainProxySettingsPersistenceTest : MainDesktopActionFixture() {
     @Test
     fun `changing transport cannot erase a profile changed on disk or an unreadable profile`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             assertNull(masqueSettings.profile)
             val recovered = saveLocalMasqueProfile()
             saveMasqueTransport(MasqueTransport.H3)
@@ -68,6 +69,7 @@ internal class MainProxySettingsPersistenceTest : MainDesktopActionFixture() {
     fun `MASQUE clear failure keeps the registered profile until a successful retry`() {
         val profile = saveLocalMasqueProfile()
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             val original = masqueSettings
             blockWrites(DesktopPaths.current.masqueProfile()) {
                 clearMasqueProfile()
@@ -89,6 +91,7 @@ internal class MainProxySettingsPersistenceTest : MainDesktopActionFixture() {
     fun `MASQUE transport is committed only after the profile store accepts it`() {
         saveLocalMasqueProfile()
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             val original = masqueSettings
             blockWrites(DesktopPaths.current.masqueProfile()) {
                 saveMasqueTransport(MasqueTransport.H3)

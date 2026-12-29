@@ -12,6 +12,9 @@ import ru.ozero.singboxconfig.ConfigBuilder
 import ru.ozero.singboxfmt.normalizeSingboxUtlsFingerprint
 import ru.ozero.singboxfmt.filterSingboxAutomaticProfilesByGroup
 
+internal typealias DesktopSingboxCandidate = Pair<String, DesktopSubscriptionProfile>
+internal typealias DesktopSingboxCandidateOrder = (List<DesktopSingboxCandidate>, Boolean) -> List<DesktopSingboxCandidate>
+
 internal data class DesktopSingboxAutomaticPlan(
     val profile: SingboxDesktopProfile,
     val candidateCount: Int,
@@ -38,7 +41,13 @@ internal class DesktopSingboxAutomaticCatalog {
         groupId: String? = null,
         excludedCountries: Set<String> = emptySet(),
         excludedCountriesByGroup: Map<String, Set<String>> = emptyMap(),
+        order: DesktopSingboxCandidateOrder? = null,
     ): Result<DesktopSingboxAutomaticPlan> {
+        if (order != null) return runCatching {
+            createDesktopSingboxAutomaticPlan(
+                groups, wrapperIds, ipv6Enabled, groupId, excludedCountries, excludedCountriesByGroup, order,
+            )
+        }
         snapshot?.takeIf {
             it.groups === groups &&
                 it.wrapperIds == wrapperIds &&
@@ -66,6 +75,7 @@ internal fun createDesktopSingboxAutomaticPlan(
     groupId: String? = null,
     excludedCountries: Set<String> = emptySet(),
     excludedCountriesByGroup: Map<String, Set<String>> = emptyMap(),
+    order: DesktopSingboxCandidateOrder? = null,
 ): DesktopSingboxAutomaticPlan {
     val profiles = groups.sortedBy(DesktopSubscriptionGroup::userOrder)
         .flatMap(DesktopSubscriptionGroup::profiles)
@@ -91,8 +101,14 @@ internal fun createDesktopSingboxAutomaticPlan(
     }
     val filtered = filterSingboxAutomaticProfilesByGroup(
         eligible, groupId, exclusions, Int.MAX_VALUE, { it.first }, { it.second.name },
-    ).map { it.second }
-    val candidates = boundedAutomaticCandidates(filtered, wrapperIds, wrapperKeys, wrappers.size, budgets, ipv6Enabled)
+    )
+    fun bounded(nodes: List<DesktopSingboxCandidate>) = boundedAutomaticCandidates(
+        nodes.map { it.second }, wrapperIds, wrapperKeys, wrappers.size, budgets, ipv6Enabled,
+    )
+    val ordered = order?.invoke(filtered, ipv6Enabled) ?: filtered
+    val candidates = bounded(ordered).ifEmpty {
+        if (ordered.size < filtered.size) bounded(filtered) else emptyList()
+    }
     require(candidates.isNotEmpty()) { "Нет доступных серверов подписок для авто-выбора sing-box." }
     val config = ConfigBuilder.buildCachedAutoProxyConfig(
         candidates,

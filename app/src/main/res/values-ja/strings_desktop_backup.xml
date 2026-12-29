@@ -1,0 +1,37 @@
+<resources>
+    <string name="desktop_logs_copied">ログをクリップボードにコピーしました。</string>
+    <string name="desktop_logs_copy_failed">ログをコピーできませんでした。</string>
+    <string name="desktop_logs_exported">ログファイルを保存しました。</string>
+    <string name="desktop_logs_export_failed">ログファイルを保存できませんでした。</string>
+    <string name="desktop_logs_write_failed">このデバイスにログを保存できませんでした。</string>
+    <string name="desktop_logs_read_failed">このデバイスのログを読み取れませんでした。</string>
+    <string name="desktop_logs_clear_failed">このデバイスのログを消去できませんでした。</string>
+    <string name="desktop_backup_interrupted">バックアップ処理が中断されました。</string>
+    <string name="desktop_backup_wait_subscriptions">購読の更新が完了してから設定をエクスポートしてください。</string>
+    <string name="desktop_backup_wait_profiles">プロファイルの変更が完了してから設定をエクスポートしてください。</string>
+    <string name="desktop_backup_wait_import">%1$s のインポートが完了してから復元してください。</string>
+    <string name="desktop_backup_wait_operations">VPN と購読のすべての操作を完了してから復元してください。</string>
+    <string name="desktop_backup_singbox_failed">保存済みの sing-box プロファイルを読み取れませんでした。</string>
+    <string name="desktop_backup_saved">暗号化したバックアップを保存しました。</string>
+    <string name="desktop_backup_save_failed">バックアップを作成できませんでした。パスワードと保存先を確認してください。</string>
+    <string name="desktop_backup_unreadable">%1$sを読み取れなかったため、バックアップは作成されませんでした。</string>
+    <string name="desktop_backup_source_app">アプリの設定</string>
+    <string name="desktop_backup_source_subscriptions">購読情報</string>
+    <string name="desktop_backup_source_singbox">保存済みの sing-box プロファイル</string>
+    <string name="desktop_backup_source_routing">ルーティングルール</string>
+    <string name="desktop_backup_source_warp">WARP プロファイル</string>
+    <string name="desktop_backup_source_fptn">FPTN トークン</string>
+    <string name="desktop_backup_source_masque">MASQUE 設定</string>
+    <string name="desktop_backup_source_gfvpn">gfVPN 設定</string>
+    <string name="desktop_backup_source_byedpi">ByeDPI 設定</string>
+    <string name="desktop_backup_restored">バックアップを復元しました。</string>
+    <string name="desktop_backup_core_fptn">設定、WARP、FPTN、sing-box</string>
+    <string name="desktop_backup_core_legacy">設定、WARP、sing-box</string>
+    <string name="desktop_backup_applied">復元済み：%1$s。</string>
+    <string name="desktop_backup_missing_gfvpn">ファイルに保存済みの gfVPN 設定がありません。現在の gfVPN 設定は変更されていません。</string>
+    <string name="desktop_backup_absent">ファイルにない項目：%1$s。</string>
+    <string name="desktop_backup_none_selected">選択したカテゴリはファイルにありません。現在の設定は変更されていません。</string>
+    <string name="desktop_backup_write_failed">設定を書き込めませんでした。以前の設定は保持されています。</string>
+    <string name="desktop_backup_rollback_failed">インポートが中断され、設定のロールバックも完了しませんでした。アプリを再起動して保存済みの設定を確認してください。</string>
+    <string name="desktop_backup_restore_failed">バックアップを復元できませんでした。ファイルとパスワードを確認してください。</string>
+</resources>

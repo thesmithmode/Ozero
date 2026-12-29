@@ -1,0 +1,37 @@
+<resources>
+    <string name="desktop_action_subscriptions_load">sing-box の購読を読み込めませんでした。</string>
+    <string name="desktop_action_profile_busy">sing-box プロファイルを変更する前に、操作の完了を待って VPN を切断してください。</string>
+    <string name="desktop_action_profile_selection_changed">プロファイルの選択が変更されました。もう一度選択してください。</string>
+    <string name="desktop_action_profile_local_unavailable">保存済みのローカルプロファイルが変更されたか、利用できません。</string>
+    <string name="desktop_action_profile_selection_save">選択したプロファイルをデスクトップ設定に保存できませんでした。</string>
+    <string name="desktop_action_chain_limit">チェーンに含められるノードは最大 %1$d 個です。</string>
+    <string name="desktop_action_chain_add_no_route">ノードの追加後、自動選択に利用できるルートがありません。</string>
+    <string name="desktop_action_chain_change_no_route">チェーンの変更後、自動選択に利用できるルートがありません。</string>
+    <string name="desktop_action_chain_save">sing-box チェーンを保存できませんでした。</string>
+    <string name="desktop_action_server_order_save">sing-box サーバーの順序を保存できませんでした。</string>
+    <string name="desktop_action_subscription_save_safe">更新したサブスクリプションを安全に保存できませんでした。</string>
+    <string name="desktop_action_subscription_selection_changed">サブスクリプションのサーバーが変更されました。sing-box の選択を更新してください。</string>
+    <string name="desktop_action_subscriptions_auto_refresh_failed">%2$d 件中 %1$d 件のサブスクリプションを自動更新できませんでした。</string>
+    <string name="desktop_action_subscriptions_refresh_failed">%2$d 件中 %1$d 件のサブスクリプションを更新できませんでした。</string>
+    <string name="desktop_action_subscriptions_save_safe">更新したサブスクリプションを安全に保存できませんでした。</string>
+    <string name="desktop_action_subscriptions_defaults_save">既定の sing-box サブスクリプションを保存できませんでした。</string>
+    <string name="desktop_action_subscription_url_invalid">http:// または https:// で始まる完全なサブスクリプション URL を入力してください。</string>
+    <string name="desktop_action_subscription_save_invalid">サブスクリプションを保存できませんでした。名前と URL を確認してください。</string>
+    <string name="desktop_action_subscription_source_unavailable">ソースは利用できなくなりました。</string>
+    <string name="desktop_action_subscription_selection_reset">変更されたサブスクリプションの選択をリセットできませんでした。</string>
+    <string name="desktop_action_chain_deleted_profiles_clear">削除されたプロファイルを sing-box チェーンから取り除けませんでした。</string>
+    <string name="desktop_action_subscription_delete">サブスクリプションを削除できませんでした。</string>
+    <string name="desktop_action_subscriptions_order_save">サブスクリプションの順序を変更できませんでした。</string>
+    <string name="desktop_action_subscription_tls_save">TLS 設定を保存できませんでした。</string>
+    <string name="desktop_action_subscription_tls_verify">TLS 検証を有効にできませんでした。</string>
+    <string name="desktop_action_subscription_auto_refresh_save">サブスクリプションの自動更新を保存できませんでした。</string>
+    <string name="desktop_action_subscription_server_changed">サブスクリプションのサーバーが変更または削除されました。もう一度選択してください。</string>
+    <string name="desktop_action_subscription_server_unsupported">このサブスクリプションサーバーはデスクトップでサポートされていません。</string>
+    <string name="desktop_action_subscription_disconnect_first">サブスクリプションのサーバーを変更する前に sing-box を切断してください。</string>
+    <string name="desktop_action_connection_finished">接続試行はすでに終了しました。接続状態を確認してください。</string>
+    <string name="desktop_action_proxy_stop_failed">ローカルプロキシを停止できませんでした。もう一度切断してください。</string>
+    <string name="desktop_action_urnetwork_disconnect_failed">URnetwork を切断できませんでした。</string>
+    <string name="desktop_action_engine_save">選択したエンジンをデスクトップ設定に保存できませんでした。</string>
+    <string name="desktop_action_ipv6_save">IPv6 設定を保存できませんでした。</string>
+    <string name="desktop_action_autoconnect_unavailable">自動接続に失敗しました。選択したエンジンとプロファイルを設定してください。</string>
+</resources>

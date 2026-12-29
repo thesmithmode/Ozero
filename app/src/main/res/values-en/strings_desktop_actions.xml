@@ -1,0 +1,37 @@
+<resources>
+    <string name="desktop_action_subscriptions_load">Could not load sing-box subscriptions.</string>
+    <string name="desktop_action_profile_busy">Wait for the operation to finish and disconnect the VPN before changing the sing-box profile.</string>
+    <string name="desktop_action_profile_selection_changed">The profile selection changed. Select the profile again.</string>
+    <string name="desktop_action_profile_local_unavailable">The saved local profile changed or is unavailable.</string>
+    <string name="desktop_action_profile_selection_save">Could not save the selected profile in desktop settings.</string>
+    <string name="desktop_action_chain_limit">The chain can contain at most %1$d nodes.</string>
+    <string name="desktop_action_chain_add_no_route">No route is available for automatic selection after adding the chain node.</string>
+    <string name="desktop_action_chain_change_no_route">No route is available for automatic selection after changing the chain.</string>
+    <string name="desktop_action_chain_save">Could not save the sing-box chain.</string>
+    <string name="desktop_action_server_order_save">Could not save the sing-box server order.</string>
+    <string name="desktop_action_subscription_save_safe">Could not safely save the refreshed subscription.</string>
+    <string name="desktop_action_subscription_selection_changed">Update the sing-box selection: the subscription server changed.</string>
+    <string name="desktop_action_subscriptions_auto_refresh_failed">Could not automatically refresh %1$d of %2$d subscriptions.</string>
+    <string name="desktop_action_subscriptions_refresh_failed">Could not refresh %1$d of %2$d subscriptions.</string>
+    <string name="desktop_action_subscriptions_save_safe">Could not safely save the refreshed subscriptions.</string>
+    <string name="desktop_action_subscriptions_defaults_save">Could not save the default sing-box subscriptions.</string>
+    <string name="desktop_action_subscription_url_invalid">Enter a complete subscription URL starting with http:// or https://.</string>
+    <string name="desktop_action_subscription_save_invalid">Could not save the subscription. Check the name and URL.</string>
+    <string name="desktop_action_subscription_source_unavailable">The source is no longer available.</string>
+    <string name="desktop_action_subscription_selection_reset">Could not reset the selection for the changed subscription.</string>
+    <string name="desktop_action_chain_deleted_profiles_clear">Could not remove deleted profiles from the sing-box chain.</string>
+    <string name="desktop_action_subscription_delete">Could not delete the subscription.</string>
+    <string name="desktop_action_subscriptions_order_save">Could not change the subscription order.</string>
+    <string name="desktop_action_subscription_tls_save">Could not save the TLS setting.</string>
+    <string name="desktop_action_subscription_tls_verify">Could not enable TLS verification.</string>
+    <string name="desktop_action_subscription_auto_refresh_save">Could not save automatic subscription refresh.</string>
+    <string name="desktop_action_subscription_server_changed">The subscription server changed or was deleted. Select it again.</string>
+    <string name="desktop_action_subscription_server_unsupported">This subscription server is not supported on desktop.</string>
+    <string name="desktop_action_subscription_disconnect_first">Disconnect sing-box before changing the subscription server.</string>
+    <string name="desktop_action_connection_finished">The connection attempt has already finished; check the connection status.</string>
+    <string name="desktop_action_proxy_stop_failed">Could not stop the local proxy. Try disconnecting again.</string>
+    <string name="desktop_action_urnetwork_disconnect_failed">Could not disconnect URnetwork.</string>
+    <string name="desktop_action_engine_save">Could not save the selected engine in desktop settings.</string>
+    <string name="desktop_action_ipv6_save">Could not save the IPv6 setting.</string>
+    <string name="desktop_action_autoconnect_unavailable">Automatic connection failed: configure the selected engine and its profile.</string>
+</resources>

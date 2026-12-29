@@ -1,0 +1,33 @@
+<resources>
+    <string name="desktop_singbox_local_profile">الملف المحلي</string>
+    <string name="desktop_singbox_local_unavailable">الملف المحلي غير متاح.</string>
+    <string name="desktop_singbox_selected_unavailable">ملف sing-box المحدد سابقًا غير متاح. استورد JSON أو اختر خادم اشتراك.</string>
+    <string name="desktop_singbox_status">الحالة</string>
+    <string name="desktop_singbox_refresh_all">جارٍ تحديث جميع الاشتراكات…</string>
+    <string name="desktop_singbox_refresh_auto">جارٍ تحديث الاشتراكات تلقائيًا…</string>
+    <string name="desktop_singbox_chain_primary">اختر أولاً ملف اشتراك رئيسيًا قبل إعداد السلسلة.</string>
+    <string name="desktop_singbox_chain_limit">تم بلوغ الحد البالغ %1$d عقد.</string>
+    <string name="desktop_singbox_chain_missing">لم تعد بعض العقد موجودة في الاشتراكات. حدّث الاشتراك أو أزلها صراحة لتغيير المسار.</string>
+    <string name="desktop_singbox_save_subscription">حفظ الاشتراك</string>
+    <string name="desktop_singbox_source_changed">تغير الاشتراك أو حُذف. ألغِ التعديل وافتح المصدر مجددًا.</string>
+    <string name="desktop_singbox_delete_source">سيُحذف المصدر «%1$s» وخوادمه المحفوظة.</string>
+    <string name="desktop_singbox_tls_title">تعطيل التحقق من TLS؟</string>
+    <string name="desktop_singbox_tls_warning">تعذر التحقق من شهادة المصدر. تابع فقط إذا كنت تثق بهذا العنوان. قد يتم اعتراض حركة المرور إلى خادم الاشتراك.</string>
+    <string name="desktop_singbox_tls_confirm">الثقة وإعادة المحاولة</string>
+    <string name="desktop_singbox_unavailable_node">العقدة غير المتاحة %1$d</string>
+    <string name="desktop_singbox_details">التفاصيل</string>
+    <string name="desktop_singbox_move_up">نقل لأعلى</string>
+    <string name="desktop_singbox_move_down">نقل لأسفل</string>
+    <string name="desktop_singbox_auto_disable">تعطيل التحديث التلقائي</string>
+    <string name="desktop_singbox_auto_enable">تفعيل التحديث التلقائي</string>
+    <string name="desktop_singbox_selection_saved">تم حفظ الاختيار</string>
+    <string name="desktop_singbox_save_selected">حفظ الملف المحدد</string>
+    <string name="desktop_singbox_export">تصدير ملف JSON</string>
+    <string name="desktop_singbox_export_error">تعذر تصدير الملف. اختر موقعًا متاحًا وحاول مجددًا.</string>
+    <string name="desktop_singbox_export_done">تم تصدير ملف JSON.</string>
+    <string name="desktop_singbox_export_title">تصدير ملف sing-box؟</string>
+    <string name="desktop_singbox_export_warning">يحتوي ملف JSON على عناوين الخوادم وبيانات المصادقة. احتفظ به في مكان آمن.</string>
+    <string name="desktop_singbox_choose_file">اختيار ملف</string>
+    <string name="desktop_singbox_export_dialog_title">تصدير ملف sing-box</string>
+    <string name="desktop_singbox_export_filter">ملف sing-box (*.json)</string>
+</resources>

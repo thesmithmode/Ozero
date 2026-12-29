@@ -104,6 +104,7 @@ internal class MainSubscriptionPersistenceBoundaryTest : MainDesktopActionFixtur
     @Test
     fun `failed durable source addition never publishes a source or starts its request`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             val original = listOf(source("stable.example"))
             subscriptionGroups = original
             subscriptionStore.save(original)
@@ -178,6 +179,7 @@ internal class MainSubscriptionPersistenceBoundaryTest : MainDesktopActionFixtur
     @Test
     fun `automatic mode refuses a chain that consumes the only remaining candidate`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             val group = source("only.example")
             subscriptionGroups = listOf(group)
             subscriptionStore.save(subscriptionGroups)

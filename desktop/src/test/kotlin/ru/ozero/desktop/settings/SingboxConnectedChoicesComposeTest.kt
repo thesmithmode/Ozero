@@ -61,6 +61,7 @@ class SingboxConnectedChoicesComposeTest {
                 }
             }
         }
+        toggleSingboxGroup(group.id)
         onNodeWithTag("singbox_bye_dpi_chain").assertIsNotEnabled()
         onNodeWithTag("singbox_auto_mode_item").assertIsEnabled()
         onNodeWithTag("singbox_chain_add").assertIsEnabled()

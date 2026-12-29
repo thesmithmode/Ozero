@@ -16,9 +16,7 @@ import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
-import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.settings.DesktopEngineOption
-import ru.ozero.desktop.settings.DesktopGfVpnController
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
@@ -38,7 +36,7 @@ internal class MainConnectActionsTest : MainDesktopActionFixture() {
     fun `empty gfVPN reports missing input without leaving home for manual and auto connection`() {
         with(desktop) {
             assumeTrue(gfVpnController.supported)
-            userPreferences = userPreferences.copy(manualEngineId = DesktopEngineOption.GFVPN.name)
+            userPreferences = userPreferences.copy(manualEngineId = DesktopEngineOption.GFVPN.name, languageTag = "ru")
             navigationState.openTab(DesktopTab.Home)
 
             connectDesktopEngine()
@@ -106,18 +104,21 @@ internal class MainConnectActionsTest : MainDesktopActionFixture() {
     @Test
     fun `per engine actions expose setup failures and release the pending flag`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             connectGfVpn()
             awaitUi { gfVpnError != null }
             val reason = if (gfVpnController.supported) {
-                DesktopGfVpnController.MISSING_NODES_MESSAGE
+                "Добавьте ссылку на сервер или подписку gfVPN перед подключением."
             } else {
-                GfVpnV2Runtime.UNSUPPORTED_MESSAGE
+                "gfVPN v2 на ПК пока доступен только в Linux x64 / Windows x64"
             }
             assertEquals(reason, gfVpnError)
             connectFptn()
             awaitUi { fptnConnectionError != null }
             assertEquals(null, fptnImportError)
             assertEquals("Импортируйте токен и выберите сервер FPTN перед подключением.", fptnConnectionError)
+            userPreferences = userPreferences.copy(languageTag = "en")
+            assertEquals("Import a token and select an FPTN server before connecting.", fptnConnectionError)
             connectByeDpi()
             awaitUi { !byeDpiOperationPending && byeDpiFailure != null }
             assertEquals("Offline ByeDPI", byeDpiFailure)
@@ -131,6 +132,7 @@ internal class MainConnectActionsTest : MainDesktopActionFixture() {
 
     @Test
     fun `duplicate connect clicks report rejection without taking ownership away from the original switch`() {
+        desktop.userPreferences = desktop.userPreferences.copy(languageTag = "ru")
         val messages = mapOf(
             "GFVPN" to "Не удалось подключить gfVPN.",
             "FPTN" to "Другое переключение уже выполняется.",
@@ -157,11 +159,19 @@ internal class MainConnectActionsTest : MainDesktopActionFixture() {
         desktop.switchSessionsByOwner["POLICY"] = DesktopEngineSwitch.Session(
             readState = { State.VERIFIED },
             cancelStart = { error("Session already started") },
-            stop = { throw IOException("offline cleanup failed") },
+            stop = { throw IOException("offline cleanup failed /home/private/token.json?key=secret") },
         )
         connect(id)
         awaitUi { errorFor(id) != null }
-        assertTrue(checkNotNull(desktop.errorFor(id)).contains("offline cleanup failed"))
+        if (id == "GFVPN") {
+            desktop.userPreferences = desktop.userPreferences.copy(languageTag = "en")
+            assertEquals("Could not connect to gfVPN.", desktop.errorFor(id))
+        } else {
+            desktop.userPreferences = desktop.userPreferences.copy(languageTag = "en")
+            assertEquals("Could not disconnect the previous VPN session. Try disconnecting again.", desktop.errorFor(id))
+            desktop.userPreferences = desktop.userPreferences.copy(languageTag = "ru")
+            assertEquals("Не удалось отключить прежний VPN-сеанс. Повторите отключение.", desktop.errorFor(id))
+        }
         assertFalse(desktop.byeDpiOperationPending)
         assertNull(desktop.policyRuntime.currentPolicySession)
     }
@@ -183,9 +193,12 @@ internal class MainConnectActionsTest : MainDesktopActionFixture() {
                 start = { result },
             )
             try {
+                userPreferences = userPreferences.copy(languageTag = "ru")
                 connectDesktopEngine()
                 awaitUi { !autoConnectPending }
                 assertEquals("Auto-подключение уже выполняется.", profileError)
+                userPreferences = userPreferences.copy(languageTag = "en")
+                assertEquals("Auto connection is already in progress.", profileError)
                 assertFalse(first.isDone)
             } finally {
                 result.complete(DesktopEngineStartOutcome.Cancelled)

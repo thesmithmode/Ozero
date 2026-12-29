@@ -19,9 +19,34 @@ import ru.ozero.app.ui.settings.engines.SingboxAdvancedLabels
 import ru.ozero.app.ui.settings.engines.SingboxAdvancedScreen
 import ru.ozero.app.ui.settings.engines.SingboxAdvancedState
 import ru.ozero.desktop.OzeroDesktopTheme
+import ru.ozero.singboxfmt.BuiltinSubscriptionPolicy
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopSingboxPresetsTest {
+    @Test
+    fun `manual restore matches normalized URLs and does not duplicate presets`() {
+        val presets = listOf(
+            DesktopSingboxPresetGroup("a", " https://a.example/sub "),
+            DesktopSingboxPresetGroup("duplicate", "https://a.example/sub"),
+            DesktopSingboxPresetGroup("b", "https://b.example/sub"),
+        )
+        val existing = listOf(DesktopSubscriptionGroup(id = "a", name = "a", url = "https://a.example/sub"))
+        assertEquals(listOf(presets.last()), DesktopSingboxPresets.missing(existing, presets))
+        assertEquals(listOf(presets.first(), presets.last()), DesktopSingboxPresets.missing(emptyList(), presets))
+    }
+
+    @Test
+    fun `new preset is seeded while a previously added preset remains deleted`() {
+        val presets = listOf(
+            DesktopSingboxPresetGroup("old", "https://old.example/sub"),
+            DesktopSingboxPresetGroup("new", "https://new.example/sub"),
+        )
+        val oldKey = requireNotNull(BuiltinSubscriptionPolicy.key(presets.first().url, presets.map { it.url }))
+        val seeded = DesktopSingboxPresets.seedMissing(emptyList(), presets, setOf(oldKey))
+        assertEquals(listOf(presets.last().url), seeded.map { it.url })
+        assertEquals(presets, DesktopSingboxPresets.missing(emptyList(), presets))
+    }
+
     @Test
     fun `bundled presets are the Android asset unchanged`() {
         val android = File("../app/src/main/assets/singbox/preset_groups.json").readText()

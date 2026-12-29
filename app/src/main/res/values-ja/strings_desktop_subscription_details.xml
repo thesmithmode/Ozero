@@ -1,0 +1,16 @@
+<resources>
+    <string name="desktop_subscription_source">サブスクリプションの取得元</string>
+    <string name="desktop_subscription_list_limit">（リストの上限）</string>
+    <string name="desktop_subscription_server_count">サーバー数: %1$d</string>
+    <string name="desktop_subscription_updated">更新日時</string>
+    <string name="desktop_subscription_cached_warning">サーバーの更新に失敗したため、前回のデータを表示しています。</string>
+    <string name="desktop_subscription_attempt_success">成功</string>
+    <string name="desktop_subscription_attempt_failure">失敗</string>
+    <string name="desktop_subscription_last_check">最終確認</string>
+    <string name="desktop_subscription_expiry">サブスクリプションの有効期限</string>
+    <string name="desktop_subscription_no_expiry">サブスクリプションの有効期限は指定されていません。</string>
+    <string name="desktop_subscription_tls_retry">証明書を検証せずに再試行</string>
+    <string name="desktop_subscription_tls_disabled">TLS 証明書を検証しない</string>
+    <string name="desktop_subscription_quota_left">残り %1$d MB</string>
+    <string name="desktop_subscription_quota_used">使用済み %1$d MB</string>
+</resources>

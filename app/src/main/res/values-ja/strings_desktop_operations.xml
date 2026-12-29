@@ -1,0 +1,6 @@
+<resources>
+    <string name="desktop_operation_singbox_stop_failed">テスト用 sing-box を停止できませんでした。もう一度停止してください。</string>
+    <string name="desktop_operation_warp_limit">保存済み WARP プロファイルの上限に達しました。</string>
+    <string name="desktop_operation_warp_registration_failed">WARP 設定を取得できませんでした。取得元が利用できないか、無効なプロファイルを返しました。</string>
+    <string name="desktop_operation_warp_public_registration_failed">公開ジェネレーターから WARP 設定を取得できませんでした。</string>
+</resources>

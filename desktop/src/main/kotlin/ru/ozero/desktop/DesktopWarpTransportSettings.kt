@@ -21,9 +21,9 @@ internal fun DesktopAppState.AppSettingsWarpTransports(modifier: Modifier) {
         applyAllowed = !desktopBackupBusy,
         onApply = { choice ->
             val target = if (choice == WarpMasqueChoice.MASQUE) DesktopEngineOption.MASQUE else DesktopEngineOption.WARP
-            savePreferenceChange(
+            saveLocalizedPreferenceChange(
                 userPreferences.copy(warpTransportId = target.name),
-                "Не удалось сохранить выбранный движок в настройках ПК.",
+                "desktop_action_engine_save",
             )
         },
         saveError = profileSaveError,

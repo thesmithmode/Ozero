@@ -18,6 +18,7 @@ internal class MainSubscriptionActionsTest : MainDesktopActionFixture() {
     @Test
     fun `unknown and busy sources cannot start a second request or change storage`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             subscriptionGroups = groups
             saveSingboxProfileSelection()
             refreshSubscription("missing", null)
@@ -105,6 +106,7 @@ internal class MainSubscriptionActionsTest : MainDesktopActionFixture() {
     @Test
     fun `moves respect boundaries and leave order unchanged after a failed write`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             subscriptionGroups = groups
             moveSubscription("missing", 1)
             moveSubscription(first.id, -1)
@@ -177,6 +179,7 @@ internal class MainSubscriptionActionsTest : MainDesktopActionFixture() {
     @Test
     fun `changing a profile requires a completely idle connection and a parseable profile`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             val idle = connectionSnapshot
             val selected = first.profiles.first()
             val transitions = listOf(
@@ -204,6 +207,7 @@ internal class MainSubscriptionActionsTest : MainDesktopActionFixture() {
     @Test
     fun `a removed selected endpoint cannot reconnect even if its preference cannot be cleared`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             subscriptionGroups = groups
             subscriptionStore.save(groups)
             val removed = first.profiles.first()
@@ -316,6 +320,7 @@ internal class MainSubscriptionActionsTest : MainDesktopActionFixture() {
     fun `saved preview is rejected when another profile is already active or the saved file disappears`() {
         val candidate = SingboxDesktopProfile.parse(first.profiles.first().profileJson)
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             singboxProfileStore.save(candidate)
             val initialPreferences = userPreferences
             profile = candidate

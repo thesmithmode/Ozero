@@ -6,11 +6,37 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.settings.DEFAULT_FPTN_SNI_DOMAIN
 import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopStrings
 
 internal class DesktopEngineSettingsEditorRecoveryTest : MainDesktopActionFixture() {
     @Test
+    fun `SNI validation and save errors follow language without changing saved preferences`() {
+        with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
+            val savedDomain = userPreferences.fptnSniDomain
+            updateFptnSni("bad domain")
+            DesktopStrings.SUPPORTED_TAGS.filter(String::isNotEmpty).forEach { tag ->
+                userPreferences = userPreferences.copy(languageTag = tag)
+                assertEquals(DesktopStrings.get("desktop_engine_fptn_sni_invalid", tag), fptnSniError)
+                assertEquals(savedDomain, userPreferences.fptnSniDomain)
+            }
+            blockWrites(DesktopPaths.current.preferences()) {
+                updateFptnSni("valid.example")
+                DesktopStrings.SUPPORTED_TAGS.filter(String::isNotEmpty).forEach { tag ->
+                    userPreferences = userPreferences.copy(languageTag = tag)
+                    assertEquals(DesktopStrings.get("desktop_engine_fptn_sni_save", tag), fptnSniError)
+                    assertEquals(savedDomain, userPreferences.fptnSniDomain)
+                }
+            }
+            userPreferences = userPreferences.copy(languageTag = "ru")
+            assertEquals("Не удалось сохранить домен SNI. Предыдущее значение сохранено.", fptnSniError)
+        }
+    }
+
+    @Test
     fun `invalid and unsaved SNI drafts leave the last saved value intact`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             updateFptnSni(" first.example ")
             val saved = userPreferences
             assertEquals("first.example", fptnSni)
@@ -41,6 +67,7 @@ internal class DesktopEngineSettingsEditorRecoveryTest : MainDesktopActionFixtur
     @Test
     fun `failed MASQUE priority changes preserve preferences and can be retried`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             val original = userPreferences
             blockWrites(DesktopPaths.current.preferences()) {
                 setMasqueAutoEnabled(true)
@@ -66,6 +93,7 @@ internal class DesktopEngineSettingsEditorRecoveryTest : MainDesktopActionFixtur
     @Test
     fun `transport changes are ignored during registration and failures preserve the previous setting`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             val original = masqueSettings
             masqueBusy = true
             saveMasqueTransport(MasqueTransport.H2)

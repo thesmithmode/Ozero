@@ -1,0 +1,27 @@
+<resources>
+    <string name="desktop_pref_language">Не удалось сохранить язык интерфейса.</string>
+    <string name="desktop_pref_auto_order">Не удалось сохранить порядок Auto-режима.</string>
+    <string name="desktop_pref_opera_auto">Не удалось сохранить Auto-приоритет Opera.</string>
+    <string name="desktop_pref_opera">Не удалось сохранить настройки Opera Proxy.</string>
+    <string name="desktop_pref_ur_mode">Не удалось сохранить настройки режима URnetwork.</string>
+    <string name="desktop_pref_ur_region">Не удалось сохранить регион URnetwork.</string>
+    <string name="ur_mode_save_failed">Не удалось сохранить настройки режима.</string>
+    <string name="ur_location_save_failed">Не удалось сохранить регион.</string>
+    <string name="desktop_pref_probe">Не удалось сохранить таймаут проверки sing-box.</string>
+    <string name="desktop_pref_byedpi_load">Не удалось загрузить параметры ByeDPI.</string>
+    <string name="desktop_pref_byedpi_save">Не удалось сохранить параметры ByeDPI.</string>
+    <string name="desktop_login_save">Не удалось сохранить настройку запуска при входе.</string>
+    <string name="desktop_login_enable">Не удалось включить запуск Ozero при входе.</string>
+    <string name="desktop_login_disable">Не удалось завершить отключение автозапуска Ozero.</string>
+    <string name="desktop_login_retry">Не удалось завершить отключение автозапуска. Повторная проверка при запуске.</string>
+    <string name="desktop_login_changed">Запись автозапуска Ozero изменилась. Она не была удалена.</string>
+    <string name="desktop_login_changed_auto">Запись автозапуска Ozero изменилась. Она не была удалена автоматически.</string>
+    <string name="desktop_login_restore">Не удалось вернуть прежнюю настройку запуска при входе.</string>
+    <string name="desktop_login_intent">Намерение отключить автозапуск изменилось.</string>
+    <string name="desktop_login_mismatch">Запуск при входе не зарегистрирован для текущего Ozero. Проверьте системные настройки автозапуска.</string>
+    <string name="desktop_login_package">Для запуска при входе установите пакет Ozero для Windows или Linux.</string>
+    <string name="desktop_login_platform">Запуск при входе поддерживается только в Windows и Linux.</string>
+    <string name="desktop_login_windows">Это приложение не управляет записью Ozero в разделе Run Windows.</string>
+    <string name="desktop_login_xdg_exists">Для Ozero уже есть сторонняя запись автозапуска XDG.</string>
+    <string name="desktop_login_xdg_unmanaged">Это приложение не управляет записью автозапуска XDG для Ozero.</string>
+</resources>

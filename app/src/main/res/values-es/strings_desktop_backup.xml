@@ -1,0 +1,37 @@
+<resources>
+    <string name="desktop_logs_copied">Registro copiado al portapapeles.</string>
+    <string name="desktop_logs_copy_failed">No se pudo copiar el registro.</string>
+    <string name="desktop_logs_exported">Archivo de registro guardado.</string>
+    <string name="desktop_logs_export_failed">No se pudo guardar el archivo de registro.</string>
+    <string name="desktop_logs_write_failed">No se pudo guardar el registro en este dispositivo.</string>
+    <string name="desktop_logs_read_failed">No se pudo leer el registro en este dispositivo.</string>
+    <string name="desktop_logs_clear_failed">No se pudo borrar el registro en este dispositivo.</string>
+    <string name="desktop_backup_interrupted">Se interrumpió la copia de seguridad.</string>
+    <string name="desktop_backup_wait_subscriptions">Espera a que se actualicen las suscripciones antes de exportar los ajustes.</string>
+    <string name="desktop_backup_wait_profiles">Espera a que terminen los cambios en los perfiles antes de exportar los ajustes.</string>
+    <string name="desktop_backup_wait_import">Espera a que termine la importación de %1$s antes de restaurar la copia.</string>
+    <string name="desktop_backup_wait_operations">Finaliza todas las operaciones de VPN y suscripciones antes de restaurar la copia.</string>
+    <string name="desktop_backup_singbox_failed">No se pudo leer el perfil guardado de sing-box.</string>
+    <string name="desktop_backup_saved">Copia de seguridad cifrada guardada.</string>
+    <string name="desktop_backup_save_failed">No se pudo crear la copia de seguridad. Comprueba la contraseña y la ubicación de destino.</string>
+    <string name="desktop_backup_unreadable">No se pudo leer lo siguiente: %1$s. No se creó la copia de seguridad.</string>
+    <string name="desktop_backup_source_app">ajustes de la aplicación</string>
+    <string name="desktop_backup_source_subscriptions">suscripciones</string>
+    <string name="desktop_backup_source_singbox">perfil guardado de sing-box</string>
+    <string name="desktop_backup_source_routing">reglas de enrutamiento</string>
+    <string name="desktop_backup_source_warp">perfiles de WARP</string>
+    <string name="desktop_backup_source_fptn">token de FPTN</string>
+    <string name="desktop_backup_source_masque">ajustes de MASQUE</string>
+    <string name="desktop_backup_source_gfvpn">ajustes de gfVPN</string>
+    <string name="desktop_backup_source_byedpi">ajustes de ByeDPI</string>
+    <string name="desktop_backup_restored">Copia de seguridad restaurada.</string>
+    <string name="desktop_backup_core_fptn">Ajustes, WARP, FPTN y sing-box</string>
+    <string name="desktop_backup_core_legacy">Ajustes, WARP y sing-box</string>
+    <string name="desktop_backup_applied">Elementos restaurados: %1$s.</string>
+    <string name="desktop_backup_missing_gfvpn">El archivo no contiene ajustes guardados de gfVPN. Los ajustes actuales de gfVPN no han cambiado.</string>
+    <string name="desktop_backup_absent">Falta en el archivo: %1$s.</string>
+    <string name="desktop_backup_none_selected">El archivo no contiene ninguna de las categorías seleccionadas. Los ajustes actuales no han cambiado.</string>
+    <string name="desktop_backup_write_failed">No se pudieron guardar los ajustes. Se conservaron los ajustes anteriores.</string>
+    <string name="desktop_backup_rollback_failed">Se interrumpió la importación y no se terminó de revertir los cambios. Reinicia la aplicación y comprueba los ajustes guardados.</string>
+    <string name="desktop_backup_restore_failed">No se pudo restaurar la copia. Comprueba el archivo y la contraseña.</string>
+</resources>

@@ -28,6 +28,7 @@ internal class DesktopEngineSwitch(
     /** Each reservation is a unique attempt identity, even on a retry of the same engine. */
     class Cancellation internal constructor(val engineId: String) {
         internal var protectedAutoStart: ProtectedAutoStart? = null
+        internal var singboxCandidateOrder: ru.ozero.desktop.engines.singbox.DesktopSingboxCandidateOrder? = null
         private val callbackLock = Any()
         private var cancelCallback: (() -> Unit)? = null
 

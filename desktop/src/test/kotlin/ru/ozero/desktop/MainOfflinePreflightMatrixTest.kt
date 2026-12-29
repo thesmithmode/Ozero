@@ -102,6 +102,7 @@ internal class MainOfflinePreflightMatrixTest : MainOrchestrationFixture() {
         fixture.use {
             // The root fixture uses real host route discovery; this test needs an offline handover.
             val state = fixture.contentState()
+            state.userPreferences = state.userPreferences.copy(languageTag = "ru")
             val chainFailure = "Не удалось собрать цепочку sing-box из выбранных профилей."
             assertNull(state.desktopRoutingSetupFailure("SINGBOX"))
             assertEquals(chainFailure, state.karingStartupSetupFailure("SINGBOX"))

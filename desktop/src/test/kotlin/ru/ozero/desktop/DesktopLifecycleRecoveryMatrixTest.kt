@@ -95,6 +95,7 @@ internal class DesktopLifecycleRecoveryMatrixTest : MainDesktopActionFixture() {
             userPreferences = userPreferences.copy(
                 lastEngineId = SINGBOX_ENGINE_ID,
                 selectedServerId = "sb-${primary.id}",
+                singboxSelectionId = "sb-${primary.id}",
                 singboxChainProfileIds = listOf(wrapper.id),
             )
             assertTrue(resolveConfiguredSingbox(requireChainConfig = false).isSuccess)
@@ -147,6 +148,7 @@ internal class DesktopLifecycleRecoveryMatrixTest : MainDesktopActionFixture() {
     @Test
     fun `transport changes preserve stored settings on failure and recover after file repair`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             saveMasqueTransport(MasqueTransport.H2)
             assertEquals(MasqueTransport.H2, masqueProfileStore.load().transport)
             val previous = masqueSettings

@@ -27,6 +27,7 @@ internal class DesktopSingboxProfileImportResponsivenessTest : MainDesktopAction
         val (previous, selected) = cachedSource("Manual").profiles.map { SingboxDesktopProfile.parse(it.profileJson) }
         val draft = SingboxDesktopProfile.parse(selected.sourceJson)
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             try {
                 SwingUtilities.invokeAndWait {
                     profile = previous

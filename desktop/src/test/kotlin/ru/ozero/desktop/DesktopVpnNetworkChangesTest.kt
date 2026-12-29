@@ -28,6 +28,16 @@ import org.junit.jupiter.api.Test
 
 class DesktopVpnNetworkChangesTest {
     @Test
+    fun `expired evidence cannot establish continuity without a known interface snapshot`() = runBlocking {
+        for (snapshot in listOf(null, emptyList<String>())) {
+            val clock = listOf(0L, 600_000_000_000L).iterator()
+            val events = DesktopVpnNetworkChanges.policyChanges(flowOf(false, false), clock::next) { snapshot }.toList()
+            assertEquals(2, events.size)
+            assertEquals(DesktopVpnNetworkChanges.PolicyEvent.NETWORK_CHANGED, events.last())
+        }
+    }
+
+    @Test
     fun `polling rechecks on interface loss and recovery but not on unchanged snapshots`() = runBlocking {
         val snapshots = listOf(
             listOf("eth0:up"),

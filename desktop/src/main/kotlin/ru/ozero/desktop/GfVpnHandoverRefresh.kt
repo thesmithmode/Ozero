@@ -58,7 +58,7 @@ internal suspend fun DesktopAppState.prepareGfVpnHandoverRefresh(
             else -> {
                 gfVpnStartInputs = gfVpnAttemptInputs()
                 gfVpnPreHandoverRefresh = refresh
-                gfVpnAutoRefreshError = refresh.errors.takeIf { it.isNotEmpty() }?.joinToString("; ")
+                gfVpnAutoRefreshErrorMessage.setGfVpnErrors(refresh.errors)
                 null
             }
         }

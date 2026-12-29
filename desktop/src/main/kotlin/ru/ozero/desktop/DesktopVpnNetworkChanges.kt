@@ -45,14 +45,17 @@ internal object DesktopVpnNetworkChanges {
 
     fun events(): Flow<Unit> = shared.map { Unit }
 
+    enum class PolicyEvent { NETWORK_CHANGED, EVIDENCE_EXPIRED }
+
     /** Route changes invalidate immediately; polling also expires evidence that native monitors cannot observe. */
-    fun policyEvents(): Flow<Unit> = policyChanges(shared, fingerprint = ::interfaceFingerprint).flowOn(Dispatchers.IO)
+    fun policyEvents(): Flow<PolicyEvent> =
+        policyChanges(shared, fingerprint = ::interfaceFingerprint).flowOn(Dispatchers.IO)
 
     internal fun policyChanges(
         changes: Flow<Boolean>,
         nowNanos: () -> Long = System::nanoTime,
         fingerprint: () -> List<String>?,
-    ): Flow<Unit> = flow {
+    ): Flow<PolicyEvent> = flow {
         var lastFingerprint: List<String>? = null
         var lastCheck: Long? = null
         changes.collect { native ->
@@ -61,11 +64,12 @@ internal object DesktopVpnNetworkChanges {
             val now = nowNanos()
             val previous = lastCheck
             val expired = previous == null || now - previous >= MAX_POLICY_EVIDENCE_AGE_NANOS
-            val changed = native || current != lastFingerprint || expired
+            val changed = native || current != lastFingerprint
             lastFingerprint = current
-            if (changed) {
+            if (changed || expired) {
                 lastCheck = now
-                emit(Unit)
+                val invalidate = changed || current.isNullOrEmpty()
+                emit(if (invalidate) PolicyEvent.NETWORK_CHANGED else PolicyEvent.EVIDENCE_EXPIRED)
             }
         }
     }

@@ -1,0 +1,16 @@
+<resources>
+    <string name="desktop_subscription_source">Subscription source</string>
+    <string name="desktop_subscription_list_limit">(list limit)</string>
+    <string name="desktop_subscription_server_count">Servers: %1$d</string>
+    <string name="desktop_subscription_updated">Updated</string>
+    <string name="desktop_subscription_cached_warning">Showing the previous data because the server refresh failed.</string>
+    <string name="desktop_subscription_attempt_success">successful</string>
+    <string name="desktop_subscription_attempt_failure">failed</string>
+    <string name="desktop_subscription_last_check">Last check</string>
+    <string name="desktop_subscription_expiry">Subscription expires</string>
+    <string name="desktop_subscription_no_expiry">Subscription expiry is not specified.</string>
+    <string name="desktop_subscription_tls_retry">Retry without certificate verification</string>
+    <string name="desktop_subscription_tls_disabled">Do not verify the TLS certificate</string>
+    <string name="desktop_subscription_quota_left">%1$d MB left</string>
+    <string name="desktop_subscription_quota_used">%1$d MB used</string>
+</resources>

@@ -14,7 +14,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasClickAction
@@ -202,7 +202,8 @@ internal abstract class MainOrchestrationFixture {
     protected fun ComposeUiTest.singboxText(text: String) = locateSingbox(hasText(text))
 
     protected fun ComposeUiTest.dismissSingboxMenu() {
-        onRoot().performKeyInput {
+        val roots = onAllNodes(isRoot())
+        roots[roots.fetchSemanticsNodes().lastIndex].performKeyInput {
             keyDown(Key.Escape)
             keyUp(Key.Escape)
         }
@@ -225,6 +226,10 @@ internal abstract class MainOrchestrationFixture {
         if (onAllNodes(hasTestTag("singbox_advanced_back")).fetchSemanticsNodes().isNotEmpty()) {
             click(onNodeWithTag("singbox_advanced_back"))
         }
+    }
+
+    protected fun ComposeUiTest.expandGroup(group: DesktopSubscriptionGroup) {
+        click(locateSingbox(hasTestTag("singbox-group-toggle-${group.id}")))
     }
 
     protected fun ComposeUiTest.openGroupDetails(group: DesktopSubscriptionGroup) {

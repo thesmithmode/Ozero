@@ -39,6 +39,7 @@ internal class MainChainStartupTest : MainDesktopActionFixture() {
             userPreferences = userPreferences.copy(
                 lastEngineId = "singbox",
                 selectedServerId = "sb-${servers.first().id}",
+                singboxSelectionId = "sb-${servers.first().id}",
                 singboxChainProfileIds = servers.map { it.id },
                 splitTunnelMode = splitMode,
                 desktopProxyChainEnabled = false,
@@ -84,10 +85,14 @@ internal class MainChainStartupTest : MainDesktopActionFixture() {
     @Test
     fun `manual connect with a missing profile never starts automatic fallback`() {
         with(desktop) {
-            userPreferences = userPreferences.copy(manualEngineId = "SINGBOX", engineAutoPriority = listOf("WARP"))
+            userPreferences = userPreferences.copy(
+                languageTag = "ru", manualEngineId = "SINGBOX", engineAutoPriority = listOf("WARP"),
+            )
             val generation = desktopIpMetadataRequestGeneration.get()
             connectDesktopEngine()
             assertEquals("Импортируйте или выберите профиль Sing-box в его настройках.", profileError)
+            userPreferences = userPreferences.copy(languageTag = "en")
+            assertEquals("Import or select a profile in sing-box settings.", profileError)
             assertFalse(autoConnectPending)
             assertEquals(generation, desktopIpMetadataRequestGeneration.get())
             assertNull(activeEngineId)

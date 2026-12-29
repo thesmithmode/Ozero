@@ -37,31 +37,67 @@ internal class MainExportActionsTest : MainAppContentFixture() {
                 },
             )
         }) { state ->
-            click("Ошибка")
-            click("Экспорт .log")
+            fun exportErrors() {
+                click("Экспорт .log")
+                click(onNodeWithTag("logs_share_level_ERROR"))
+            }
+            fun copyLevel(level: String) {
+                click("Копировать")
+                click(onNodeWithTag("logs_copy_level_$level"))
+            }
+            click(onNodeWithTag("logs_filter_ERROR"))
+            exportErrors()
             assertNull(state.desktopLogActionMessage)
             runOnIdle { state.ui = state.ui.copy(chooseLogExportFile = { throw HeadlessException() }) }
-            click("Экспорт .log")
+            exportErrors()
             onNodeWithText("Не удалось сохранить файл журнала.").assertExists()
-            click("Копировать")
+            copyLevel("ERROR")
             onNodeWithText("Не удалось скопировать журнал.").assertExists()
+            runOnIdle { state.userPreferences = state.userPreferences.copy(languageTag = "en") }
+            settle()
+            onNodeWithText("Could not copy the log.").assertExists()
+            onNodeWithText("Не удалось скопировать журнал.").assertDoesNotExist()
+            runOnIdle { state.userPreferences = state.userPreferences.copy(languageTag = "ru") }
+            settle()
             assertTrue(copied.isEmpty())
             clipboardBusy = false
-            click("Копировать")
+            copyLevel("ERROR")
             onNodeWithText("Журнал скопирован в буфер обмена.").assertExists()
             val filtered = copied.single()
             assertTrue("failed" in filtered)
             assertFalse("ready" in filtered || "private-detail" in filtered)
             runOnIdle { state.ui = state.ui.copy(chooseLogExportFile = { home.toFile() }) }
-            click("Экспорт .log")
+            exportErrors()
             onNodeWithText("Не удалось сохранить файл журнала.").assertExists()
             runOnIdle { state.ui = state.ui.copy(chooseLogExportFile = { output.toFile() }) }
-            click("Экспорт .log")
+            exportErrors()
             onNodeWithText("Файл журнала сохранён.").assertExists()
             assertEquals("$filtered\n", Files.readString(output))
-            click("Копировать всё")
+            copyLevel("TRACE")
             assertEquals(entries.first() + "\n" + filtered, copied.last())
             assertEquals(entries, state.desktopLogEntries)
+        }
+    }
+
+    @Test
+    fun `log file picker receives the selected language each time it opens`() {
+        val languages = mutableListOf<String?>()
+        content(SettingsDestination.Logs, configure = {
+            desktopLogEntries = listOf("2026-12-08T10:00:00Z INFO [WARP] ready")
+            ui = ui.copy(chooseLogExportFile = {
+                languages += it
+                null
+            })
+        }) { state ->
+            runOnIdle { state.userPreferences = state.userPreferences.copy(languageTag = "ru") }
+            settle()
+            click("Экспорт .log")
+            click(onNodeWithTag("logs_share_level_INFO"))
+            runOnIdle { state.userPreferences = state.userPreferences.copy(languageTag = "en") }
+            settle()
+            click("Export .log")
+            click(onNodeWithTag("logs_share_level_INFO"))
+            assertEquals(listOf("ru", "en"), languages)
         }
     }
 
@@ -87,11 +123,11 @@ internal class MainExportActionsTest : MainAppContentFixture() {
             bypass.assertIsOn()
             assertNull(state.splitTunnelError)
             assertEquals(DesktopSplitTunnelMode.BYPASS_LAN, state.preferencesStore.load().splitTunnelMode)
-            click("Экспортировать")
+            click("Экспорт")
             onNodeWithText("Не удалось экспортировать правила маршрутизации.").assertExists()
             assertEquals(policy, state.routingEditor.config)
             runOnIdle { state.ui = state.ui.copy(copyText = { copied = it }) }
-            click("Экспортировать")
+            click("Экспорт")
             onNodeWithText("Не удалось экспортировать правила маршрутизации.").assertDoesNotExist()
             onNodeWithText("JSON правил скопирован в буфер обмена.").assertExists()
             assertEquals(policy, DesktopRoutingConfigJson.fromJson(checkNotNull(copied)))

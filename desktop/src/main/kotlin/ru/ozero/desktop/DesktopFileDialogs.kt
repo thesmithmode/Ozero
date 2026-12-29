@@ -17,8 +17,7 @@ import javax.swing.JTextArea
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
-
-private val systemFiles = DesktopFileDialogs { it.isVisible = true }
+import ru.ozero.desktop.settings.DesktopStrings
 
 /** Disk reads must not occupy the Swing thread, and cancellation must never become an import error. */
 internal suspend fun <T> readDesktopProfileFile(file: File, read: (File) -> T): Result<T> = try {
@@ -29,19 +28,14 @@ internal suspend fun <T> readDesktopProfileFile(file: File, read: (File) -> T): 
     Result.failure(failure)
 }
 
-internal fun chooseFptnTokenFile(): File? = systemFiles.chooseFptnTokenFile()
+internal class DesktopFileDialogs(
+    languageTag: String? = null,
+    private val show: (FileDialog) -> Unit = { it.isVisible = true },
+) {
+    private val tag = DesktopStrings.resolveTag(languageTag)
 
-internal fun chooseSingboxProfileFile(): File? = systemFiles.chooseSingboxProfileFile()
+    private fun title(key: String) = DesktopStrings.get(key, tag)
 
-internal fun chooseDesktopBackupFile(mode: Int): File? = systemFiles.chooseDesktopBackupFile(mode)
-
-internal fun chooseDesktopLogExportFile(): File? = systemFiles.chooseDesktopLogExportFile()
-
-internal fun chooseWarpProfileFile(): File? = systemFiles.chooseWarpProfileFile()
-
-internal fun chooseDesktopBackupFile(save: Boolean): File? = systemFiles.chooseDesktopBackupFile(save)
-
-internal class DesktopFileDialogs(private val show: (FileDialog) -> Unit) {
     private fun select(dialog: FileDialog): File? {
         try {
             show(dialog)
@@ -54,12 +48,12 @@ internal class DesktopFileDialogs(private val show: (FileDialog) -> Unit) {
     }
 
     fun chooseFptnTokenFile(): File? {
-        val dialog = FileDialog(null as Frame?, "Импорт токена FPTN", FileDialog.LOAD)
+        val dialog = FileDialog(null as Frame?, title("desktop_file_fptn"), FileDialog.LOAD)
         return select(dialog)
     }
 
     fun chooseSingboxProfileFile(): File? {
-        val dialog = FileDialog(null as Frame?, "Импорт профиля sing-box", FileDialog.LOAD).apply {
+        val dialog = FileDialog(null as Frame?, title("desktop_file_singbox"), FileDialog.LOAD).apply {
             filenameFilter = FilenameFilter { _, name -> name.endsWith(".json", ignoreCase = true) }
         }
         return select(dialog)
@@ -69,7 +63,7 @@ internal class DesktopFileDialogs(private val show: (FileDialog) -> Unit) {
         val isExport = mode == FileDialog.SAVE
         val dialog = FileDialog(
             null as Frame?,
-            if (isExport) "Экспорт настроек Ozero" else "Восстановление настроек Ozero",
+            title(if (isExport) "desktop_file_export" else "desktop_file_restore"),
             mode,
         ).apply {
             filenameFilter = FilenameFilter { _, name ->
@@ -82,7 +76,7 @@ internal class DesktopFileDialogs(private val show: (FileDialog) -> Unit) {
     }
 
     fun chooseDesktopLogExportFile(): File? {
-        val dialog = FileDialog(null as Frame?, "Экспорт журнала Ozero", FileDialog.SAVE).apply {
+        val dialog = FileDialog(null as Frame?, title("desktop_file_log"), FileDialog.SAVE).apply {
             file = "ozero.log"
             filenameFilter = FilenameFilter { _, name -> name.endsWith(".log", ignoreCase = true) }
         }
@@ -90,7 +84,7 @@ internal class DesktopFileDialogs(private val show: (FileDialog) -> Unit) {
     }
 
     fun chooseWarpProfileFile(): File? {
-        val dialog = FileDialog(null as Frame?, "Импорт WARP .conf", FileDialog.LOAD).apply {
+        val dialog = FileDialog(null as Frame?, title("desktop_file_warp"), FileDialog.LOAD).apply {
             filenameFilter = FilenameFilter { _, name -> name.endsWith(".conf", ignoreCase = true) }
         }
         return select(dialog)
@@ -99,7 +93,7 @@ internal class DesktopFileDialogs(private val show: (FileDialog) -> Unit) {
     fun chooseDesktopBackupFile(save: Boolean): File? {
         val dialog = FileDialog(
             null as Frame?,
-            if (save) "Сохранить резервную копию Ozero" else "Открыть резервную копию Ozero",
+            title(if (save) "desktop_file_save_backup" else "desktop_file_open_backup"),
             if (save) FileDialog.SAVE else FileDialog.LOAD,
         ).apply {
             file = "ozero-backup.ozbk"
@@ -123,10 +117,10 @@ internal interface DesktopBackupDialogLauncher {
     ): Boolean = false
 }
 
-internal object SystemDesktopBackupDialogLauncher : DesktopBackupDialogLauncher {
-    override fun chooseBackupFile(save: Boolean): File? = chooseDesktopBackupFile(save)
+internal class SystemDesktopBackupDialogLauncher(private val language: () -> String?) : DesktopBackupDialogLauncher {
+    override fun chooseBackupFile(save: Boolean): File? = DesktopFileDialogs(language()).chooseDesktopBackupFile(save)
 
-    override fun requestPassword(confirm: Boolean): CharArray? = requestDesktopBackupPassword(confirm)
+    override fun requestPassword(confirm: Boolean): CharArray? = requestDesktopBackupPassword(confirm, language())
 
     override fun confirmImportWarning(
         title: String,
@@ -158,27 +152,45 @@ internal object SystemDesktopBackupDialogLauncher : DesktopBackupDialogLauncher 
     }
 }
 
+private fun passwordDialog(content: Any, title: String, tag: String, error: Boolean): Int {
+    val ok = DesktopStrings.get("warp_rename_ok", tag)
+    val options = if (error) arrayOf(ok) else arrayOf(ok, DesktopStrings.get("backup_cancel", tag))
+    return JOptionPane.showOptionDialog(
+        null, content, title,
+        if (error) JOptionPane.DEFAULT_OPTION else JOptionPane.OK_CANCEL_OPTION,
+        if (error) JOptionPane.ERROR_MESSAGE else JOptionPane.PLAIN_MESSAGE,
+        null, options, ok,
+    )
+}
+
+private fun passwordError(password: CharArray, confirmation: CharArray?): String? = when {
+    password.size !in 12..1024 -> "desktop_password_length"
+    confirmation != null && !password.contentEquals(confirmation) -> "desktop_password_mismatch"
+    else -> null
+}
+
 internal fun requestDesktopBackupPassword(
     confirm: Boolean,
-    prompt: (JPanel, String) -> Int = { panel, title ->
-        JOptionPane.showConfirmDialog(null, panel, title, JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE)
-    },
-    reportError: (String) -> Unit = { message ->
-        JOptionPane.showMessageDialog(null, message, "Не удалось проверить пароль", JOptionPane.ERROR_MESSAGE)
-    },
+    languageTag: String? = null,
+    prompt: ((JPanel, String) -> Int)? = null,
+    reportError: ((String) -> Unit)? = null,
 ): CharArray? {
+    val tag = DesktopStrings.resolveTag(languageTag)
+    fun text(key: String) = DesktopStrings.get(key, tag)
     val passwordField = JPasswordField(24)
     val confirmationField = if (confirm) JPasswordField(24) else null
     val panel = JPanel(GridLayout(if (confirm) 4 else 2, 1, 0, 4)).apply {
-        add(JLabel(if (confirm) "Пароль (не менее 12 символов)" else "Пароль резервной копии"))
+        val label = text(if (confirm) "desktop_password_create" else "desktop_password_open")
+        add(JLabel(label).apply { labelFor = passwordField })
         add(passwordField)
         if (confirmationField != null) {
-            add(JLabel("Повторите пароль"))
+            add(JLabel(text("desktop_password_repeat")).apply { labelFor = confirmationField })
             add(confirmationField)
         }
     }
     val choice = try {
-        prompt(panel, if (confirm) "Защитить резервную копию" else "Открыть резервную копию")
+        val title = text(if (confirm) "desktop_password_protect_title" else "desktop_password_open_title")
+        prompt?.invoke(panel, title) ?: passwordDialog(panel, title, tag, error = false)
     } catch (failure: Throwable) {
         passwordField.text = ""
         confirmationField?.text = ""
@@ -193,15 +205,13 @@ internal fun requestDesktopBackupPassword(
         confirmation?.let { Arrays.fill(it, '\u0000') }
         return null
     }
-    val error = when {
-        password.size !in 12..1024 -> "Пароль должен содержать от 12 до 1024 символов."
-        confirmation != null && !password.contentEquals(confirmation) -> "Пароли не совпадают."
-        else -> null
-    }
+    val error = passwordError(password, confirmation)
     if (error != null) {
         Arrays.fill(password, '\u0000')
         confirmation?.let { Arrays.fill(it, '\u0000') }
-        reportError(error)
+        val message = text(error)
+        if (reportError != null) reportError(message)
+        else passwordDialog(message, text("desktop_password_error"), tag, error = true)
         return null
     }
     confirmation?.let { Arrays.fill(it, '\u0000') }

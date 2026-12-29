@@ -1,0 +1,18 @@
+<resources>
+    <string name="desktop_file_fptn">导入 FPTN 令牌</string>
+    <string name="desktop_file_singbox">导入 sing-box 配置文件</string>
+    <string name="desktop_file_warp">导入 WARP .conf 文件</string>
+    <string name="desktop_file_log">导出 Ozero 日志</string>
+    <string name="desktop_file_export">导出 Ozero 设置</string>
+    <string name="desktop_file_restore">恢复 Ozero 设置</string>
+    <string name="desktop_file_save_backup">保存 Ozero 备份</string>
+    <string name="desktop_file_open_backup">打开 Ozero 备份</string>
+    <string name="desktop_password_error">无法验证密码</string>
+    <string name="desktop_password_create">密码（至少 12 个字符）</string>
+    <string name="desktop_password_open">备份密码</string>
+    <string name="desktop_password_repeat">再次输入密码</string>
+    <string name="desktop_password_protect_title">保护备份</string>
+    <string name="desktop_password_open_title">打开备份</string>
+    <string name="desktop_password_length">密码长度必须为 12 到 1024 个字符。</string>
+    <string name="desktop_password_mismatch">两次输入的密码不一致。</string>
+</resources>

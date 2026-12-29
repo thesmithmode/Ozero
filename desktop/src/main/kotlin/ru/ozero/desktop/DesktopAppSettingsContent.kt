@@ -24,7 +24,6 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopServices
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
-import ru.ozero.desktop.settings.DesktopAutoStartDisableReceipt
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopGfVpnActions
 import ru.ozero.desktop.settings.DesktopGfVpnCatalogState
@@ -32,6 +31,7 @@ import ru.ozero.desktop.settings.DesktopGfVpnScreenFeedback
 import ru.ozero.desktop.settings.DesktopGfVpnSettingsScreen
 import ru.ozero.desktop.settings.DesktopLanguageScreen
 import ru.ozero.desktop.settings.DesktopServers
+import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopLogExport
 import ru.ozero.app.ui.settings.engines.MasqueProfileState
 import ru.ozero.app.ui.settings.engines.WarpProfileState
@@ -47,23 +47,17 @@ import ru.ozero.desktop.settings.FptnDesktopSettingsScreen
 import ru.ozero.desktop.settings.FptnSniEditorUiActions
 import ru.ozero.desktop.settings.FptnSniEditorUiState
 import ru.ozero.desktop.settings.FptnTokenActions
-import ru.ozero.desktop.settings.PendingXdgDisableResult
 import ru.ozero.desktop.settings.SingboxDnsSelection
 import ru.ozero.desktop.settings.SingboxImportInputs
 import ru.ozero.desktop.settings.SingboxNavigationActions
 import ru.ozero.desktop.settings.SingboxProfileSettingsScreen
-import ru.ozero.desktop.settings.SingboxSubscriptionActions
 import ru.ozero.desktop.settings.SingboxSubscriptionSelection
 import ru.ozero.desktop.settings.SingboxSubscriptionState
 import ru.ozero.desktop.settings.UrnetworkDesktopLocationQuery
 import ru.ozero.desktop.settings.UrnetworkDesktopSettingsScreen
 import ru.ozero.desktop.settings.WarpProfileActions
 import ru.ozero.desktop.settings.desktopWarpProfile
-import ru.ozero.desktop.settings.captureXdgDisableReceipt
 import ru.ozero.desktop.settings.desktopMoveAutoChoice
-import ru.ozero.desktop.settings.enableVerified
-import ru.ozero.desktop.settings.finishPendingXdgDisable
-import ru.ozero.desktop.settings.retirePendingXdgDisable
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @Composable
@@ -125,7 +119,7 @@ internal fun DesktopAppState.AppSettings(
             currentTag = userPreferences.languageTag,
             saveError = profileSaveError,
             onSelect = { tag ->
-                savePreferenceChange(userPreferences.copy(languageTag = tag), "Не удалось сохранить язык интерфейса.")
+                saveLocalizedPreferenceChange(userPreferences.copy(languageTag = tag), "desktop_pref_language")
             },
         )
     } else {
@@ -133,71 +127,6 @@ internal fun DesktopAppState.AppSettings(
             destination = requireNotNull(settingsDestination),
             modifier = modifier,
         )
-    }
-}
-
-internal fun DesktopAppState.updateAutoStartPreference(enabled: Boolean) {
-    if (preferenceGenerationBlocked) return
-    val updated = userPreferences.copy(autoConnect = enabled)
-    runCatching {
-        val registrationChanges = if (enabled) {
-            !autoStartManager.isRegisteredForCurrentLauncher()
-        } else {
-            autoStartManager.isEnabled()
-        }
-        val receipt = if (!enabled && registrationChanges) autoStartManager.captureXdgDisableReceipt() else null
-        val before = preferencesStore.snapshot()
-        try {
-            // The false preference and pending Linux receipt must be one atomic write.
-            if (receipt == null) {
-                preferencesStore.save(updated)
-            } else {
-                preferencesStore.save(updated, onboardingPending = false, pendingDisable = receipt)
-            }
-            if (registrationChanges) changeLoginRegistration(enabled, before, receipt)
-        } finally {
-            before?.fill(0)
-        }
-        // The entry is already removed; a receipt cleanup error must not roll the preference back.
-        receipt?.let { pending ->
-            runCatching { autoStartManager.finishPendingXdgDisable(preferencesStore, pending) }.exceptionOrNull()
-        }
-    }.onSuccess { cleanupFailure ->
-        userPreferences = updated
-        // Re-enabling the preference schedules the next login, not the previously cancelled one.
-        if (!enabled) autoConnectStartupHandled = true
-        autoStartError = cleanupFailure?.let {
-            "Не удалось завершить отключение автозапуска. Повторная проверка при запуске."
-        }
-    }.onFailure { failure ->
-        autoStartError = failure.message ?: "Не удалось сохранить настройку запуска при входе."
-    }
-}
-
-private fun DesktopAppState.changeLoginRegistration(
-    enabled: Boolean,
-    before: ByteArray?,
-    receipt: DesktopAutoStartDisableReceipt?,
-) {
-    try {
-        when {
-            enabled -> autoStartManager.enableVerified()
-            receipt == null -> autoStartManager.disable()
-            else -> {
-                preferencesStore.pendingAutoStartDisable.confirmDurable(receipt)
-                if (autoStartManager.retirePendingXdgDisable(receipt) == PendingXdgDisableResult.CHANGED) {
-                    throw java.io.IOException("Запись автозапуска Ozero изменилась. Она не была удалена.")
-                }
-            }
-        }
-    } catch (failure: Exception) {
-        try {
-            preferencesStore.restoreSnapshot(before)
-        } catch (rollback: Exception) {
-            failure.addSuppressed(rollback)
-            throw java.io.IOException("Не удалось вернуть прежнюю настройку запуска при входе.", failure)
-        }
-        throw failure
     }
 }
 
@@ -212,7 +141,9 @@ private fun DesktopAppState.AppSettingsOverview(modifier: Modifier) {
         manualEngineId = userPreferences.manualEngineId,
         onManualEngineSelect = { selectManualEngine(it) },
         autoStartEnabled = userPreferences.autoConnect,
-        autoStartUnavailableReason = autoStartManager.availabilityError(),
+        autoStartUnavailableReason = autoStartManager.availabilityError()?.let {
+            desktopString(loginMessageKey(it, "desktop_login_enable"))
+        },
         autoStartError = autoStartError,
         onAutoStartToggle = this::updateAutoStartPreference,
         networkSettings = DesktopNetworkSettings(
@@ -231,18 +162,6 @@ private fun DesktopAppState.AppSettingsOverview(modifier: Modifier) {
         onOpenSplitTunnel = { navigationState.openSettingsTab(DesktopTab.SplitTunnel) },
         onNavigate = navigationState::openSettingsDestination,
     )
-}
-
-internal fun singboxTunStatusKey(owner: String?, access: DesktopHomeAccess): String? {
-    if (owner != SINGBOX_ENGINE_ID && owner != "byedpi-singbox") return null
-    return when (access) {
-        DesktopHomeAccess.Confirmed -> "main_status_connected"
-        DesktopHomeAccess.Checking -> "main_status_connecting"
-        DesktopHomeAccess.Recovering -> "main_status_connecting"
-        DesktopHomeAccess.Unconfirmed, DesktopHomeAccess.RecoveryExhausted -> null
-        DesktopHomeAccess.Failed -> "main_status_failed"
-        else -> null
-    }
 }
 
 @Composable
@@ -267,7 +186,6 @@ private fun DesktopAppState.AppSettingsSingbox(
         }
     }
     val autoPlan = if (singboxAutomaticSelected) singboxAutomaticPlan else null
-    val saveFailed = desktopString("desktop_onboarding_save_failed")
     val importErrorKey = manualImportErrorKey
     val manualImportError = if (importErrorKey == null) null else desktopString(importErrorKey)
     SingboxProfileSettingsScreen(
@@ -297,6 +215,7 @@ private fun DesktopAppState.AppSettingsSingbox(
             subscriptionStoreAvailable = subscriptionStoreAvailable,
             refreshingSubscriptionId = refreshingSubscriptionId,
             subscriptionError = subscriptionError,
+            backgroundRefreshError = backgroundRefreshError.value,
             manualImportError = manualImportError,
             anotherSessionActive = cachedSingboxSelectionBlocked(includeLive = false),
             profileChoicesBlocked = singboxChoicesBlocked(includeLive = false),
@@ -327,9 +246,9 @@ private fun DesktopAppState.AppSettingsSingbox(
             onByeDpiChainChange = { enabled ->
                 val idle = !cachedSingboxSelectionBlocked(includeLive = true) && !desktopProbeBlocksConnection
                 if (idle && (!enabled || byeDpiCapabilities.availableForFullTunnel)) {
-                    savePreferenceChange(
+                    saveLocalizedPreferenceChange(
                         userPreferences.copy(desktopProxyChainEnabled = enabled),
-                        saveFailed,
+                        "desktop_onboarding_save_failed",
                     )
                 }
             },
@@ -337,7 +256,9 @@ private fun DesktopAppState.AppSettingsSingbox(
             chainProfileIds = userPreferences.singboxChainProfileIds,
             onChainProfileToggle = { id, enabled -> changeSingboxChainMember(id, enabled) },
             onMoveChainProfile = ::moveSingboxChainMember,
-            onRemoveMissingChainProfile = { id -> changeSingboxChainMember(id, add = false, missingOnly = true) },
+            onRemoveMissingChainProfile = { id, snapshot ->
+                changeSingboxChainMember(id, add = false, missingSnapshot = snapshot)
+            },
             sortSubscriptionProfilesByName = userPreferences.singboxSortByName,
             onSubscriptionProfileSortChanged = setSubscriptionProfileSortByName,
             onSelectSubscriptionProfile = { selectSubscriptionProfile(it) },
@@ -360,51 +281,6 @@ private fun DesktopAppState.AppSettingsSingbox(
         },
         isCurrentImportedProfile = { candidate -> isCurrentSingboxPreview(candidate, savedPreview) },
     )
-}
-
-private fun DesktopAppState.selectImportedSingboxProfile(importedProfile: SingboxDesktopProfile) {
-    if (singboxProfileChangeBlocked()) return
-    profile = importedProfile
-    singboxImportError = null
-    profileError = null
-    profileSaveError = null
-    subscriptionError = null
-}
-
-private fun DesktopAppState.singboxSubscriptionActions() = SingboxSubscriptionActions(
-    onImportManualLinks = importManualSingboxLinks,
-    onClearManualImportError = { manualImportErrorKey = null },
-    onAddSubscription = addSubscription,
-    onEditSubscription = editSubscription,
-    onRefreshSubscription = { id -> refreshSubscription(id, null) },
-    onRefreshAllSubscriptions = refreshAllSubscriptions,
-    onRemoveSubscription = removeSubscription,
-    onMoveSubscription = moveSubscription,
-    onAllowInsecureTlsRetry = allowInsecureTlsRetry,
-    onDisableInsecureTls = disableInsecureTls,
-    onToggleAutoUpdate = toggleSubscriptionAutoUpdate,
-    onProbe = ::startSingboxServerProbe,
-    onStopProbe = ::stopSingboxServerProbe,
-    onProbeTimeout = ::saveSingboxProbeTimeout,
-)
-
-private fun DesktopAppState.isCurrentSingboxPreview(
-    candidate: SingboxDesktopProfile,
-    savedPreview: SingboxDesktopProfile?,
-): Boolean {
-    val active = profile
-    return if (active != null) {
-        active.desktopSelectionId() == candidate.desktopSelectionId() && active.sourceJson == candidate.sourceJson
-    } else {
-        savedPreview?.desktopSelectionId() == candidate.desktopSelectionId() &&
-            savedPreview?.sourceJson == candidate.sourceJson &&
-            runCatching {
-                singboxProfileStore.load()?.let { stored ->
-                    stored.desktopSelectionId() == candidate.desktopSelectionId() &&
-                        stored.sourceJson == candidate.sourceJson
-                } == true
-            }.getOrDefault(false)
-    }
 }
 
 @Composable
@@ -433,8 +309,10 @@ private fun DesktopAppState.AppSettingsFptn(modifier: Modifier) {
         ),
         state = if (shared) proxyConnectionSnapshot.state else fptnSnapshot.state,
         operationPending = fptnSnapshot.operationPending,
-        failure = fptnServerPreferenceError ?: proxyConnectionSnapshot.errorMessage.takeIf { shared }
-            ?: fptnSnapshot.errorMessage,
+        failure = (fptnServerPreferenceError ?: proxyConnectionSnapshot.errorMessage.takeIf { shared }
+            ?: fptnSnapshot.errorMessage)?.let {
+            DesktopUiText.render(it, DesktopStrings.resolveTag(userPreferences.languageTag))
+        },
         tokenActions = FptnTokenActions(
             importError = fptnImportError,
             save = { saveFptnTokenText(it) },
@@ -485,15 +363,18 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
     ByeDpiDesktopSettingsScreen(
         modifier = modifier,
         onBack = navigationState::back,
-        availability = ByeDpiScreenAvailability(byeDpiCapabilities.availableForFullTunnel, byeDpiCapabilities.reason),
+        availability = ByeDpiScreenAvailability(
+            byeDpiCapabilities.availableForFullTunnel,
+            DesktopUiText.render(byeDpiCapabilities.reason, DesktopStrings.resolveTag(userPreferences.languageTag)),
+        ),
         state = byeDpiScreenState,
-        failure = if (byeDpiStrategyBlocksConnection) {
+        failure = (if (byeDpiStrategyBlocksConnection) {
             desktopProbeBusyMessage
         } else if (policyByeDpiSession || shared) {
             proxyConnectionSnapshot.errorMessage
         } else {
             byeDpiFailure
-        },
+        })?.let { DesktopUiText.render(it, DesktopStrings.resolveTag(userPreferences.languageTag)) },
         operationPending =
         byeDpiOperationPending || proxyConnectionSnapshot.operationPending || byeDpiStrategyBlocksConnection,
         settings = byeDpiSettings,
@@ -522,7 +403,7 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
                     byeDpiSettingsError = null
                 }
                 .onFailure {
-                    byeDpiSettingsError = it.message ?: "Не удалось сохранить параметры ByeDPI."
+                    byeDpiSettingsErrorMessage.setResource("desktop_pref_byedpi_save")
                 }
         },
         onConnect = connectByeDpi,
@@ -536,6 +417,13 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
 @Composable
 internal fun DesktopAppState.AppSettingsWarp(modifier: Modifier): WarpProfileState {
     val shared = proxyConnectionSnapshot.sharedPolicyOwns("warp")
+    val snapshot = if (shared) {
+        warpConnectionSnapshot.copy(
+            errorMessage = proxyConnectionSnapshot.errorMessage ?: warpConnectionSnapshot.errorMessage,
+        )
+    } else {
+        warpConnectionSnapshot
+    }
     return desktopWarpProfile(
         onBack = navigationState::back,
         modifier = modifier,
@@ -544,14 +432,11 @@ internal fun DesktopAppState.AppSettingsWarp(modifier: Modifier): WarpProfileSta
         selectedProfileId = selectedWarpProfileId,
         importError = warpProfileError,
         importSuccessCount = warpImportSuccessCount,
-        connectionSnapshot = if (shared) {
-            warpConnectionSnapshot.copy(
-                errorMessage =
-                proxyConnectionSnapshot.errorMessage ?: warpConnectionSnapshot.errorMessage
-            )
-        } else {
-            warpConnectionSnapshot
-        },
+        connectionSnapshot = snapshot.copy(
+            errorMessage = snapshot.errorMessage?.let {
+                DesktopUiText.render(it, DesktopStrings.resolveTag(userPreferences.languageTag))
+            },
+        ),
         registrationInProgress = warpRegistrationInProgress,
         registrationProgress = warpRegistrationProgress,
         registrationCurrent = warpRegistrationCurrent,
@@ -582,7 +467,7 @@ private fun DesktopAppState.AppSettingsAutoMode(modifier: Modifier) {
             val reordered = desktopMoveAutoChoice(current, engineId, delta)
             if (reordered != current) {
                 val updated = userPreferences.copy(engineAutoPriority = reordered)
-                savePreferenceChange(updated, "Не удалось сохранить порядок Auto-режима.")
+                saveLocalizedPreferenceChange(updated, "desktop_pref_auto_order")
             }
         },
     )
@@ -610,7 +495,7 @@ private fun DesktopAppState.AppSettingsOpera(modifier: Modifier) {
                     .ifEmpty { DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY }
             }
             val updated = userPreferences.copy(engineAutoPriority = priority)
-            savePreferenceChange(updated, "Не удалось сохранить Auto-приоритет Opera.")
+            saveLocalizedPreferenceChange(updated, "desktop_pref_opera_auto")
         },
         onSave = { region, selection, address -> saveOperaSettings(region, selection, address) },
     )
@@ -660,7 +545,9 @@ internal fun DesktopAppState.AppSettingsGfVpn(
                 else -> gfVpnMessage
             },
             error = gfVpnError ?: proxyConnectionSnapshot.errorMessage
-                .takeIf { gfVpnSessionActive || gfVpnSharedPolicyOwned } ?: gfVpnAutoRefreshError,
+                .takeIf { gfVpnSessionActive || gfVpnSharedPolicyOwned }
+                ?.let { desktopString(gfVpnStartResource(it)) }
+                ?: gfVpnAutoRefreshError,
             busy = gfVpnBusy || desktopBackupRestoring,
             operationPending = gfVpnOperationPending || gfVpnSharedPolicyOwned,
             canCancelStart = gfVpnStartOwner != null && !gfVpnStartCancelling,
@@ -694,19 +581,19 @@ private fun DesktopAppState.AppSettingsLogs(modifier: Modifier) {
         onClear = clearDesktopLogs,
         onCopy = { text ->
             runCatching { ui.copyText(text) }.onSuccess {
-                desktopLogActionMessage = "Журнал скопирован в буфер обмена."
+                logActionMessage.setResource("desktop_logs_copied")
             }.onFailure {
-                desktopLogActionMessage = "Не удалось скопировать журнал."
+                logActionMessage.setResource("desktop_logs_copy_failed")
             }
         },
         onExport = export@{ text ->
             runCatching {
-                val target = ui.chooseLogExportFile() ?: return@export
+                val target = ui.chooseLogExportFile(userPreferences.languageTag) ?: return@export
                 DesktopLogExport.write(target.toPath(), text)
             }.onSuccess {
-                desktopLogActionMessage = "Файл журнала сохранён."
+                logActionMessage.setResource("desktop_logs_exported")
             }.onFailure {
-                desktopLogActionMessage = "Не удалось сохранить файл журнала."
+                logActionMessage.setResource("desktop_logs_export_failed")
             }
         },
     )
@@ -787,9 +674,9 @@ private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
             if (desktopBackupRestoring || desktopBackupBusy || desktopBackupRecoveryRequired) {
                 false
             } else {
-                savePreferenceChange(
+                saveLocalizedPreferenceChange(
                     userPreferences.copy(urNetworkProvideNetwork = network),
-                    "Не удалось сохранить настройки режима URnetwork.",
+                    "desktop_pref_ur_mode",
                 )
             }
         },
@@ -801,9 +688,9 @@ private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
             if (desktopBackupRestoring || desktopBackupBusy || desktopBackupRecoveryRequired) {
                 false
             } else {
-                savePreferenceChange(
+                saveLocalizedPreferenceChange(
                     userPreferences.copy(urNetworkLocation = location),
-                    "Не удалось сохранить регион URnetwork.",
+                    "desktop_pref_ur_region",
                 )
             }
         },
@@ -811,9 +698,9 @@ private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
             if (desktopBackupRestoring || desktopBackupBusy || desktopBackupRecoveryRequired) {
                 false
             } else {
-                savePreferenceChange(
+                saveLocalizedPreferenceChange(
                     userPreferences.copy(urNetworkPerformance = settings),
-                    "Не удалось сохранить настройки режима URnetwork.",
+                    "desktop_pref_ur_mode",
                 )
             }
         },
@@ -821,50 +708,9 @@ private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
 }
 
 @Composable
-private fun DesktopAppState.UrnetworkServicesEffect(
-    connected: Boolean,
-    query: String,
-    history: UrnetworkDesktopTrafficHistory,
-    services: androidx.compose.runtime.MutableState<UrnetworkDesktopServices?>,
-    dailyBytes: androidx.compose.runtime.MutableState<List<SharedTrafficDay>>,
-    recorded: androidx.compose.runtime.MutableState<Pair<java.time.LocalDate, Long>?>,
-) {
-    LaunchedEffect(connected, query) {
-        services.value = if (connected) {
-            services.value?.copy(
-                locations = emptyList(),
-                locationLoad = ru.ozero.desktop.engines.urnetwork.UrnetworkServiceLoad.LOADING,
-            )
-        } else {
-            null
-        }
-        if (connected) {
-            delay(250)
-            while (true) {
-                val snapshot = withContext(Dispatchers.IO) { urNetworkConnection.serviceSnapshot(query) }
-                services.value = snapshot
-                val traffic = snapshot?.sharedTraffic
-                val today = java.time.LocalDate.now()
-                if (traffic != null && !traffic.stale && (today to traffic.unpaidBytes) != recorded.value) {
-                    val saved = withContext(Dispatchers.IO) {
-                        runCatching {
-                            history.record(traffic.unpaidBytes, today)
-                            history.load(today)
-                        }.getOrNull()
-                    }
-                    if (saved != null) {
-                        dailyBytes.value = saved
-                        recorded.value = today to traffic.unpaidBytes
-                    }
-                }
-                delay(1_000)
-            }
-        }
-    }
-}
-
-@Composable
 internal fun DesktopAppState.AppSplitTunnel(modifier: Modifier) {
+    val language = ru.ozero.desktop.settings.LocalDesktopLanguageTag.current
+    fun text(key: String) = ru.ozero.shared.routing.routingEditorText(key, language)
     DesktopRoutingScreen(
         modifier = modifier,
         scrollState = splitTunnelScrollState,
@@ -882,9 +728,9 @@ internal fun DesktopAppState.AppSplitTunnel(modifier: Modifier) {
         selectedMode = userPreferences.splitTunnelMode,
         onExport = { json ->
             runCatching { ui.copyText(json) }.fold(
-                onSuccess = { routingEditor.showMessage("JSON правил скопирован в буфер обмена.") },
+                onSuccess = { routingEditor.showMessage(text("copied")) },
                 onFailure = {
-                    routingEditor.showMessage("Не удалось экспортировать правила маршрутизации.")
+                    routingEditor.showMessage(text("copy_failed"))
                 },
             )
         },
@@ -897,8 +743,7 @@ internal fun DesktopAppState.AppSplitTunnel(modifier: Modifier) {
                     splitTunnelError = null
                 }
                 .onFailure {
-                    splitTunnelError =
-                        "Не удалось сохранить режим раздельного туннелирования."
+                    splitTunnelError = text("mode_failed")
                 }
         },
     )

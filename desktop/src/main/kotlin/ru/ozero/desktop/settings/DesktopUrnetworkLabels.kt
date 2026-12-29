@@ -91,10 +91,6 @@ internal val desktopUrnetworkLabels = mapOf(
         "ru" to "Регионы не найдены.",
         "en" to "No regions found.",
     ),
-    "ur_location_save_failed" to mapOf(
-        "ru" to "Не удалось сохранить регион.",
-        "en" to "Could not save the region.",
-    ),
     "ur_balance_stale" to mapOf(
         "ru" to "Последние данные: обновление не удалось.",
         "en" to "Showing last data: update failed.",
@@ -110,10 +106,6 @@ internal val desktopUrnetworkLabels = mapOf(
     "ur_fixed_hint" to mapOf(
         "ru" to "Один peer вместо пула. При включении в режиме «Авто» будет выбран режим «Веб».",
         "en" to "One peer instead of a pool. Enabling this in Auto selects Web.",
-    ),
-    "ur_mode_save_failed" to mapOf(
-        "ru" to "Не удалось сохранить настройки режима.",
-        "en" to "Could not save mode settings.",
     ),
     "ur_allow" to mapOf(
         "ru" to "Разрешить",

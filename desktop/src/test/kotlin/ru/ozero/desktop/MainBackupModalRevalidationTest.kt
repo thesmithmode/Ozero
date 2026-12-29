@@ -63,6 +63,7 @@ internal class MainBackupModalRevalidationTest : MainDesktopActionFixture() {
         val target = home.resolve("missing.ozbk")
         val calls = mutableListOf<String>()
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             backupDialogLauncher = object : DesktopBackupDialogLauncher {
                 override fun chooseBackupFile(save: Boolean): File {
                     calls += "file"
@@ -127,6 +128,7 @@ internal class MainBackupModalRevalidationTest : MainDesktopActionFixture() {
     @Test
     fun `Core export waits for subscription generation but unrelated export remains available`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             var dialogs = 0
             backupDialogLauncher = object : DesktopBackupDialogLauncher {
                 override fun chooseBackupFile(save: Boolean): File? {
@@ -175,6 +177,7 @@ internal class MainBackupModalRevalidationTest : MainDesktopActionFixture() {
             },
         )
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             subscriptionGroups = listOf(original)
             subscriptionStore.save(subscriptionGroups)
             val originalSelection = userPreferences.copy(
@@ -249,6 +252,7 @@ internal class MainBackupModalRevalidationTest : MainDesktopActionFixture() {
     @Test
     fun `Core export waits for a pending profile operation without starting it`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             var dialogs = 0
             backupDialogLauncher = object : DesktopBackupDialogLauncher {
                 override fun chooseBackupFile(save: Boolean): File? {

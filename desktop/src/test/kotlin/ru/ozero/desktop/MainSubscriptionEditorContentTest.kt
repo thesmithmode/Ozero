@@ -2,32 +2,57 @@ package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.settings.DesktopStrings
 
 @OptIn(ExperimentalTestApi::class)
 internal class MainSubscriptionEditorContentTest : MainAppContentFixture() {
     @Test
+    fun `visible subscription error changes language without closing dialog`() {
+        val group = cachedSource("Office")
+        content(SettingsDestination.Singbox, configure = {
+            userPreferences = userPreferences.copy(languageTag = "ru")
+            subscriptionGroups = listOf(group)
+            subscriptionStore.save(subscriptionGroups)
+        }) { state ->
+            click(groupAction(group, "Изменить"))
+            runOnIdle { state.editSubscription("missing", "Office", group.url) }
+            settle()
+            onNodeWithText("Источник больше не доступен.").assertExists()
+            runOnIdle { state.userPreferences = state.userPreferences.copy(languageTag = "en") }
+            settle()
+            onNodeWithText(DesktopStrings.get("desktop_action_subscription_source_unavailable", "en")).assertExists()
+            onNodeWithText("Источник больше не доступен.").assertDoesNotExist()
+        }
+    }
+
+    @Test
     fun `a vanished hop blocks connection until the user explicitly changes the route`() {
         val group = cachedSource("Active")
-        val missing = cachedSource("Expired")
+        val missing = cachedSource("Expired", 1)
         val missingId = missing.profiles.first().id
+        val name = missing.profiles.first().name
+        val expired = missing.copy(profiles = emptyList(), unavailableChainNames = mapOf(missingId to name))
         content(SettingsDestination.Singbox, configure = {
-            subscriptionGroups = listOf(group)
+            subscriptionGroups = listOf(group, missing)
             selectSubscriptionProfile(group.profiles.first())
-            userPreferences = userPreferences.copy(singboxChainProfileIds = listOf(missingId))
-            preferencesStore.save(userPreferences)
+            changeSingboxChainMember(missingId, true)
+            subscriptionStore.save(listOf(group, expired))
+            subscriptionGroups = subscriptionStore.load()
         }) { state ->
             scrollLazy("chain")
             val remove = onNodeWithTag("desktop-singbox-chain-$missingId-remove")
-            onNodeWithText("Недоступный узел 1").assertExists()
+            onNodeWithText(name).assertExists()
+            onNodeWithText(missingId).assertDoesNotExist()
+            onNodeWithText("Недоступный узел 1").assertDoesNotExist()
             remove.assertIsEnabled()
             assertEquals(listOf(missingId), state.preferencesStore.load().singboxChainProfileIds)
             assertEquals(true, state.resolveConfiguredSingbox().isFailure)
@@ -37,14 +62,24 @@ internal class MainSubscriptionEditorContentTest : MainAppContentFixture() {
             runOnIdle {
                 state.refreshingSubscriptionId = null
                 state.subscriptionGroups = listOf(group, missing)
-                state.changeSingboxChainMember(missingId, add = false, missingOnly = true)
+                state.changeSingboxChainMember(missingId, add = false, missingSnapshot = listOf(missingId))
             }
             settle()
             onNodeWithText("Недоступный узел 1").assertDoesNotExist()
-            remove.assertExists()
+            remove.assertIsEnabled()
             assertEquals(listOf(missingId), state.preferencesStore.load().singboxChainProfileIds)
-            runOnIdle { state.subscriptionGroups = listOf(group) }
+            runOnIdle {
+                state.subscriptionGroups = listOf(group, expired)
+                state.changeSingboxChainMember(group.profiles.last().id, true)
+                state.changeSingboxChainMember(missingId, add = false, missingSnapshot = listOf(missingId))
+            }
             settle()
+            assertEquals(
+                listOf(missingId, group.profiles.last().id),
+                state.preferencesStore.load().singboxChainProfileIds,
+            )
+            onNodeWithTag("desktop-singbox-chain-$missingId-down").assertIsNotEnabled()
+            click(onNodeWithTag("desktop-singbox-chain-${group.profiles.last().id}-remove"))
             click(remove)
             remove.assertDoesNotExist()
             assertEquals(emptyList<String>(), state.preferencesStore.load().singboxChainProfileIds)

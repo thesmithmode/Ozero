@@ -75,6 +75,7 @@ internal class MainBackupGuardBoundaryTest : MainDesktopActionFixture() {
         Files.createDirectories(subscriptions.parent)
         Files.writeString(subscriptions, "{broken")
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             backupDialogLauncher = noDialogs
             exportDesktopBackup(setOf(BackupCategory.CORE))
             assertEquals(
@@ -88,6 +89,7 @@ internal class MainBackupGuardBoundaryTest : MainDesktopActionFixture() {
     @Test
     fun `restore checks the live WARP owner before the UI monitor publishes it`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             backupDialogLauncher = noDialogs
             val slot = localWarpSlot("Local")
             assertEquals(
@@ -105,6 +107,7 @@ internal class MainBackupGuardBoundaryTest : MainDesktopActionFixture() {
     @Test
     fun `live URnetwork blocks restore before the next UI snapshot`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             backupDialogLauncher = noDialogs
             assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, urNetworkConnection.connect())
             assertEquals(UrnetworkDesktopConnection.State.STOPPED, urNetworkSnapshot.state)
@@ -133,6 +136,7 @@ internal class MainBackupGuardBoundaryTest : MainDesktopActionFixture() {
     @Test
     fun `restore refuses each pending owner before opening a file`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             backupDialogLauncher = noDialogs
             val stopped = connectionSnapshot
             val proxyStopped = proxyConnectionSnapshot
@@ -181,6 +185,7 @@ internal class MainBackupGuardBoundaryTest : MainDesktopActionFixture() {
     @Test
     fun `restore refuses pending backup subscription and automatic connection work`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             backupDialogLauncher = noDialogs
             val changes: List<() -> Unit> = listOf(
                 { desktopBackupBusy = true },
@@ -218,6 +223,7 @@ internal class MainBackupGuardBoundaryTest : MainDesktopActionFixture() {
         var fileDialogs = 0
         var passwordDialogs = 0
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             fun startImport() {
                 startWarpProfileImport {
                     entered.countDown()

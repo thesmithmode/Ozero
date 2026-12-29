@@ -117,7 +117,7 @@ internal class DesktopSingboxServerProbe(
         ipv6Enabled: Boolean,
         timeoutSeconds: Int,
         onResults: (Map<String, DesktopServerProbeResult>) -> Unit,
-    ) {
+    ): Boolean {
         require(timeoutSeconds in 1..10)
         val scan = Scan(Thread.currentThread())
         check(!closing.get() && active.compareAndSet(null, scan)) { "Проверка уже запущена." }
@@ -125,9 +125,9 @@ internal class DesktopSingboxServerProbe(
             check(!closing.get()) { "Приложение закрывается." }
             val (candidates, rejected) = planDesktopServerProbes(profiles, ipv6Enabled)
             if (rejected.isNotEmpty()) onResults(rejected)
-            if (candidates.isEmpty() || scan.cancellation.isCancelled()) return
+            if (candidates.isEmpty() || scan.cancellation.isCancelled()) return false
             val runtime = extract().also { scan.runtime = it }
-            if (scan.cancellation.isCancelled()) return
+            if (scan.cancellation.isCancelled()) return false
             val process = createProcess(runtime).also { scan.process = it }
             val credentials = SocksCredentials(UUID.randomUUID().toString(), UUID.randomUUID().toString())
             val batchRunner = BatchRunner(scan, process, runtime, ipv6Enabled, timeoutSeconds * 1_000, credentials)
@@ -147,6 +147,7 @@ internal class DesktopSingboxServerProbe(
                 if (interrupted) Thread.currentThread().interrupt()
             }
         }
+        return !scan.cancelRequested
     }
 
     /** Called from the shutdown worker, or by an explicit retry after failed cleanup. */
@@ -177,6 +178,7 @@ internal class DesktopSingboxServerProbe(
     }
 
     private class Scan(worker: Thread) {
+        @Volatile var cancelRequested = false
         val cancellation = RoutedProbeCancellation()
         val finished = CountDownLatch(1)
         val worker = DesktopProbeWorker(worker)
@@ -190,6 +192,7 @@ internal class DesktopSingboxServerProbe(
         }
 
         fun requestCancel() {
+            cancelRequested = true
             cancelSockets()
             worker.requestCancellation()
         }

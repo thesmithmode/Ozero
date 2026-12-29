@@ -1,0 +1,33 @@
+<resources>
+    <string name="desktop_singbox_local_profile">ローカルプロファイル</string>
+    <string name="desktop_singbox_local_unavailable">ローカルプロファイルを利用できません。</string>
+    <string name="desktop_singbox_selected_unavailable">以前選択した sing-box プロファイルを利用できません。JSON をインポートするか、サブスクリプションのサーバーを選択してください。</string>
+    <string name="desktop_singbox_status">状態</string>
+    <string name="desktop_singbox_refresh_all">すべてのサブスクリプションを更新中…</string>
+    <string name="desktop_singbox_refresh_auto">サブスクリプションを自動更新中…</string>
+    <string name="desktop_singbox_chain_primary">チェーンを設定する前に、サブスクリプションのメインプロファイルを選択してください。</string>
+    <string name="desktop_singbox_chain_limit">ノード数が上限の %1$d に達しました。</string>
+    <string name="desktop_singbox_chain_missing">一部のノードはサブスクリプションに存在しません。ルートを変更するには、サブスクリプションを更新するか、それらを明示的に削除してください。</string>
+    <string name="desktop_singbox_save_subscription">サブスクリプションを保存</string>
+    <string name="desktop_singbox_source_changed">サブスクリプションが変更または削除されました。編集をキャンセルして取得元を開き直してください。</string>
+    <string name="desktop_singbox_delete_source">取得元「%1$s」と保存済みのサーバーが削除されます。</string>
+    <string name="desktop_singbox_tls_title">TLS 検証を無効にしますか？</string>
+    <string name="desktop_singbox_tls_warning">取得元の証明書を検証できませんでした。この URL を信頼できる場合のみ続行してください。サブスクリプションサーバーへの通信が傍受される可能性があります。</string>
+    <string name="desktop_singbox_tls_confirm">信頼して再試行</string>
+    <string name="desktop_singbox_unavailable_node">利用できないノード %1$d</string>
+    <string name="desktop_singbox_details">詳細</string>
+    <string name="desktop_singbox_move_up">上に移動</string>
+    <string name="desktop_singbox_move_down">下に移動</string>
+    <string name="desktop_singbox_auto_disable">自動更新を無効化</string>
+    <string name="desktop_singbox_auto_enable">自動更新を有効化</string>
+    <string name="desktop_singbox_selection_saved">選択を保存しました</string>
+    <string name="desktop_singbox_save_selected">選択したプロファイルを保存</string>
+    <string name="desktop_singbox_export">JSON プロファイルをエクスポート</string>
+    <string name="desktop_singbox_export_error">プロファイルをエクスポートできませんでした。アクセス可能な場所を選択して再試行してください。</string>
+    <string name="desktop_singbox_export_done">JSON プロファイルをエクスポートしました。</string>
+    <string name="desktop_singbox_export_title">sing-box プロファイルをエクスポートしますか？</string>
+    <string name="desktop_singbox_export_warning">JSON ファイルにはサーバーアドレスと認証データが含まれます。安全な場所に保管してください。</string>
+    <string name="desktop_singbox_choose_file">ファイルを選択</string>
+    <string name="desktop_singbox_export_dialog_title">sing-box プロファイルをエクスポート</string>
+    <string name="desktop_singbox_export_filter">sing-box プロファイル (*.json)</string>
+</resources>

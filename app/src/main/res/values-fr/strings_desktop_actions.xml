@@ -1,0 +1,37 @@
+<resources>
+    <string name="desktop_action_subscriptions_load">Impossible de charger les abonnements sing-box.</string>
+    <string name="desktop_action_profile_busy">Attendez la fin de l’opération et déconnectez le VPN avant de changer le profil sing-box.</string>
+    <string name="desktop_action_profile_selection_changed">La sélection du profil a changé. Sélectionnez à nouveau le profil.</string>
+    <string name="desktop_action_profile_local_unavailable">Le profil local enregistré a changé ou est indisponible.</string>
+    <string name="desktop_action_profile_selection_save">Impossible de sauvegarder le profil sélectionné dans les paramètres du PC.</string>
+    <string name="desktop_action_chain_limit">La chaîne peut contenir au maximum %1$d nœuds.</string>
+    <string name="desktop_action_chain_add_no_route">Aucune route disponible pour la sélection automatique après ajout du nœud.</string>
+    <string name="desktop_action_chain_change_no_route">Aucune route disponible pour la sélection automatique après modification de la chaîne.</string>
+    <string name="desktop_action_chain_save">Impossible de sauvegarder la chaîne sing-box.</string>
+    <string name="desktop_action_server_order_save">Impossible de sauvegarder l’ordre des serveurs sing-box.</string>
+    <string name="desktop_action_subscription_save_safe">Impossible de sauvegarder en toute sécurité l’abonnement mis à jour.</string>
+    <string name="desktop_action_subscription_selection_changed">Actualisez la sélection sing-box : le serveur de l’abonnement a changé.</string>
+    <string name="desktop_action_subscriptions_auto_refresh_failed">Échec de la mise à jour automatique de %1$d abonnements sur %2$d.</string>
+    <string name="desktop_action_subscriptions_refresh_failed">Échec de la mise à jour de %1$d abonnements sur %2$d.</string>
+    <string name="desktop_action_subscriptions_save_safe">Impossible de sauvegarder en toute sécurité les abonnements mis à jour.</string>
+    <string name="desktop_action_subscriptions_defaults_save">Impossible de sauvegarder les abonnements sing-box par défaut.</string>
+    <string name="desktop_action_subscription_url_invalid">Saisissez l’URL complète de l’abonnement commençant par http:// ou https://.</string>
+    <string name="desktop_action_subscription_save_invalid">Impossible de sauvegarder l’abonnement. Vérifiez le nom et l’URL.</string>
+    <string name="desktop_action_subscription_source_unavailable">La source est désormais indisponible.</string>
+    <string name="desktop_action_subscription_selection_reset">Impossible de réinitialiser la sélection de l’abonnement modifié.</string>
+    <string name="desktop_action_chain_deleted_profiles_clear">Impossible de retirer les profils supprimés de la chaîne sing-box.</string>
+    <string name="desktop_action_subscription_delete">Impossible de supprimer l’abonnement.</string>
+    <string name="desktop_action_subscriptions_order_save">Impossible de modifier l’ordre des abonnements.</string>
+    <string name="desktop_action_subscription_tls_save">Impossible de sauvegarder le paramètre TLS.</string>
+    <string name="desktop_action_subscription_tls_verify">Impossible d’activer la vérification TLS.</string>
+    <string name="desktop_action_subscription_auto_refresh_save">Impossible de sauvegarder la mise à jour automatique de l’abonnement.</string>
+    <string name="desktop_action_subscription_server_changed">Le serveur de l’abonnement a changé ou a été supprimé. Sélectionnez-le à nouveau.</string>
+    <string name="desktop_action_subscription_server_unsupported">Ce serveur d’abonnement ne prend pas en charge la version de bureau.</string>
+    <string name="desktop_action_subscription_disconnect_first">Déconnectez sing-box avant de changer le serveur de l’abonnement.</string>
+    <string name="desktop_action_connection_finished">La tentative de connexion est déjà terminée ; vérifiez l’état de la connexion.</string>
+    <string name="desktop_action_proxy_stop_failed">Impossible d’arrêter le proxy local. Réessayez de le déconnecter.</string>
+    <string name="desktop_action_urnetwork_disconnect_failed">Impossible de déconnecter URnetwork.</string>
+    <string name="desktop_action_engine_save">Impossible de sauvegarder le moteur sélectionné dans les paramètres du PC.</string>
+    <string name="desktop_action_ipv6_save">Impossible de sauvegarder le paramètre IPv6.</string>
+    <string name="desktop_action_autoconnect_unavailable">Connexion automatique impossible : configurez le moteur sélectionné et son profil.</string>
+</resources>

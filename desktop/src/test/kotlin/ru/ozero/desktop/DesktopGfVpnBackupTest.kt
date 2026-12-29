@@ -70,7 +70,7 @@ internal class DesktopGfVpnBackupTest : MainOrchestrationFixture() {
             assertEquals(settings, state.gfVpnSettings)
             assertEquals(settings, state.gfVpnSettingsStore.load())
             val more = gf + BackupCategory.MASQUE
-            val missing = state.restoreDesktopBackup(absent, more, onboardingImport = false).message(more)
+            val missing = state.restoreDesktopBackup(absent, more, onboardingImport = false).summary(more).render("ru")
             assertEquals(
                 "В файле нет сохранённых настроек gfVPN; текущие настройки gfVPN не изменены. " +
                     "Нет в файле: Профиль и транспорт WARP (MASQUE).",
@@ -78,7 +78,7 @@ internal class DesktopGfVpnBackupTest : MainOrchestrationFixture() {
             )
             assertEquals(
                 "В файле нет сохранённых настроек gfVPN; текущие настройки gfVPN не изменены.",
-                preserved.message(gf),
+                preserved.summary(gf).render("ru"),
             )
         }
     }

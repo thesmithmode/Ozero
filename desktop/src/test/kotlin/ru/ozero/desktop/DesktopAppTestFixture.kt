@@ -93,7 +93,7 @@ internal class DesktopAppTestFixture(
     val routingPolicyStore: DesktopRoutingPolicyStore = DesktopRoutingPolicyStore(),
     val logStore: DesktopLogStore = DesktopLogStore(),
     private val trafficStatsStore: DesktopTrafficStatsStore = DesktopTrafficStatsStore(),
-    private val backupDialogLauncher: DesktopBackupDialogLauncher = SystemDesktopBackupDialogLauncher,
+    private val backupDialogLauncher: DesktopBackupDialogLauncher? = null,
     private val warpConnection: DesktopWarpConnection = DesktopWarpConnection(),
     private val fptnConnection: FptnDesktopConnection = FptnDesktopConnection(),
     private val policyRuntime: DesktopPolicyRuntime = DesktopPolicyRuntime(routingPolicyStore),
@@ -137,6 +137,7 @@ internal class DesktopAppTestFixture(
         )
         warpRuntimeSupport = windowsWarpSupport(serviceAvailable = false)
         backupDialogLauncher = this@DesktopAppTestFixture.backupDialogLauncher
+            ?: SystemDesktopBackupDialogLauncher { userPreferences.languageTag }
         settingsScrollState = LazyListState()
         singboxSettingsScrollState = LazyListState()
         fptnSettingsScrollState = ScrollState(0)

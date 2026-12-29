@@ -48,24 +48,17 @@ internal fun startGfVpnPacks(
 @Composable
 internal fun GfVpnQuickStartOffer(
     packs: List<GfVpnCyberportalPack>,
-    russian: Boolean,
     onStart: (List<GfVpnCyberportalPack>) -> Unit,
 ) {
     val chosen = remember(packs) { selectGfVpnQuickPacks(packs) }
     val ids = chosen.joinToString { it.id }
     Column {
         Text(
-            if (russian) {
-                "Быстрый старт сохранит подписки $ids и подключит VPN. Подписки обновляются автоматически. " +
-                    "Ниже можно добавить один пакет без подключения."
-            } else {
-                "Quick start saves $ids and connects the VPN. Subscriptions refresh automatically. " +
-                    "To add one pack without connecting, choose it below."
-            },
+            desktopString("desktop_engine_gfvpn_quick_offer", ids),
             style = MaterialTheme.typography.bodySmall,
         )
         Button(onClick = { onStart(chosen) }, modifier = Modifier.fillMaxWidth().testTag("gfvpn-quick-start")) {
-            Text(if (russian) "Добавить и подключить" else "Add and connect")
+            Text(desktopString("desktop_engine_gfvpn_add_connect"))
         }
     }
 }

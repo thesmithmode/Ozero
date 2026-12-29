@@ -35,14 +35,14 @@ class SingboxChainPresentationTest {
     }
 
     @Test
-    fun `visible chain follows saved order and excludes missing and selected profiles`() {
+    fun `visible chain follows saved order including missing profiles`() {
         val result = singboxChainPresentation(
             profiles = listOf("a", "b", "c"),
             profileId = { it },
             selectedProfileId = "b",
             chainProfileIds = listOf("missing", "c", "b", "a"),
         )
-        assertEquals(listOf("c", "a"), result.chain.map { it.profile })
+        assertEquals(listOf(null, "c", "a"), result.chain.map { it.profile })
         assertEquals(emptyList<String>(), result.addable)
     }
 
@@ -54,21 +54,38 @@ class SingboxChainPresentationTest {
             selectedProfileId = "b",
             chainProfileIds = listOf("missing", "c"),
         )
-        assertEquals(listOf("c"), result.chain.map { it.profile })
+        assertEquals(listOf(null, "c"), result.chain.map { it.profile })
         assertEquals(listOf("a", "d"), result.addable)
     }
 
     @Test
-    fun `confirmed blocking missing references remain ordered and removable while unresolved references stay hidden`() {
+    fun `missing references remain ordered even without saved names`() {
         val result = singboxChainPresentation(
             profiles = listOf("a", "b"),
             profileId = { it },
             selectedProfileId = "a",
             chainProfileIds = listOf("unresolved", "missing", "a", "b"),
-            blockingMissingIds = setOf("missing"),
         )
-        assertEquals(listOf("missing", "b"), result.chain.map { it.id })
-        assertEquals(listOf(null, "b"), result.chain.map { it.profile })
+        assertEquals(listOf("unresolved", "missing", "b"), result.chain.map { it.id })
+        assertEquals(listOf(null, null, "b"), result.chain.map { it.profile })
         assertEquals(emptyList<String>(), result.addable)
+        assertEquals(false, result.canReorder)
+    }
+
+    @Test
+    fun `unavailable step without a safe name uses the step label once`() {
+        for (name in listOf(null, "", "  ", "opaque-id", "Step 1")) {
+            assertEquals("Step 1" to "", singboxChainLabels(null, name, "opaque-id", "Step 1"))
+        }
+        assertEquals("Paris" to "Step 1", singboxChainLabels(null, "Paris", "opaque-id", "Step 1"))
+        assertEquals("Berlin" to "Step 1", singboxChainLabels("Berlin", null, "opaque-id", "Step 1"))
+    }
+
+    @Test
+    fun `saved steps remain visible when profiles are unavailable`() {
+        val result = singboxChainPresentation(emptyList<String>(), { it }, null, listOf("opaque-id"))
+        assertEquals(listOf("opaque-id"), result.chain.map { it.id })
+        assertEquals(listOf(null), result.chain.map { it.profile })
+        assertEquals(false, result.canReorder)
     }
 }

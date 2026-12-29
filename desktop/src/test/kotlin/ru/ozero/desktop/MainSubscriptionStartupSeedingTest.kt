@@ -98,12 +98,82 @@ internal class MainSubscriptionStartupSeedingTest : MainDesktopActionFixture() {
                 try {
                     assertFalse(seedBundledSingboxSubscriptions())
                     assertTrue(subscriptionGroups.isEmpty())
+                    assertTrue(subscriptionError == null)
+                    assertTrue(!backgroundRefreshError.value.isNullOrBlank())
                     assertTrue(Files.isDirectory(path))
                 } finally {
                     Files.delete(path)
                 }
+                assertTrue(subscriptionStore.loadPresetKeys().isEmpty())
                 assertTrue(seedBundledSingboxSubscriptions())
+                assertTrue(backgroundRefreshError.value == null)
                 assertEquals(DesktopSingboxPresets.groups.map { it.url }, subscriptionStore.load().map { it.url })
+            }
+        }
+    }
+
+    @Test
+    fun `deleted preset stays deleted on repeated startup and can be restored explicitly`() = runBlocking {
+        withContext(Dispatchers.Main) {
+            with(desktop) {
+                onboarding = false
+                assertTrue(seedBundledSingboxSubscriptions())
+                val removed = subscriptionGroups.first()
+                removeSubscription(removed.id)
+                assertTrue(subscriptionGroups.none { it.id == removed.id })
+                repeat(2) {
+                    subscriptionGroups = DesktopSubscriptionStore().load()
+                    assertTrue(seedBundledSingboxSubscriptions())
+                    assertTrue(subscriptionGroups.none { it.url == removed.url })
+                }
+                assertTrue(DesktopSingboxPresets.missing(subscriptionGroups).any { it.url == removed.url })
+                val restored = DesktopSubscriptionGroup(
+                    id = DesktopSubscriptionStore.newGroupId(), name = removed.name, url = removed.url,
+                    userOrder = subscriptionGroups.size,
+                )
+                subscriptionStore.save(subscriptionGroups + restored)
+                subscriptionGroups = DesktopSubscriptionStore().load()
+                assertTrue(seedBundledSingboxSubscriptions())
+                assertEquals(1, subscriptionGroups.count { it.url == removed.url })
+            }
+        }
+    }
+
+    @Test
+    fun `full catalogue does not mark unadded presets and retries when space is available`() = runBlocking {
+        withContext(Dispatchers.Main) {
+            with(desktop) {
+                onboarding = false
+                subscriptionGroups = List(DesktopSubscriptionStore.MAX_GROUPS) { index ->
+                    DesktopSubscriptionGroup(
+                        id = DesktopSubscriptionStore.newGroupId(), name = "Custom $index",
+                        url = "https://example.com/$index", userOrder = index,
+                    )
+                }
+                subscriptionStore.save(subscriptionGroups)
+                assertTrue(subscriptionStore.loadPresetKeys().isEmpty())
+                assertTrue(seedBundledSingboxSubscriptions())
+                assertTrue(subscriptionStore.loadPresetKeys().isEmpty())
+                removeSubscription(subscriptionGroups.last().id)
+                assertTrue(seedBundledSingboxSubscriptions())
+                assertEquals(1, subscriptionGroups.count { group ->
+                    DesktopSingboxPresets.groups.any { it.url == group.url }
+                })
+            }
+        }
+    }
+
+    @Test
+    fun `failed save retains previously added preset markers`() = runBlocking {
+        withContext(Dispatchers.Main) {
+            with(desktop) {
+                onboarding = false
+                assertTrue(seedBundledSingboxSubscriptions())
+                val before = subscriptionStore.loadPresetKeys()
+                val invalid = subscriptionGroups.first().copy(url = "ftp://invalid.example")
+                assertTrue(runCatching { subscriptionStore.save(listOf(invalid)) }.isFailure)
+                assertEquals(before, DesktopSubscriptionStore().loadPresetKeys())
+                assertEquals(subscriptionGroups, DesktopSubscriptionStore().load())
             }
         }
     }

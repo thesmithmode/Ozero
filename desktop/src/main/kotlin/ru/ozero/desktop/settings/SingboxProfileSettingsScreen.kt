@@ -4,8 +4,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
@@ -15,15 +17,20 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -52,6 +59,7 @@ internal data class SingboxSubscriptionState(
     val profileChoicesBlocked: Boolean = anotherSessionActive,
     val probe: SingboxProbePresentation = SingboxProbePresentation(),
     val tunStatusKey: String? = null,
+    val backgroundRefreshError: String? = null,
 )
 
 internal data class SingboxProbePresentation(
@@ -71,6 +79,7 @@ internal data class SingboxSubscriptionActions(
     val onEditSubscription: (String, String, String) -> Boolean = { _, _, _ -> false },
     val onRefreshSubscription: (String) -> Unit = {},
     val onRefreshAllSubscriptions: () -> Unit = {},
+    val onCancelRefresh: (() -> Unit)? = null,
     val onRemoveSubscription: (String) -> Unit = {},
     val onMoveSubscription: (String, Int) -> Unit = { _, _ -> },
     val onAllowInsecureTlsRetry: (DesktopSubscriptionGroup) -> Unit = {},
@@ -89,7 +98,7 @@ internal data class SingboxSubscriptionSelection(
     val chainProfileIds: List<String> = emptyList(),
     val onChainProfileToggle: (String, Boolean) -> Unit = { _, _ -> },
     val onMoveChainProfile: (String, Int) -> Unit = { _, _ -> },
-    val onRemoveMissingChainProfile: (String) -> Unit = {},
+    val onRemoveMissingChainProfile: (String, List<String>) -> Unit = { _, _ -> },
     val sortSubscriptionProfilesByName: Boolean = false,
     val onSubscriptionProfileSortChanged: (Boolean) -> Unit = {},
     val onSelectSubscriptionProfile: (DesktopSubscriptionProfile) -> Unit = {},
@@ -199,6 +208,17 @@ internal fun SingboxProfileSettingsScreen(
     val actions = DesktopSingboxMainActions(
         subscriptionActions, onSelectImportedProfile, onImport, onSaveSelection, isCurrentImportedProfile,
     )
+    val snackbar = remember { SnackbarHostState() }
+    val dialogOpen = dialogs.profileDialog || dialogs.detailsId != null || dialogs.editor.showDialog || dialogs.statusDialog
+    LaunchedEffect(importInputs.preferencesError, dialogOpen) {
+        val error = importInputs.preferencesError
+        if (error != null && !dialogOpen) snackbar.showSnackbar(error, duration = SnackbarDuration.Long)
+    }
+    LaunchedEffect(subscriptionState.subscriptionError, dialogOpen) {
+        val error = subscriptionState.subscriptionError
+        if (error != null && !dialogOpen) snackbar.showSnackbar(error, duration = SnackbarDuration.Long)
+    }
+    Box(Modifier.fillMaxSize()) {
     if (advanced) {
         val missingPin = selection.pinnedProfileId?.takeIf { id ->
             subscriptionState.subscriptions.none { group -> group.profiles.any { it.id == id } }
@@ -216,8 +236,8 @@ internal fun SingboxProfileSettingsScreen(
                 canRefresh = access.canEditSubscriptions && subscriptionState.subscriptions.any { !it.local },
                 commitTimeoutOnRelease = true,
                 menuActions = listOf(
-                    SingboxMainMenuAction("profile", desktopSingboxText("Локальный профиль", "Local profile")),
-                    SingboxMainMenuAction("status", desktopSingboxText("Состояние", "Status")),
+                    SingboxMainMenuAction("profile", desktopString("desktop_singbox_local_profile")),
+                    SingboxMainMenuAction("status", desktopString("desktop_singbox_status")),
                 ) + listOfNotNull(
                     missingPin?.let {
                         SingboxMainMenuAction("unpin", desktopString("saved_strategy_unpin"), access.canSelectAutomatic)
@@ -248,9 +268,8 @@ internal fun SingboxProfileSettingsScreen(
                 }
             },
         )
-        return
-    }
-    DesktopSingboxMain(
+    } else {
+        DesktopSingboxMain(
         modifier = modifier,
         scrollState = scrollState,
         inputs = inputs,
@@ -261,7 +280,10 @@ internal fun SingboxProfileSettingsScreen(
         extraDialogs = {
             DesktopSingboxDialogs(dialogs, inputs, actions)
         },
-    )
+        )
+    }
+    SnackbarHost(snackbar, modifier = Modifier.align(Alignment.BottomCenter))
+    }
 }
 
 @Composable
@@ -334,7 +356,7 @@ private fun DesktopSingboxProfileDialog(
         var unavailableProfile by remember(inputs.importInputs.profile?.sourceJson) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { dialogs.profileDialog = false },
-            title = { Text(desktopSingboxText("Локальный профиль", "Local profile")) },
+            title = { Text(desktopString("desktop_singbox_local_profile")) },
             text = {
                 Column(Modifier.fillMaxWidth()) {
                     inputs.importInputs.importError?.let { ProfileMessageCard(it) }
@@ -342,7 +364,7 @@ private fun DesktopSingboxProfileDialog(
                     val profile = inputs.importInputs.profile
                     val profileId = inputs.importInputs.profileId
                     if (unavailableProfile) {
-                        Text(desktopSingboxText("Локальный профиль недоступен.", "The local profile is unavailable."))
+                        Text(desktopString("desktop_singbox_local_unavailable"))
                     }
                     if (profile != null && profileId != null) {
                         SingboxProfileSummary(
@@ -359,15 +381,10 @@ private fun DesktopSingboxProfileDialog(
                         )
                     } else if (isMissingSelectedProfile(selection, inputs.importInputs.savedProfileId, state)) {
                         ProfileMessageCard(
-                            desktopSingboxText(
-                                "Ранее выбранный профиль sing-box недоступен. " +
-                                    "Импортируйте JSON или выберите сервер подписки.",
-                                "The previously selected sing-box profile is unavailable. " +
-                                    "Import JSON or select a server.",
-                            ),
+                            desktopString("desktop_singbox_selected_unavailable"),
                         )
                     } else {
-                        Text(desktopSingboxText("Локальный профиль недоступен.", "The local profile is unavailable."))
+                        Text(desktopString("desktop_singbox_local_unavailable"))
                     }
                 }
             },
@@ -385,12 +402,11 @@ private fun DesktopSingboxStatusDialog(
 ) {
     val state = inputs.subscriptions
     val selection = inputs.selection
-    val profiles = state.subscriptions.sortedBy(DesktopSubscriptionGroup::userOrder)
-        .flatMap { it.profiles }.associateBy { it.id }
     if (dialogs.statusDialog) {
+        val profiles = state.subscriptions.flatMap { it.profiles }
         AlertDialog(
             onDismissRequest = { dialogs.statusDialog = false },
-            title = { Text(desktopSingboxText("Состояние", "Status")) },
+            title = { Text(desktopString("desktop_singbox_status")) },
             text = {
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                     if (selection.automaticSelected && selection.automaticUnavailable) {
@@ -398,42 +414,26 @@ private fun DesktopSingboxStatusDialog(
                     }
                     when (state.refreshingSubscriptionId) {
                         ALL_SUBSCRIPTIONS_REFRESH_ID -> ProfileMessageCard(
-                            desktopSingboxText("Обновляются все подписки…", "Refreshing all subscriptions…"),
+                            desktopString("desktop_singbox_refresh_all"),
                         )
                         AUTO_SUBSCRIPTIONS_REFRESH_ID -> ProfileMessageCard(
-                            desktopSingboxText(
-                                "Выполняется автообновление подписок…", "Automatically refreshing subscriptions…",
-                            ),
+                            desktopString("desktop_singbox_refresh_auto"),
                         )
                     }
                     if (selection.selectedSubscriptionProfileId == null &&
                         (profiles.isNotEmpty() || selection.chainProfileIds.isNotEmpty())
                     ) {
                         Text(
-                            desktopSingboxText(
-                                "Для цепочки сначала выберите основной профиль из подписки.",
-                                "Select a primary subscription profile before configuring a chain.",
-                            ),
+                            desktopString("desktop_singbox_chain_primary"),
                         )
                     }
                     if (selection.chainProfileIds.size >= MAX_SINGBOX_CHAIN_PROFILES) {
                         Text(
-                            desktopSingboxText(
-                                "Достигнут лимит: $MAX_SINGBOX_CHAIN_PROFILES узлов.",
-                                "The limit of $MAX_SINGBOX_CHAIN_PROFILES nodes has been reached.",
-                            ),
+                            desktopString("desktop_singbox_chain_limit", MAX_SINGBOX_CHAIN_PROFILES),
                         )
-                    }
-                    if (selection.chainProfileIds.any { it !in profiles }) {
-                        val message = desktopSingboxText(
-                            "В подписках больше нет части узлов. " +
-                                "Обновите подписку или явно уберите их, чтобы изменить маршрут.",
-                            "Some nodes are no longer in subscriptions. " +
-                                "Refresh or remove them to change the route.",
-                        )
-                        Text(message)
                     }
                     state.subscriptionError?.let { ProfileMessageCard(it) }
+                    state.backgroundRefreshError?.let { ProfileMessageCard(it) }
                     state.probe.error?.let { ProfileMessageCard(it) }
                     state.tunStatusKey?.let { Text(desktopString(it)) }
                 }
@@ -471,16 +471,13 @@ internal fun SingboxEditorDialog(
             confirmLabel = if (source == null) {
                 desktopString("singbox_add_group_button")
             } else {
-                desktopSingboxText("Сохранить подписку", "Save subscription")
+                desktopString("desktop_singbox_save_subscription")
             },
             cancelLabel = desktopString("singbox_cancel"),
             error = if (sourceUnchanged) {
                 subscriptionState.subscriptionError
             } else {
-                desktopSingboxText(
-                    "Подписка изменилась или удалена. Отмените изменение и откройте источник заново.",
-                    "The subscription changed or was removed. Cancel editing and reopen it.",
-                )
+                desktopString("desktop_singbox_source_changed")
             },
             onNameChanged = { editor.name = it.take(128) },
             onUrlChanged = { editor.url = it.take(4096) },
@@ -570,25 +567,25 @@ internal fun SubscriptionDetails(
         if (group.local) {
             desktopString("desktop_singbox_local_group")
         } else {
-            subscriptionHost(group.url, desktopSingboxText("Источник подписки", "Subscription source"))
+            subscriptionHost(group.url, desktopString("desktop_subscription_source"))
         },
         style = MaterialTheme.typography.labelSmall,
         color = OzeroDesktopPalette.Text2,
     )
     val listLimit = if (group.serverCount > group.profiles.size) {
-        desktopSingboxText(" (лимит списка)", " (list limit)")
+        " " + desktopString("desktop_subscription_list_limit")
     } else {
         ""
     }
     Text(
-        desktopSingboxText("Серверов: ${group.profiles.size}", "Servers: ${group.profiles.size}") +
+        desktopString("desktop_subscription_server_count", group.profiles.size) +
             listLimit + subscriptionQuotaLabel(group),
         style = MaterialTheme.typography.labelSmall,
         color = OzeroDesktopPalette.Text2,
     )
     if (group.lastUpdated > 0) {
         Text(
-            desktopSingboxText("Обновлено", "Updated") + ": " +
+            desktopString("desktop_subscription_updated") + ": " +
                 DesktopLogTimestampFormatter.format(java.time.Instant.ofEpochMilli(group.lastUpdated)),
             style = MaterialTheme.typography.labelSmall,
             color = OzeroDesktopPalette.Text2,
@@ -596,20 +593,17 @@ internal fun SubscriptionDetails(
     }
     if (group.lastUpdated > 0 && group.lastRefreshErrorCode != null) {
         ProfileMessageCard(
-            desktopSingboxText(
-                "Показаны данные предыдущей загрузки: обновить серверы не удалось.",
-                "Showing the previous data because the server refresh failed.",
-            ),
+            desktopString("desktop_subscription_cached_warning"),
         )
     }
     if (group.lastAttemptAt > 0) {
         val attemptResult = if (group.lastRefreshErrorCode == null) {
-            desktopSingboxText("успешно", "successful")
+            desktopString("desktop_subscription_attempt_success")
         } else {
-            desktopSingboxText("ошибка", "failed")
+            desktopString("desktop_subscription_attempt_failure")
         }
         Text(
-            desktopSingboxText("Последняя проверка", "Last check") + ": " +
+            desktopString("desktop_subscription_last_check") + ": " +
                 DesktopLogTimestampFormatter.format(java.time.Instant.ofEpochMilli(group.lastAttemptAt)) +
                 " · $attemptResult",
             style = MaterialTheme.typography.labelSmall,
@@ -620,10 +614,10 @@ internal fun SubscriptionDetails(
         // Some providers use large sentinel values for accounts without an expiry.
         // Keep the cached servers accessible even if this optional date is not representable.
         val expiry = if (group.expiryDate <= Instant.MAX.epochSecond) {
-            desktopSingboxText("Подписка до", "Subscription expires") + ": " +
+            desktopString("desktop_subscription_expiry") + ": " +
                 DesktopLogTimestampFormatter.format(Instant.ofEpochSecond(group.expiryDate))
         } else {
-            desktopSingboxText("Срок подписки не указан.", "Subscription expiry is not specified.")
+            desktopString("desktop_subscription_no_expiry")
         }
         Text(
             expiry,
@@ -639,7 +633,7 @@ internal fun SubscriptionDetails(
                 enabled = enabled,
                 colors = desktopSurfaceTextButtonColors(),
             ) {
-                Text(desktopSingboxText("Повторить без проверки сертификата", "Retry without certificate verification"))
+                Text(desktopString("desktop_subscription_tls_retry"))
             }
         }
     }
@@ -649,7 +643,7 @@ internal fun SubscriptionDetails(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                desktopSingboxText("Не проверять сертификат TLS", "Do not verify the TLS certificate"),
+                desktopString("desktop_subscription_tls_disabled"),
                 Modifier.weight(1f),
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -674,12 +668,9 @@ internal fun SubscriptionDialogs(
         SingboxConfirmDialog(
             title = desktopString("singbox_group_delete_confirm_title"),
             message = if (group == null) {
-                desktopSingboxText("Источник больше не доступен.", "The source is no longer available.")
+                desktopString("desktop_action_subscription_source_unavailable")
             } else {
-                desktopSingboxText(
-                    "Будут удалены источник «${group.name}» и его сохранённые серверы.",
-                    "The source “${group.name}” and its saved servers will be removed.",
-                )
+                desktopString("desktop_singbox_delete_source", group.name)
             },
             confirmLabel = desktopString("singbox_group_delete"),
             cancelLabel = desktopString("singbox_cancel"),
@@ -695,14 +686,9 @@ internal fun SubscriptionDialogs(
         // A refresh or restore can replace the source under the same ID while the dialog is open.
         val canRetry = enabled && source in subscriptions
         SingboxConfirmDialog(
-            title = desktopSingboxText("Отключить проверку TLS?", "Disable TLS verification?"),
-            message = desktopSingboxText(
-                "Сертификат источника не прошёл проверку. Продолжайте только если доверяете этому URL. " +
-                    "Трафик к серверу подписки может быть подменён.",
-                "The source certificate could not be verified. Continue only if you trust this URL. " +
-                    "Traffic to the subscription server could be intercepted.",
-            ),
-            confirmLabel = desktopSingboxText("Доверять и повторить", "Trust and retry"),
+            title = desktopString("desktop_singbox_tls_title"),
+            message = desktopString("desktop_singbox_tls_warning"),
+            confirmLabel = desktopString("desktop_singbox_tls_confirm"),
             cancelLabel = desktopString("singbox_cancel"),
             onConfirm = {
                 actions.onAllowInsecureTlsRetry(source)
@@ -723,31 +709,26 @@ private fun subscriptionHost(url: String, fallback: String): String = runCatchin
 
 @Composable
 private fun subscriptionQuotaLabel(group: DesktopSubscriptionGroup): String = when {
-    group.bytesRemaining > 0L -> desktopSingboxText(
-        " · осталось ${group.bytesRemaining / (1024 * 1024)} МБ", " · ${group.bytesRemaining / (1024 * 1024)} MB left",
-    )
-    group.bytesUsed > 0L -> desktopSingboxText(
-        " · использовано ${group.bytesUsed / (1024 * 1024)} МБ", " · ${group.bytesUsed / (1024 * 1024)} MB used",
-    )
+    group.bytesRemaining > 0L ->
+        " · " + desktopString("desktop_subscription_quota_left", group.bytesRemaining / (1024 * 1024))
+    group.bytesUsed > 0L ->
+        " · " + desktopString("desktop_subscription_quota_used", group.bytesUsed / (1024 * 1024))
     else -> ""
 }
 
 @Composable
-internal fun subscriptionErrorLabel(code: String): String = when (code) {
-    "tls_certificate" -> desktopSingboxText(
-        "Не удалось проверить TLS-сертификат подписки.", "Could not verify the subscription TLS certificate.",
-    )
-    "timeout" -> desktopSingboxText("Истекло время ожидания ответа подписки.", "The subscription request timed out.")
-    "dns" -> desktopSingboxText("Не удалось найти сервер подписки.", "The subscription server could not be found.")
-    "http" -> desktopSingboxText(
-        "Сервер подписки вернул ошибку HTTP.", "The subscription server returned an HTTP error.",
-    )
-    "no_profiles" -> desktopSingboxText("В подписке не найдены поддерживаемые серверы.", "No supported servers found.")
-    "body_too_large" -> desktopSingboxText(
-        "Ответ подписки превышает допустимый размер.", "Subscription response is too large.",
-    )
-    "invalid_url" -> desktopSingboxText("URL подписки некорректен.", "The subscription URL is invalid.")
-    else -> desktopSingboxText("Не удалось обновить подписку.", "Could not refresh the subscription.")
+internal fun subscriptionErrorLabel(code: String): String =
+    desktopSubscriptionErrorText(code, LocalDesktopLanguageTag.current)
+
+internal fun desktopSubscriptionRefreshError(code: String, language: String): String =
+    DesktopStrings.get("singbox_refresh_error", language, desktopSubscriptionErrorText(code, language))
+
+internal fun desktopSubscriptionErrorText(code: String, language: String): String {
+    val safeCode = when (code) {
+        "tls_certificate", "dns", "timeout", "http", "no_profiles", "body_too_large", "invalid_url", "network" -> code
+        else -> "unknown"
+    }
+    return DesktopStrings.get("singbox_refresh_error_$safeCode", language)
 }
 
 @Composable

@@ -135,6 +135,7 @@ internal class DesktopBackupObservedOperationsTest : MainDesktopActionFixture() 
         val destination = home.resolve("partial.ozbk")
         val password = "partial backup password".toCharArray()
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             backupDialogLauncher = object : DesktopBackupDialogLauncher {
                 override fun chooseBackupFile(save: Boolean): File {
                     assertTrue(save)

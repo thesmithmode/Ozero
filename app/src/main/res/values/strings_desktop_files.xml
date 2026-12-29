@@ -1,0 +1,18 @@
+<resources>
+    <string name="desktop_file_fptn">Импорт токена FPTN</string>
+    <string name="desktop_file_singbox">Импорт профиля sing-box</string>
+    <string name="desktop_file_warp">Импорт WARP .conf</string>
+    <string name="desktop_file_log">Экспорт журнала Ozero</string>
+    <string name="desktop_file_export">Экспорт настроек Ozero</string>
+    <string name="desktop_file_restore">Восстановление настроек Ozero</string>
+    <string name="desktop_file_save_backup">Сохранить резервную копию Ozero</string>
+    <string name="desktop_file_open_backup">Открыть резервную копию Ozero</string>
+    <string name="desktop_password_error">Не удалось проверить пароль</string>
+    <string name="desktop_password_create">Пароль (не менее 12 символов)</string>
+    <string name="desktop_password_open">Пароль резервной копии</string>
+    <string name="desktop_password_repeat">Повторите пароль</string>
+    <string name="desktop_password_protect_title">Защитить резервную копию</string>
+    <string name="desktop_password_open_title">Открыть резервную копию</string>
+    <string name="desktop_password_length">Пароль должен содержать от 12 до 1024 символов.</string>
+    <string name="desktop_password_mismatch">Пароли не совпадают.</string>
+</resources>

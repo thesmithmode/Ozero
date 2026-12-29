@@ -1,0 +1,16 @@
+<resources>
+    <string name="desktop_subscription_source">Origem da assinatura</string>
+    <string name="desktop_subscription_list_limit">(limite da lista)</string>
+    <string name="desktop_subscription_server_count">Servidores: %1$d</string>
+    <string name="desktop_subscription_updated">Atualizado</string>
+    <string name="desktop_subscription_cached_warning">Os dados anteriores são exibidos porque a atualização dos servidores falhou.</string>
+    <string name="desktop_subscription_attempt_success">bem-sucedida</string>
+    <string name="desktop_subscription_attempt_failure">falhou</string>
+    <string name="desktop_subscription_last_check">Última verificação</string>
+    <string name="desktop_subscription_expiry">Assinatura expira em</string>
+    <string name="desktop_subscription_no_expiry">O vencimento da assinatura não foi informado.</string>
+    <string name="desktop_subscription_tls_retry">Tentar novamente sem verificar o certificado</string>
+    <string name="desktop_subscription_tls_disabled">Não verificar o certificado TLS</string>
+    <string name="desktop_subscription_quota_left">%1$d MB restantes</string>
+    <string name="desktop_subscription_quota_used">%1$d MB usados</string>
+</resources>

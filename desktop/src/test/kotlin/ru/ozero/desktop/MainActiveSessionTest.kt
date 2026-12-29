@@ -1,7 +1,9 @@
 package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
@@ -9,6 +11,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -20,9 +23,57 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopRuntimeSession
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 
 @OptIn(ExperimentalTestApi::class)
 internal class MainActiveSessionTest : MainOrchestrationFixture() {
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `home disconnect failure is safe and follows language changes`(brokerFailure: Boolean) {
+        val closes = AtomicInteger()
+        val failure = if (brokerFailure) {
+            LinuxHelperBrokerException(
+                "PRIVATE_MARKER", errorCode = "ROUTE_CONFLICT",
+                conflictInterface = "private0", conflictOwner = "PRIVATE_MARKER",
+            )
+        } else {
+            IllegalStateException("Частное имя PRIVATE_MARKER")
+        }
+        val exit = CompletableFuture<Throwable>()
+        val connection = UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(home, "test")) {
+            object : UrnetworkDesktopRuntimeSession {
+                override fun isReady() = true
+                override fun exitSignal() = exit
+                override fun close() {
+                    if (closes.incrementAndGet() == 1) throw failure
+                }
+            }
+        }
+        assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect())
+        assertTrue(connection.markVerified())
+        app(fixture = DesktopAppTestFixture(home, urNetworkConnection = connection)) {
+            runOnIdle { renderedState.userPreferences = renderedState.userPreferences.copy(languageTag = "ru") }
+            click(onNodeWithContentDescription("Отключить VPN"))
+            awaitState {
+                runOnIdle {
+                    renderedState.urNetworkSnapshot.state == UrnetworkDesktopConnection.State.FAILED &&
+                        renderedState.profileError == "Не удалось отключить URnetwork."
+                }
+            }
+            assertEquals(1, closes.get())
+            assertSame(failure, connection.snapshot().diagnosticFailure)
+            assertTrue(connection.snapshot().cleanupPending)
+            onNodeWithText("Ошибка").assertIsDisplayed()
+            onNodeWithText("PRIVATE_MARKER", substring = true).assertDoesNotExist()
+            runOnIdle { renderedState.userPreferences = renderedState.userPreferences.copy(languageTag = "en") }
+            runOnIdle { assertEquals("Could not disconnect URnetwork.", renderedState.profileError) }
+            onNodeWithText("Error").assertIsDisplayed()
+            onNodeWithText("PRIVATE_MARKER", substring = true).assertDoesNotExist()
+        }
+        assertEquals(2, closes.get())
+        assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
     fun `home disconnects the standalone owner even after a different policy engine failed`(failedAttempt: Boolean) {

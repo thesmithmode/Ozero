@@ -3,6 +3,8 @@ package ru.ozero.desktop
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -45,7 +47,9 @@ internal class MainSessionScreensTest : MainAppContentFixture() {
             }
             show("OPERA") { proxyConnectionSnapshot = proxy.copy(state = stage, engineId = "opera") }
             runOnIdle {
-                state.warpConnectionSnapshot = warp.copy(state = DesktopWarpConnection.State.valueOf(status))
+                state.warpConnectionSnapshot = warp.copy(
+                    state = DesktopWarpConnection.State.valueOf(status), sessionPresent = true,
+                )
             }
             settle()
             onNodeWithText("Сеанс OPERA активен", substring = true).assertDoesNotExist()
@@ -68,26 +72,29 @@ internal class MainSessionScreensTest : MainAppContentFixture() {
     @Test
     fun `GFVPN prefers local errors and ignores failures from unrelated sessions`() {
         content(SettingsDestination.GfVpn, configure = {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             proxyConnectionSnapshot = proxyConnectionSnapshot.copy(
                 engineId = "opera",
                 state = State.FAILED,
-                errorMessage = "Proxy failure",
+                errorMessage = "Proxy failure /home/private/secret",
             )
         }) { state ->
-            onNodeWithText("Proxy failure").assertDoesNotExist()
+            click(onNodeWithContentDescription("Дополнительные настройки gfVPN"))
+            onNodeWithText("Не удалось подключить gfVPN.").assertDoesNotExist()
             runOnIdle { state.proxyConnectionSnapshot = state.proxyConnectionSnapshot.copy(engineId = "gfvpn") }
             settle()
             scrollLazy("messages", DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG)
-            onNodeWithText("Proxy failure").assertExists()
+            onNodeWithText("Не удалось подключить gfVPN.").assertExists()
+            onNodeWithText("/home/private", substring = true).assertDoesNotExist()
             runOnIdle {
-                state.gfVpnError = "Settings failure"
-                state.gfVpnMessage = "Local notice"
+                state.gfVpnErrorMessage.setResource("desktop_engine_gfvpn_save")
+                state.gfVpnStatusMessage.setResource("desktop_engine_gfvpn_measuring")
             }
             settle()
             scrollLazy("messages", DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG)
-            onNodeWithText("Proxy failure").assertDoesNotExist()
-            onNodeWithText("Settings failure").assertExists()
-            onNodeWithText("Local notice").assertExists()
+            onNodeWithText("Не удалось подключить gfVPN.").assertDoesNotExist()
+            onNodeWithText("Не удалось сохранить настройки gfVPN.").assertExists()
+            onNodeWithText("Проверка задержки…").assertExists()
         }
     }
 
@@ -114,8 +121,13 @@ internal class MainSessionScreensTest : MainAppContentFixture() {
     fun `MASQUE registration stays disabled until other proxy activity ends`() {
         content(SettingsDestination.Masque) { state ->
             val idle = state.proxyConnectionSnapshot
+            click(onNodeWithTag("warp_transport_masque"))
             val register = onNodeWithText("Зарегистрировать WARP")
             register.assertIsEnabled()
+            click(register)
+            onNodeWithText("Условия Cloudflare").assertExists()
+            click("Отмена")
+            onNodeWithText("Условия Cloudflare").assertDoesNotExist()
             runOnIdle { state.proxyConnectionSnapshot = idle.copy(operationPending = true) }
             settle()
             register.assertIsNotEnabled()
@@ -130,7 +142,11 @@ internal class MainSessionScreensTest : MainAppContentFixture() {
 
     @Test
     fun `sing-box import waits for the other engine to finish`() {
-        content(SettingsDestination.Singbox) { state ->
+        var selections = 0
+        content(SettingsDestination.Singbox, configure = {
+            ui = ui.copy(chooseSingboxProfileFile = { selections++; null })
+        }) { state ->
+            click(onNodeWithTag("singbox_add_button"))
             val importButton = onNodeWithText("Импортировать JSON-профиль")
             val warp = state.warpConnectionSnapshot
             val fptn = state.fptnSnapshot
@@ -155,6 +171,8 @@ internal class MainSessionScreensTest : MainAppContentFixture() {
                 settle()
             }
             importButton.assertIsEnabled()
+            click(importButton)
+            assertEquals(1, selections)
         }
     }
 

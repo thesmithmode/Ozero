@@ -1,0 +1,6 @@
+<resources>
+    <string name="desktop_operation_singbox_stop_failed">परीक्षण sing-box को रोका नहीं जा सका। फिर से रोकने का प्रयास करें।</string>
+    <string name="desktop_operation_warp_limit">सहेजे गए WARP प्रोफ़ाइल की सीमा पूरी हो गई है।</string>
+    <string name="desktop_operation_warp_registration_failed">WARP कॉन्फ़िगरेशन नहीं मिला। स्रोत अनुपलब्ध हैं या उन्होंने अमान्य प्रोफ़ाइल दी है।</string>
+    <string name="desktop_operation_warp_public_registration_failed">सार्वजनिक जनरेटर से WARP कॉन्फ़िगरेशन नहीं मिला।</string>
+</resources>

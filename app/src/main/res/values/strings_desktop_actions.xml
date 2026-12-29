@@ -1,0 +1,37 @@
+<resources>
+    <string name="desktop_action_subscriptions_load">Не удалось загрузить подписки sing-box.</string>
+    <string name="desktop_action_profile_busy">Дождитесь завершения операции и отключите VPN перед сменой профиля sing-box.</string>
+    <string name="desktop_action_profile_selection_changed">Выбор профиля изменился. Выберите профиль заново.</string>
+    <string name="desktop_action_profile_local_unavailable">Сохранённый локальный профиль изменился или недоступен.</string>
+    <string name="desktop_action_profile_selection_save">Не удалось сохранить выбор профиля в настройках ПК.</string>
+    <string name="desktop_action_chain_limit">В цепочке может быть не более %1$d узлов.</string>
+    <string name="desktop_action_chain_add_no_route">После добавления узла цепочки нет доступного маршрута для авто-выбора.</string>
+    <string name="desktop_action_chain_change_no_route">После изменения цепочки нет доступного маршрута для авто-выбора.</string>
+    <string name="desktop_action_chain_save">Не удалось сохранить цепочку sing-box.</string>
+    <string name="desktop_action_server_order_save">Не удалось сохранить порядок серверов sing-box.</string>
+    <string name="desktop_action_subscription_save_safe">Не удалось безопасно сохранить обновлённую подписку.</string>
+    <string name="desktop_action_subscription_selection_changed">Обновите выбор sing-box: сервер из подписки изменился.</string>
+    <string name="desktop_action_subscriptions_auto_refresh_failed">Не удалось автоматически обновить подписок: %1$d из %2$d.</string>
+    <string name="desktop_action_subscriptions_refresh_failed">Не удалось обновить подписок: %1$d из %2$d.</string>
+    <string name="desktop_action_subscriptions_save_safe">Не удалось безопасно сохранить обновлённые подписки.</string>
+    <string name="desktop_action_subscriptions_defaults_save">Не удалось сохранить стандартные подписки sing-box.</string>
+    <string name="desktop_action_subscription_url_invalid">Введите полный URL подписки, начинающийся с http:// или https://.</string>
+    <string name="desktop_action_subscription_save_invalid">Не удалось сохранить подписку. Проверьте название и URL.</string>
+    <string name="desktop_action_subscription_source_unavailable">Источник больше не доступен.</string>
+    <string name="desktop_action_subscription_selection_reset">Не удалось сбросить выбор изменённой подписки.</string>
+    <string name="desktop_action_chain_deleted_profiles_clear">Не удалось очистить удалённые профили из цепочки sing-box.</string>
+    <string name="desktop_action_subscription_delete">Не удалось удалить подписку.</string>
+    <string name="desktop_action_subscriptions_order_save">Не удалось изменить порядок подписок.</string>
+    <string name="desktop_action_subscription_tls_save">Не удалось сохранить настройку TLS.</string>
+    <string name="desktop_action_subscription_tls_verify">Не удалось включить проверку TLS.</string>
+    <string name="desktop_action_subscription_auto_refresh_save">Не удалось сохранить Auto-обновление подписки.</string>
+    <string name="desktop_action_subscription_server_changed">Сервер подписки изменился или удалён. Выберите его заново.</string>
+    <string name="desktop_action_subscription_server_unsupported">Этот сервер подписки не поддерживается desktop.</string>
+    <string name="desktop_action_subscription_disconnect_first">Отключите sing-box перед сменой сервера подписки.</string>
+    <string name="desktop_action_connection_finished">Подключение уже завершилось; проверьте состояние соединения.</string>
+    <string name="desktop_action_proxy_stop_failed">Не удалось остановить локальный прокси. Повторите отключение.</string>
+    <string name="desktop_action_urnetwork_disconnect_failed">Не удалось отключить URnetwork.</string>
+    <string name="desktop_action_engine_save">Не удалось сохранить выбранный движок в настройках ПК.</string>
+    <string name="desktop_action_ipv6_save">Не удалось сохранить настройку IPv6.</string>
+    <string name="desktop_action_autoconnect_unavailable">Автоподключение не выполнено: настройте выбранный движок и его профиль.</string>
+</resources>

@@ -5,7 +5,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 
@@ -20,7 +19,7 @@ internal fun DesktopAppState.startSingboxServerProbe(groupId: String? = null) {
     if (desktopBackupRecoveryRequired || refreshingSubscriptionId != null || !subscriptionStoreAvailable) return
     val groups = subscriptionGroups
     val targets = groups.filter { groupId == null || it.id == groupId }
-        .flatMap { it.profiles }.distinctBy(DesktopSubscriptionProfile::id)
+        .flatMap { group -> group.profiles.map { group.id to it } }.distinctBy { it.second.id }
     if (targets.isEmpty()) return
     val ipv6Enabled = userPreferences.ipv6Enabled
     val timeout = userPreferences.singboxProbeTimeoutSeconds
@@ -28,20 +27,25 @@ internal fun DesktopAppState.startSingboxServerProbe(groupId: String? = null) {
     val reservation = engineSwitch.reserveIdleProbe() ?: return
     singboxProbeReservation = reservation
     val generation = ++singboxProbeGeneration
+    val configuration = autoHistory.revision()
     singboxProbeResults = if (singboxProbeIpv6 == ipv6Enabled) {
         singboxProbeResults.filterKeys { it in validIds }
     } else {
         emptyMap()
     }
     singboxProbeIpv6 = ipv6Enabled
-    singboxProbePendingIds = targets.mapTo(HashSet(), DesktopSubscriptionProfile::id)
+    singboxProbePendingIds = targets.mapTo(HashSet()) { it.second.id }
     singboxProbeTotal = targets.size
     singboxProbeError = null
     singboxProbeRunning = true
     singboxProbeJob = coroutineScope.launch(start = CoroutineStart.LAZY) {
         try {
-            runInterruptible(Dispatchers.IO) {
-                singboxServerProbe.run(targets, ipv6Enabled, timeout) { results ->
+            singboxCandidateMemory.scan(targets, ipv6Enabled, current = {
+                generation == singboxProbeGeneration && autoHistory.isCurrent(configuration) && subscriptionGroups === groups &&
+                    userPreferences.ipv6Enabled == ipv6Enabled
+            }) { record ->
+                singboxServerProbe.run(targets.map { it.second }, ipv6Enabled, timeout) { results ->
+                    record(results)
                     SwingUtilities.invokeLater {
                         if (generation == singboxProbeGeneration && userPreferences.ipv6Enabled == ipv6Enabled) {
                             singboxProbeResults = singboxProbeResults + results
@@ -53,7 +57,11 @@ internal fun DesktopAppState.startSingboxServerProbe(groupId: String? = null) {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            singboxProbeError = failure.message ?: "Не удалось проверить серверы sing-box."
+            if (singboxServerProbe.busy) {
+                singboxProbeErrorMessage.setResource("desktop_operation_singbox_stop_failed")
+            } else {
+                singboxProbeError = failure.message ?: "Не удалось проверить серверы sing-box."
+            }
         }
     }
     singboxProbeJob?.invokeOnCompletion {
@@ -89,7 +97,7 @@ internal fun DesktopAppState.stopSingboxServerProbe() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                singboxProbeError = "Не удалось остановить тестовый sing-box. Повторите остановку."
+                singboxProbeErrorMessage.setResource("desktop_operation_singbox_stop_failed")
             }
         }
         singboxProbeJob?.invokeOnCompletion {
@@ -107,8 +115,8 @@ internal fun DesktopAppState.stopSingboxServerProbe() {
 internal fun DesktopAppState.saveSingboxProbeTimeout(seconds: Int) {
     if (seconds !in 1..10 || userPreferences.singboxProbeTimeoutSeconds == seconds) return
     if (settingsChangeBlocked || desktopBackupRestoring || subscriptionCatalogCommitting) return
-    savePreferenceChange(
+    saveLocalizedPreferenceChange(
         userPreferences.copy(singboxProbeTimeoutSeconds = seconds),
-        "Не удалось сохранить таймаут проверки sing-box.",
+        "desktop_pref_probe",
     )
 }

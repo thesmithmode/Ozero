@@ -72,7 +72,7 @@ internal class DesktopAutoStartManager(
                 val existing = windowsRunRegistry.get(APP_VALUE_NAME) ?: return
                 val current = launcherProvider()?.toAbsolutePath()?.normalize()?.let(::quoteWindows)
                 if (existing != current && !isGeneratedWindowsCommand(existing)) {
-                    throw IOException("The Windows Run entry for Ozero is not managed by this application.")
+                    throw IOException(WINDOWS_UNMANAGED)
                 }
                 windowsRunRegistry.remove(APP_VALUE_NAME)
             }
@@ -150,7 +150,7 @@ internal class DesktopAutoStartManager(
         Files.createDirectories(directory)
         val target = directory.resolve(DESKTOP_FILE_NAME)
         if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) && !isManagedXdgEntry(target)) {
-            throw IOException("An unmanaged XDG autostart entry already exists for Ozero.")
+            throw IOException(XDG_EXISTS)
         }
         val content = buildString {
             appendLine("[Desktop Entry]")
@@ -180,7 +180,7 @@ internal class DesktopAutoStartManager(
         val target = xdgDesktopEntryPath()
         if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) return
         if (!isManagedXdgEntry(target)) {
-            throw IOException("The XDG autostart entry for Ozero is not managed by this application.")
+            throw IOException(XDG_UNMANAGED)
         }
         Files.delete(target)
     }
@@ -249,6 +249,12 @@ internal class DesktopAutoStartManager(
             "Проверьте системные настройки автозапуска."
         const val PACKAGED_APP_REQUIRED = "Для запуска при входе установите пакет Ozero для Windows или Linux."
         const val UNSUPPORTED_PLATFORM = "Запуск при входе поддерживается только в Windows и Linux."
+        const val WINDOWS_UNMANAGED = "The Windows Run entry for Ozero is not managed by this application."
+        const val XDG_EXISTS = "An unmanaged XDG autostart entry already exists for Ozero."
+        const val XDG_UNMANAGED = "The XDG autostart entry for Ozero is not managed by this application."
+        const val ENTRY_CHANGED = "Запись автозапуска Ozero изменилась. Она не была удалена."
+        const val RECOVERY_CHANGED = "Запись автозапуска Ozero изменилась. Она не была удалена автоматически."
+        const val INTENT_CHANGED = "Намерение отключить автозапуск изменилось."
     }
 }
 

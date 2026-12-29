@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.DesktopBackupData
 import ru.ozero.desktop.settings.DesktopBackupRollbackException
+import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopUserPreferences
 
 internal class DesktopBackupRestoreBoundaryTest : MainOrchestrationFixture() {
@@ -30,12 +31,17 @@ internal class DesktopBackupRestoreBoundaryTest : MainOrchestrationFixture() {
             val restored = state.restoreDesktopBackup(legacy, core, onboardingImport = true)
             assertEquals(
                 "Восстановлено: Настройки, WARP, FPTN и sing-box.",
-                restored.message(core),
+                restored.summary(core).render("ru"),
             )
             assertEquals(
                 "Восстановлено: Настройки, WARP, FPTN и sing-box. Нет в файле: " +
                     "Профиль и транспорт WARP (MASQUE), Параметры и списки ByeDPI.",
-                restored.message(BackupCategory.standard),
+                restored.summary(BackupCategory.standard).render("ru"),
+            )
+            assertEquals(
+                "Restored: Settings, WARP, FPTN and sing-box. Missing from the file: " +
+                    "WARP (MASQUE) profile and transport, ByeDPI settings and lists.",
+                restored.summary(BackupCategory.standard).render("en"),
             )
         }
     }
@@ -117,12 +123,12 @@ internal class DesktopBackupRestoreBoundaryTest : MainOrchestrationFixture() {
     fun `restore errors distinguish incomplete rollback from a successfully reverted write`() {
         assertEquals(
             "Не удалось записать настройки. Предыдущие настройки сохранены.",
-            desktopRestoreError(DesktopBackupStoreWriteException(IOException("write"))),
+            DesktopStrings.get(desktopRestoreErrorKey(DesktopBackupStoreWriteException(IOException("write"))), "ru"),
         )
         assertEquals(
             "Импорт прерван, и откат настроек тоже не завершён. " +
                 "Перезапустите приложение и проверьте сохранённые настройки.",
-            desktopRestoreError(DesktopBackupRollbackException(IOException("rollback"), 1)),
+            DesktopStrings.get(desktopRestoreErrorKey(DesktopBackupRollbackException(IOException("rollback"), 1)), "ru"),
         )
         DesktopAppTestFixture(home).use { fixture ->
             val failure = assertThrows(Exception::class.java) {
@@ -134,7 +140,7 @@ internal class DesktopBackupRestoreBoundaryTest : MainOrchestrationFixture() {
             }
             assertEquals(
                 "В файле нет выбранных категорий. Текущие настройки не изменены.",
-                desktopRestoreError(failure),
+                DesktopStrings.get(desktopRestoreErrorKey(failure), "ru"),
             )
         }
     }

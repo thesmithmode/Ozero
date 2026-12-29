@@ -14,8 +14,29 @@ import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
+import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 
 internal class DesktopAppHomeProjectionTest : MainDesktopActionFixture() {
+    @Test
+    fun `URnetwork disconnect failure does not expose exception text and follows language changes`() {
+        with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
+            val failures = listOf(
+                IllegalStateException("Частное имя PRIVATE_MARKER"),
+                LinuxHelperBrokerException(
+                    "PRIVATE_MARKER", errorCode = "ROUTE_CONFLICT",
+                    conflictInterface = "private0", conflictOwner = "PRIVATE_MARKER",
+                ),
+            )
+            failures.forEach { failure ->
+                reportUrnetworkDisconnectFailure(failure)
+                assertEquals("Не удалось отключить URnetwork.", profileError)
+            }
+            userPreferences = userPreferences.copy(languageTag = "en")
+            assertEquals("Could not disconnect URnetwork.", profileError)
+        }
+    }
+
     @Test
     fun `regional probe guidance is exposed without inventing a connection failure`() {
         with(desktop) {

@@ -2,6 +2,7 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -56,6 +57,27 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 class SingboxProfileSummaryScreenTest {
     @TempDir
     lateinit var exportDir: Path
+
+    @Test
+    fun `open export confirmation follows the selected language`() = runComposeUiTest {
+        val profile = SingboxDesktopProfile.parse(profileJson("identity.example"))
+        var language by mutableStateOf("ru")
+        setContent {
+            CompositionLocalProvider(LocalDesktopLanguageTag provides language) {
+                OzeroDesktopTheme {
+                    SingboxProfileSummary(profile = profile, selectionSaved = true, onSaveSelection = {})
+                }
+            }
+        }
+        onNodeWithTag("desktop-singbox-profile-actions").performClick()
+        onNodeWithText("Экспортировать JSON-профиль").performClick()
+        onNodeWithText("Экспортировать профиль sing-box?").assertExists()
+        for (tag in listOf("en", "zh-CN", "es", "ar", "fr", "hi", "pt", "de", "ja", "ru")) {
+            runOnIdle { language = tag }
+            onNodeWithText(DesktopStrings.get("desktop_singbox_export_warning", tag)).assertExists()
+            onNodeWithText(DesktopStrings.get("desktop_singbox_choose_file", tag)).assertExists()
+        }
+    }
 
     @Test
     fun `profile selection can be saved and reflects saved state`() = runComposeUiTest {
@@ -164,11 +186,15 @@ class SingboxProfileSettingsScreenTest {
 
         onNodeWithTag("singbox_auto_mode_item").assertIsSelected()
         onAllNodesWithText("Доступные серверы:", substring = true).assertCountEquals(0)
+        openStatus()
         onNodeWithText("Нет доступных маршрутов. Проверьте подписки и цепочку.").assertDoesNotExist()
+        closeStatus()
 
         update(initial.copy(automaticUnavailable = true))
         onNodeWithTag("singbox_auto_mode_item").assertIsSelected()
+        openStatus()
         onNodeWithText("Нет доступных маршрутов. Проверьте подписки и цепочку.").assertExists()
+        closeStatus()
         onAllNodesWithText("Доступные серверы:", substring = true).assertCountEquals(0)
         assertTrue(events.isEmpty())
     }
@@ -202,6 +228,7 @@ class SingboxProfileSettingsScreenTest {
             )
         }
         render(Model(snapshot = stopped, subscriptions = groups), events, width = 740)
+        toggleSingboxGroup(groups.first().id)
         val rows = SemanticsMatcher("subscription profile rows") {
             it.config.getOrNull(SemanticsProperties.TestTag)
                 ?.startsWith(DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX) == true
@@ -212,6 +239,8 @@ class SingboxProfileSettingsScreenTest {
         val tag = DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + groupId + ":" + last.id
         onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("auto-selection")
         onNodeWithTag(tag).assertDoesNotExist()
+        onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscription:$groupId")
+        toggleSingboxGroup(groupId)
         onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("profile:$groupId:" + last.id)
         onNodeWithTag(tag).assertIsDisplayed().performClick()
         assertEquals(listOf("select:" + last.id), events)
@@ -228,7 +257,7 @@ class SingboxProfileSettingsScreenTest {
         openLocalProfile()
         singboxText("Ранее выбранный профиль sing-box недоступен.", substring = true).assertExists()
         onNodeWithText("Сохранить выбранный профиль").assertDoesNotExist()
-        update(initial.copy(profileId = "current", anotherSession = true))
+        update(initial.copy(profileId = "current", anotherSession = true, advanced = true))
         singboxText("Сохранить выбранный профиль").assertIsNotEnabled()
         closeLocalProfile()
         onNodeWithTag("singbox_add_button").assertIsNotEnabled()
@@ -242,6 +271,53 @@ class SingboxProfileSettingsScreenTest {
     }
 
     @Test
+    fun `only the opened group shows profiles and errors and removal clears its expansion`() = runComposeUiTest {
+        val first = group(
+            "a", "Source A", 0, errorCode = "http", lastAttemptAt = 1_700_000_120_000,
+            profiles = listOf(DesktopSubscriptionProfile("one", "First node", profileJson("a.example"))),
+        )
+        val second = group(
+            "b", "Source B", 1,
+            profiles = listOf(DesktopSubscriptionProfile("two", "Second node", profileJson("b.example"))),
+        )
+        val initial = Model(snapshot = stopped, subscriptions = listOf(first, second))
+        val update = render(initial, mutableListOf())
+        val one = onNodeWithTag(DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + "a:one")
+        val two = onNodeWithTag(DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + "b:two")
+        val message = "сервер вернул ошибку HTTP"
+        val error = onNodeWithText("Ошибка обновления: $message")
+        val status = onNode(hasTestTag("singbox-group-toggle-a") and hasText(message, substring = true))
+
+        status.assertIsDisplayed()
+        onNodeWithTag("singbox-group-toggle-b").assertIsDisplayed()
+        one.assertDoesNotExist()
+        two.assertDoesNotExist()
+        error.assertDoesNotExist()
+
+        toggleSingboxGroup("a")
+        status.assertIsDisplayed()
+        one.assertIsDisplayed()
+        error.assertIsDisplayed()
+        two.assertDoesNotExist()
+        toggleSingboxGroup("b")
+        one.assertDoesNotExist()
+        error.assertDoesNotExist()
+        two.assertIsDisplayed()
+        toggleSingboxGroup("b")
+        two.assertDoesNotExist()
+        one.assertDoesNotExist()
+
+        toggleSingboxGroup("a")
+        error.assertIsDisplayed()
+        update(initial.copy(subscriptions = listOf(second)))
+        onNodeWithTag("singbox-group-toggle-a").assertDoesNotExist()
+        update(initial)
+        status.assertIsDisplayed()
+        one.assertDoesNotExist()
+        error.assertDoesNotExist()
+    }
+
+    @Test
     fun `subscription collapse retains cached profile selection at 360 dp`() = runComposeUiTest {
         val events = mutableListOf<String>()
         val node = DesktopSubscriptionProfile("node", "Alpha node", profileJson("a.example"))
@@ -252,10 +328,11 @@ class SingboxProfileSettingsScreenTest {
         )
         singboxText("Цепочка sing-box").assertIsDisplayed()
         singboxText("Цепочка не настроена").assertIsDisplayed()
-        val toggle = hasTestTag("singbox-group-toggle-a")
-        singboxNode(toggle).performClick()
+        toggleSingboxGroup("a")
+        singboxText("Alpha node").assertIsDisplayed()
+        toggleSingboxGroup("a")
         onNodeWithTag(DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX + "a:node").assertDoesNotExist()
-        singboxNode(toggle).performClick()
+        toggleSingboxGroup("a")
         click("Alpha node")
         assertEquals(listOf("select:node"), events)
     }
@@ -273,6 +350,7 @@ class SingboxProfileSettingsScreenTest {
         deleteGroup("a").assertIsDisplayed()
         groupMenuAction("a", "Изменить").assertIsEnabled()
         dismissMenu()
+        toggleSingboxGroup("a")
         click("Alpha node")
         assertEquals(listOf("select:node"), events)
     }
@@ -322,7 +400,8 @@ class SingboxProfileSettingsScreenTest {
             events,
         )
 
-        singboxText("Истекло время ожидания ответа подписки.").assertExists()
+        toggleSingboxGroup("first-load-failed")
+        singboxText("Ошибка обновления: сервер не ответил вовремя").assertExists()
         onNodeWithText("Показаны данные предыдущей загрузки: обновить серверы не удалось.").assertDoesNotExist()
     }
 
@@ -461,14 +540,16 @@ class SingboxProfileSettingsScreenTest {
             events,
         )
 
+        toggleSingboxGroup("cached-source")
         singboxText("Cached profile").assertIsSelected()
         openLocalProfile()
         singboxText("Выбор сохранён").assertIsNotEnabled()
         closeLocalProfile()
+        toggleSingboxGroup("cached-source")
         openDetails("cached-source")
         singboxText("Показаны данные предыдущей загрузки: обновить серверы не удалось.")
             .assertExists()
-        assertTrue(onAllNodesWithText("Истекло время ожидания ответа подписки.").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(onAllNodesWithText("сервер не ответил вовремя").fetchSemanticsNodes().isNotEmpty())
         closeDetails()
         assertTrue(events.isEmpty(), events.toString())
     }
@@ -616,6 +697,7 @@ class SingboxSubscriptionPolicyScreenTest {
         singboxNode(hasTestTag("singbox-group-menu-source") and hasContentDescription("Настройки")).assertIsDisplayed()
         singboxNode(hasTestTag("singbox-group-auto-source")).performClick()
         assertTrue("groupAuto:source" in events)
+        toggleSingboxGroup("source")
         click("🇫🇷 Paris")
         assertTrue("select:node2" in events)
         singboxNode(hasTestTag("singbox-group-menu-source")).performClick()
@@ -735,8 +817,11 @@ class SingboxSubscriptionSettingsScreenTest {
         openStatus()
         singboxText("Ошибка хранилища подписок").assertExists()
         closeStatus()
-        singboxText("Истекло время ожидания ответа подписки.").assertExists()
-        singboxText("Не удалось проверить TLS-сертификат подписки.").assertExists()
+        toggleSingboxGroup("first")
+        singboxText("Ошибка обновления: сервер не ответил вовремя").assertExists()
+        toggleSingboxGroup("second")
+        singboxText("Ошибка обновления: сертификат TLS не прошёл проверку").assertExists()
+        toggleSingboxGroup("first")
         openDetails("first")
         singboxText("осталось 9 МБ", substring = true).assertExists()
         closeDetails()
@@ -758,6 +843,7 @@ class SingboxSubscriptionSettingsScreenTest {
         openLocalProfile()
         singboxText("Выбор сохранён").assertIsNotEnabled()
         closeLocalProfile()
+        toggleSingboxGroup("first")
         groupMenuAction("first", "Переместить вниз").performClick()
         groupMenuAction("second", "Переместить вверх").performClick()
         singboxText("Alpha node").performClick()
@@ -800,7 +886,8 @@ class SingboxSubscriptionSettingsScreenTest {
         closeStatus()
         onNodeWithTag("singbox_refresh_all_button").assertDoesNotExist()
         onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertExists()
-        singboxText("Не удалось обновить подписку.").assertExists()
+        toggleSingboxGroup("first")
+        singboxText("Ошибка обновления: неизвестная ошибка").assertExists()
 
         update(Model(snapshot = stopped, subscriptions = listOf(group("first", "First", 0)), refreshing = "first"))
         onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscription:first")
@@ -813,6 +900,49 @@ class SingboxSubscriptionSettingsScreenTest {
         update(Model(snapshot = stopped, refreshing = AUTO_SUBSCRIPTIONS_REFRESH_ID))
         openStatus()
         singboxText("Выполняется автообновление подписок…").assertExists()
+        closeStatus()
+    }
+
+    @Test
+    fun `only cancellable manual refreshes offer the Android cancel action`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val single = Model(
+            snapshot = stopped, subscriptions = listOf(group("first", "First", 0)),
+            refreshing = "first", cancellable = true,
+        )
+        val update = render(single, events)
+        val cancel = onNodeWithTag("singbox_cancel_refresh_button")
+        cancel.assertIsDisplayed().performClick()
+        update(single.copy(refreshing = ALL_SUBSCRIPTIONS_REFRESH_ID))
+        cancel.assertIsDisplayed().performClick()
+        assertEquals(listOf("cancel:first", "cancel:$ALL_SUBSCRIPTIONS_REFRESH_ID"), events)
+        update(single.copy(cancellable = false))
+        cancel.assertDoesNotExist()
+        update(single.copy(refreshing = AUTO_SUBSCRIPTIONS_REFRESH_ID))
+        cancel.assertDoesNotExist()
+        update(single.copy(refreshing = null))
+        cancel.assertDoesNotExist()
+        onNodeWithTag("singbox_refresh_all_button").assertIsEnabled()
+    }
+
+    @Test
+    fun `background refresh keeps the toolbar stable and reports only in status`() = runComposeUiTest {
+        val initial = Model(snapshot = stopped, subscriptions = listOf(group("first", "First", 0)))
+        val update = render(initial, mutableListOf())
+        onNodeWithTag("singbox_refresh_all_button").assertIsEnabled()
+        update(initial.copy(refreshing = AUTO_SUBSCRIPTIONS_REFRESH_ID))
+        onNodeWithTag("singbox_refresh_all_button").assertIsNotEnabled()
+        onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertDoesNotExist()
+        update(initial)
+        onNodeWithTag("singbox_refresh_all_button").assertIsEnabled()
+        addAction("Добавить подписку").performClick()
+        update(initial.copy(subscriptionError = "Manual failure", backgroundRefreshError = "Background failure"))
+        onNodeWithText("Manual failure").assertExists()
+        onNodeWithText("Background failure").assertDoesNotExist()
+        onNodeWithText("Отмена").performClick()
+        openStatus()
+        singboxText("Background failure").assertExists()
+        singboxText("Manual failure").assertExists()
         closeStatus()
     }
 
@@ -924,12 +1054,17 @@ class SingboxSubscriptionSettingsScreenTest {
         onNodeWithTag("singbox_add_button").assertIsNotEnabled()
         onNodeWithTag("singbox_manual_save").assertIsNotEnabled()
         onNodeWithText("Отмена").performClick()
-        singboxText("Не удалось найти сервер подписки.").assertExists()
-        singboxText("Сервер подписки вернул ошибку HTTP.").assertExists()
-        singboxText("В подписке не найдены поддерживаемые серверы.").assertExists()
-        singboxText("Ответ подписки превышает допустимый размер.").assertExists()
-        singboxText("URL подписки некорректен.").assertExists()
-        singboxText("Не удалось обновить подписку.").assertExists()
+        listOf(
+            "адрес сервера не найден",
+            "сервер вернул ошибку HTTP",
+            "не найдено поддерживаемых серверов",
+            "ответ подписки слишком большой",
+            "некорректный URL подписки",
+            "неизвестная ошибка",
+        ).forEachIndexed { index, message ->
+            toggleSingboxGroup(errorGroups[index].id)
+            singboxText("Ошибка обновления: $message").assertExists()
+        }
         openDetails("error-4")
         singboxText("Источник подписки", substring = true).assertExists()
         closeDetails()
@@ -1022,6 +1157,7 @@ class SingboxSubscriptionSettingsScreenTest {
             singboxNode(hasSetTextAction() and hasText("Android local")).performTextReplacement("Renamed local")
             click("Сохранить подписку")
             assertTrue("edit:local:Renamed local:" in events, events.toString())
+            toggleSingboxGroup("local")
             click("Local node")
             assertTrue(events.any { "local-node" in it }, events.toString())
         }
@@ -1059,6 +1195,7 @@ class SingboxSubscriptionSettingsScreenTest {
         val initial = Model(snapshot = stopped, subscriptions = listOf(group))
         val update = render(initial, events)
         onNodeWithTag("singbox_chain_add").assertIsNotEnabled()
+        toggleSingboxGroup("source")
         click("Beta")
         val selected = initial.copy(selectedSubscriptionProfileId = "Beta")
         update(selected)
@@ -1093,7 +1230,7 @@ class SingboxSubscriptionSettingsScreenTest {
     }
 
     @Test
-    fun `chain exposes blocking missing nodes and hides selected nodes`() = runComposeUiTest {
+    fun `a missing hop without a name uses its step once and the primary remains hidden`() = runComposeUiTest {
         val events = mutableListOf<String>()
         val profiles = listOf("Alpha", "Beta", "Gamma").map { name ->
             DesktopSubscriptionProfile(name, name, profileJson("${name.lowercase()}.example"))
@@ -1105,14 +1242,38 @@ class SingboxSubscriptionSettingsScreenTest {
             chain = listOf("missing", "Beta", "Gamma"),
         )
         val update = render(initial, events)
+        onNodeWithText("Звено 1").assertExists()
+        onNodeWithText("missing").assertDoesNotExist()
+        onNodeWithTag("desktop-singbox-chain-missing-down").assertIsNotEnabled()
+        onNodeWithTag("desktop-singbox-chain-Gamma-up").assertIsNotEnabled()
+        onNodeWithText("Недоступный узел 1").assertDoesNotExist()
         update(initial.copy(storeAvailable = false))
-        onNodeWithTag("desktop-singbox-chain-missing-remove").assertDoesNotExist()
+        onNodeWithTag("desktop-singbox-chain-missing-remove").assertIsNotEnabled()
+        onNodeWithText("Звено 1").assertExists()
+        onNodeWithText("missing").assertDoesNotExist()
         update(initial)
-        onNodeWithText("Недоступный узел 1").assertExists()
+        onNodeWithText(DesktopStrings.get("desktop_singbox_chain_missing", "ru")).assertDoesNotExist()
         onNodeWithTag("desktop-singbox-chain-missing-remove").assertIsEnabled().performClick()
         onNodeWithTag("desktop-singbox-chain-Beta-remove").assertDoesNotExist()
         onNodeWithTag("desktop-singbox-chain-Gamma-remove").assertIsEnabled().performClick()
         assertEquals(listOf("missing:missing", "chain:Gamma:false"), events)
+    }
+
+    @Test
+    fun `the full chain remains removable inline even with no profiles`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val chain = (1..MAX_SINGBOX_CHAIN_PROFILES).map { "expired-$it" }
+        val initial = Model(snapshot = stopped, subscriptions = emptyList(), chain = chain)
+        val update = render(initial, events)
+        onNodeWithTag("singbox_chain_add").assertIsNotEnabled()
+        val remove = onNodeWithTag("desktop-singbox-chain-${chain.last()}-remove")
+        onNodeWithText("Звено ${chain.size}").assertExists()
+        update(initial.copy(refreshing = AUTO_SUBSCRIPTIONS_REFRESH_ID))
+        remove.assertIsNotEnabled()
+        assertEquals(emptyList<String>(), events)
+        update(initial)
+        remove.performScrollTo().assertIsEnabled().performClick()
+        assertEquals(listOf("missing:${chain.last()}"), events)
     }
 
     @Test
@@ -1252,7 +1413,9 @@ private data class Model(
     val subscriptions: List<DesktopSubscriptionGroup> = emptyList(),
     val storeAvailable: Boolean = true,
     val refreshing: String? = null,
+    val cancellable: Boolean = false,
     val subscriptionError: String? = null,
+    val backgroundRefreshError: String? = null,
     val manualImportError: String? = null,
     val anotherSession: Boolean = false,
     val tunStatusKey: String? = null,
@@ -1318,6 +1481,7 @@ private fun Model.subscriptionState() = SingboxSubscriptionState(
     subscriptionStoreAvailable = storeAvailable,
     refreshingSubscriptionId = refreshing,
     subscriptionError = subscriptionError,
+    backgroundRefreshError = backgroundRefreshError,
     manualImportError = manualImportError,
     anotherSessionActive = anotherSession,
     tunStatusKey = tunStatusKey,
@@ -1360,6 +1524,11 @@ private fun ComposeUiTest.render(
                         onEditSubscription = { id, name, url -> events.add("edit:$id:$name:$url") },
                         onRefreshSubscription = { events += "refresh:$it" },
                         onRefreshAllSubscriptions = { events += "refreshAll" },
+                        onCancelRefresh = if (model.cancellable) {
+                            { events += "cancel:${model.refreshing}" }
+                        } else {
+                            null
+                        },
                         onRemoveSubscription = { events += "remove:$it" },
                         onMoveSubscription = { id, delta -> events += "move:$id:$delta" },
                         onAllowInsecureTlsRetry = { events += "insecure:${it.id}" },
@@ -1375,7 +1544,10 @@ private fun ComposeUiTest.render(
                         byeDpiChainAvailable = model.engineChainAvailable,
                         onByeDpiChainChange = { events += "engine-chain:$it" },
                         onChainProfileToggle = { id, value -> events += "chain:$id:$value" },
-                        onRemoveMissingChainProfile = { events += "missing:$it" },
+                        onRemoveMissingChainProfile = { id, snapshot ->
+                            assertEquals(model.chain, snapshot)
+                            events += "missing:$id"
+                        },
                         sortSubscriptionProfilesByName = model.sortByName,
                         onSubscriptionProfileSortChanged = { events += "sort:$it" },
                         onSelectSubscriptionProfile = { events += "select:${it.id}" },
@@ -1424,6 +1596,12 @@ internal fun ComposeUiTest.singboxNode(matcher: SemanticsMatcher): SemanticsNode
         onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToNode(matcher)
     }
     return node
+}
+
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.toggleSingboxGroup(id: String) {
+    singboxNode(hasTestTag("singbox-group-toggle-$id")).performClick()
+    waitForIdle()
 }
 
 @OptIn(ExperimentalTestApi::class)

@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.gfvpn.GfVpnCachedLink
+import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshError
 import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshResult
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Catalog
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
@@ -46,6 +47,7 @@ internal class DesktopConnectDecisionRegressionTest : MainDesktopActionFixture()
     fun `coordinator cancellation owns the exact FPTN attempt while resolution is running`() {
         saveLocalFptnToken()
         with(desktop) {
+            physicalNetwork = { listOf("fixture-network") }
             userPreferences = userPreferences.copy(manualEngineId = "FPTN")
             try {
                 SwingUtilities.invokeAndWait { connectDesktopEngine() }
@@ -61,6 +63,24 @@ internal class DesktopConnectDecisionRegressionTest : MainDesktopActionFixture()
             assertNull(policyRuntime.currentPolicySession)
             assertFalse(cancelEngineStart("FPTN"))
             assertNull(profileError)
+        }
+    }
+
+    @Test
+    fun `FPTN start is rejected when physical network changes after selection`() {
+        saveLocalFptnToken()
+        val reads = AtomicInteger()
+        with(desktop) {
+            physicalNetwork = {
+                listOf(if (reads.incrementAndGet() == 1) "network-a" else "network-b")
+            }
+            userPreferences = userPreferences.copy(manualEngineId = "FPTN")
+            SwingUtilities.invokeAndWait { connectDesktopEngine() }
+            awaitUi { !autoConnectPending }
+            assertTrue(reads.get() >= 2)
+            assertEquals(0, resolutions.get())
+            assertNull(activeEngineId)
+            assertNull(policyRuntime.currentPolicySession)
         }
     }
 
@@ -131,6 +151,7 @@ internal class DesktopConnectDecisionRegressionTest : MainDesktopActionFixture()
     fun `FPTN rejects a multibyte token exceeding the byte budget without changing the selected server`() {
         saveLocalFptnToken()
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             val previous = checkNotNull(fptnTokenStore.load())
             val huge = "я".repeat((MAX_FPTN_TOKEN_BYTES / 2 + 1).toInt())
             assertTrue(huge.length <= MAX_FPTN_TOKEN_BYTES)
@@ -184,7 +205,8 @@ internal class DesktopConnectDecisionRegressionTest : MainDesktopActionFixture()
                     ),
                     lastRefreshMs = 42L,
                 )
-            val refresh = GfVpnRefreshResult(updated, listOf("source unavailable"))
+            userPreferences = userPreferences.copy(languageTag = "ru")
+            val refresh = GfVpnRefreshResult(updated, listOf(GfVpnRefreshError.Subscription(3)))
             val ipv6 = userPreferences.ipv6Enabled
             gfVpnLatencies = mapOf("previous" to 10L)
             desktopBackupRestoring = true
@@ -202,7 +224,7 @@ internal class DesktopConnectDecisionRegressionTest : MainDesktopActionFixture()
             assertTrue(cacheInitialGfVpnRefresh(original, refresh, ipv6))
             assertEquals(updated, gfVpnController.load().getOrThrow())
             assertEquals(updated, gfVpnSettings)
-            assertEquals("source unavailable", gfVpnError)
+            assertEquals("Подписка 3: не удалось загрузить серверы", gfVpnError)
             assertTrue(gfVpnLatencies.isEmpty())
         }
     }
@@ -275,6 +297,7 @@ internal class DesktopConnectDecisionRegressionTest : MainDesktopActionFixture()
                 )
                 SwingUtilities.invokeAndWait {
                     onboarding = false
+                    userPreferences = userPreferences.copy(languageTag = "ru")
                     saveGfVpnSettings(old)
                     gfVpnLatencies = mapOf("old" to 5L)
                 }

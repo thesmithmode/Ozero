@@ -1,0 +1,37 @@
+<resources>
+    <string name="desktop_action_subscriptions_load">sing-box-Abonnements konnten nicht geladen werden.</string>
+    <string name="desktop_action_profile_busy">Warte auf das Ende des Vorgangs und trenne das VPN, bevor du das sing-box-Profil änderst.</string>
+    <string name="desktop_action_profile_selection_changed">Die Profilauswahl hat sich geändert. Wähle das Profil erneut aus.</string>
+    <string name="desktop_action_profile_local_unavailable">Das gespeicherte lokale Profil wurde geändert oder ist nicht verfügbar.</string>
+    <string name="desktop_action_profile_selection_save">Das ausgewählte Profil konnte nicht in den Desktop-Einstellungen gespeichert werden.</string>
+    <string name="desktop_action_chain_limit">Die Kette kann höchstens %1$d Knoten enthalten.</string>
+    <string name="desktop_action_chain_add_no_route">Nach dem Hinzufügen des Knotens ist keine Route für die automatische Auswahl verfügbar.</string>
+    <string name="desktop_action_chain_change_no_route">Nach der Änderung der Kette ist keine Route für die automatische Auswahl verfügbar.</string>
+    <string name="desktop_action_chain_save">Die sing-box-Kette konnte nicht gespeichert werden.</string>
+    <string name="desktop_action_server_order_save">Die Reihenfolge der sing-box-Server konnte nicht gespeichert werden.</string>
+    <string name="desktop_action_subscription_save_safe">Das aktualisierte Abonnement konnte nicht sicher gespeichert werden.</string>
+    <string name="desktop_action_subscription_selection_changed">Aktualisiere die sing-box-Auswahl: Der Server des Abonnements hat sich geändert.</string>
+    <string name="desktop_action_subscriptions_auto_refresh_failed">%1$d von %2$d Abonnements konnten nicht automatisch aktualisiert werden.</string>
+    <string name="desktop_action_subscriptions_refresh_failed">%1$d von %2$d Abonnements konnten nicht aktualisiert werden.</string>
+    <string name="desktop_action_subscriptions_save_safe">Die aktualisierten Abonnements konnten nicht sicher gespeichert werden.</string>
+    <string name="desktop_action_subscriptions_defaults_save">Die Standardabonnements von sing-box konnten nicht gespeichert werden.</string>
+    <string name="desktop_action_subscription_url_invalid">Gib die vollständige Abonnement-URL ein, die mit http:// oder https:// beginnt.</string>
+    <string name="desktop_action_subscription_save_invalid">Das Abonnement konnte nicht gespeichert werden. Prüfe Name und URL.</string>
+    <string name="desktop_action_subscription_source_unavailable">Die Quelle ist nicht mehr verfügbar.</string>
+    <string name="desktop_action_subscription_selection_reset">Die Auswahl des geänderten Abonnements konnte nicht zurückgesetzt werden.</string>
+    <string name="desktop_action_chain_deleted_profiles_clear">Gelöschte Profile konnten nicht aus der sing-box-Kette entfernt werden.</string>
+    <string name="desktop_action_subscription_delete">Das Abonnement konnte nicht gelöscht werden.</string>
+    <string name="desktop_action_subscriptions_order_save">Die Reihenfolge der Abonnements konnte nicht geändert werden.</string>
+    <string name="desktop_action_subscription_tls_save">Die TLS-Einstellung konnte nicht gespeichert werden.</string>
+    <string name="desktop_action_subscription_tls_verify">Die TLS-Prüfung konnte nicht aktiviert werden.</string>
+    <string name="desktop_action_subscription_auto_refresh_save">Die automatische Aktualisierung des Abonnements konnte nicht gespeichert werden.</string>
+    <string name="desktop_action_subscription_server_changed">Der Abonnement-Server wurde geändert oder gelöscht. Wähle ihn erneut aus.</string>
+    <string name="desktop_action_subscription_server_unsupported">Dieser Abonnement-Server wird auf dem Desktop nicht unterstützt.</string>
+    <string name="desktop_action_subscription_disconnect_first">Trenne sing-box, bevor du den Abonnement-Server wechselst.</string>
+    <string name="desktop_action_connection_finished">Der Verbindungsversuch ist bereits beendet; prüfe den Verbindungsstatus.</string>
+    <string name="desktop_action_proxy_stop_failed">Der lokale Proxy konnte nicht angehalten werden. Versuche erneut, die Verbindung zu trennen.</string>
+    <string name="desktop_action_urnetwork_disconnect_failed">URnetwork konnte nicht getrennt werden.</string>
+    <string name="desktop_action_engine_save">Die ausgewählte Engine konnte nicht in den Desktop-Einstellungen gespeichert werden.</string>
+    <string name="desktop_action_ipv6_save">Die IPv6-Einstellung konnte nicht gespeichert werden.</string>
+    <string name="desktop_action_autoconnect_unavailable">Automatische Verbindung fehlgeschlagen: Konfiguriere die ausgewählte Engine und ihr Profil.</string>
+</resources>

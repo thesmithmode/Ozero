@@ -1,0 +1,33 @@
+<resources>
+    <string name="desktop_singbox_local_profile">本地配置</string>
+    <string name="desktop_singbox_local_unavailable">本地配置不可用。</string>
+    <string name="desktop_singbox_selected_unavailable">先前选择的 sing-box 配置不可用。请导入 JSON 或选择订阅服务器。</string>
+    <string name="desktop_singbox_status">状态</string>
+    <string name="desktop_singbox_refresh_all">正在刷新所有订阅…</string>
+    <string name="desktop_singbox_refresh_auto">正在自动刷新订阅…</string>
+    <string name="desktop_singbox_chain_primary">配置链之前，请先选择订阅中的主配置。</string>
+    <string name="desktop_singbox_chain_limit">已达到 %1$d 个节点的上限。</string>
+    <string name="desktop_singbox_chain_missing">部分节点已不在订阅中。请刷新订阅或明确移除这些节点以更改路由。</string>
+    <string name="desktop_singbox_save_subscription">保存订阅</string>
+    <string name="desktop_singbox_source_changed">订阅已更改或删除。请取消编辑并重新打开来源。</string>
+    <string name="desktop_singbox_delete_source">将删除来源“%1$s”及其已保存的服务器。</string>
+    <string name="desktop_singbox_tls_title">禁用 TLS 验证？</string>
+    <string name="desktop_singbox_tls_warning">无法验证来源的证书。仅在信任此网址时继续。到订阅服务器的流量可能被拦截。</string>
+    <string name="desktop_singbox_tls_confirm">信任并重试</string>
+    <string name="desktop_singbox_unavailable_node">不可用节点 %1$d</string>
+    <string name="desktop_singbox_details">详情</string>
+    <string name="desktop_singbox_move_up">上移</string>
+    <string name="desktop_singbox_move_down">下移</string>
+    <string name="desktop_singbox_auto_disable">禁用自动更新</string>
+    <string name="desktop_singbox_auto_enable">启用自动更新</string>
+    <string name="desktop_singbox_selection_saved">选择已保存</string>
+    <string name="desktop_singbox_save_selected">保存所选配置</string>
+    <string name="desktop_singbox_export">导出 JSON 配置</string>
+    <string name="desktop_singbox_export_error">无法导出配置。请选择可访问的位置并重试。</string>
+    <string name="desktop_singbox_export_done">JSON 配置已导出。</string>
+    <string name="desktop_singbox_export_title">导出 sing-box 配置？</string>
+    <string name="desktop_singbox_export_warning">JSON 文件包含服务器地址和身份验证数据。请妥善保管。</string>
+    <string name="desktop_singbox_choose_file">选择文件</string>
+    <string name="desktop_singbox_export_dialog_title">导出 sing-box 配置</string>
+    <string name="desktop_singbox_export_filter">sing-box 配置 (*.json)</string>
+</resources>

@@ -1,0 +1,37 @@
+<resources>
+    <string name="desktop_action_subscriptions_load">No se pudieron cargar las suscripciones de sing-box.</string>
+    <string name="desktop_action_profile_busy">Espera a que termine la operación y desconecta la VPN antes de cambiar el perfil de sing-box.</string>
+    <string name="desktop_action_profile_selection_changed">La selección del perfil cambió. Selecciona el perfil de nuevo.</string>
+    <string name="desktop_action_profile_local_unavailable">El perfil local guardado cambió o no está disponible.</string>
+    <string name="desktop_action_profile_selection_save">No se pudo guardar el perfil seleccionado en la configuración del equipo.</string>
+    <string name="desktop_action_chain_limit">La cadena puede contener como máximo %1$d nodos.</string>
+    <string name="desktop_action_chain_add_no_route">No hay una ruta disponible para la selección automática tras añadir el nodo.</string>
+    <string name="desktop_action_chain_change_no_route">No hay una ruta disponible para la selección automática tras cambiar la cadena.</string>
+    <string name="desktop_action_chain_save">No se pudo guardar la cadena de sing-box.</string>
+    <string name="desktop_action_server_order_save">No se pudo guardar el orden de los servidores de sing-box.</string>
+    <string name="desktop_action_subscription_save_safe">No se pudo guardar de forma segura la suscripción actualizada.</string>
+    <string name="desktop_action_subscription_selection_changed">Actualiza la selección de sing-box: el servidor de la suscripción cambió.</string>
+    <string name="desktop_action_subscriptions_auto_refresh_failed">No se pudieron actualizar automáticamente %1$d de %2$d suscripciones.</string>
+    <string name="desktop_action_subscriptions_refresh_failed">No se pudieron actualizar %1$d de %2$d suscripciones.</string>
+    <string name="desktop_action_subscriptions_save_safe">No se pudieron guardar de forma segura las suscripciones actualizadas.</string>
+    <string name="desktop_action_subscriptions_defaults_save">No se pudieron guardar las suscripciones predeterminadas de sing-box.</string>
+    <string name="desktop_action_subscription_url_invalid">Introduce la URL completa de la suscripción que comienza por http:// o https://.</string>
+    <string name="desktop_action_subscription_save_invalid">No se pudo guardar la suscripción. Comprueba el nombre y la URL.</string>
+    <string name="desktop_action_subscription_source_unavailable">La fuente ya no está disponible.</string>
+    <string name="desktop_action_subscription_selection_reset">No se pudo restablecer la selección de la suscripción modificada.</string>
+    <string name="desktop_action_chain_deleted_profiles_clear">No se pudieron quitar los perfiles eliminados de la cadena de sing-box.</string>
+    <string name="desktop_action_subscription_delete">No se pudo eliminar la suscripción.</string>
+    <string name="desktop_action_subscriptions_order_save">No se pudo cambiar el orden de las suscripciones.</string>
+    <string name="desktop_action_subscription_tls_save">No se pudo guardar la configuración de TLS.</string>
+    <string name="desktop_action_subscription_tls_verify">No se pudo activar la verificación de TLS.</string>
+    <string name="desktop_action_subscription_auto_refresh_save">No se pudo guardar la actualización automática de la suscripción.</string>
+    <string name="desktop_action_subscription_server_changed">El servidor de la suscripción cambió o fue eliminado. Selecciónalo de nuevo.</string>
+    <string name="desktop_action_subscription_server_unsupported">Este servidor de suscripción no es compatible con la versión de escritorio.</string>
+    <string name="desktop_action_subscription_disconnect_first">Desconecta sing-box antes de cambiar el servidor de la suscripción.</string>
+    <string name="desktop_action_connection_finished">El intento de conexión ya terminó; comprueba el estado de la conexión.</string>
+    <string name="desktop_action_proxy_stop_failed">No se pudo detener el proxy local. Intenta desconectarlo de nuevo.</string>
+    <string name="desktop_action_urnetwork_disconnect_failed">No se pudo desconectar URnetwork.</string>
+    <string name="desktop_action_engine_save">No se pudo guardar el motor seleccionado en la configuración del equipo.</string>
+    <string name="desktop_action_ipv6_save">No se pudo guardar la configuración de IPv6.</string>
+    <string name="desktop_action_autoconnect_unavailable">Falló la conexión automática: configura el motor seleccionado y su perfil.</string>
+</resources>

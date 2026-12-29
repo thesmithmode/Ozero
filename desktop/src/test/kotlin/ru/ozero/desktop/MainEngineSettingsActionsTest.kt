@@ -23,16 +23,34 @@ import ru.ozero.desktop.engines.gfvpn.GfVpnV2Catalog
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
-import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopGfVpnStartFailure
+import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 import ru.ozero.shared.routingui.RoutingGroupAction
 
 internal class MainEngineSettingsActionsTest : MainDesktopActionFixture() {
     @Test
+    fun `blocked MASQUE profile change follows language changes`() {
+        with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
+            masqueBusy = true
+            clearMasqueProfile()
+            assertEquals("Отключите VPN перед изменением MASQUE-профиля.", masqueError)
+            DesktopStrings.SUPPORTED_TAGS.filter(String::isNotEmpty).forEach { tag ->
+                userPreferences = userPreferences.copy(languageTag = tag)
+                assertEquals(DesktopStrings.get("desktop_engine_masque_busy", tag), masqueError)
+            }
+            userPreferences = userPreferences.copy(languageTag = "ru")
+            assertEquals("Отключите VPN перед изменением MASQUE-профиля.", masqueError)
+        }
+    }
+
+    @Test
     fun `manual node selection survives reload and failed saves preserve the previous selection`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             val settings = GfVpnV2Settings(manualLinks = "trojan://pw@node.example:443#Manual")
             gfVpnLatencies = mapOf("old" to 12L)
             saveGfVpnSettings(settings)
@@ -102,6 +120,7 @@ internal class MainEngineSettingsActionsTest : MainDesktopActionFixture() {
     @Test
     fun `refresh distinguishes invalid sources from storage failures without making network requests`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             gfVpnLatencies = mapOf("old" to 12L)
             refreshGfVpn()
             awaitUi { !gfVpnBusy }
@@ -110,9 +129,19 @@ internal class MainEngineSettingsActionsTest : MainDesktopActionFixture() {
             assertTrue(gfVpnLatencies.isEmpty())
             assertTrue(gfVpnSettings.lastRefreshMs > 0)
 
-            gfVpnSettings = gfVpnSettings.copy(subscriptionUrls = listOf("invalid"))
+            userPreferences = userPreferences.copy(languageTag = "en")
+            assertEquals("Subscriptions updated. Servers: 0.", gfVpnMessage)
+            gfVpnSettings = gfVpnSettings.copy(subscriptionUrls = listOf("/private/key", "http://example.org/private"))
             refreshGfVpn()
             awaitUi { !gfVpnBusy }
+            DesktopStrings.SUPPORTED_TAGS.filter(String::isNotEmpty).forEach { tag ->
+                userPreferences = userPreferences.copy(languageTag = tag)
+                val invalid = DesktopStrings.get("desktop_engine_gfvpn_invalid", tag, 1)
+                val insecure = DesktopStrings.get("desktop_engine_gfvpn_https", tag, 2)
+                assertEquals("$invalid; $insecure", gfVpnError)
+                assertFalse(checkNotNull(gfVpnError).contains("private"))
+            }
+            userPreferences = userPreferences.copy(languageTag = "ru")
             assertTrue(checkNotNull(gfVpnError).contains("Некорректный адрес источника"))
             assertEquals(gfVpnSettings, gfVpnController.load().getOrThrow())
 
@@ -386,7 +415,7 @@ internal class MainEngineSettingsActionsTest : MainDesktopActionFixture() {
     @Test
     fun `gfVPN priority changes are idempotent and preserve the last valid order on failure`() {
         with(desktop) {
-            userPreferences = userPreferences.copy(engineAutoPriority = listOf("FPTN"))
+            userPreferences = userPreferences.copy(engineAutoPriority = listOf("FPTN"), languageTag = "ru")
             setGfVpnAutoEnabled(true)
             setGfVpnAutoEnabled(true)
             assertEquals(listOf("FPTN", "GFVPN"), preferencesStore.load().engineAutoPriority)
@@ -511,6 +540,7 @@ internal class MainEngineSettingsActionsTest : MainDesktopActionFixture() {
     @Test
     fun `MASQUE refuses profile changes during registration and session transitions`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             val initial = masqueSettings
             val idle = proxyConnectionSnapshot
             val blocked = "Отключите VPN перед изменением MASQUE-профиля."

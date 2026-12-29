@@ -233,8 +233,8 @@ class GfVpnV2CatalogTest {
         )
         val result = catalog(subFails = true, backendFails = true).refresh(previous, 1)
         assertEquals(2, result.errors.size)
-        assertEquals("Подписка 1: не удалось загрузить серверы", result.errors[0])
-        assertEquals("get_config: не удалось загрузить серверы", result.errors[1])
+        assertEquals(GfVpnRefreshError.Subscription(1), result.errors[0])
+        assertEquals(GfVpnRefreshError.Backend, result.errors[1])
         assertEquals(previous.cachedLinks, result.settings.cachedLinks)
         assertTrue(result.settings.lastRefreshIncomplete)
         assertEquals(setOf("sub:https://sub.example/a", GfVpnV2Catalog.BACKEND), result.failedSources)
@@ -286,7 +286,7 @@ class GfVpnV2CatalogTest {
         assertEquals(expected, catalog().refresh(GfVpnV2Settings(), 5))
         val generic = GfVpnV2Catalog(GfVpnSubscriptionSource { _, _ -> throw IllegalStateException() })
         val errors = generic.refresh(GfVpnV2Settings(subscriptionUrls = listOf("https://x.example")), 1).errors
-        assertEquals("Подписка 1: не удалось загрузить серверы", errors.single())
+        assertEquals(GfVpnRefreshError.Subscription(1), errors.single())
     }
 
     @Test

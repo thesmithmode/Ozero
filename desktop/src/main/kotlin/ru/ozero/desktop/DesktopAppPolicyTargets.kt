@@ -144,7 +144,7 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
         // Resolve the same subscription wrappers as the primary target before any native runtime
         // is allocated. Never substitute the unwrapped profile for a missing configured hop.
         val selected = if ("singbox" in needed || "byedpi-singbox" in needed) {
-            resolveConfiguredSingbox(requireChainConfig = false).getOrThrow().also {
+            resolveConfiguredSingbox(requireChainConfig = false, attempt = cancellation).getOrThrow().also {
                 require(!it.manualOnly) { "Ручной профиль не может быть дополнительным маршрутом." }
             }
         } else {

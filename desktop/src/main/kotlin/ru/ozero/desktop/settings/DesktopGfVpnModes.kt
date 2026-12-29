@@ -29,19 +29,10 @@ internal fun DesktopGfVpnServerModes(selection: String, enabled: Boolean, onSele
 
 @Composable
 internal fun GfVpnModeHint(selection: String) {
-    val russian = LocalDesktopLanguageTag.current.startsWith("ru", ignoreCase = true)
     val hint = when (selection) {
-        GfVpnNodeSelector.WHITELIST -> if (russian) {
-            "Только добавленные пакеты белых списков Cyberportal. Доступность зависит от сети."
-        } else {
-            "Only added Cyberportal allowlist packs. Availability depends on your network."
-        }
-        GfVpnNodeSelector.PERFORMANCE -> if (russian) "Короткая проверка задержки." else "Short latency check."
-        GfVpnNodeSelector.RELIABILITY -> if (russian) {
-            "Сначала недавно работавший сервер, затем другие адреса."
-        } else {
-            "Prefer a recently working server, then try different addresses."
-        }
+        GfVpnNodeSelector.WHITELIST -> desktopString("desktop_engine_gfvpn_whitelist_hint")
+        GfVpnNodeSelector.PERFORMANCE -> desktopString("desktop_engine_gfvpn_performance_hint")
+        GfVpnNodeSelector.RELIABILITY -> desktopString("desktop_engine_gfvpn_reliability_hint")
         GfVpnNodeSelector.AUTO -> desktopString("desktop_gfvpn_fastest")
         else -> null
     }

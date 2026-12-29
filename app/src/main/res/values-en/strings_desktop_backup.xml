@@ -1,0 +1,37 @@
+<resources>
+    <string name="desktop_logs_copied">Log copied to the clipboard.</string>
+    <string name="desktop_logs_copy_failed">Could not copy the log.</string>
+    <string name="desktop_logs_exported">Log file saved.</string>
+    <string name="desktop_logs_export_failed">Could not save the log file.</string>
+    <string name="desktop_logs_write_failed">Could not save the log on this device.</string>
+    <string name="desktop_logs_read_failed">Could not read the log on this device.</string>
+    <string name="desktop_logs_clear_failed">Could not clear the log on this device.</string>
+    <string name="desktop_backup_interrupted">The backup operation was interrupted.</string>
+    <string name="desktop_backup_wait_subscriptions">Wait for subscriptions to finish updating before exporting settings.</string>
+    <string name="desktop_backup_wait_profiles">Wait for profile changes to finish before exporting settings.</string>
+    <string name="desktop_backup_wait_import">Wait for the %1$s import to finish before restoring.</string>
+    <string name="desktop_backup_wait_operations">Finish all VPN and subscription operations before restoring.</string>
+    <string name="desktop_backup_singbox_failed">Could not read the saved sing-box profile.</string>
+    <string name="desktop_backup_saved">Encrypted backup saved.</string>
+    <string name="desktop_backup_save_failed">Could not create a backup. Check the password and save location.</string>
+    <string name="desktop_backup_unreadable">Could not read %1$s. No backup was created.</string>
+    <string name="desktop_backup_source_app">app settings</string>
+    <string name="desktop_backup_source_subscriptions">subscriptions</string>
+    <string name="desktop_backup_source_singbox">the saved sing-box profile</string>
+    <string name="desktop_backup_source_routing">routing rules</string>
+    <string name="desktop_backup_source_warp">WARP profiles</string>
+    <string name="desktop_backup_source_fptn">the FPTN token</string>
+    <string name="desktop_backup_source_masque">MASQUE settings</string>
+    <string name="desktop_backup_source_gfvpn">gfVPN settings</string>
+    <string name="desktop_backup_source_byedpi">ByeDPI settings</string>
+    <string name="desktop_backup_restored">Backup restored.</string>
+    <string name="desktop_backup_core_fptn">Settings, WARP, FPTN and sing-box</string>
+    <string name="desktop_backup_core_legacy">Settings, WARP and sing-box</string>
+    <string name="desktop_backup_applied">Restored: %1$s.</string>
+    <string name="desktop_backup_missing_gfvpn">The file contains no saved gfVPN settings. Current gfVPN settings are unchanged.</string>
+    <string name="desktop_backup_absent">Missing from the file: %1$s.</string>
+    <string name="desktop_backup_none_selected">The file contains none of the selected categories. Current settings are unchanged.</string>
+    <string name="desktop_backup_write_failed">Could not write settings. Previous settings were preserved.</string>
+    <string name="desktop_backup_rollback_failed">Import was interrupted and rollback did not finish. Restart the app and check the saved settings.</string>
+    <string name="desktop_backup_restore_failed">Could not restore the backup. Check the file and password.</string>
+</resources>

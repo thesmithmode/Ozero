@@ -1,0 +1,37 @@
+<resources>
+    <string name="desktop_logs_copied">نُسخ السجل إلى الحافظة.</string>
+    <string name="desktop_logs_copy_failed">تعذّر نسخ السجل.</string>
+    <string name="desktop_logs_exported">حُفظ ملف السجل.</string>
+    <string name="desktop_logs_export_failed">تعذّر حفظ ملف السجل.</string>
+    <string name="desktop_logs_write_failed">تعذّر حفظ السجل على هذا الجهاز.</string>
+    <string name="desktop_logs_read_failed">تعذّرت قراءة السجل على هذا الجهاز.</string>
+    <string name="desktop_logs_clear_failed">تعذّر مسح السجل على هذا الجهاز.</string>
+    <string name="desktop_backup_interrupted">توقفت عملية النسخ الاحتياطي قبل اكتمالها.</string>
+    <string name="desktop_backup_wait_subscriptions">انتظر اكتمال تحديث الاشتراكات قبل تصدير الإعدادات.</string>
+    <string name="desktop_backup_wait_profiles">انتظر اكتمال تعديل ملفات التعريف قبل تصدير الإعدادات.</string>
+    <string name="desktop_backup_wait_import">انتظر اكتمال استيراد %1$s قبل الاستعادة.</string>
+    <string name="desktop_backup_wait_operations">أكمل جميع عمليات VPN والاشتراكات قبل الاستعادة.</string>
+    <string name="desktop_backup_singbox_failed">تعذّرت قراءة ملف تعريف sing-box المحفوظ.</string>
+    <string name="desktop_backup_saved">حُفظت النسخة الاحتياطية المشفّرة.</string>
+    <string name="desktop_backup_save_failed">تعذّر إنشاء نسخة احتياطية. تحقّق من كلمة المرور ومكان الحفظ.</string>
+    <string name="desktop_backup_unreadable">تعذّرت قراءة %1$s، لذا لم تُنشأ نسخة احتياطية.</string>
+    <string name="desktop_backup_source_app">إعدادات التطبيق</string>
+    <string name="desktop_backup_source_subscriptions">الاشتراكات</string>
+    <string name="desktop_backup_source_singbox">ملف تعريف sing-box المحفوظ</string>
+    <string name="desktop_backup_source_routing">قواعد التوجيه</string>
+    <string name="desktop_backup_source_warp">ملفات تعريف WARP</string>
+    <string name="desktop_backup_source_fptn">رمز FPTN</string>
+    <string name="desktop_backup_source_masque">إعدادات MASQUE</string>
+    <string name="desktop_backup_source_gfvpn">إعدادات gfVPN</string>
+    <string name="desktop_backup_source_byedpi">إعدادات ByeDPI</string>
+    <string name="desktop_backup_restored">استُعيدت النسخة الاحتياطية.</string>
+    <string name="desktop_backup_core_fptn">الإعدادات وWARP وFPTN وsing-box</string>
+    <string name="desktop_backup_core_legacy">الإعدادات وWARP وsing-box</string>
+    <string name="desktop_backup_applied">تمت استعادة: %1$s.</string>
+    <string name="desktop_backup_missing_gfvpn">لا يحتوي الملف على إعدادات gfVPN محفوظة. لم تتغير إعدادات gfVPN الحالية.</string>
+    <string name="desktop_backup_absent">غير موجود في الملف: %1$s.</string>
+    <string name="desktop_backup_none_selected">لا يحتوي الملف على أي من الفئات المحددة. لم تتغير الإعدادات الحالية.</string>
+    <string name="desktop_backup_write_failed">تعذّر حفظ الإعدادات. تم الاحتفاظ بالإعدادات السابقة.</string>
+    <string name="desktop_backup_rollback_failed">توقف الاستيراد ولم تكتمل استعادة الإعدادات السابقة. أعد تشغيل التطبيق وتحقّق من الإعدادات المحفوظة.</string>
+    <string name="desktop_backup_restore_failed">تعذّرت استعادة النسخة الاحتياطية. تحقّق من الملف وكلمة المرور.</string>
+</resources>

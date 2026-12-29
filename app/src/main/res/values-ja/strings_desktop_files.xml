@@ -1,0 +1,18 @@
+<resources>
+    <string name="desktop_file_fptn">FPTN トークンをインポート</string>
+    <string name="desktop_file_singbox">sing-box プロファイルをインポート</string>
+    <string name="desktop_file_warp">WARP の .conf ファイルをインポート</string>
+    <string name="desktop_file_log">Ozero のログをエクスポート</string>
+    <string name="desktop_file_export">Ozero の設定をエクスポート</string>
+    <string name="desktop_file_restore">Ozero の設定を復元</string>
+    <string name="desktop_file_save_backup">Ozero のバックアップを保存</string>
+    <string name="desktop_file_open_backup">Ozero のバックアップを開く</string>
+    <string name="desktop_password_error">パスワードを確認できませんでした</string>
+    <string name="desktop_password_create">パスワード（12 文字以上）</string>
+    <string name="desktop_password_open">バックアップのパスワード</string>
+    <string name="desktop_password_repeat">パスワードを再入力</string>
+    <string name="desktop_password_protect_title">バックアップを保護</string>
+    <string name="desktop_password_open_title">バックアップを開く</string>
+    <string name="desktop_password_length">パスワードは 12～1024 文字で入力してください。</string>
+    <string name="desktop_password_mismatch">パスワードが一致しません。</string>
+</resources>

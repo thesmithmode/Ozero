@@ -1,0 +1,37 @@
+<resources>
+    <string name="desktop_action_subscriptions_load">Não foi possível carregar as assinaturas do sing-box.</string>
+    <string name="desktop_action_profile_busy">Aguarde a conclusão da operação e desconecte a VPN antes de alterar o perfil sing-box.</string>
+    <string name="desktop_action_profile_selection_changed">A seleção do perfil mudou. Selecione o perfil novamente.</string>
+    <string name="desktop_action_profile_local_unavailable">O perfil local salvo mudou ou está indisponível.</string>
+    <string name="desktop_action_profile_selection_save">Não foi possível salvar o perfil selecionado nas configurações do computador.</string>
+    <string name="desktop_action_chain_limit">A cadeia pode conter no máximo %1$d nós.</string>
+    <string name="desktop_action_chain_add_no_route">Não há rota disponível para seleção automática após adicionar o nó à cadeia.</string>
+    <string name="desktop_action_chain_change_no_route">Não há rota disponível para seleção automática após alterar a cadeia.</string>
+    <string name="desktop_action_chain_save">Não foi possível salvar a cadeia sing-box.</string>
+    <string name="desktop_action_server_order_save">Não foi possível salvar a ordem dos servidores sing-box.</string>
+    <string name="desktop_action_subscription_save_safe">Não foi possível salvar a assinatura atualizada com segurança.</string>
+    <string name="desktop_action_subscription_selection_changed">Atualize a seleção sing-box: o servidor da assinatura mudou.</string>
+    <string name="desktop_action_subscriptions_auto_refresh_failed">Não foi possível atualizar automaticamente %1$d de %2$d assinaturas.</string>
+    <string name="desktop_action_subscriptions_refresh_failed">Não foi possível atualizar %1$d de %2$d assinaturas.</string>
+    <string name="desktop_action_subscriptions_save_safe">Não foi possível salvar as assinaturas atualizadas com segurança.</string>
+    <string name="desktop_action_subscriptions_defaults_save">Não foi possível salvar as assinaturas padrão do sing-box.</string>
+    <string name="desktop_action_subscription_url_invalid">Insira a URL completa da assinatura começando com http:// ou https://.</string>
+    <string name="desktop_action_subscription_save_invalid">Não foi possível salvar a assinatura. Verifique o nome e a URL.</string>
+    <string name="desktop_action_subscription_source_unavailable">A fonte não está mais disponível.</string>
+    <string name="desktop_action_subscription_selection_reset">Não foi possível redefinir a seleção da assinatura alterada.</string>
+    <string name="desktop_action_chain_deleted_profiles_clear">Não foi possível remover os perfis excluídos da cadeia sing-box.</string>
+    <string name="desktop_action_subscription_delete">Não foi possível excluir a assinatura.</string>
+    <string name="desktop_action_subscriptions_order_save">Não foi possível alterar a ordem das assinaturas.</string>
+    <string name="desktop_action_subscription_tls_save">Não foi possível salvar a configuração de TLS.</string>
+    <string name="desktop_action_subscription_tls_verify">Não foi possível ativar a verificação de TLS.</string>
+    <string name="desktop_action_subscription_auto_refresh_save">Não foi possível salvar a atualização automática da assinatura.</string>
+    <string name="desktop_action_subscription_server_changed">O servidor da assinatura mudou ou foi excluído. Selecione-o novamente.</string>
+    <string name="desktop_action_subscription_server_unsupported">Este servidor de assinatura não é compatível com a versão para computador.</string>
+    <string name="desktop_action_subscription_disconnect_first">Desconecte o sing-box antes de alterar o servidor da assinatura.</string>
+    <string name="desktop_action_connection_finished">A tentativa de conexão já terminou; verifique o estado da conexão.</string>
+    <string name="desktop_action_proxy_stop_failed">Não foi possível parar o proxy local. Tente desconectar novamente.</string>
+    <string name="desktop_action_urnetwork_disconnect_failed">Não foi possível desconectar o URnetwork.</string>
+    <string name="desktop_action_engine_save">Não foi possível salvar o mecanismo selecionado nas configurações do computador.</string>
+    <string name="desktop_action_ipv6_save">Não foi possível salvar a configuração de IPv6.</string>
+    <string name="desktop_action_autoconnect_unavailable">A conexão automática falhou: configure o mecanismo selecionado e seu perfil.</string>
+</resources>

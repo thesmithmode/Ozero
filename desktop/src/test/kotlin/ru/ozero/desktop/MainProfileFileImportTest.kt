@@ -67,6 +67,7 @@ internal class MainProfileFileImportTest : MainOrchestrationFixture() {
             assertEquals(listOf(source), store.load())
             assertEquals(initial, prefs.load())
             closeSingboxDialog()
+            expandGroup(source)
             profileAction(source, selected, "Выбран").assertIsNotEnabled()
             singboxText(selected.name).assertExists()
             invalid.writeText("")

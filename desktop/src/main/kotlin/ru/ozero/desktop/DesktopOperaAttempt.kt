@@ -46,7 +46,7 @@ internal fun DesktopAppState.saveOperaSettings(region: String, selection: String
         return false
     }
     val updated = userPreferences.copy(operaRegion = region, operaSelection = selection, operaServerAddress = address)
-    return savePreferenceChange(updated, "Не удалось сохранить настройки Opera Proxy.")
+    return saveLocalizedPreferenceChange(updated, "desktop_pref_opera")
 }
 
 internal fun DesktopAppState.operaInputsForOwner(

@@ -63,8 +63,7 @@ private fun DesktopAppState.cancelHomeConnect(access: DesktopHomeAccess) {
     if (cancelled) {
         connectProgress?.requestCancellation()
     } else {
-        profileError =
-            "Подключение уже завершилось; проверьте состояние соединения."
+        profileErrorMessage.setResource("desktop_action_connection_finished")
         recordDesktopEvent(DesktopLogStore.Level.WARN, "Connection", checkNotNull(profileError))
     }
 }
@@ -79,7 +78,7 @@ internal fun DesktopAppState.disconnectHomeOther() {
         coroutineScope.launch {
             val stopped = withContext(Dispatchers.IO) { manualProxyOwner.stop() }
             manualProxySnapshot = manualProxyOwner.snapshot()
-            if (!stopped) profileError = "Не удалось остановить локальный прокси. Повторите отключение."
+            if (!stopped) profileErrorMessage.setResource("desktop_action_proxy_stop_failed")
         }
     } else if (owner == "fptn") {
         disconnectFptn()
@@ -90,8 +89,7 @@ internal fun DesktopAppState.disconnectHomeOther() {
             runCatching {
                 withContext(Dispatchers.IO) { urNetworkConnection.disconnect() }
             }.onFailure {
-                recordDesktopFailure("URnetwork", "Disconnect failed", it)
-                profileError = it.message ?: "Не удалось отключить URnetwork."
+                reportUrnetworkDisconnectFailure(it)
             }
             urNetworkSnapshot = urNetworkConnection.snapshot()
         }
@@ -108,6 +106,11 @@ internal fun DesktopAppState.disconnectHomeOther() {
     } else {
         warpConnection.disconnect()
     }
+}
+
+internal fun DesktopAppState.reportUrnetworkDisconnectFailure(failure: Throwable) {
+    recordDesktopFailure("URnetwork", "Disconnect failed", failure)
+    profileErrorMessage.setResource("desktop_action_urnetwork_disconnect_failed")
 }
 
 internal fun DesktopAppState.homeOtherSession(): DesktopHomeOtherSession {
@@ -174,17 +177,25 @@ internal fun DesktopAppState.savePreferenceChange(
         .isSuccess
 }
 
-private fun DesktopAppState.saveManualEngine(engineId: String?) = savePreferenceChange(
+internal fun DesktopAppState.saveLocalizedPreferenceChange(
+    updated: DesktopUserPreferences,
+    errorKey: String,
+    errorMessage: DesktopLocalizedMessageState = profileSaveErrorMessage,
+): Boolean = savePreferenceChange(updated, errorKey) { error ->
+    if (error == null) errorMessage.value = null else errorMessage.setResource(error)
+}
+
+private fun DesktopAppState.saveManualEngine(engineId: String?) = saveLocalizedPreferenceChange(
     userPreferences.copy(manualEngineId = engineId),
-    "Не удалось сохранить выбранный движок в настройках ПК.",
+    "desktop_action_engine_save",
 )
 
 internal fun DesktopAppState.saveIpv6Preference(enabled: Boolean) {
     if (backupImportBlocked) return
-    savePreferenceChange(
+    saveLocalizedPreferenceChange(
         userPreferences.copy(ipv6Enabled = enabled),
-        "Не удалось сохранить настройку IPv6.",
-        reportError = { ipv6SaveError = it },
+        "desktop_action_ipv6_save",
+        errorMessage = ipv6SaveErrorMessage,
     )
 }
 
@@ -269,8 +280,7 @@ private fun DesktopAppState.homePageActions(access: DesktopHomeAccess) = Desktop
     onAutoConnectHandled = { autoConnectStartupHandled = true },
     onRefreshIp = refreshDesktopHomeIp,
     onAutoConnectUnavailable = {
-        autoStartError =
-            "Автоподключение не выполнено: настройте выбранный движок и его профиль."
+        autoStartErrorMessage.setResource("desktop_action_autoconnect_unavailable")
     },
     onManualEngineSelect = { selectManualEngine(it) },
     onCancelConnect = { cancelHomeConnect(access) },
@@ -361,6 +371,8 @@ internal fun DesktopAppState.homeModel(
         errorMessage = warpConnectionSnapshot.errorMessage.takeIf {
             warpConnectionSnapshot.state == DesktopWarpConnection.State.FAILED &&
                 !(homeDismissedFailure && cleanupComplete)
+        }?.let {
+            DesktopUiText.render(it, DesktopStrings.resolveTag(userPreferences.languageTag))
         },
     )
     val rawOther = homeOtherSession()

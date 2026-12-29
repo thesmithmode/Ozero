@@ -34,11 +34,10 @@ import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 
 private fun chooseSingboxExportFile(languageTag: String): File? {
-    val russian = languageTag.startsWith("ru", ignoreCase = true)
     val chooser = JFileChooser().apply {
-        dialogTitle = if (russian) "Экспорт профиля sing-box" else "Export sing-box profile"
+        dialogTitle = DesktopStrings.get("desktop_singbox_export_dialog_title", languageTag)
         fileFilter = FileNameExtensionFilter(
-            if (russian) "Профиль sing-box (*.json)" else "Sing-box profile (*.json)", "json",
+            DesktopStrings.get("desktop_singbox_export_filter", languageTag), "json",
         )
         selectedFile = File("sing-box-profile.json")
     }
@@ -82,14 +81,14 @@ internal fun SingboxProfileSummary(
             ) {
                 Text(
                     if (selectionSaved) {
-                        desktopSingboxText("Выбор сохранён", "Selection saved")
+                        desktopString("desktop_singbox_selection_saved")
                     } else {
-                        desktopSingboxText("Сохранить выбранный профиль", "Save selected profile")
+                        desktopString("desktop_singbox_save_selected")
                     },
                 )
             }
             Box {
-                val menuDescription = desktopSingboxText("Действия профиля", "Profile actions")
+                val menuDescription = desktopString("desktop_profile_actions")
                 IconButton(
                     onClick = { menuExpanded = true },
                     modifier = Modifier.testTag("desktop-singbox-profile-actions")
@@ -97,7 +96,7 @@ internal fun SingboxProfileSummary(
                 ) { Text("⋮") }
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                     DropdownMenuItem(
-                        text = { Text(desktopSingboxText("Экспортировать JSON-профиль", "Export JSON profile")) },
+                        text = { Text(desktopString("desktop_singbox_export")) },
                         onClick = {
                             menuExpanded = false
                             confirmExport = true
@@ -109,27 +108,21 @@ internal fun SingboxProfileSummary(
             }
             if (exportError) {
                 ProfileMessageCard(
-                    desktopSingboxText(
-                        "Не удалось экспортировать профиль. Выберите доступное место и повторите попытку.",
-                        "Could not export the profile. Choose an accessible location and try again.",
-                    ),
+                    desktopString("desktop_singbox_export_error"),
                 )
             }
             if (exportComplete) {
-                ProfileMessageCard(desktopSingboxText("JSON-профиль экспортирован.", "JSON profile exported."))
+                ProfileMessageCard(desktopString("desktop_singbox_export_done"))
             }
         }
     }
     if (confirmExport) {
         AlertDialog(
             onDismissRequest = { confirmExport = false },
-            title = { Text(desktopSingboxText("Экспортировать профиль sing-box?", "Export sing-box profile?")) },
+            title = { Text(desktopString("desktop_singbox_export_title")) },
             text = {
                 Text(
-                    desktopSingboxText(
-                        "JSON-файл содержит адреса серверов и данные аутентификации. Храните его в безопасном месте.",
-                        "The JSON file contains server addresses and authentication data. Store it safely.",
-                    ),
+                    desktopString("desktop_singbox_export_warning"),
                 )
             },
             confirmButton = {
@@ -158,7 +151,7 @@ internal fun SingboxProfileSummary(
                         }
                     },
                 ) {
-                    Text(desktopSingboxText("Выбрать файл", "Choose file"))
+                    Text(desktopString("desktop_singbox_choose_file"))
                 }
             },
             dismissButton = {

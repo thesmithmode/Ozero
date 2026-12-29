@@ -1,0 +1,27 @@
+<resources>
+    <string name="desktop_pref_language">Die Sprache der Benutzeroberfläche konnte nicht gespeichert werden.</string>
+    <string name="desktop_pref_auto_order">Die Reihenfolge im Auto-Modus konnte nicht gespeichert werden.</string>
+    <string name="desktop_pref_opera_auto">Die Priorität von Opera im Auto-Modus konnte nicht gespeichert werden.</string>
+    <string name="desktop_pref_opera">Die Einstellungen für Opera Proxy konnten nicht gespeichert werden.</string>
+    <string name="desktop_pref_ur_mode">Die Moduseinstellungen für URnetwork konnten nicht gespeichert werden.</string>
+    <string name="desktop_pref_ur_region">Die URnetwork-Region konnte nicht gespeichert werden.</string>
+    <string name="ur_mode_save_failed">Die Moduseinstellungen konnten nicht gespeichert werden.</string>
+    <string name="ur_location_save_failed">Die Region konnte nicht gespeichert werden.</string>
+    <string name="desktop_pref_probe">Das Zeitlimit für die sing-box-Prüfung konnte nicht gespeichert werden.</string>
+    <string name="desktop_pref_byedpi_load">Die ByeDPI-Einstellungen konnten nicht geladen werden.</string>
+    <string name="desktop_pref_byedpi_save">Die ByeDPI-Einstellungen konnten nicht gespeichert werden.</string>
+    <string name="desktop_login_save">Die Einstellung für den Start bei der Anmeldung konnte nicht gespeichert werden.</string>
+    <string name="desktop_login_enable">Der Start von Ozero bei der Anmeldung konnte nicht aktiviert werden.</string>
+    <string name="desktop_login_disable">Die Deaktivierung des Ozero-Autostarts konnte nicht abgeschlossen werden.</string>
+    <string name="desktop_login_retry">Die Deaktivierung des Autostarts konnte nicht abgeschlossen werden. Beim nächsten Start erfolgt eine erneute Prüfung.</string>
+    <string name="desktop_login_changed">Der Autostarteintrag für Ozero wurde geändert und daher nicht entfernt.</string>
+    <string name="desktop_login_changed_auto">Der Autostarteintrag für Ozero wurde geändert und daher nicht automatisch entfernt.</string>
+    <string name="desktop_login_restore">Die vorherige Einstellung für den Start bei der Anmeldung konnte nicht wiederhergestellt werden.</string>
+    <string name="desktop_login_intent">Die Anfrage zum Deaktivieren des Autostarts hat sich geändert.</string>
+    <string name="desktop_login_mismatch">Der Start bei der Anmeldung ist für diese Ozero-Installation nicht registriert. Prüfen Sie die Autostarteinstellungen des Systems.</string>
+    <string name="desktop_login_package">Installieren Sie für den Start bei der Anmeldung das Ozero-Paket für Windows oder Linux.</string>
+    <string name="desktop_login_platform">Der Start bei der Anmeldung wird nur unter Windows und Linux unterstützt.</string>
+    <string name="desktop_login_windows">Diese Anwendung verwaltet den Ozero-Eintrag im Windows-Registrierungsschlüssel Run nicht.</string>
+    <string name="desktop_login_xdg_exists">Für Ozero gibt es bereits einen XDG-Autostarteintrag, den diese Anwendung nicht verwaltet.</string>
+    <string name="desktop_login_xdg_unmanaged">Diese Anwendung verwaltet den XDG-Autostarteintrag für Ozero nicht.</string>
+</resources>

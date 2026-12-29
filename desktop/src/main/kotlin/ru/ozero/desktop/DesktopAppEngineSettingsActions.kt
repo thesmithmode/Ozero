@@ -10,7 +10,6 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
-import ru.ozero.enginefptn.FptnBypassMethod
 import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
 import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
@@ -28,11 +27,13 @@ import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopFptnSniSettings
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.FptnDesktopServerSelection
+import ru.ozero.desktop.settings.FptnSniSaveError
 import ru.ozero.desktop.settings.canSelectFptnServer
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.routing.RoutingConfigInspector
+import ru.ozero.enginefptn.FptnBypassMethod
 
 private fun DesktopAppState.fptnSettingsChangeBlocked(): Boolean =
     desktopBackupBusy ||
@@ -44,14 +45,14 @@ private fun DesktopAppState.fptnSettingsChangeBlocked(): Boolean =
 
 private fun DesktopAppState.fptnTokenChangeAllowed(): Boolean {
     val blocked = fptnSettingsChangeBlocked()
-    if (blocked) fptnImportError = "Дождитесь завершения операции и отключите FPTN перед заменой токена."
+    if (blocked) fptnImportErrorMessage.setResource("desktop_engine_fptn_busy_token")
     return !blocked
 }
 
 internal fun DesktopAppState.saveFptnTokenText(raw: String): Boolean {
     if (!fptnTokenChangeAllowed()) return false
     if (raw.length > MAX_FPTN_TOKEN_BYTES || raw.toByteArray().size > MAX_FPTN_TOKEN_BYTES) {
-        fptnImportError = "Токен слишком большой."
+        fptnImportErrorMessage.setResource("desktop_engine_fptn_size")
         return false
     }
     try {
@@ -68,34 +69,40 @@ internal fun DesktopAppState.saveFptnTokenText(raw: String): Boolean {
                 fptnConnectionError = null
                 fptnServerPreferenceError = null
             }
-            FptnTokenParseResult.UnsupportedScheme -> fptnImportError = "Поддерживаются токены fptn: и fptnb:."
-            FptnTokenParseResult.InvalidToken -> fptnImportError = "Не удалось прочитать токен FPTN."
+            FptnTokenParseResult.UnsupportedScheme ->
+                fptnImportErrorMessage.setResource("desktop_engine_fptn_scheme")
+            FptnTokenParseResult.InvalidToken ->
+                fptnImportErrorMessage.setResource("desktop_engine_fptn_invalid")
         }
     } catch (_: Exception) {
-        fptnImportError = "Не удалось сохранить токен FPTN."
+        fptnImportErrorMessage.setResource("desktop_engine_fptn_save")
     }
     return fptnImportError == null
 }
 
 internal val DesktopAppState.importFptnToken: () -> Unit get() = { startFptnTokenImport() }
 
+private class FptnFileError(val reason: Reason) : IllegalArgumentException() {
+    enum class Reason { TOO_LARGE, NOT_FILE, ENCODING }
+}
+
 private fun readFptnTokenFile(file: File): String {
-    require(file.length() <= MAX_FPTN_TOKEN_BYTES) { "Файл токена слишком большой." }
-    require(file.isFile) { "Выберите обычный файл токена FPTN." }
+    if (file.length() > MAX_FPTN_TOKEN_BYTES) throw FptnFileError(FptnFileError.Reason.TOO_LARGE)
+    if (!file.isFile) throw FptnFileError(FptnFileError.Reason.NOT_FILE)
     return file.inputStream().use { input ->
         val bytes = input.readNBytes((MAX_FPTN_TOKEN_BYTES + 1).toInt())
-        require(bytes.size <= MAX_FPTN_TOKEN_BYTES) { "Файл токена слишком большой." }
+        if (bytes.size > MAX_FPTN_TOKEN_BYTES) throw FptnFileError(FptnFileError.Reason.TOO_LARGE)
         try {
             bytes.decodeToString(throwOnInvalidSequence = true)
-        } catch (failure: CharacterCodingException) {
-            throw IllegalArgumentException("Файл токена FPTN должен использовать UTF-8.", failure)
+        } catch (_: CharacterCodingException) {
+            throw FptnFileError(FptnFileError.Reason.ENCODING)
         }
     }
 }
 
 internal fun DesktopAppState.startFptnTokenImport(read: (File) -> String = ::readFptnTokenFile) {
     if (fptnTokenImportJob?.isActive == true || !fptnTokenChangeAllowed()) return
-    val file = ui.chooseFptnTokenFile() ?: return
+    val file = ui.chooseFptnTokenFile(userPreferences.languageTag) ?: return
     if (fptnTokenImportJob?.isActive == true || !fptnTokenChangeAllowed()) return
     val originalToken = fptnToken
     val originalServer = selectedFptnServer
@@ -112,7 +119,15 @@ internal fun DesktopAppState.startFptnTokenImport(read: (File) -> String = ::rea
         if (fptnImportError != null || !fptnTokenChangeAllowed()) return@launch
         result.fold(
             onSuccess = { saveFptnTokenText(it) },
-            onFailure = { fptnImportError = it.message ?: "Не удалось импортировать токен FPTN." },
+            onFailure = {
+                val key = when ((it as? FptnFileError)?.reason) {
+                    FptnFileError.Reason.TOO_LARGE -> "desktop_engine_fptn_file_size"
+                    FptnFileError.Reason.NOT_FILE -> "desktop_engine_fptn_file_type"
+                    FptnFileError.Reason.ENCODING -> "desktop_engine_fptn_file_encoding"
+                    null -> "desktop_engine_fptn_import"
+                }
+                fptnImportErrorMessage.setResource(key)
+            },
         )
     }
 }
@@ -137,7 +152,7 @@ internal fun DesktopAppState.selectAutomaticFptnServer() {
 
 private fun DesktopAppState.saveFptnServerSelection(server: FptnDesktopServer?) {
     if (fptnSettingsChangeBlocked()) {
-        fptnServerPreferenceError = "Дождитесь завершения операции и отключите FPTN перед сменой сервера."
+        fptnServerPreferenceErrorMessage.setResource("desktop_engine_fptn_busy_server")
         return
     }
     val updated = userPreferences.copy(fptnServerId = server?.let(FptnDesktopServerSelection::serverId))
@@ -147,7 +162,7 @@ private fun DesktopAppState.saveFptnServerSelection(server: FptnDesktopServer?) 
             selectedFptnServer = server ?: fptnToken?.servers?.firstOrNull()
             fptnServerPreferenceError = null
         }
-        .onFailure { fptnServerPreferenceError = "Не удалось сохранить сервер FPTN." }
+        .onFailure { fptnServerPreferenceErrorMessage.setResource("desktop_engine_fptn_server_save") }
 }
 
 internal fun DesktopAppState.updateFptnBypassMethod(method: FptnBypassMethod) {
@@ -158,7 +173,7 @@ internal fun DesktopAppState.updateFptnBypassMethod(method: FptnBypassMethod) {
             userPreferences = updated
             fptnServerPreferenceError = null
         }
-        .onFailure { fptnServerPreferenceError = "Не удалось сохранить метод обхода FPTN." }
+        .onFailure { fptnServerPreferenceErrorMessage.setResource("desktop_engine_fptn_bypass_save") }
 }
 
 internal fun DesktopAppState.updateFptnExperimentalSettings(
@@ -175,7 +190,7 @@ internal fun DesktopAppState.updateFptnExperimentalSettings(
             userPreferences = updated
             fptnServerPreferenceError = null
         }
-        .onFailure { fptnServerPreferenceError = "Не удалось сохранить настройки FPTN." }
+        .onFailure { fptnServerPreferenceErrorMessage.setResource("desktop_engine_fptn_settings_save") }
 }
 
 internal val DesktopAppState.updateFptnSni: (String) -> Unit get() = save@{ candidate ->
@@ -186,7 +201,11 @@ internal val DesktopAppState.updateFptnSni: (String) -> Unit get() = save@{ cand
         fptnSni = updated.fptnSniDomain
         fptnSniDraft = updated.fptnSniDomain
     }
-    fptnSniError = result.error
+    when (result.error) {
+        FptnSniSaveError.INVALID -> fptnSniErrorMessage.setResource("desktop_engine_fptn_sni_invalid")
+        FptnSniSaveError.SAVE -> fptnSniErrorMessage.setResource("desktop_engine_fptn_sni_save")
+        null -> fptnSniError = null
+    }
 }
 
 internal val DesktopAppState.saveFptnSni: () -> Unit get() = { updateFptnSni(fptnSniDraft) }
@@ -218,7 +237,7 @@ private fun DesktopAppState.refreshFptnAfterDisconnect(disconnect: CompletableFu
             fptnSnapshot = fptnConnection.snapshot()
             val policy = policyRuntime.snapshot()
             if ((stopped != true || failure != null) && policy.engineId == "fptn") {
-                fptnConnectionError = policy.errorMessage ?: "Не удалось отключить FPTN. Повторите отключение."
+                fptnConnectionErrorMessage.setResource("desktop_engine_fptn_disconnect")
             }
         }
     }
@@ -285,7 +304,7 @@ internal val DesktopAppState.registerMasqueProfile: () -> Unit get() = {
                 }
             }
             result.onSuccess { masqueSettings = it }
-                .onFailure { masqueError = "Не удалось зарегистрировать MASQUE-профиль. Проверьте сеть и журнал." }
+                .onFailure { masqueErrorMessage.setResource("desktop_engine_masque_register") }
             masqueBusy = false
         }
     }
@@ -305,11 +324,11 @@ internal val DesktopAppState.clearMasqueProfile: () -> Unit get() = clear@{
                 masqueSettings = cleared
                 masqueError = null
             }
-            result.onFailure { masqueError = "Не удалось удалить MASQUE-профиль." }
+            result.onFailure { masqueErrorMessage.setResource("desktop_engine_masque_delete") }
             masqueBusy = false
         }
     } else {
-        masqueError = "Отключите VPN перед изменением MASQUE-профиля."
+        masqueErrorMessage.setResource("desktop_engine_masque_busy")
     }
 }
 
@@ -320,7 +339,7 @@ internal val DesktopAppState.saveMasqueTransport: (MasqueTransport) -> Unit get(
                 masqueSettings = updated
                 masqueError = null
             }
-            .onFailure { masqueError = "Не удалось сохранить транспорт MASQUE." }
+            .onFailure { masqueErrorMessage.setResource("desktop_engine_masque_transport") }
     }
 }
 
@@ -339,7 +358,7 @@ internal val DesktopAppState.setMasqueAutoEnabled: (Boolean) -> Unit get() = sav
             userPreferences = updated
             masqueError = null
         }
-        .onFailure { masqueError = "Не удалось сохранить Auto-приоритет MASQUE." }
+        .onFailure { masqueErrorMessage.setResource("desktop_engine_masque_priority") }
 }
 
 internal val DesktopAppState.gfVpnNodes get() = gfVpnController.nodes(gfVpnSettings)
@@ -353,9 +372,9 @@ internal val DesktopAppState.saveGfVpnSettings: (GfVpnV2Settings) -> Unit get() 
             gfVpnLatencies = emptyMap()
             gfVpnError = null
             gfVpnAutoRefreshError = null
-            gfVpnMessage = "Настройки gfVPN сохранены."
+            gfVpnStatusMessage.setResource("desktop_engine_gfvpn_saved")
         }
-        .onFailure { gfVpnError = "Не удалось сохранить настройки gfVPN." }
+        .onFailure { gfVpnErrorMessage.setResource("desktop_engine_gfvpn_save") }
 }
 
 private fun DesktopAppState.gfVpnInputsUnchanged(original: GfVpnV2Settings, ipv6Enabled: Boolean): Boolean =
@@ -370,13 +389,13 @@ internal fun DesktopAppState.cacheInitialGfVpnRefresh(
     return when {
         !gfVpnInputsUnchanged(original, ipv6Enabled) -> false
         gfVpnController.save(refresh.settings).isFailure -> {
-            gfVpnError = "Не удалось сохранить загруженные серверы gfVPN."
+            gfVpnErrorMessage.setResource("desktop_engine_gfvpn_save_servers")
             false
         }
         else -> {
             publishInitialGfVpnSettings(refresh.settings)
             gfVpnLatencies = emptyMap()
-            gfVpnError = refresh.errors.takeIf { it.isNotEmpty() }?.joinToString(separator = "; ")
+            gfVpnErrorMessage.setGfVpnErrors(refresh.errors)
             true
         }
     }
@@ -388,7 +407,7 @@ internal val DesktopAppState.refreshGfVpn: () -> Unit get() = refresh@{
     val startGeneration = gfVpnStartGeneration.get()
     gfVpnBusy = true
     gfVpnError = null
-    gfVpnMessage = "Обновление подписок…"
+    gfVpnStatusMessage.setResource("desktop_engine_gfvpn_refreshing")
     val ipv6Enabled = userPreferences.ipv6Enabled
     CompletableFuture.supplyAsync {
         gfVpnController.refresh(current, persist = false, ipv6Enabled = ipv6Enabled)
@@ -400,20 +419,22 @@ internal val DesktopAppState.refreshGfVpn: () -> Unit get() = refresh@{
                 gfVpnStartGeneration.get() != startGeneration ||
                 !gfVpnInputsUnchanged(current, ipv6Enabled)
             ) {
-                if (gfVpnMessage == "Обновление подписок…") gfVpnMessage = null
+                gfVpnStatusMessage.clearResource("desktop_engine_gfvpn_refreshing")
             } else if (refreshed != null && gfVpnController.save(refreshed.first).isSuccess) {
                 gfVpnSettings = refreshed.first
                 gfVpnLatencies = emptyMap()
-                gfVpnMessage = if (refreshed.second.isEmpty()) {
-                    "Подписки обновлены: серверов — " + gfVpnController.nodes(refreshed.first).size + "."
+                if (refreshed.second.isEmpty()) {
+                    gfVpnStatusMessage.setResource(
+                        "desktop_engine_gfvpn_updated", gfVpnController.nodes(refreshed.first).size,
+                    )
                 } else {
-                    null
+                    gfVpnMessage = null
                 }
                 gfVpnAutoRefreshError = null
-                gfVpnError = refreshed.second.takeIf { it.isNotEmpty() }?.joinToString(separator = "; ")
+                gfVpnErrorMessage.setGfVpnErrors(refreshed.second)
             } else {
                 gfVpnMessage = null
-                gfVpnError = "Не удалось обновить подписки gfVPN."
+                gfVpnErrorMessage.setResource("desktop_engine_gfvpn_refresh")
             }
         }
     }
@@ -427,7 +448,7 @@ internal val DesktopAppState.loadGfVpnCyberportalPacks: () -> Unit get() = load@
     val ipv6Enabled = userPreferences.ipv6Enabled
     gfVpnBusy = true
     gfVpnPublicPacksLoading = true
-    gfVpnMessage = "Загрузка каталога Cyberportal…"
+    gfVpnStatusMessage.setResource("desktop_engine_gfvpn_loading")
     gfVpnError = null
     gfVpnPublicPacks = emptyList()
     coroutineScope.launch {
@@ -441,9 +462,9 @@ internal val DesktopAppState.loadGfVpnCyberportalPacks: () -> Unit get() = load@
                     gfVpnInputsUnchanged(original, ipv6Enabled)
                 ) {
                     gfVpnPublicPacks = packs
-                    gfVpnMessage = "Пакетов Cyberportal: ${packs.size}."
-                } else if (gfVpnMessage == "Загрузка каталога Cyberportal…") {
-                    gfVpnMessage = null
+                    gfVpnStatusMessage.setResource("desktop_engine_gfvpn_packs", packs.size)
+                } else {
+                    gfVpnStatusMessage.clearResource("desktop_engine_gfvpn_loading")
                 }
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -455,14 +476,14 @@ internal val DesktopAppState.loadGfVpnCyberportalPacks: () -> Unit get() = load@
                     gfVpnInputsUnchanged(original, ipv6Enabled)
                 ) {
                     gfVpnMessage = null
-                    gfVpnError = "Не удалось загрузить каталог Cyberportal. Проверьте сеть и повторите попытку."
+                    gfVpnErrorMessage.setResource("desktop_engine_gfvpn_catalog")
                 }
             }
         } finally {
             withContext(NonCancellable + Dispatchers.Main) {
                 gfVpnBusy = false
                 gfVpnPublicPacksLoading = false
-                if (gfVpnMessage == "Загрузка каталога Cyberportal…") gfVpnMessage = null
+                gfVpnStatusMessage.clearResource("desktop_engine_gfvpn_loading")
             }
         }
     }
@@ -506,9 +527,9 @@ internal fun DesktopAppState.refreshDueGfVpn(now: Long = System.currentTimeMilli
                 if (refresh != null && gfVpnController.save(refresh.first).isSuccess) {
                     gfVpnSettings = refresh.first
                     gfVpnLatencies = emptyMap()
-                    gfVpnAutoRefreshError = refresh.second.takeIf { it.isNotEmpty() }?.joinToString("; ")
+                    gfVpnAutoRefreshErrorMessage.setGfVpnErrors(refresh.second)
                 } else {
-                    gfVpnAutoRefreshError = "Не удалось автоматически обновить подписки gfVPN."
+                    gfVpnAutoRefreshErrorMessage.setResource("desktop_engine_gfvpn_auto")
                 }
             }
         } finally {
@@ -522,7 +543,7 @@ internal val DesktopAppState.measureGfVpn: () -> Unit get() = measure@{
     val current = gfVpnSettings
     val startGeneration = gfVpnStartGeneration.get()
     gfVpnBusy = true
-    gfVpnMessage = "Проверка задержки…"
+    gfVpnStatusMessage.setResource("desktop_engine_gfvpn_measuring")
     val ipv6Enabled = userPreferences.ipv6Enabled
     CompletableFuture.supplyAsync { gfVpnController.measure(current, ipv6Enabled) }.whenComplete { result, _ ->
         SwingUtilities.invokeLater {
@@ -533,7 +554,7 @@ internal val DesktopAppState.measureGfVpn: () -> Unit get() = measure@{
             ) {
                 gfVpnLatencies = result.orEmpty()
             }
-            if (gfVpnMessage == "Проверка задержки…") gfVpnMessage = null
+            gfVpnStatusMessage.clearResource("desktop_engine_gfvpn_measuring")
         }
     }
 }
@@ -557,7 +578,7 @@ internal val DesktopAppState.setGfVpnAutoEnabled: (Boolean) -> Unit get() = save
             userPreferences = updated
             gfVpnError = null
         }
-        .onFailure { gfVpnError = "Не удалось сохранить Auto-приоритет gfVPN." }
+        .onFailure { gfVpnErrorMessage.setResource("desktop_engine_gfvpn_priority") }
 }
 
 internal val DesktopAppState.gfVpnSessionActive get() = proxyConnectionSnapshot.engineId == GFVPN_ENGINE_ID

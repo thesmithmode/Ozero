@@ -24,6 +24,22 @@ class DesktopSubscriptionStoreTest {
     lateinit var temp: Path
 
     @Test
+    fun `size checks use one snapshot while saving still rejects corrupted disk data`() {
+        val path = temp.resolve("subscriptions.json")
+        val store = DesktopSubscriptionStore(path)
+        val groups = listOf(group())
+        store.save(groups)
+        val fits = store.sizeChecker()
+        Files.writeString(path, "{broken")
+
+        assertTrue(fits(groups))
+        assertTrue(fits(groups))
+        assertThrows(IOException::class.java) { store.save(groups) }
+        assertEquals("{broken", Files.readString(path))
+        assertThrows(IOException::class.java) { store.sizeChecker() }
+    }
+
+    @Test
     fun `candidate size checks the encoded aggregate limit without writing the store`() {
         val path = temp.resolve("subscriptions.json")
         val store = DesktopSubscriptionStore(path)
@@ -44,6 +60,25 @@ class DesktopSubscriptionStoreTest {
         assertTrue(store.canStore(listOf(group.copy(profiles = profiles.take(6)))))
         assertEquals(false, store.canStore(listOf(group)))
         assertEquals(false, Files.exists(path))
+    }
+
+    @Test
+    fun `a source change retains only the saved hop label until it is no longer in the chain`() {
+        val source = group()
+        val hop = source.profiles.single()
+        val edited = requireNotNull(
+            updateDesktopSubscriptionSource(listOf(source), source.id, source.name, "https://new.example/list"),
+        )
+        val store = DesktopSubscriptionStore(temp.resolve("subscriptions.json"))
+        store.save(listOf(edited.withPreviousChainNames(source, listOf(hop.id))))
+        val saved = store.load().single()
+        assertTrue(saved.profiles.isEmpty())
+        assertEquals(mapOf(hop.id to hop.name), saved.unavailableChainNames)
+        assertTrue(saved.withPreviousChainNames(saved, emptyList()).unavailableChainNames.isEmpty())
+        assertThrows(IllegalArgumentException::class.java) {
+            store.save(listOf(saved.copy(unavailableChainNames = mapOf(hop.id to ""))))
+        }
+        assertEquals(saved, store.load().single())
     }
 
     @Test

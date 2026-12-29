@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -26,16 +27,20 @@ internal class MainSubscriptionIdentityTest : MainOrchestrationFixture() {
         DesktopSubscriptionStore().save(listOf(first, second))
         val prefs = DesktopPreferencesStore()
         app(SettingsDestination.Singbox) {
+            expandGroup(second)
             click(profileAction(second, selected, "Выбрать"))
             assertEquals("sb-${selected.id}", prefs.load().singboxSelectionId)
-            profileAction(second, selected, "Выбран").assertIsNotEnabled()
+            profileAction(second, selected, "Выбран").assertIsSelected()
             click(groupAction(second, "↑"))
-            profileAction(second, selected, "Выбран").assertIsNotEnabled()
+            profileAction(second, selected, "Выбран").assertIsSelected()
+            assertEquals("sb-${selected.id}", prefs.load().singboxSelectionId)
             click(groupAction(second, "↓"))
-            profileAction(second, selected, "Выбран").assertIsNotEnabled()
+            profileAction(second, selected, "Выбран").assertIsSelected()
+            assertEquals("sb-${selected.id}", prefs.load().singboxSelectionId)
         }
         app(SettingsDestination.Singbox) {
-            profileAction(second, selected, "Выбран").assertIsNotEnabled()
+            expandGroup(second)
+            profileAction(second, selected, "Выбран").assertIsSelected()
             assertEquals("sb-${selected.id}", prefs.load().singboxSelectionId)
         }
     }
@@ -57,9 +62,11 @@ internal class MainSubscriptionIdentityTest : MainOrchestrationFixture() {
         val file = home.resolve("replacement.json").toFile().apply { writeText(changed) }
 
         app(SettingsDestination.Singbox) { fixture ->
+            openSingboxMore("Локальный профиль")
             singboxText("Выбор сохранён").assertIsNotEnabled()
+            closeSingboxDialog()
             fixture.singboxProfileFile = file
-            openSingboxAdd("Импортировать JSON-профиль")
+            openSingboxAdd("Загрузить из файла")
             awaitMessage("Сохранить выбранный профиль")
             assertEquals(original, store.load()?.sourceJson)
             blockWrites(DesktopPaths.current.preferences()) {
@@ -71,6 +78,7 @@ internal class MainSubscriptionIdentityTest : MainOrchestrationFixture() {
             singboxText("Выбор сохранён").assertIsNotEnabled()
         }
         app(SettingsDestination.Singbox) {
+            openSingboxMore("Локальный профиль")
             singboxText("Выбор сохранён").assertIsNotEnabled()
             assertEquals(updated.desktopSelectionId(), preferences.load().singboxSelectionId)
             assertEquals(changed, store.load()?.sourceJson)
@@ -85,6 +93,7 @@ internal class MainSubscriptionIdentityTest : MainOrchestrationFixture() {
         val store = DesktopSubscriptionStore()
         store.save(listOf(source))
         app(SettingsDestination.Singbox) {
+            expandGroup(source)
             click(profileAction(source, selected, "Выбрать"))
         }
         val path = DesktopPaths.current.subscriptions().toFile()
@@ -105,7 +114,8 @@ internal class MainSubscriptionIdentityTest : MainOrchestrationFixture() {
         app(SettingsDestination.Singbox) {
             assertEquals(listOf(source), store.load())
             assertEquals("sb-${selected.id}", prefs.load().singboxSelectionId)
-            profileAction(source, selected, "Выбран").assertIsNotEnabled()
+            expandGroup(source)
+            profileAction(source, selected, "Выбран").assertIsSelected()
             singboxText(selected.name).assertExists()
         }
     }

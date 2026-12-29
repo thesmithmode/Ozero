@@ -1,0 +1,6 @@
+<resources>
+    <string name="desktop_operation_singbox_stop_failed">Test-sing-box konnte nicht gestoppt werden. Versuchen Sie es erneut.</string>
+    <string name="desktop_operation_warp_limit">Das Limit für gespeicherte WARP-Profile ist erreicht.</string>
+    <string name="desktop_operation_warp_registration_failed">Die WARP-Konfiguration konnte nicht abgerufen werden. Quellen sind nicht verfügbar oder lieferten ein ungültiges Profil.</string>
+    <string name="desktop_operation_warp_public_registration_failed">Die WARP-Konfiguration konnte nicht vom öffentlichen Generator abgerufen werden.</string>
+</resources>

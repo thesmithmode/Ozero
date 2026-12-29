@@ -1,0 +1,18 @@
+<resources>
+    <string name="desktop_file_fptn">استيراد رمز FPTN</string>
+    <string name="desktop_file_singbox">استيراد ملف تعريف sing-box</string>
+    <string name="desktop_file_warp">استيراد ملف ‎.conf الخاص بـ WARP</string>
+    <string name="desktop_file_log">تصدير سجل Ozero</string>
+    <string name="desktop_file_export">تصدير إعدادات Ozero</string>
+    <string name="desktop_file_restore">استعادة إعدادات Ozero</string>
+    <string name="desktop_file_save_backup">حفظ نسخة احتياطية من Ozero</string>
+    <string name="desktop_file_open_backup">فتح نسخة احتياطية من Ozero</string>
+    <string name="desktop_password_error">تعذّر التحقق من كلمة المرور</string>
+    <string name="desktop_password_create">كلمة المرور (12 حرفًا على الأقل)</string>
+    <string name="desktop_password_open">كلمة مرور النسخة الاحتياطية</string>
+    <string name="desktop_password_repeat">أعد إدخال كلمة المرور</string>
+    <string name="desktop_password_protect_title">حماية النسخة الاحتياطية</string>
+    <string name="desktop_password_open_title">فتح النسخة الاحتياطية</string>
+    <string name="desktop_password_length">يجب أن يتراوح طول كلمة المرور بين 12 و1024 حرفًا.</string>
+    <string name="desktop_password_mismatch">كلمتا المرور غير متطابقتين.</string>
+</resources>

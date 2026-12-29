@@ -43,6 +43,7 @@ data class DesktopSubscriptionGroup(
     val expiryDate: Long = 0,
     val userOrder: Int = 0,
     val profiles: List<DesktopSubscriptionProfile> = emptyList(),
+    val unavailableChainNames: Map<String, String> = emptyMap(),
 ) {
     /** Android local catalogues have no subscription URL and never fetch remotely. */
     val local: Boolean get() = url.isEmpty()
@@ -90,8 +91,12 @@ class DesktopSubscriptionStore internal constructor(
     }
 
     @Throws(IOException::class)
-    fun load(): List<DesktopSubscriptionGroup> {
-        val stored = readStored() ?: return emptyList()
+    fun load(): List<DesktopSubscriptionGroup> = loadCatalog().first
+
+    internal fun loadPresetKeys(): Set<String> = loadCatalog().second
+
+    private fun loadCatalog(migrate: Boolean = true): Pair<List<DesktopSubscriptionGroup>, Set<String>> {
+        val stored = readStored() ?: return emptyList<DesktopSubscriptionGroup>() to emptySet()
         val wasProtected = codec.isProtected(stored)
         val bytes = try {
             codec.decode(stored)
@@ -103,36 +108,75 @@ class DesktopSubscriptionStore internal constructor(
             throw IOException("Desktop subscription store exceeds the size limit")
         }
         try {
-            val root = try {
-                JSONObject(bytes.toString(Charsets.UTF_8))
-            } catch (_: JSONException) {
-                throw IOException("Desktop subscription store is malformed")
-            }
-            if (root.keys().asSequence().toSet() != setOf("version", "groups") ||
-                requiredInt(root, "version") != VERSION
-            ) {
-                throw IOException("Desktop subscription store format is not supported")
-            }
-            val groupsJson = root.optJSONArray("groups") ?: throw IOException("Desktop subscription list is invalid")
-            if (groupsJson.length() > MAX_GROUPS) throw IOException("Too many desktop subscriptions")
-            val groups = try {
-                buildList {
-                    for (index in 0 until groupsJson.length()) add(decodeGroup(groupsJson.optJSONObject(index)))
-                }.sortedBy(DesktopSubscriptionGroup::userOrder).also(::validateGroups)
-            } catch (failure: IllegalArgumentException) {
-                throw IOException("Desktop subscription store contains invalid entries", failure)
-            }
-            if (codec.enabled && !wasProtected) restore(bytes)
-            return groups
+            val catalog = decodeCatalog(bytes)
+            if (migrate && codec.enabled && !wasProtected) restore(bytes)
+            return catalog
         } finally {
             bytes.fill(0)
         }
     }
 
+    private fun decodeCatalog(bytes: ByteArray): Pair<List<DesktopSubscriptionGroup>, Set<String>> {
+        val root = try {
+            JSONObject(bytes.toString(Charsets.UTF_8))
+        } catch (_: JSONException) {
+            throw IOException("Desktop subscription store is malformed")
+        }
+        if (root.keys().asSequence().toSet() !in setOf(
+                setOf("version", "groups"), setOf("version", "groups", "presetKeys"),
+            ) || requiredInt(root, "version") != VERSION
+        ) {
+            throw IOException("Desktop subscription store format is not supported")
+        }
+        return decodeGroups(root) to decodePresetKeys(root)
+    }
+
+    private fun decodeGroups(root: JSONObject): List<DesktopSubscriptionGroup> {
+        val groupsJson = root.optJSONArray("groups") ?: throw IOException("Desktop subscription list is invalid")
+        if (groupsJson.length() > MAX_GROUPS) throw IOException("Too many desktop subscriptions")
+        return try {
+            buildList {
+                for (index in 0 until groupsJson.length()) add(decodeGroup(groupsJson.optJSONObject(index)))
+            }.sortedBy(DesktopSubscriptionGroup::userOrder).also(::validateGroups)
+        } catch (failure: IllegalArgumentException) {
+            throw IOException("Desktop subscription store contains invalid entries", failure)
+        }
+    }
+
+    private fun decodePresetKeys(root: JSONObject): Set<String> {
+        if (!root.has("presetKeys")) return emptySet()
+        val array = root.optJSONArray("presetKeys") ?: throw IOException("Invalid preset markers")
+        if (array.length() > 1024) throw IOException("Too many preset markers")
+        return buildSet {
+            for (index in 0 until array.length()) {
+                if (!add(decodePresetKey(array.opt(index)))) throw IOException("Invalid preset marker")
+            }
+        }
+    }
+
+    private fun decodePresetKey(value: Any?): String {
+        val key = value as? String ?: throw IOException("Invalid preset marker")
+        if (!key.matches(Regex("[0-9a-f]{64}"))) throw IOException("Invalid preset marker")
+        return key
+    }
+
     @Throws(IOException::class)
-    fun save(groups: List<DesktopSubscriptionGroup>) {
+    fun save(groups: List<DesktopSubscriptionGroup>) = saveWithCatalog(groups, loadCatalog())
+
+    /** Explicit backup recovery may replace a store that could not be decoded. */
+    internal fun saveForRestore(groups: List<DesktopSubscriptionGroup>) =
+        saveWithCatalog(
+            groups,
+            runCatching { loadCatalog() }.getOrDefault(emptyList<DesktopSubscriptionGroup>() to emptySet()),
+        )
+
+    private fun saveWithCatalog(
+        groups: List<DesktopSubscriptionGroup>,
+        previous: Pair<List<DesktopSubscriptionGroup>, Set<String>>,
+    ) {
         validateGroups(groups)
-        val contents = encode(groups)
+        val keys = previous.second + DesktopSingboxPresets.keys(previous.first + groups)
+        val contents = encode(groups, keys)
         try {
             restore(contents)
         } finally {
@@ -141,13 +185,27 @@ class DesktopSubscriptionStore internal constructor(
     }
 
     /** Check the exact encoded size without creating or replacing a file. */
-    internal fun canStore(groups: List<DesktopSubscriptionGroup>): Boolean {
+    internal fun canStore(groups: List<DesktopSubscriptionGroup>): Boolean = try {
+        sizeChecker()(groups)
+    } catch (_: IOException) {
+        false
+    }
+
+    /** Capture the current markers once for a batch of candidate size checks. */
+    internal fun sizeChecker(): (List<DesktopSubscriptionGroup>) -> Boolean {
+        val previous = loadCatalog(migrate = false)
+        val previousKeys = previous.second + DesktopSingboxPresets.keys(previous.first)
+        return { groups -> canStore(groups, previousKeys) }
+    }
+
+    private fun canStore(groups: List<DesktopSubscriptionGroup>, previousKeys: Set<String>): Boolean {
         try {
             validateGroups(groups)
         } catch (_: IllegalArgumentException) {
             return false
         }
-        val contents = encode(groups)
+        val keys = previousKeys + DesktopSingboxPresets.keys(groups)
+        val contents = encode(groups, keys)
         return try {
             contents.size <= MAX_STORE_BYTES
         } finally {
@@ -155,10 +213,11 @@ class DesktopSubscriptionStore internal constructor(
         }
     }
 
-    private fun encode(groups: List<DesktopSubscriptionGroup>): ByteArray {
+    private fun encode(groups: List<DesktopSubscriptionGroup>, presetKeys: Set<String> = emptySet()): ByteArray {
         val groupArray = JSONArray()
         groups.sortedBy(DesktopSubscriptionGroup::userOrder).forEach { group ->
             val profileArray = JSONArray()
+            val names = group.unavailableChainNames.takeIf { it.isNotEmpty() }?.let { JSONObject(it) }
             group.profiles.forEach { profile ->
                 profileArray.put(
                     JSONObject()
@@ -183,10 +242,13 @@ class DesktopSubscriptionStore internal constructor(
                     .put("bytesRemaining", group.bytesRemaining)
                     .put("expiryDate", group.expiryDate)
                     .put("userOrder", group.userOrder)
-                    .put("profiles", profileArray),
+                    .put("profiles", profileArray)
+                    .putOpt("unavailableChainNames", names),
             )
         }
-        return JSONObject().put("version", VERSION).put("groups", groupArray)
+        val root = JSONObject().put("version", VERSION).put("groups", groupArray)
+        if (presetKeys.isNotEmpty()) root.put("presetKeys", JSONArray(presetKeys.sorted()))
+        return root
             .toString().toByteArray(Charsets.UTF_8)
     }
 
@@ -275,6 +337,7 @@ class DesktopSubscriptionStore internal constructor(
                 expiryDate = requiredLong(value, "expiryDate"),
                 userOrder = requiredInt(value, "userOrder"),
                 profiles = profiles,
+                unavailableChainNames = decodeChainNames(value),
             )
         } catch (_: IllegalArgumentException) {
             throw IOException("Desktop subscription entry is invalid")
@@ -315,6 +378,10 @@ class DesktopSubscriptionStore internal constructor(
             "Subscription metadata is invalid"
         }
         require(group.profiles.size <= MAX_PROFILES_PER_GROUP) { "Too many profiles in subscription" }
+        require(group.unavailableChainNames.size <= MAX_SINGBOX_CHAIN_PROFILES)
+        group.unavailableChainNames.forEach { (id, name) ->
+            require(HEX_256.matches(id) && name.isNotBlank() && name.length <= MAX_PROFILE_NAME_LENGTH)
+        }
         require(group.profiles.map(DesktopSubscriptionProfile::id).distinct().size == group.profiles.size) {
             "Subscription profile IDs must be unique"
         }
@@ -389,7 +456,7 @@ class DesktopSubscriptionStore internal constructor(
         val GROUP_FIELDS = setOf(
             "id", "name", "url", "allowInsecureTls", "autoUpdate", "autoUpdateDelayMinutes", "lastUpdated",
             "lastAttemptAt", "lastRefreshErrorCode", "serverCount", "bytesUsed", "bytesRemaining", "expiryDate",
-            "userOrder", "profiles",
+            "userOrder", "profiles", "unavailableChainNames",
         )
         val PROFILE_FIELDS = setOf("id", "name", "profileJson")
         val ERROR_CODES = setOf(
@@ -412,6 +479,13 @@ class DesktopSubscriptionStore internal constructor(
 
         fun newGroupId(): String = UUID.randomUUID().toString().replace("-", "")
     }
+}
+
+private fun decodeChainNames(group: JSONObject): Map<String, String> {
+    if (!group.has("unavailableChainNames")) return emptyMap()
+    val names = group.optJSONObject("unavailableChainNames") ?: throw IOException("Invalid chain names")
+    if (names.length() > MAX_SINGBOX_CHAIN_PROFILES) throw IOException("Too many chain names")
+    return names.keys().asSequence().associateWith { names.opt(it) as? String ?: throw IOException("Invalid name") }
 }
 
 private const val DEFAULT_SUBSCRIPTION_UPDATE_MINUTES = 360

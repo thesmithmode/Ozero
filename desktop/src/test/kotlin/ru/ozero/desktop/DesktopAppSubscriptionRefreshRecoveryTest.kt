@@ -37,6 +37,7 @@ import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.settings.toggleSingboxGroup
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopAppSubscriptionRefreshRecoveryTest {
@@ -135,11 +136,13 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
                     }
                     settle()
                     openSingboxSettings(settingsScroll)
+                    toggleSingboxGroup(groupId)
+                    settle()
                     onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG)
                         .performScrollToKey("profile:$groupId:${cachedProfile.id}")
                     onNodeWithText("Cached primary").assertIsDisplayed()
                     onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscription:$groupId")
-                    onNodeWithText("Сервер подписки вернул ошибку HTTP.").assertIsDisplayed()
+                    onNodeWithText("Ошибка обновления: сервер вернул ошибку HTTP").assertIsDisplayed()
                     onNodeWithContentDescription("Обновить").performClick()
                     settle()
                     assertTrue(
@@ -156,7 +159,7 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
                     onNodeWithText("FreshPrimary").assertIsDisplayed()
                     onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("subscription:$groupId")
                     assertTrue(
-                        onAllNodesWithText("Сервер подписки вернул ошибку HTTP.")
+                        onAllNodesWithText("сервер вернул ошибку HTTP", substring = true)
                             .fetchSemanticsNodes().isEmpty(),
                     )
 

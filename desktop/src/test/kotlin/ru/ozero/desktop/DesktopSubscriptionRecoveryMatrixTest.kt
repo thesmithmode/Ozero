@@ -59,6 +59,7 @@ internal class DesktopSubscriptionRecoveryMatrixTest : MainDesktopActionFixture(
         val first = cachedSource("First")
         val second = cachedSource("Second", 1)
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             subscriptionGroups = listOf(first, second)
             refreshingSubscriptionId = first.id
             selectSubscriptionProfile(first.profiles.first())

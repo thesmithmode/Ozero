@@ -1,0 +1,18 @@
+<resources>
+    <string name="desktop_file_fptn">Importar token do FPTN</string>
+    <string name="desktop_file_singbox">Importar perfil do sing-box</string>
+    <string name="desktop_file_warp">Importar arquivo .conf do WARP</string>
+    <string name="desktop_file_log">Exportar log do Ozero</string>
+    <string name="desktop_file_export">Exportar configurações do Ozero</string>
+    <string name="desktop_file_restore">Restaurar configurações do Ozero</string>
+    <string name="desktop_file_save_backup">Salvar backup do Ozero</string>
+    <string name="desktop_file_open_backup">Abrir backup do Ozero</string>
+    <string name="desktop_password_error">Não foi possível verificar a senha</string>
+    <string name="desktop_password_create">Senha (pelo menos 12 caracteres)</string>
+    <string name="desktop_password_open">Senha do backup</string>
+    <string name="desktop_password_repeat">Repita a senha</string>
+    <string name="desktop_password_protect_title">Proteger backup</string>
+    <string name="desktop_password_open_title">Abrir backup</string>
+    <string name="desktop_password_length">A senha deve ter de 12 a 1024 caracteres.</string>
+    <string name="desktop_password_mismatch">As senhas não coincidem.</string>
+</resources>

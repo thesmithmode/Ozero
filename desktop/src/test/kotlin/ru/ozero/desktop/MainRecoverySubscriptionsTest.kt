@@ -99,6 +99,7 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
             awaitEditorMessage("Не удалось обновить подписок: 1 из 2.")
             awaitState { store.load().first().profiles.any { it.name == "Replacement" } }
             val (fresh, failed) = store.load()
+            expandGroup(fresh)
             profileAction(fresh, fresh.profiles.single(), "Replacement").assertExists()
             assertEquals(listOf("Replacement"), fresh.profiles.map { it.name })
             assertEquals(second.profiles, failed.profiles)
@@ -123,6 +124,7 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
             assertEquals(before, preferences.load())
             assertEquals("Replacement", store.load().single().profiles.single().name)
             val fresh = store.load().single()
+            expandGroup(fresh)
             click(profileAction(fresh, fresh.profiles.single(), "Выбрать"))
             assertEquals("sb-${store.load().single().profiles.single().id}", preferences.load().singboxSelectionId)
         }
@@ -141,6 +143,7 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
             click(singboxText("Добавить подписку"))
             awaitState { store.load().last().profiles.any { it.name == "Replacement" } }
             val saved = store.load().last()
+            expandGroup(saved)
             profileAction(saved, saved.profiles.single(), "Replacement").assertExists()
             click(profileAction(saved, saved.profiles.single(), "Выбрать"))
             assertEquals("sb-${saved.profiles.single().id}", preferences.load().singboxSelectionId)
@@ -174,6 +177,7 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
             click(groupAction(cached, "Обновить"))
             awaitState { store.load().first().profiles.any { it.name == "Replacement" } }
             val fresh = store.load().first()
+            expandGroup(fresh)
             profileAction(fresh, fresh.profiles.single(), "Replacement").assertExists()
             assertEquals(unrelated, store.load().last())
             assertEquals(before.copy(singboxSelectionId = null), preferences.load())
@@ -208,6 +212,7 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
             click("Отмена")
             awaitState { store.load().single().profiles.any { it.name == "Replacement" } }
             val fresh = store.load().single()
+            expandGroup(fresh)
             profileAction(fresh, fresh.profiles.single(), "Replacement").assertExists()
             assertTrue(fresh.allowInsecureTls)
             assertNull(fresh.lastRefreshErrorCode)

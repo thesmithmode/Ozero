@@ -111,6 +111,21 @@ internal fun DesktopSubscriptionGroup.capSubscriptionProfiles(protectedIds: Set<
     return copy(profiles = profiles.filter { it.id in keep })
 }
 
+/** Retain only labels for saved hops. A label never supplies a connection or a replacement ID. */
+internal fun DesktopSubscriptionGroup.withPreviousChainNames(
+    previous: DesktopSubscriptionGroup,
+    chain: List<String>,
+): DesktopSubscriptionGroup {
+    val names = buildMap<String, String> {
+        for (id in chain) {
+            if (profiles.any { it.id == id }) continue
+            val name = previous.profiles.firstOrNull { it.id == id }?.name ?: previous.unavailableChainNames[id]
+            if (name != null) put(id, name)
+        }
+    }
+    return if (names == unavailableChainNames) this else copy(unavailableChainNames = names)
+}
+
 internal fun sortDesktopSubscriptionProfiles(
     profiles: List<DesktopSubscriptionProfile>,
     byName: Boolean,

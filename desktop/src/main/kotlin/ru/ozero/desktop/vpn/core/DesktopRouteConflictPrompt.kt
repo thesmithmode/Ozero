@@ -1,6 +1,7 @@
 package ru.ozero.desktop.vpn.core
 
 import ru.ozero.desktop.DesktopVpnRouteOwner
+import ru.ozero.desktop.settings.DesktopStrings
 
 internal enum class DesktopVpnHandoverManager(val wireValue: String, val displayName: String) {
     NETWORK_MANAGER("network-manager", "NetworkManager"),
@@ -69,32 +70,35 @@ internal fun desktopRouteConflictPrompt(
     )
 }
 
-internal fun desktopRouteConflictTitle(prompt: DesktopRouteConflictPrompt): String = buildString {
-    append("Обнаружен активный VPN через интерфейс ")
-    append(prompt.interfaceName)
-    prompt.ownerName?.let { append(" (владелец: ").append(it).append(')') }
-    prompt.adapterDescription?.let { append(" (драйвер: ").append(it).append(')') }
-    if (prompt.adapterDescription != null && prompt.ownerName == null) append(" (владелец не подтверждён)")
+internal fun desktopRouteConflictTitle(
+    prompt: DesktopRouteConflictPrompt,
+    language: String = "ru",
+): String = buildString {
+    append(DesktopStrings.get("dialog_handover_title", language, prompt.interfaceName))
+    prompt.ownerName?.let { append(' ').append(DesktopStrings.get("dialog_handover_owner", language, it)) }
+    prompt.adapterDescription?.let { append(' ').append(DesktopStrings.get("dialog_handover_driver", language, it)) }
+    if (prompt.adapterDescription != null && prompt.ownerName == null) {
+        append(' ').append(DesktopStrings.get("dialog_handover_owner_unknown", language))
+    }
 }
 
 internal fun desktopRouteConflictInstructions(
     prompt: DesktopRouteConflictPrompt,
     canAutomaticallyHandover: Boolean = prompt.canAutomaticallyHandover,
+    language: String = "ru",
 ): String {
     if (!canAutomaticallyHandover) {
         val manager = prompt.handoverManager.displayName
         val reason = if (prompt.canAutomaticallyHandover) {
-            "Ozero не может безопасно отключить VPN при текущих правилах маршрутизации."
+            DesktopStrings.get("dialog_handover_policy_reason", language)
         } else {
-            "Ozero не будет отключать неподтверждённый интерфейс."
+            DesktopStrings.get("dialog_handover_unconfirmed_reason", language)
         }
-        return "Отключите конфликтующий VPN ($manager) в его приложении и повторите подключение. " +
-            reason
+        return DesktopStrings.get("dialog_handover_manual", language, manager, reason)
     }
     if (prompt.handoverManager == DesktopVpnHandoverManager.KARING) {
-        return "Ozero может отправить Karing команду отключения VPN после вашего согласия. Karing останется запущенным."
+        return DesktopStrings.get("dialog_handover_karing", language)
     }
     val manager = prompt.handoverManager.displayName
-    return "Подтверждённый VPN под управлением $manager. Ozero может временно переключить его " +
-        "после вашего согласия. Иначе отключите его в приложении или $manager."
+    return DesktopStrings.get("dialog_handover_automatic", language, manager)
 }

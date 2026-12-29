@@ -37,36 +37,40 @@ internal class PreparedDesktopRestore(
 ) {
     var loginNotice: String? = null
 
-    fun message(requested: Set<BackupCategory>): String {
+    fun summary(requested: Set<BackupCategory>): DesktopMessageParts {
         val missingGfVpn = BackupCategory.GFVPN in backup.categories && backup.gfVpnSettings == null
         val fullSelection = requested == BackupCategory.standard || requested.size == BackupCategory.entries.size
         if (fullSelection && !missingGfVpn && backup.categories.containsAll(requested)) {
-            return "Резервная копия восстановлена."
+            return DesktopMessageParts(listOf(DesktopMessagePart("desktop_backup_restored")))
         }
         val applied = BackupCategory.entries.filter {
             it in backup.categories && (it != BackupCategory.GFVPN || !missingGfVpn)
-        }.joinToString { category ->
+        }.map { category ->
             when {
-                category != BackupCategory.CORE || backup.containsSubscriptionSection -> category.label
-                backup.containsFptnTokenSection -> "Настройки, WARP, FPTN и sing-box"
-                else -> "Настройки, WARP и sing-box"
+                category != BackupCategory.CORE || backup.containsSubscriptionSection -> category.labelKey()
+                backup.containsFptnTokenSection -> "desktop_backup_core_fptn"
+                else -> "desktop_backup_core_legacy"
             }
         }
         val absent = BackupCategory.entries.filter { it in requested && it !in backup.categories }
-        return buildList {
-            if (applied.isNotEmpty()) add("Восстановлено: $applied.")
-            if (missingGfVpn) add("В файле нет сохранённых настроек gfVPN; текущие настройки gfVPN не изменены.")
-            if (absent.isNotEmpty()) add("Нет в файле: ${absent.joinToString { it.label }}.")
-        }.joinToString(" ")
+        val parts = buildList {
+            if (applied.isNotEmpty()) add(DesktopMessagePart("desktop_backup_applied", labels = applied))
+            if (missingGfVpn) add(DesktopMessagePart("desktop_backup_missing_gfvpn"))
+            if (absent.isNotEmpty()) {
+                add(DesktopMessagePart("desktop_backup_absent", labels = absent.map { it.labelKey() }))
+            }
+        }
+        return DesktopMessageParts(parts)
     }
 }
 
-internal fun desktopRestoreError(failure: Throwable): String = when (failure) {
-    is NoSelectedBackupCategories -> "В файле нет выбранных категорий. Текущие настройки не изменены."
-    is DesktopBackupStoreWriteException -> "Не удалось записать настройки. Предыдущие настройки сохранены."
-    is DesktopBackupRollbackException ->
-        "Импорт прерван, и откат настроек тоже не завершён. Перезапустите приложение и проверьте сохранённые настройки."
-    else -> "Не удалось восстановить копию. Проверьте файл и пароль."
+private fun BackupCategory.labelKey() = "desktop_backup_category_" + name.lowercase()
+
+internal fun desktopRestoreErrorKey(failure: Throwable): String = when (failure) {
+    is NoSelectedBackupCategories -> "desktop_backup_none_selected"
+    is DesktopBackupStoreWriteException -> "desktop_backup_write_failed"
+    is DesktopBackupRollbackException -> "desktop_backup_rollback_failed"
+    else -> "desktop_backup_restore_failed"
 }
 
 private class RestoredSingbox(val local: SingboxDesktopProfile?, val active: SingboxDesktopProfile?)
@@ -219,7 +223,7 @@ private fun DesktopAppState.persistDesktopRestore(
             }
             if (backup.containsSubscriptionSection) {
                 replace(DesktopBackupStoreKey.SUBSCRIPTIONS, subscriptionStore::snapshot, subscriptionStore::restore) {
-                    subscriptionStore.save(backup.subscriptionGroups)
+                    subscriptionStore.saveForRestore(backup.subscriptionGroups)
                 }
             }
             replace(DesktopBackupStoreKey.SINGBOX, singboxProfileStore::snapshot, singboxProfileStore::restore) {
@@ -322,7 +326,7 @@ private fun DesktopAppState.applyCoreRestore(restored: PreparedDesktopRestore) {
     }
     userPreferences = preferences
     if (!preferences.autoConnect) autoConnectStartupHandled = true
-    autoStartError = restored.loginNotice
+    setLoginNotice(restored.loginNotice)
     persistedLocalSingboxProfile = restored.localProfile
     profile = restored.activeProfile
     profileError = null

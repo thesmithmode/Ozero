@@ -1,0 +1,6 @@
+<resources>
+    <string name="desktop_operation_singbox_stop_failed">Не удалось остановить тестовый sing-box. Повторите остановку.</string>
+    <string name="desktop_operation_warp_limit">Достигнут лимит сохранённых WARP-профилей.</string>
+    <string name="desktop_operation_warp_registration_failed">Не удалось получить WARP-конфигурацию. Источники недоступны или вернули неверный профиль.</string>
+    <string name="desktop_operation_warp_public_registration_failed">Не удалось получить WARP-конфигурацию от публичного генератора.</string>
+</resources>

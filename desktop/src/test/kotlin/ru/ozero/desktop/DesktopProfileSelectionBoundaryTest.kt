@@ -36,7 +36,9 @@ internal class DesktopProfileSelectionBoundaryTest : MainDesktopActionFixture() 
     @Test
     fun `sort preference persists independently of selection and survives failed writes`() {
         with(desktop) {
-            val original = DesktopUserPreferences(lastEngineId = "singbox", selectedServerId = "sb-cached")
+            val original = DesktopUserPreferences(
+                lastEngineId = "singbox", selectedServerId = "sb-cached", languageTag = "ru",
+            )
             preferencesStore.save(original)
             userPreferences = original
             setSubscriptionProfileSortByName(true)

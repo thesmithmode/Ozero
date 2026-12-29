@@ -257,6 +257,7 @@ internal class MainWarpRegistrationActionsTest : MainDesktopActionFixture() {
             Result.failure(IOException("Offline"))
         }
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             if (manual) userPreferences = userPreferences.copy(manualEngineId = "WARP")
             val generation = desktopIpMetadataRequestGeneration.get()
             connectDesktopEngine()
@@ -321,6 +322,7 @@ internal class MainWarpRegistrationActionsTest : MainDesktopActionFixture() {
     fun `first connect publishes the WARP profile without cancelling fallback after a clean failure`() {
         configure { Result.success(offlineWarpIni) }
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             val selection = autoHistory.selection(listOf("network"), userPreferences.engineAutoPriority)
             val generation = desktopIpMetadataRequestGeneration.get()
             connectDesktopEngine()

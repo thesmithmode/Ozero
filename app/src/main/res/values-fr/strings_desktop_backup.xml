@@ -1,0 +1,37 @@
+<resources>
+    <string name="desktop_logs_copied">Journal copié dans le presse-papiers.</string>
+    <string name="desktop_logs_copy_failed">Impossible de copier le journal.</string>
+    <string name="desktop_logs_exported">Fichier journal enregistré.</string>
+    <string name="desktop_logs_export_failed">Impossible d’enregistrer le fichier journal.</string>
+    <string name="desktop_logs_write_failed">Impossible d’enregistrer le journal sur cet appareil.</string>
+    <string name="desktop_logs_read_failed">Impossible de lire le journal sur cet appareil.</string>
+    <string name="desktop_logs_clear_failed">Impossible de vider le journal sur cet appareil.</string>
+    <string name="desktop_backup_interrupted">La sauvegarde a été interrompue.</string>
+    <string name="desktop_backup_wait_subscriptions">Attendez la fin de la mise à jour des abonnements avant d’exporter les réglages.</string>
+    <string name="desktop_backup_wait_profiles">Attendez la fin de la modification des profils avant d’exporter les réglages.</string>
+    <string name="desktop_backup_wait_import">Attendez la fin de l’importation de %1$s avant de restaurer la sauvegarde.</string>
+    <string name="desktop_backup_wait_operations">Terminez toutes les opérations liées au VPN et aux abonnements avant la restauration.</string>
+    <string name="desktop_backup_singbox_failed">Impossible de lire le profil sing-box enregistré.</string>
+    <string name="desktop_backup_saved">Sauvegarde chiffrée enregistrée.</string>
+    <string name="desktop_backup_save_failed">Impossible de créer la sauvegarde. Vérifiez le mot de passe et l’emplacement de sauvegarde.</string>
+    <string name="desktop_backup_unreadable">Impossible de lire %1$s. Aucune sauvegarde n’a été créée.</string>
+    <string name="desktop_backup_source_app">les réglages de l’application</string>
+    <string name="desktop_backup_source_subscriptions">les abonnements</string>
+    <string name="desktop_backup_source_singbox">le profil sing-box enregistré</string>
+    <string name="desktop_backup_source_routing">les règles de routage</string>
+    <string name="desktop_backup_source_warp">les profils WARP</string>
+    <string name="desktop_backup_source_fptn">le jeton FPTN</string>
+    <string name="desktop_backup_source_masque">les réglages MASQUE</string>
+    <string name="desktop_backup_source_gfvpn">les réglages gfVPN</string>
+    <string name="desktop_backup_source_byedpi">les réglages ByeDPI</string>
+    <string name="desktop_backup_restored">Sauvegarde restaurée.</string>
+    <string name="desktop_backup_core_fptn">Réglages, WARP, FPTN et sing-box</string>
+    <string name="desktop_backup_core_legacy">Réglages, WARP et sing-box</string>
+    <string name="desktop_backup_applied">Éléments restaurés : %1$s.</string>
+    <string name="desktop_backup_missing_gfvpn">Le fichier ne contient aucun réglage gfVPN enregistré. Les réglages gfVPN actuels restent inchangés.</string>
+    <string name="desktop_backup_absent">Éléments absents du fichier : %1$s.</string>
+    <string name="desktop_backup_none_selected">Le fichier ne contient aucune des catégories sélectionnées. Les réglages actuels restent inchangés.</string>
+    <string name="desktop_backup_write_failed">Impossible d’enregistrer les réglages. Les réglages précédents ont été conservés.</string>
+    <string name="desktop_backup_rollback_failed">L’importation a été interrompue et le rétablissement des réglages précédents est incomplet. Redémarrez l’application et vérifiez les réglages enregistrés.</string>
+    <string name="desktop_backup_restore_failed">Impossible de restaurer la sauvegarde. Vérifiez le fichier et le mot de passe.</string>
+</resources>

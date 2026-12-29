@@ -1,0 +1,37 @@
+<resources>
+    <string name="desktop_action_subscriptions_load">无法加载 sing-box 订阅。</string>
+    <string name="desktop_action_profile_busy">更改 sing-box 配置前，请等待操作完成并断开 VPN。</string>
+    <string name="desktop_action_profile_selection_changed">配置选择已更改，请重新选择配置。</string>
+    <string name="desktop_action_profile_local_unavailable">保存的本地配置已更改或不可用。</string>
+    <string name="desktop_action_profile_selection_save">无法将所选配置保存到桌面设置。</string>
+    <string name="desktop_action_chain_limit">链中最多可包含 %1$d 个节点。</string>
+    <string name="desktop_action_chain_add_no_route">添加链节点后，没有可供自动选择的路由。</string>
+    <string name="desktop_action_chain_change_no_route">更改链后，没有可供自动选择的路由。</string>
+    <string name="desktop_action_chain_save">无法保存 sing-box 链。</string>
+    <string name="desktop_action_server_order_save">无法保存 sing-box 服务器顺序。</string>
+    <string name="desktop_action_subscription_save_safe">无法安全保存更新后的订阅。</string>
+    <string name="desktop_action_subscription_selection_changed">订阅服务器已更改，请更新 sing-box 选择。</string>
+    <string name="desktop_action_subscriptions_auto_refresh_failed">无法自动更新 %2$d 个订阅中的 %1$d 个。</string>
+    <string name="desktop_action_subscriptions_refresh_failed">无法更新 %2$d 个订阅中的 %1$d 个。</string>
+    <string name="desktop_action_subscriptions_save_safe">无法安全保存更新后的订阅。</string>
+    <string name="desktop_action_subscriptions_defaults_save">无法保存默认 sing-box 订阅。</string>
+    <string name="desktop_action_subscription_url_invalid">请输入以 http:// 或 https:// 开头的完整订阅 URL。</string>
+    <string name="desktop_action_subscription_save_invalid">无法保存订阅，请检查名称和 URL。</string>
+    <string name="desktop_action_subscription_source_unavailable">来源已不可用。</string>
+    <string name="desktop_action_subscription_selection_reset">无法重置已更改订阅的选择。</string>
+    <string name="desktop_action_chain_deleted_profiles_clear">无法从 sing-box 链中移除已删除的配置。</string>
+    <string name="desktop_action_subscription_delete">无法删除订阅。</string>
+    <string name="desktop_action_subscriptions_order_save">无法更改订阅顺序。</string>
+    <string name="desktop_action_subscription_tls_save">无法保存 TLS 设置。</string>
+    <string name="desktop_action_subscription_tls_verify">无法启用 TLS 验证。</string>
+    <string name="desktop_action_subscription_auto_refresh_save">无法保存订阅自动更新设置。</string>
+    <string name="desktop_action_subscription_server_changed">订阅服务器已更改或删除，请重新选择。</string>
+    <string name="desktop_action_subscription_server_unsupported">桌面版不支持此订阅服务器。</string>
+    <string name="desktop_action_subscription_disconnect_first">更改订阅服务器前请先断开 sing-box。</string>
+    <string name="desktop_action_connection_finished">连接尝试已结束，请检查连接状态。</string>
+    <string name="desktop_action_proxy_stop_failed">无法停止本地代理，请重试断开连接。</string>
+    <string name="desktop_action_urnetwork_disconnect_failed">无法断开 URnetwork。</string>
+    <string name="desktop_action_engine_save">无法将所选引擎保存到桌面设置。</string>
+    <string name="desktop_action_ipv6_save">无法保存 IPv6 设置。</string>
+    <string name="desktop_action_autoconnect_unavailable">自动连接失败：请配置所选引擎及其配置文件。</string>
+</resources>

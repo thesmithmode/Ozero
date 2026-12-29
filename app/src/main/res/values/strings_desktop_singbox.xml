@@ -1,0 +1,33 @@
+<resources>
+    <string name="desktop_singbox_local_profile">Локальный профиль</string>
+    <string name="desktop_singbox_local_unavailable">Локальный профиль недоступен.</string>
+    <string name="desktop_singbox_selected_unavailable">Ранее выбранный профиль sing-box недоступен. Импортируйте JSON или выберите сервер подписки.</string>
+    <string name="desktop_singbox_status">Состояние</string>
+    <string name="desktop_singbox_refresh_all">Обновляются все подписки…</string>
+    <string name="desktop_singbox_refresh_auto">Выполняется автообновление подписок…</string>
+    <string name="desktop_singbox_chain_primary">Для цепочки сначала выберите основной профиль из подписки.</string>
+    <string name="desktop_singbox_chain_limit">Достигнут лимит: %1$d узлов.</string>
+    <string name="desktop_singbox_chain_missing">В подписках больше нет части узлов. Обновите подписку или явно уберите их, чтобы изменить маршрут.</string>
+    <string name="desktop_singbox_save_subscription">Сохранить подписку</string>
+    <string name="desktop_singbox_source_changed">Подписка изменилась или удалена. Отмените изменение и откройте источник заново.</string>
+    <string name="desktop_singbox_delete_source">Будут удалены источник «%1$s» и его сохранённые серверы.</string>
+    <string name="desktop_singbox_tls_title">Отключить проверку TLS?</string>
+    <string name="desktop_singbox_tls_warning">Сертификат источника не прошёл проверку. Продолжайте только если доверяете этому URL. Трафик к серверу подписки может быть подменён.</string>
+    <string name="desktop_singbox_tls_confirm">Доверять и повторить</string>
+    <string name="desktop_singbox_unavailable_node">Недоступный узел %1$d</string>
+    <string name="desktop_singbox_details">Сведения</string>
+    <string name="desktop_singbox_move_up">Переместить вверх</string>
+    <string name="desktop_singbox_move_down">Переместить вниз</string>
+    <string name="desktop_singbox_auto_disable">Отключить автообновление</string>
+    <string name="desktop_singbox_auto_enable">Включить автообновление</string>
+    <string name="desktop_singbox_selection_saved">Выбор сохранён</string>
+    <string name="desktop_singbox_save_selected">Сохранить выбранный профиль</string>
+    <string name="desktop_singbox_export">Экспортировать JSON-профиль</string>
+    <string name="desktop_singbox_export_error">Не удалось экспортировать профиль. Выберите доступное место и повторите попытку.</string>
+    <string name="desktop_singbox_export_done">JSON-профиль экспортирован.</string>
+    <string name="desktop_singbox_export_title">Экспортировать профиль sing-box?</string>
+    <string name="desktop_singbox_export_warning">JSON-файл содержит адреса серверов и данные аутентификации. Храните его в безопасном месте.</string>
+    <string name="desktop_singbox_choose_file">Выбрать файл</string>
+    <string name="desktop_singbox_export_dialog_title">Экспорт профиля sing-box</string>
+    <string name="desktop_singbox_export_filter">Профиль sing-box (*.json)</string>
+</resources>

@@ -1,0 +1,16 @@
+<resources>
+    <string name="desktop_subscription_source">Источник подписки</string>
+    <string name="desktop_subscription_list_limit">(лимит списка)</string>
+    <string name="desktop_subscription_server_count">Серверов: %1$d</string>
+    <string name="desktop_subscription_updated">Обновлено</string>
+    <string name="desktop_subscription_cached_warning">Показаны данные предыдущей загрузки: обновить серверы не удалось.</string>
+    <string name="desktop_subscription_attempt_success">успешно</string>
+    <string name="desktop_subscription_attempt_failure">ошибка</string>
+    <string name="desktop_subscription_last_check">Последняя проверка</string>
+    <string name="desktop_subscription_expiry">Подписка до</string>
+    <string name="desktop_subscription_no_expiry">Срок подписки не указан.</string>
+    <string name="desktop_subscription_tls_retry">Повторить без проверки сертификата</string>
+    <string name="desktop_subscription_tls_disabled">Не проверять сертификат TLS</string>
+    <string name="desktop_subscription_quota_left">осталось %1$d МБ</string>
+    <string name="desktop_subscription_quota_used">использовано %1$d МБ</string>
+</resources>

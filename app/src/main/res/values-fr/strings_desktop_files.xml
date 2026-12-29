@@ -1,0 +1,18 @@
+<resources>
+    <string name="desktop_file_fptn">Importer un jeton FPTN</string>
+    <string name="desktop_file_singbox">Importer un profil sing-box</string>
+    <string name="desktop_file_warp">Importer un fichier .conf WARP</string>
+    <string name="desktop_file_log">Exporter le journal Ozero</string>
+    <string name="desktop_file_export">Exporter les paramètres Ozero</string>
+    <string name="desktop_file_restore">Restaurer les paramètres Ozero</string>
+    <string name="desktop_file_save_backup">Enregistrer une sauvegarde Ozero</string>
+    <string name="desktop_file_open_backup">Ouvrir une sauvegarde Ozero</string>
+    <string name="desktop_password_error">Impossible de vérifier le mot de passe</string>
+    <string name="desktop_password_create">Mot de passe (au moins 12 caractères)</string>
+    <string name="desktop_password_open">Mot de passe de la sauvegarde</string>
+    <string name="desktop_password_repeat">Répétez le mot de passe</string>
+    <string name="desktop_password_protect_title">Protéger la sauvegarde</string>
+    <string name="desktop_password_open_title">Ouvrir la sauvegarde</string>
+    <string name="desktop_password_length">Le mot de passe doit contenir entre 12 et 1024 caractères.</string>
+    <string name="desktop_password_mismatch">Les mots de passe ne correspondent pas.</string>
+</resources>

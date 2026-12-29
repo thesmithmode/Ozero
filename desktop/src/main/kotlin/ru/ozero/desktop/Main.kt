@@ -60,8 +60,11 @@ import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopRuleSetAutoUpdate
+import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
+import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 import ru.ozero.desktop.settings.checkSavedRegistrationAtLaunch
+import ru.ozero.desktop.settings.desktopString
 import ru.ozero.desktop.settings.recoverPendingXdgDisable
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -520,12 +523,13 @@ internal fun runDesktopApplication(
                         routingPolicyStore,
                         desktopLogStore,
                         manualProxyOwner,
-                    )
-                    DesktopShutdownDialog(
-                        shutdownState.value,
-                        shutdown::requestShutdown,
-                        shutdown::leaveWithLeaseWarning,
-                    )
+                    ) {
+                        DesktopShutdownDialog(
+                            shutdownState.value,
+                            shutdown::requestShutdown,
+                            shutdown::leaveWithLeaseWarning,
+                        )
+                    }
                 }
             }
         }
@@ -542,25 +546,20 @@ internal fun DesktopShutdownDialog(
         DesktopShutdownUiState.IDLE -> Unit
         DesktopShutdownUiState.STOPPING -> AlertDialog(
             onDismissRequest = {},
-            title = { Text("Останавливаю подключения") },
-            text = { Text("Подождите, пока Ozero отключит туннели и восстановит сетевые настройки.") },
+            title = { Text(desktopString("dialog_shutdown_stopping")) },
+            text = { Text(desktopString("dialog_shutdown_wait")) },
             confirmButton = {},
         )
         DesktopShutdownUiState.FAILED -> AlertDialog(
             onDismissRequest = {},
-            title = { Text("Не удалось полностью остановить подключения") },
-            text = {
-                Text(
-                    "Повторите остановку. Если закрыть приложение сейчас, защитный сетевой lease " +
-                        "может остаться активным и блокировать интернет до ручной очистки.",
-                )
-            },
+            title = { Text(desktopString("dialog_shutdown_failed")) },
+            text = { Text(desktopString("dialog_shutdown_warning")) },
             confirmButton = {
-                Button(onClick = onRetry) { Text("Повторить остановку") }
+                Button(onClick = onRetry) { Text(desktopString("dialog_shutdown_retry")) }
             },
             dismissButton = {
                 TextButton(onClick = onLeave) {
-                    Text("Закрыть приложение")
+                    Text(desktopString("dialog_shutdown_close"))
                 }
             },
         )
@@ -586,6 +585,7 @@ internal fun OzeroDesktopApp(
     routingPolicyStore: DesktopRoutingPolicyStore,
     desktopLogStore: DesktopLogStore,
     suppliedManualProxyOwner: DesktopManualProxyOwner? = null,
+    shutdownDialog: @Composable () -> Unit = {},
 ) {
     val manualProxyOwner = remember(suppliedManualProxyOwner) { suppliedManualProxyOwner ?: DesktopManualProxyOwner() }
     val ui = LocalDesktopAppUiOverrides.current
@@ -643,7 +643,9 @@ internal fun OzeroDesktopApp(
     state.splitTunnelScrollState = splitTunnelScrollState
     state.operaSettingsScrollState = operaSettingsScrollState
     state.trafficStatsListState = trafficStatsListState
-    state.backupDialogLauncher = backupDialogLauncher
+    state.backupDialogLauncher = backupDialogLauncher ?: remember(state) {
+        SystemDesktopBackupDialogLauncher { state.userPreferences.languageTag }
+    }
     state.warpRuntimeSupport = ui.warpRuntimeSupport
         ?: rememberDesktopWarpRuntimeSupport(retryGeneration = state.warpProbeGeneration)
     state.policyProbe = policyProbe
@@ -655,6 +657,11 @@ internal fun OzeroDesktopApp(
             onRetry = { state.warpProbeGeneration++ },
             autoNotify = ui.warpRuntimeSupport == null && LocalDesktopWarpProbe.current.isSystemProbe,
         ) { state.DesktopSession() }
+    }
+    CompositionLocalProvider(
+        LocalDesktopLanguageTag provides DesktopStrings.resolveTag(state.userPreferences.languageTag),
+    ) {
+        shutdownDialog()
     }
 }
 
@@ -734,7 +741,8 @@ private fun DesktopAppState.MonitorDesktopConnections() {
                 .collect { warpNetworkObserver.observeSession(it) }
         }
         launch(Dispatchers.IO) {
-            DesktopVpnNetworkChanges.policyEvents().drop(1).collect {
+            DesktopVpnNetworkChanges.policyEvents().drop(1).collect { event ->
+                singboxCandidateMemory.onPolicyEvent(event)
                 manualProxyOwner.networkChanged()
                 withContext(Dispatchers.Main) { manualProxySnapshot = manualProxyOwner.snapshot() }
                 launch {
@@ -796,18 +804,20 @@ private fun DesktopAppState.MonitorDesktopBackgroundTasks() {
     }
     LaunchedEffect(Unit) {
         if (autoConnectAtLaunch) {
-            autoStartError = runCatching {
+            runCatching {
                 autoStartManager.checkSavedRegistrationAtLaunch()
-            }.getOrElse {
-                it.message ?: "Не удалось включить запуск Ozero при входе."
+            }.onSuccess { warning ->
+                setLoginNotice(warning)
+            }.onFailure {
+                autoStartErrorMessage.setResource(loginMessageKey(it.message, "desktop_login_enable"))
             }
         } else if (!preferenceGenerationBlocked && !userPreferences.autoConnect) {
             runCatching {
                 autoStartManager.recoverPendingXdgDisable(preferencesStore)
             }.onSuccess { warning ->
-                if (warning != null) autoStartError = warning
+                if (warning != null) autoStartErrorMessage.setResource(loginMessageKey(warning, "desktop_login_disable"))
             }.onFailure {
-                autoStartError = it.message ?: "Не удалось завершить отключение автозапуска Ozero."
+                autoStartErrorMessage.setResource(loginMessageKey(it.message, "desktop_login_disable"))
             }
         }
     }

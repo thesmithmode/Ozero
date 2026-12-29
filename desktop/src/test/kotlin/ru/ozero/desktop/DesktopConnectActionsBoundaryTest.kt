@@ -195,7 +195,7 @@ internal class DesktopConnectActionsBoundaryTest : MainDesktopActionFixture() {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["SINGBOX", "FPTN", "URNETWORK", "MASQUE", "BYEDPI"])
+    @ValueSource(strings = ["SINGBOX", "FPTN", "MASQUE", "BYEDPI"])
     fun `unconfigured attempts fail safely with and without handover consent`(id: String) {
         val expected = checkNotNull(desktop.karingStartupSetupFailure(id))
         for (consent in listOf(false, true)) {
@@ -208,6 +208,7 @@ internal class DesktopConnectActionsBoundaryTest : MainDesktopActionFixture() {
     @Test
     fun `chained ByeDPI failure displays the policy state after a rejected switch`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             proxyConnectionSnapshot = proxyConnectionSnapshot.copy(state = State.VERIFIED, engineId = "byedpi-singbox")
             runBlocking {
                 val entered = CompletableDeferred<Unit>()
@@ -231,6 +232,8 @@ internal class DesktopConnectActionsBoundaryTest : MainDesktopActionFixture() {
                     awaitUi { !byeDpiOperationPending && byeDpiFailure != null }
                     assertEquals(State.VERIFIED, byeDpiState)
                     assertEquals("Другое переключение уже выполняется.", byeDpiFailure)
+                    userPreferences = userPreferences.copy(languageTag = "en")
+                    assertEquals("Another switch is already in progress.", byeDpiFailure)
                 } finally {
                     release.complete(Unit)
                 }

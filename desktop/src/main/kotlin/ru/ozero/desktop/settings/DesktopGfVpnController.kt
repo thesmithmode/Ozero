@@ -5,6 +5,7 @@ import ru.ozero.desktop.needsCyberportalHandoverRefresh
 import ru.ozero.desktop.engines.gfvpn.GfVpnAttemptHistory
 import ru.ozero.desktop.engines.gfvpn.GfVpnCyberportalCatalog
 import ru.ozero.desktop.engines.gfvpn.GfVpnCyberportalPack
+import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshError
 import ru.ozero.desktop.engines.gfvpn.GfVpnRefreshResult
 import ru.ozero.desktop.engines.gfvpn.GfVpnIpv4Endpoints
 import ru.ozero.desktop.engines.gfvpn.GfVpnLatencyProbe
@@ -71,7 +72,7 @@ class DesktopGfVpnController(
         settings: GfVpnV2Settings,
         persist: Boolean = true,
         ipv6Enabled: Boolean = true,
-    ): Result<Pair<GfVpnV2Settings, List<String>>> = runCatching {
+    ): Result<Pair<GfVpnV2Settings, List<GfVpnRefreshError>>> = runCatching {
         val result = refreshBounded(settings, ipv6Enabled)
         if (persist) store.save(result.settings)
         result.settings to result.errors
@@ -122,8 +123,7 @@ class DesktopGfVpnController(
         } else {
             result.copy(
                 settings = bounded,
-                errors =
-                result.errors + "Кэш gfVPN ограничен размером: пропущено серверов — $dropped.",
+                errors = result.errors + GfVpnRefreshError.CacheLimit(dropped),
             )
         }
     }

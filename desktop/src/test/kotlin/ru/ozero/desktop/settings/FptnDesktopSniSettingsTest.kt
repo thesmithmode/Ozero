@@ -74,7 +74,7 @@ class FptnDesktopSniSettingsTest {
         val result = DesktopFptnSniSettings.save(store, current, "https://bad.example:443")
 
         assertNull(result.preferences)
-        assertTrue(result.error != null)
+        assertEquals(FptnSniSaveError.INVALID, result.error)
         assertEquals(previousContents, Files.readString(settingsFile))
         assertEquals("edge.example", store.load().fptnSniDomain)
     }

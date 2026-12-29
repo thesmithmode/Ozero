@@ -141,9 +141,18 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
             toggle.assertIsOn()
             assertArrayEquals(previous, state.preferencesStore.snapshot())
             assertEquals(original, registry.commands[DesktopAutoStartManager.APP_VALUE_NAME])
-            val failure = "The Windows Run entry for Ozero is not managed by this application."
+            val failure = "Это приложение не управляет записью Ozero в разделе Run Windows."
             assertEquals(failure, state.autoStartError)
             onNodeWithText(failure).assertExists()
+            val originalPreferences = state.userPreferences
+            runOnIdle { state.userPreferences = originalPreferences.copy(languageTag = "en") }
+            settle()
+            val english = "The Windows Run entry for Ozero is not managed by this application."
+            assertEquals(english, state.autoStartError)
+            onNodeWithText(english).assertExists()
+            runOnIdle { state.userPreferences = originalPreferences }
+            settle()
+            assertEquals(failure, state.autoStartError)
             assertTrue(state.preferencesStore.load().autoConnect)
             runOnIdle {
                 registry.commands[DesktopAutoStartManager.APP_VALUE_NAME] = "\"C:\\fixture\\old\\Ozero.exe\""
@@ -213,6 +222,12 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
             blockWrites(DesktopPaths.current.preferences()) {
                 click(down)
                 onNodeWithText("Не удалось сохранить порядок Auto-режима.").assertExists()
+                val original = state.userPreferences
+                runOnIdle { state.userPreferences = original.copy(languageTag = "en") }
+                settle()
+                onNodeWithText("Could not save the Auto mode order.").assertExists()
+                runOnIdle { state.userPreferences = original }
+                settle()
                 assertEquals(listOf("FPTN", "OPERA"), state.userPreferences.engineAutoPriority)
             }
             val queued = checkNotNull(down.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
@@ -234,6 +249,19 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
             onNodeWithText("Не удалось сохранить порядок Auto-режима.").assertDoesNotExist()
             assertEquals(replacement, state.userPreferences)
             assertEquals(replacement, state.preferencesStore.load())
+        }
+    }
+
+    @Test
+    fun `a preference write failure never exposes the settings path and follows language changes`() {
+        content(configure = { settingsWithRegistry(Registry()) }) { state ->
+            blockWrites(DesktopPaths.current.preferences()) {
+                runOnIdle { state.updateAutoStartPreference(true) }
+                assertEquals("Не удалось сохранить настройку запуска при входе.", state.autoStartError)
+                runOnIdle { state.userPreferences = state.userPreferences.copy(languageTag = "en") }
+                assertEquals("Could not save the start at sign-in setting.", state.autoStartError)
+                assertFalse(state.userPreferences.autoConnect)
+            }
         }
     }
 }

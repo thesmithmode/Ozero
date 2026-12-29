@@ -43,7 +43,7 @@ internal class DesktopAutoHistory(private val history: EngineAttemptHistory = En
         )
     }
 
-    private fun identity(fingerprint: List<String>?): List<Byte>? {
+    internal fun identity(fingerprint: List<String>?): List<Byte>? {
         if (fingerprint.isNullOrEmpty()) return null
         val digest = MessageDigest.getInstance("SHA-256")
         digest.update(salt)

@@ -1,0 +1,27 @@
+<resources>
+    <string name="desktop_pref_language">Could not save the interface language.</string>
+    <string name="desktop_pref_auto_order">Could not save the Auto mode order.</string>
+    <string name="desktop_pref_opera_auto">Could not save the Auto priority for Opera.</string>
+    <string name="desktop_pref_opera">Could not save Opera Proxy settings.</string>
+    <string name="desktop_pref_ur_mode">Could not save URnetwork mode settings.</string>
+    <string name="desktop_pref_ur_region">Could not save the URnetwork region.</string>
+    <string name="ur_mode_save_failed">Could not save mode settings.</string>
+    <string name="ur_location_save_failed">Could not save the region.</string>
+    <string name="desktop_pref_probe">Could not save the sing-box probe timeout.</string>
+    <string name="desktop_pref_byedpi_load">Could not load ByeDPI settings.</string>
+    <string name="desktop_pref_byedpi_save">Could not save ByeDPI settings.</string>
+    <string name="desktop_login_save">Could not save the start at sign-in setting.</string>
+    <string name="desktop_login_enable">Could not enable Ozero startup at sign-in.</string>
+    <string name="desktop_login_disable">Could not finish disabling Ozero autostart.</string>
+    <string name="desktop_login_retry">Could not finish disabling autostart. Ozero will check again at startup.</string>
+    <string name="desktop_login_changed">The Ozero autostart entry changed. It was not removed.</string>
+    <string name="desktop_login_changed_auto">The Ozero autostart entry changed. It was not removed automatically.</string>
+    <string name="desktop_login_restore">Could not restore the previous start at sign-in setting.</string>
+    <string name="desktop_login_intent">The request to disable autostart changed.</string>
+    <string name="desktop_login_mismatch">Start at sign-in is not registered for this Ozero installation. Check system startup settings.</string>
+    <string name="desktop_login_package">To start at sign-in, install the Ozero package for Windows or Linux.</string>
+    <string name="desktop_login_platform">Startup at sign-in is supported only on Windows and Linux.</string>
+    <string name="desktop_login_windows">The Windows Run entry for Ozero is not managed by this application.</string>
+    <string name="desktop_login_xdg_exists">An unmanaged XDG autostart entry already exists for Ozero.</string>
+    <string name="desktop_login_xdg_unmanaged">The XDG autostart entry for Ozero is not managed by this application.</string>
+</resources>

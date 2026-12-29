@@ -17,9 +17,29 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 internal class MainEngineImportFailuresTest : MainDesktopActionFixture() {
+    @Test
+    fun `FPTN import does not expose arbitrary exception details`() {
+        with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
+            ui = DesktopAppUiOverrides(chooseFptnTokenFile = { home.resolve("token.txt").toFile() })
+            startFptnTokenImport { error("private-token-data") }
+            awaitUi { fptnTokenImportJob?.isCompleted == true }
+            assertEquals("Не удалось импортировать токен FPTN.", fptnImportError)
+            assertFalse(checkNotNull(fptnImportError).contains("private-token-data"))
+            DesktopStrings.SUPPORTED_TAGS.filter(String::isNotEmpty).forEach { tag ->
+                userPreferences = userPreferences.copy(languageTag = tag)
+                assertEquals(DesktopStrings.get("desktop_engine_fptn_import", tag), fptnImportError)
+                assertFalse(checkNotNull(fptnImportError).contains("private-token-data"))
+            }
+            userPreferences = userPreferences.copy(languageTag = "ru")
+            assertEquals("Не удалось импортировать токен FPTN.", fptnImportError)
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = ["selection", "paste", "busy", "cancel"])
     fun `slow FPTN file cannot stall Swing or overwrite later input`(change: String) {
@@ -28,6 +48,7 @@ internal class MainEngineImportFailuresTest : MainDesktopActionFixture() {
         val release = CountDownLatch(1)
         val finished = CountDownLatch(1)
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             val before = checkNotNull(fptnTokenStore.load())
             var picks = 0
             ui = DesktopAppUiOverrides(chooseFptnTokenFile = {
@@ -94,6 +115,7 @@ internal class MainEngineImportFailuresTest : MainDesktopActionFixture() {
             "Файл токена FPTN должен использовать UTF-8."
         }
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             val original = checkNotNull(fptnTokenStore.load())
             ui = DesktopAppUiOverrides(chooseFptnTokenFile = { picked })
             importFptnToken()
@@ -112,6 +134,7 @@ internal class MainEngineImportFailuresTest : MainDesktopActionFixture() {
             override fun length() = 32L
         }
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             ui = DesktopAppUiOverrides(chooseFptnTokenFile = { staleSize })
             importFptnToken()
             awaitUi { fptnTokenImportJob?.isCompleted == true }
@@ -128,6 +151,7 @@ internal class MainEngineImportFailuresTest : MainDesktopActionFixture() {
             override fun length(): Long = throw SecurityException()
         }
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             val before = checkNotNull(selectedFptnServer)
             ui = DesktopAppUiOverrides(chooseFptnTokenFile = { denied })
             importFptnToken()
@@ -165,6 +189,7 @@ internal class MainEngineImportFailuresTest : MainDesktopActionFixture() {
     fun `FPTN becoming active in the picker keeps stored token and skips reading the new file`() {
         saveLocalFptnToken()
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             val before = checkNotNull(fptnTokenStore.load())
             val file = object : File(home.resolve("replacement.txt").toString()) {
                 override fun length(): Long = error("Active session must not read a replacement token")
@@ -186,6 +211,7 @@ internal class MainEngineImportFailuresTest : MainDesktopActionFixture() {
     fun `an unsupported MASQUE runtime releases the pending action without replacing the saved profile`() {
         saveLocalMasqueProfile()
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             val before = masqueSettings
             val previous = System.setProperty("os.arch", "aarch64")
             try {

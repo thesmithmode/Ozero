@@ -56,7 +56,13 @@ class DesktopSettingsWriteRecoveryTest {
                 preferences = updated
                 editor = DesktopFptnSniSettings.restoredEditorState(updated)
             } else {
-                editor = editor.copy(error = result.error)
+                editor = editor.copy(
+                    error = when (result.error) {
+                        FptnSniSaveError.INVALID -> DesktopStrings.get("desktop_engine_fptn_sni_invalid", "ru")
+                        FptnSniSaveError.SAVE -> DesktopStrings.get("desktop_engine_fptn_sni_save", "ru")
+                        null -> null
+                    },
+                )
             }
         }
         setContent {

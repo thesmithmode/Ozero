@@ -2,6 +2,7 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -16,6 +17,7 @@ import ru.ozero.app.ui.settings.engines.SingboxMainProfile
 import ru.ozero.app.ui.settings.engines.SingboxMainScreen
 import ru.ozero.app.ui.settings.engines.SingboxMainState
 import ru.ozero.app.ui.settings.engines.singboxChainPresentation
+import ru.ozero.app.ui.settings.engines.singboxChainLabels
 import ru.ozero.app.ui.settings.engines.singboxCurrentServer
 import ru.ozero.app.ui.settings.engines.toSingboxProfileDisplay
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
@@ -51,29 +53,30 @@ internal fun DesktopSingboxMain(
     val access = inputs.access
     val groups = state.subscriptions.sortedBy(DesktopSubscriptionGroup::userOrder)
     val profiles = groups.flatMap { it.profiles }.associateBy { it.id }
-    var expanded by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    var expandedGroupId by remember { mutableStateOf<String?>(null) }
+    if (expandedGroupId != null && groups.none { it.id == expandedGroupId }) {
+        SideEffect { expandedGroupId = null }
+    }
     var addMenu by remember { mutableStateOf(false) }
     val chainPresentation = singboxChainPresentation(
-        groups.flatMap { it.profiles }, { it.id }, selection.selectedSubscriptionProfileId, selection.chainProfileIds,
-        blockingMissingIds = if (state.subscriptionStoreAvailable) {
-            selection.chainProfileIds.filterNot { it in profiles }.toSet()
-        } else {
-            emptySet()
-        },
+        profiles.values.toList(), { it.id }, selection.selectedSubscriptionProfileId, selection.chainProfileIds,
     )
     val canReorder = access.canEditChain && chainPresentation.canReorder
     val chain = chainPresentation.chain.mapIndexed { index, item ->
+        val step = desktopString("singbox_chain_step", index + 1)
+        val (name, stepLabel) = singboxChainLabels(
+            item.profile?.name, groups.firstNotNullOfOrNull { it.unavailableChainNames[item.id] }, item.id, step,
+        )
         SingboxMainChainEntry(
             id = item.id,
-            name = item.profile?.name
-                ?: desktopSingboxText("Недоступный узел ${index + 1}", "Unavailable node ${index + 1}"),
-            stepLabel = desktopString("singbox_chain_step", index + 1),
+            name = name,
+            stepLabel = stepLabel,
             enabled = canReorder,
             removeEnabled = access.canEditChain,
             testTagPrefix = "desktop-singbox-chain-${item.id}-",
         )
     }
-    val uiGroups = desktopSingboxGroups(groups, inputs, expanded)
+    val uiGroups = desktopSingboxGroups(groups, inputs, expandedGroupId)
     val labels = desktopSingboxMainLabels()
     SingboxMainScreen(
         modifier = modifier,
@@ -100,7 +103,8 @@ internal fun DesktopSingboxMain(
             },
             showChain = profiles.isNotEmpty() || chain.isNotEmpty(),
             pinging = state.probe.running || state.probe.cleanupPending,
-            refreshing = state.refreshingSubscriptionId != null,
+            refreshing = state.refreshingSubscriptionId != null &&
+                state.refreshingSubscriptionId != AUTO_SUBSCRIPTIONS_REFRESH_ID,
             canRefreshAll = access.canEditSubscriptions && groups.any { !it.local },
             showAddMenu = addMenu,
             showAddGroup = false,
@@ -120,33 +124,18 @@ internal fun DesktopSingboxMain(
             manualLinksEnabled = access.canEditSubscriptions,
             importFileEnabled = access.canImport,
             virtualizeProfiles = true,
-            canCancelRefresh = false,
+            canCancelRefresh = actions.subscriptions.onCancelRefresh != null,
             listTag = DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG,
         ),
         labels = labels,
         actions = desktopSingboxActions(
             inputs, actions, dialogs, groups, profiles, { id ->
-                expanded = expanded + (id to !(expanded[id] ?: true))
-            }, selection.chainProfileIds.size,
+                expandedGroupId = if (expandedGroupId == id) null else id
+            }, canReorder,
             onBack, onOpenAdvanced, { addMenu = it },
         ),
         extraDialogs = extraDialogs,
     )
-}
-
-private fun removeChainProfile(
-    id: String,
-    access: SingboxSettingsAccess,
-    selection: SingboxSubscriptionSelection,
-    profiles: Map<String, DesktopSubscriptionProfile>,
-) {
-    if (access.canEditChain) {
-        if (id in profiles) {
-            selection.onChainProfileToggle(id, false)
-        } else {
-            selection.onRemoveMissingChainProfile(id)
-        }
-    }
 }
 
 private fun selectDesktopSingboxProfile(
@@ -169,17 +158,13 @@ private fun desktopSingboxActions(
     groups: List<DesktopSubscriptionGroup>,
     profiles: Map<String, DesktopSubscriptionProfile>,
     toggleGroup: (String) -> Unit,
-    chainSize: Int,
+    canReorder: Boolean,
     onBack: () -> Unit,
     onOpenAdvanced: () -> Unit,
     setAddMenu: (Boolean) -> Unit,
 ): SingboxMainActions {
     val selection = inputs.selection
     val access = inputs.access
-    val canReorder = access.canEditChain &&
-        singboxChainPresentation(
-            profiles.values.toList(), { it.id }, selection.selectedSubscriptionProfileId, selection.chainProfileIds,
-        ).canReorder
     return SingboxMainActions(
         back = onBack,
         openAdvanced = onOpenAdvanced,
@@ -198,17 +183,25 @@ private fun desktopSingboxActions(
                 actions.subscriptions.onRemoveSubscription(id)
             }
         },
-        cancelRefresh = {},
+        cancelRefresh = { actions.subscriptions.onCancelRefresh?.invoke() },
         cancelPing = actions.subscriptions.onStopProbe,
         refreshAll = { if (access.canEditSubscriptions) actions.subscriptions.onRefreshAllSubscriptions() },
         pingAll = { if (access.canProbe) actions.subscriptions.onProbe(null) },
-        chainAdd = { id -> addDesktopSingboxChainProfile(id, chainSize, access, selection) },
+        chainAdd = { id -> addDesktopSingboxChainProfile(id, access, selection) },
         byeDpiChainChange = { enabled ->
             if (access.sessionIdle && (!enabled || selection.byeDpiChainAvailable)) {
                 selection.onByeDpiChainChange(enabled)
             }
         },
-        chainRemove = { id -> removeChainProfile(id, access, selection, profiles) },
+        chainRemove = { id ->
+            if (access.canEditChain && id in selection.chainProfileIds) {
+                if (id in profiles) {
+                    selection.onChainProfileToggle(id, false)
+                } else {
+                    selection.onRemoveMissingChainProfile(id, selection.chainProfileIds)
+                }
+            }
+        },
         chainMove = { id, delta ->
             if (canReorder && id in selection.chainProfileIds && delta in listOf(-1, 1)) {
                 selection.onMoveChainProfile(id, delta)
@@ -263,14 +256,13 @@ private fun pinDesktopSingboxProfile(
 
 private fun addDesktopSingboxChainProfile(
     id: String,
-    chainSize: Int,
     access: SingboxSettingsAccess,
     selection: SingboxSubscriptionSelection,
 ) {
     if (
         canToggleChainProfile(
             id, selection.selectedSubscriptionProfileId, -1,
-            chainSize >= MAX_SINGBOX_CHAIN_PROFILES, access.canEditChain,
+            selection.chainProfileIds.size >= MAX_SINGBOX_CHAIN_PROFILES, access.canEditChain,
         )
     ) {
         selection.onChainProfileToggle(id, true)
@@ -337,7 +329,7 @@ private fun desktopSingboxGroupAction(
 private fun desktopSingboxGroups(
     groups: List<DesktopSubscriptionGroup>,
     inputs: DesktopSingboxMainInputs,
-    expanded: Map<String, Boolean>,
+    expandedGroupId: String?,
 ): List<SingboxMainGroup> {
     val state = inputs.subscriptions
     val selection = inputs.selection
@@ -345,14 +337,14 @@ private fun desktopSingboxGroups(
     return groups.map { group ->
         val pending = group.profiles.any { it.id in state.probe.pending }
         val options = mutableListOf(
-            SingboxMainMenuAction("details", desktopSingboxText("Сведения", "Details")),
-            SingboxMainMenuAction("edit", desktopSingboxText("Изменить", "Edit"), access.canEditSubscriptions),
+            SingboxMainMenuAction("details", desktopString("desktop_singbox_details")),
+            SingboxMainMenuAction("edit", desktopString("fptn_token_edit"), access.canEditSubscriptions),
             SingboxMainMenuAction(
-                "up", desktopSingboxText("Переместить вверх", "Move up"),
+                "up", desktopString("desktop_singbox_move_up"),
                 access.canEditSubscriptions && group.userOrder > 0,
             ),
             SingboxMainMenuAction(
-                "down", desktopSingboxText("Переместить вниз", "Move down"),
+                "down", desktopString("desktop_singbox_move_down"),
                 access.canEditSubscriptions && group.userOrder < groups.lastIndex,
             ),
         )
@@ -360,9 +352,9 @@ private fun desktopSingboxGroups(
             options += SingboxMainMenuAction(
                 "auto",
                 if (group.autoUpdate) {
-                    desktopSingboxText("Отключить автообновление", "Disable automatic updates")
+                    desktopString("desktop_singbox_auto_disable")
                 } else {
-                    desktopSingboxText("Включить автообновление", "Enable automatic updates")
+                    desktopString("desktop_singbox_auto_enable")
                 },
                 access.canEditSubscriptions,
             )
@@ -371,7 +363,7 @@ private fun desktopSingboxGroups(
             id = group.id,
             title = group.name,
             status = desktopSubscriptionStatus(group),
-            expanded = expanded[group.id] ?: true,
+            expanded = expandedGroupId == group.id,
             failed = group.lastRefreshErrorCode != null,
             refreshing = state.refreshingSubscriptionId == group.id,
             pinging = pending,
@@ -382,7 +374,9 @@ private fun desktopSingboxGroups(
             excludedCountries = selection.excludedCountriesByGroup[group.id].orEmpty(),
             autoSelected = selection.automaticSelected && selection.autoGroupId == group.id,
             policyEnabled = access.canSelectCached(group.id),
-            error = group.lastRefreshErrorCode?.let { subscriptionErrorLabel(it) },
+            error = group.lastRefreshErrorCode?.let {
+                desktopSubscriptionRefreshError(it, LocalDesktopLanguageTag.current)
+            },
             profiles = sortDesktopSubscriptionProfiles(
                 group.profiles, selection.sortSubscriptionProfilesByName, state.probe.results,
             ).map { profile ->
@@ -437,7 +431,7 @@ private fun desktopSingboxMainLabels(): SingboxMainLabels {
         refreshAll = desktopString("singbox_refresh_all_button"),
         cancel = desktopString("singbox_cancel"),
         save = desktopString("singbox_save_button"),
-        missingGroupMessage = desktopSingboxText("Источник больше не доступен.", "The source is no longer available."),
+        missingGroupMessage = desktopString("desktop_action_subscription_source_unavailable"),
         deleteTitle = desktopString("singbox_group_delete_confirm_title"),
         deleteMessage = { name -> DesktopStrings.get("singbox_group_delete_confirm_message", languageTag, name) },
         insecureTitle = desktopString("singbox_insecure_retry_title"),

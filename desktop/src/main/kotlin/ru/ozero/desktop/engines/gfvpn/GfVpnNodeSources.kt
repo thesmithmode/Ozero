@@ -200,6 +200,7 @@ class GfVpnBackendSource(private val http: GfVpnHttpGet = GfVpnHttpClient()) {
 }
 
 internal object GfVpnSources {
+    class HttpsRequired : IllegalArgumentException("Адрес источника должен начинаться с https://")
     private val LOOPBACK_HOSTS = setOf("127.0.0.1", "localhost", "::1", "[::1]")
 
     /** Accepts https, or plain http only for loopback test/dev servers. */
@@ -208,9 +209,7 @@ internal object GfVpnSources {
         val scheme = uri?.scheme?.lowercase(Locale.ROOT)
         val host = uri?.host?.lowercase(Locale.ROOT)
         require(uri != null && host != null && uri.userInfo == null) { "Некорректный адрес источника" }
-        require(scheme == "https" || (scheme == "http" && host in LOOPBACK_HOSTS)) {
-            "Адрес источника должен начинаться с https://"
-        }
+        if (scheme != "https" && !(scheme == "http" && host in LOOPBACK_HOSTS)) throw HttpsRequired()
         return uri
     }
 }

@@ -1,0 +1,27 @@
+<resources>
+    <string name="desktop_pref_language">Não foi possível salvar o idioma da interface.</string>
+    <string name="desktop_pref_auto_order">Não foi possível salvar a ordem do modo automático.</string>
+    <string name="desktop_pref_opera_auto">Não foi possível salvar a prioridade do Opera no modo automático.</string>
+    <string name="desktop_pref_opera">Não foi possível salvar as configurações do Opera Proxy.</string>
+    <string name="desktop_pref_ur_mode">Não foi possível salvar as configurações do modo da URnetwork.</string>
+    <string name="desktop_pref_ur_region">Não foi possível salvar a região da URnetwork.</string>
+    <string name="ur_mode_save_failed">Não foi possível salvar as configurações do modo.</string>
+    <string name="ur_location_save_failed">Não foi possível salvar a região.</string>
+    <string name="desktop_pref_probe">Não foi possível salvar o tempo limite do teste do sing-box.</string>
+    <string name="desktop_pref_byedpi_load">Não foi possível carregar as configurações do ByeDPI.</string>
+    <string name="desktop_pref_byedpi_save">Não foi possível salvar as configurações do ByeDPI.</string>
+    <string name="desktop_login_save">Não foi possível salvar a configuração de inicialização ao entrar no sistema.</string>
+    <string name="desktop_login_enable">Não foi possível ativar a inicialização do Ozero ao entrar no sistema.</string>
+    <string name="desktop_login_disable">Não foi possível concluir a desativação da inicialização automática do Ozero.</string>
+    <string name="desktop_login_retry">Não foi possível concluir a desativação da inicialização automática. A verificação será repetida na inicialização.</string>
+    <string name="desktop_login_changed">A entrada de inicialização automática do Ozero foi alterada e não foi removida.</string>
+    <string name="desktop_login_changed_auto">A entrada de inicialização automática do Ozero foi alterada e não foi removida automaticamente.</string>
+    <string name="desktop_login_restore">Não foi possível restaurar a configuração anterior de inicialização ao entrar no sistema.</string>
+    <string name="desktop_login_intent">A solicitação para desativar a inicialização automática foi alterada.</string>
+    <string name="desktop_login_mismatch">A inicialização ao entrar no sistema não está registrada para esta instalação do Ozero. Verifique as configurações de inicialização do sistema.</string>
+    <string name="desktop_login_package">Para iniciar ao entrar no sistema, instale o pacote do Ozero para Windows ou Linux.</string>
+    <string name="desktop_login_platform">A inicialização ao entrar no sistema só está disponível no Windows e no Linux.</string>
+    <string name="desktop_login_windows">Este aplicativo não gerencia a entrada do Ozero na chave Run do Windows.</string>
+    <string name="desktop_login_xdg_exists">Já existe uma entrada de inicialização automática XDG para o Ozero que este aplicativo não gerencia.</string>
+    <string name="desktop_login_xdg_unmanaged">Este aplicativo não gerencia a entrada de inicialização automática XDG do Ozero.</string>
+</resources>

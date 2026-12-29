@@ -221,6 +221,10 @@ internal class MainSingboxProbeActionsTest : MainDesktopActionFixture() {
                 }
                 awaitUi { !singboxProbeRunning && singboxProbeCleanupPending }
                 SwingUtilities.invokeAndWait {
+                    userPreferences = userPreferences.copy(languageTag = "ru")
+                    assertEquals("Не удалось остановить тестовый sing-box. Повторите остановку.", singboxProbeError)
+                    userPreferences = userPreferences.copy(languageTag = "en")
+                    assertEquals("Could not stop the test sing-box. Try stopping it again.", singboxProbeError)
                     val owner = singboxProbeReservation
                     assertNotNull(owner)
                     assertTrue(blocker.isAlive)

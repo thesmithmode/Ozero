@@ -103,7 +103,8 @@ class DesktopAppAppearancePreferenceTest {
                     onAllNodesWithText("Deutsch").filterToOne(isSelectable()).performClick()
                     settle()
                     onAllNodesWithText("English").filterToOne(isSelectable()).assertIsSelected()
-                    onNodeWithText("Не удалось сохранить язык интерфейса.").assertIsDisplayed()
+                    onNodeWithText("Could not save the interface language.").assertIsDisplayed()
+                    onNodeWithText("Не удалось сохранить язык интерфейса.").assertDoesNotExist()
                     assertArrayEquals(
                         savedEnglishBytes,
                         Files.readAllBytes(displacedDirectory.resolve(settingsFile.fileName)),

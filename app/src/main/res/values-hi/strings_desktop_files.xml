@@ -1,0 +1,18 @@
+<resources>
+    <string name="desktop_file_fptn">FPTN टोकन आयात करें</string>
+    <string name="desktop_file_singbox">sing-box प्रोफ़ाइल आयात करें</string>
+    <string name="desktop_file_warp">WARP की .conf फ़ाइल आयात करें</string>
+    <string name="desktop_file_log">Ozero लॉग निर्यात करें</string>
+    <string name="desktop_file_export">Ozero सेटिंग निर्यात करें</string>
+    <string name="desktop_file_restore">Ozero सेटिंग बहाल करें</string>
+    <string name="desktop_file_save_backup">Ozero बैकअप सेव करें</string>
+    <string name="desktop_file_open_backup">Ozero बैकअप खोलें</string>
+    <string name="desktop_password_error">पासवर्ड की पुष्टि नहीं हो सकी</string>
+    <string name="desktop_password_create">पासवर्ड (कम से कम 12 वर्ण)</string>
+    <string name="desktop_password_open">बैकअप का पासवर्ड</string>
+    <string name="desktop_password_repeat">पासवर्ड फिर से डालें</string>
+    <string name="desktop_password_protect_title">बैकअप सुरक्षित करें</string>
+    <string name="desktop_password_open_title">बैकअप खोलें</string>
+    <string name="desktop_password_length">पासवर्ड में 12 से 1024 वर्ण होने चाहिए।</string>
+    <string name="desktop_password_mismatch">पासवर्ड मेल नहीं खाते।</string>
+</resources>

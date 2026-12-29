@@ -48,6 +48,7 @@ internal class DesktopBackupLiveOwnerRegressionTest : MainDesktopActionFixture()
         val token = FptnDesktopToken(1, "fixture-user", "fixture-password", emptyList())
         val server = FptnDesktopServer("Fixture", "192.0.2.10", 443, "fingerprint", null)
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             backupDialogLauncher = noDialogs
             val attempt = fptnConnection.connectEgressAsync(token, server, "fixture.invalid")
             try {

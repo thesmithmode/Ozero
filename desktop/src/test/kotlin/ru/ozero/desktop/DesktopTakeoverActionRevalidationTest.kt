@@ -148,6 +148,7 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
     @Test
     fun `automatic selection and manual selection report missing setup without touching takeover`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             val reads = AtomicInteger()
             karingHandover = KaringHandover(
                 linuxPreflight = null,
@@ -229,6 +230,7 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
     @Test
     fun `automatic connection blocks when the previous session cannot stop`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             userPreferences = userPreferences.copy(manualEngineId = null, engineAutoPriority = listOf("MASQUE"))
             configureMasqueForTakeover()
             val stops = AtomicInteger()

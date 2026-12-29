@@ -136,7 +136,7 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
             val restored = state.restoreDesktopBackup(archive, requested, onboardingImport = false)
             state.applyDesktopRestore(restored)
             val notice = "Восстановлено: Настройки, WARP и sing-box. Нет в файле:"
-            assertTrue(restored.message(requested).startsWith(notice))
+            assertTrue(restored.summary(requested).render("ru").startsWith(notice))
             assertEquals(listOf(group), state.subscriptionGroups)
             assertEquals(token, state.fptnRawToken)
             assertEquals("keep.example", state.userPreferences.fptnSniDomain)

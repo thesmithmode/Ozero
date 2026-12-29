@@ -31,6 +31,7 @@ import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.settings.toggleSingboxGroup
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopAppSubscriptionRemovalTest {
@@ -102,6 +103,8 @@ class DesktopAppSubscriptionRemovalTest {
                 }
                 settle()
                 openSingboxSettings(settingsScroll)
+                toggleSingboxGroup(groupId)
+                settle()
                 onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG)
                     .performScrollToKey("profile:$groupId:${profile.id}")
                 onNodeWithText("Cached primary").assertIsDisplayed()

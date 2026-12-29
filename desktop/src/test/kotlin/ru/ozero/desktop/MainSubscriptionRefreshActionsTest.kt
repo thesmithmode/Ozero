@@ -5,6 +5,9 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.swing.SwingUtilities
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -21,16 +24,72 @@ import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopSubscriptionClient
+import ru.ozero.desktop.settings.AUTO_SUBSCRIPTIONS_REFRESH_ID
 import ru.ozero.desktop.settings.dueDesktopSubscriptions
 
 internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
     private val source = cachedSource("Source")
     private val other = cachedSource("Other", 1)
     private val requests = CopyOnWriteArrayList<String>()
+    private val calls = CopyOnWriteArrayList<Call>()
     private val insecureRequests = CopyOnWriteArrayList<String>()
     private lateinit var offline: DesktopSubscriptionClient
 
     override fun createSubscriptionClient() = offline
+
+    @Test
+    fun `single refresh error follows language and retains its safe type`() {
+        with(desktop) {
+            val failed = source.copy(url = "https://source.example/fail")
+            subscriptionGroups = listOf(failed)
+            subscriptionStore.save(subscriptionGroups)
+            userPreferences = userPreferences.copy(languageTag = "ru")
+            SwingUtilities.invokeAndWait { refreshSubscription(failed.id, null) }
+            awaitUi { refreshingSubscriptionId == null }
+            assertEquals("Ошибка обновления: сервер вернул ошибку HTTP", subscriptionError)
+            assertEquals("http", subscriptionGroups.single().lastRefreshErrorCode)
+            userPreferences = userPreferences.copy(languageTag = "en")
+            assertEquals("Refresh error: server returned an HTTP error", subscriptionError)
+        }
+    }
+
+    @Test
+    fun `automatic refresh reports only to diagnostics and clears that report on recovery`() {
+        with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "en")
+            val failed = source.copy(url = "https://source.example/fail")
+            subscriptionGroups = listOf(failed, other)
+            subscriptionStore.save(subscriptionGroups)
+            SwingUtilities.invokeAndWait { refreshSubscriptionBatch(subscriptionGroups, AUTO_SUBSCRIPTIONS_REFRESH_ID) }
+            awaitUi { refreshingSubscriptionId == null }
+            assertNull(subscriptionError)
+            assertEquals("http", subscriptionGroups.first().lastRefreshErrorCode)
+            assertEquals("Could not automatically refresh 1 of 2 subscriptions.", backgroundRefreshError.value)
+            subscriptionError = "Manual result"
+            SwingUtilities.invokeAndWait {
+                refreshSubscriptionBatch(listOf(subscriptionGroups.last()), AUTO_SUBSCRIPTIONS_REFRESH_ID)
+            }
+            awaitUi { refreshingSubscriptionId == null }
+            assertNull(backgroundRefreshError.value)
+            assertEquals("Manual result", subscriptionError)
+        }
+    }
+
+    @Test
+    fun `automatic refresh preserves existing profile error when selection cannot be saved`() {
+        with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
+            selectSubscriptionProfile(source.profiles.last())
+            profileSaveError = "Existing error"
+            blockWrites(DesktopPaths.current.preferences()) {
+                SwingUtilities.invokeAndWait { refreshSubscriptionBatch(listOf(source), AUTO_SUBSCRIPTIONS_REFRESH_ID) }
+                awaitUi { refreshingSubscriptionId == null }
+            }
+            assertEquals("Existing error", profileSaveError)
+            assertTrue(!backgroundRefreshError.value.isNullOrBlank())
+            assertEquals("Replacement", subscriptionGroups.first().profiles.single().name)
+        }
+    }
 
     private var requestEntered = CountDownLatch(1)
 
@@ -49,8 +108,10 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
             val request = chain.request()
             requests += request.url.toString()
             if (insecure) insecureRequests += request.url.toString()
+            val gate = releaseResponse
+            calls += chain.call()
             requestEntered.countDown()
-            check(releaseResponse?.await(10, TimeUnit.SECONDS) != false)
+            check(gate?.await(10, TimeUnit.SECONDS) != false)
             Response.Builder()
                 .request(request)
                 .protocol(Protocol.HTTP_1_1)
@@ -69,6 +130,121 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
         assertSame(offline, desktop.subscriptionClient)
         desktop.subscriptionGroups = listOf(source, other)
         desktop.subscriptionStore.save(desktop.subscriptionGroups)
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `a different transport or key retains the saved chain name without substituting a route`(transport: Boolean) {
+        with(desktop) {
+            fun refresh() {
+                SwingUtilities.invokeAndWait { refreshSubscription(source.id, null) }
+                awaitUi { refreshingSubscriptionId == null }
+            }
+            refresh()
+            val original = responseBody
+            val hop = subscriptionStore.load().first().profiles.single()
+            selectSubscriptionProfile(other.profiles.first())
+            changeSingboxChainMember(hop.id, true)
+            assertEquals(listOf(hop.id), preferencesStore.load().singboxChainProfileIds)
+            val link = Base64.getDecoder().decode(original).decodeToString()
+            val changed = if (transport) {
+                link.replace("#", "&type=ws&path=%2Fsocket#")
+            } else {
+                link.replace("00000000-", "11111111-")
+            }
+            responseBody = Base64.getEncoder().encode(changed.toByteArray())
+            repeat(2) {
+                SwingUtilities.invokeAndWait {
+                    refreshSubscriptionBatch(listOf(subscriptionGroups.first()), AUTO_SUBSCRIPTIONS_REFRESH_ID)
+                }
+                awaitUi { refreshingSubscriptionId == null }
+                val saved = subscriptionStore.load().first()
+                assertEquals(hop.name, saved.profiles.single().name)
+                assertTrue(saved.profiles.single().id != hop.id)
+                assertEquals(mapOf(hop.id to "Replacement"), saved.unavailableChainNames)
+                assertEquals(listOf(hop.id), preferencesStore.load().singboxChainProfileIds)
+                assertTrue(resolveConfiguredSingbox().isFailure)
+            }
+            responseBody = original
+            refresh()
+            assertTrue(subscriptionStore.load().first().unavailableChainNames.isEmpty())
+            changeSingboxChainMember(hop.id, add = false, missingSnapshot = listOf(hop.id))
+            assertEquals(listOf(hop.id), preferencesStore.load().singboxChainProfileIds)
+            assertTrue(resolveConfiguredSingbox().isSuccess)
+        }
+    }
+
+    @Test
+    fun `automatic refresh never exposes manual cancellation`() {
+        with(desktop) {
+            SwingUtilities.invokeAndWait {
+                refreshSubscriptionBatch(subscriptionGroups, AUTO_SUBSCRIPTIONS_REFRESH_ID)
+                assertEquals(AUTO_SUBSCRIPTIONS_REFRESH_ID, refreshingSubscriptionId)
+                assertNull(cancelSubscriptionRefresh)
+            }
+            awaitUi { refreshingSubscriptionId == null }
+            assertEquals(2, calls.size)
+            assertTrue(calls.none { it.isCanceled() })
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `manual cancellation closes every blocked call and a late response cannot replace a retry`(batch: Boolean) {
+        with(desktop) {
+            val initial = listOf(source, other.copy(url = "https://other.example/list"))
+            subscriptionGroups = initial
+            subscriptionStore.save(initial)
+            selectSubscriptionProfile(source.profiles.last())
+            val selected = userPreferences
+            val blocked = CountDownLatch(1)
+            val retry = CountDownLatch(1)
+            val count = if (batch) 2 else 1
+            requestEntered = CountDownLatch(count)
+            releaseResponse = blocked
+            fun start() = if (batch) refreshAllSubscriptions() else refreshSubscription(source.id, null)
+            try {
+                SwingUtilities.invokeAndWait { start() }
+                assertTrue(requestEntered.await(5, TimeUnit.SECONDS))
+                val oldJob = checkNotNull(subscriptionRefreshJob)
+                val cancel = checkNotNull(cancelSubscriptionRefresh)
+                requestEntered = CountDownLatch(count)
+                releaseResponse = retry
+                SwingUtilities.invokeAndWait {
+                    subscriptionCatalogCommitting = true
+                    assertNull(cancelSubscriptionRefresh)
+                    cancel()
+                    assertTrue(oldJob.isActive)
+                    subscriptionCatalogCommitting = false
+                    cancel()
+                    assertNull(refreshingSubscriptionId)
+                    assertNull(cancelSubscriptionRefresh)
+                    assertEquals(count, calls.count { it.isCanceled() })
+                    start()
+                    cancel()
+                }
+                assertTrue(requestEntered.await(5, TimeUnit.SECONDS))
+                val retryJob = checkNotNull(subscriptionRefreshJob)
+                blocked.countDown()
+                runBlocking { withTimeout(5_000) { oldJob.join() } }
+                assertTrue(oldJob.isCancelled)
+                assertTrue(retryJob.isActive)
+                assertSame(retryJob, subscriptionRefreshJob)
+                assertEquals(count * 2, calls.size)
+                assertTrue(calls.drop(count).none { it.isCanceled() })
+                assertEquals(initial, subscriptionGroups)
+                assertEquals(initial, subscriptionStore.load())
+                assertEquals(selected, preferencesStore.load())
+                assertNull(subscriptionError)
+                assertTrue(unpersistedSubscriptionAttempts.isEmpty())
+            } finally {
+                blocked.countDown()
+                retry.countDown()
+            }
+            awaitUi { refreshingSubscriptionId == null }
+            assertEquals("Replacement", subscriptionStore.load().first().profiles.single().name)
+            assertNull(subscriptionRefreshJob)
+        }
     }
 
     @Test
@@ -92,9 +268,10 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
                 singboxSelectionId = "sb-${pinned.id}", singboxPinnedProfileId = pinned.id,
             )
             preferencesStore.save(userPreferences)
-            SwingUtilities.invokeAndWait { refreshSubscriptionBatch(groups, "auto") }
+            SwingUtilities.invokeAndWait { refreshSubscriptionBatch(groups, AUTO_SUBSCRIPTIONS_REFRESH_ID) }
             awaitUi { refreshingSubscriptionId == null }
 
+            assertNull(subscriptionError)
             val saved = subscriptionStore.load()
             assertEquals(groups.take(3).map { it.profiles }, saved.take(3).map { it.profiles })
             assertEquals(listOf("http", "no_profiles", "body_too_large"), saved.take(3).map { it.lastRefreshErrorCode })
@@ -206,6 +383,7 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
         blocked: Boolean,
     ) {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             val selected = source.profiles.last()
             selectSubscriptionProfile(selected)
             val original = userPreferences
@@ -236,6 +414,7 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
     @ValueSource(booleans = [false, true])
     fun `editing a source after a failed selection reset does not restore stale profile data`(blocked: Boolean) {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             val selected = source.profiles.first()
             selectSubscriptionProfile(selected)
             val previous = userPreferences
@@ -371,6 +550,7 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
             val due = source.copy(url = "https://source.example/fail", autoUpdate = true, lastUpdated = 0)
             subscriptionGroups = listOf(due)
             subscriptionStore.save(subscriptionGroups)
+            subscriptionError = "Manual result"
             val attempt = autoHistory.selection(listOf("network"), listOf("WARP", "SINGBOX"))
             SwingUtilities.invokeAndWait { refreshDueSubscriptions() }
             awaitUi { refreshingSubscriptionId == null }
@@ -378,6 +558,7 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
             assertEquals("http", saved.lastRefreshErrorCode)
             assertTrue(saved.lastAttemptAt > 0)
             assertEquals(due.profiles, saved.profiles)
+            assertEquals("Manual result", subscriptionError)
             assertTrue(attempt.isCurrent())
 
             subscriptionGroups = listOf(saved.copy(profiles = saved.profiles.drop(1)))
@@ -410,10 +591,13 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
             val due = source.copy(autoUpdate = true, lastUpdated = 0, lastAttemptAt = 0)
             subscriptionGroups = listOf(due, other)
             subscriptionStore.save(subscriptionGroups)
+            subscriptionError = "Manual result"
             blockWrites(DesktopPaths.current.subscriptions()) {
                 SwingUtilities.invokeAndWait { refreshDueSubscriptions() }
                 awaitUi { refreshingSubscriptionId == null }
                 assertEquals(listOf(due.url), requests.toList())
+                assertEquals("Manual result", subscriptionError)
+                assertTrue(!backgroundRefreshError.value.isNullOrBlank())
                 SwingUtilities.invokeAndWait { refreshDueSubscriptions() }
                 assertNull(refreshingSubscriptionId)
                 assertEquals(listOf(due.url), requests.toList())
@@ -425,6 +609,7 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
     @Test
     fun `failed subscription writes cannot publish a replacement or start an edit request`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             val original = subscriptionGroups
             selectSubscriptionProfile(source.profiles.last())
             val active = profile

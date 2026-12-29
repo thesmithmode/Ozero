@@ -8,6 +8,15 @@ import kotlin.test.assertEquals
 
 class SingboxAndroidChainPresentationTest {
     @Test
+    fun `missing saved step remains visible without profile metadata`() {
+        val result = singboxChainPresentation(emptyList<ProxyProfile>(), { it.id }, null, listOf(42L))
+            .withEligibleAndroidAdditions()
+        assertEquals(listOf(42L), result.chain.map { it.id })
+        assertEquals(listOf(null), result.chain.map { it.profile })
+        assertEquals(false, result.canReorder)
+    }
+
+    @Test
     fun `manual profiles stay in existing chain but are not offered for addition`() {
         fun profile(id: Long, protocol: Int) = ProxyProfile(
             id = id, groupId = 1, name = "profile $id", beanBlob = byteArrayOf(), protocolType = protocol,

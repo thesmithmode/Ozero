@@ -36,6 +36,7 @@ internal class MainDesktopStateBoundaryTest : MainDesktopActionFixture() {
     fun `backup restore blocks replacing an otherwise valid FPTN token`() {
         saveLocalFptnToken()
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             val stored = checkNotNull(fptnTokenStore.load())
             val server = selectedFptnServer
             desktopBackupRestoring = true
@@ -50,10 +51,10 @@ internal class MainDesktopStateBoundaryTest : MainDesktopActionFixture() {
     }
 
     @Test
-    fun `switch owners read live idle state and local IDs require the sing-box owner`() {
+    fun `switch owners read live idle state and local IDs use the independent sing-box selection`() {
         with(desktop) {
             assertEquals(
-                setOf("POLICY", "CONNECTION", "WARP", "FPTN", "BYEDPI", "URNETWORK"),
+                setOf("MANUAL_PROXY", "POLICY", "CONNECTION", "WARP", "FPTN", "BYEDPI", "URNETWORK"),
                 switchSessionsByOwner.keys,
             )
             switchSessionsByOwner.forEach { (owner, session) ->

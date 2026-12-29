@@ -12,7 +12,6 @@ fun <T, ID> singboxChainPresentation(
     profileId: (T) -> ID,
     selectedProfileId: ID?,
     chainProfileIds: List<ID>,
-    blockingMissingIds: Set<ID> = emptySet(),
 ): SingboxChainPresentation<T, ID> {
     val byId = profiles.associateBy(profileId)
     return SingboxChainPresentation(
@@ -20,13 +19,18 @@ fun <T, ID> singboxChainPresentation(
             val profile = byId[id]
             when {
                 profile != null && id != selectedProfileId -> SingboxChainItem(id, profile)
-                profile == null && id in blockingMissingIds -> SingboxChainItem<T, ID>(id, null)
+                profile == null -> SingboxChainItem<T, ID>(id, null)
                 else -> null
             }
         },
         addable = profiles.filter { profileId(it) != selectedProfileId && profileId(it) !in chainProfileIds },
         canReorder = chainProfileIds.all { it in byId && it != selectedProfileId },
     )
+}
+
+fun singboxChainLabels(name: String?, savedName: String?, id: String, step: String): Pair<String, String> {
+    val label = name ?: savedName?.takeUnless { it.isBlank() || it == id || it == step }
+    return if (label == null) step to "" else label to step
 }
 
 fun <T, ID> singboxMoveChain(

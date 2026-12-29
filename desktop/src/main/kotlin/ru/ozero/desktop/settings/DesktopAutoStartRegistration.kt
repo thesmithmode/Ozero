@@ -74,7 +74,7 @@ internal class DesktopAutoStartDisableReceiptStore(
     }
 
     private fun requirePending(receipt: DesktopAutoStartDisableReceipt) {
-        if (read() != receipt) throw IOException("Намерение отключить автозапуск изменилось.")
+        if (read() != receipt) throw IOException(DesktopAutoStartManager.INTENT_CHANGED)
     }
 
     fun clear(receipt: DesktopAutoStartDisableReceipt) {
@@ -106,7 +106,7 @@ internal fun DesktopAutoStartManager.captureXdgDisableReceipt(): DesktopAutoStar
     return try {
         val after = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
         if (after.fileKey() != identity || after.size() != bytes.size.toLong() || !isManagedXdgEntry(path)) {
-            throw IOException("Запись автозапуска Ozero изменилась. Она не была удалена.")
+            throw IOException(DesktopAutoStartManager.ENTRY_CHANGED)
         }
         DesktopAutoStartDisableReceipt(
             target = autoStartDigest(path.toString().toByteArray(Charsets.UTF_8)),
@@ -155,7 +155,7 @@ internal fun DesktopAutoStartManager.recoverPendingXdgDisable(store: DesktopPref
         }
         PendingXdgDisableResult.CHANGED -> {
             store.pendingAutoStartDisable.clear(receipt)
-            "Запись автозапуска Ozero изменилась. Она не была удалена автоматически."
+            DesktopAutoStartManager.RECOVERY_CHANGED
         }
     }
 }

@@ -1,0 +1,27 @@
+<resources>
+    <string name="desktop_pref_language">No se pudo guardar el idioma de la interfaz.</string>
+    <string name="desktop_pref_auto_order">No se pudo guardar el orden del modo automático.</string>
+    <string name="desktop_pref_opera_auto">No se pudo guardar la prioridad de Opera en el modo automático.</string>
+    <string name="desktop_pref_opera">No se pudo guardar la configuración de Opera Proxy.</string>
+    <string name="desktop_pref_ur_mode">No se pudo guardar la configuración del modo de URnetwork.</string>
+    <string name="desktop_pref_ur_region">No se pudo guardar la región de URnetwork.</string>
+    <string name="ur_mode_save_failed">No se pudo guardar la configuración del modo.</string>
+    <string name="ur_location_save_failed">No se pudo guardar la región.</string>
+    <string name="desktop_pref_probe">No se pudo guardar el tiempo de espera de la prueba de sing-box.</string>
+    <string name="desktop_pref_byedpi_load">No se pudo cargar la configuración de ByeDPI.</string>
+    <string name="desktop_pref_byedpi_save">No se pudo guardar la configuración de ByeDPI.</string>
+    <string name="desktop_login_save">No se pudo guardar el ajuste de arranque al iniciar sesión.</string>
+    <string name="desktop_login_enable">No se pudo activar el arranque de Ozero al iniciar sesión.</string>
+    <string name="desktop_login_disable">No se pudo completar la desactivación del inicio automático de Ozero.</string>
+    <string name="desktop_login_retry">No se pudo completar la desactivación del inicio automático. Se volverá a comprobar al arrancar.</string>
+    <string name="desktop_login_changed">La entrada de inicio automático de Ozero ha cambiado. No se ha eliminado.</string>
+    <string name="desktop_login_changed_auto">La entrada de inicio automático de Ozero ha cambiado. No se ha eliminado automáticamente.</string>
+    <string name="desktop_login_restore">No se pudo restaurar el ajuste anterior de arranque al iniciar sesión.</string>
+    <string name="desktop_login_intent">La solicitud de desactivar el inicio automático ha cambiado.</string>
+    <string name="desktop_login_mismatch">El arranque al iniciar sesión no está registrado para esta instalación de Ozero. Revisa los ajustes de inicio automático del sistema.</string>
+    <string name="desktop_login_package">Para que Ozero arranque al iniciar sesión, instala el paquete de Ozero para Windows o Linux.</string>
+    <string name="desktop_login_platform">El arranque al iniciar sesión solo está disponible en Windows y Linux.</string>
+    <string name="desktop_login_windows">Esta aplicación no gestiona la entrada de Ozero en la clave Run de Windows.</string>
+    <string name="desktop_login_xdg_exists">Ya existe una entrada de inicio automático XDG para Ozero que esta aplicación no gestiona.</string>
+    <string name="desktop_login_xdg_unmanaged">Esta aplicación no gestiona la entrada de inicio automático XDG de Ozero.</string>
+</resources>

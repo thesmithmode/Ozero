@@ -35,6 +35,7 @@ import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.settings.toggleSingboxGroup
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopAppSubscriptionRefreshTest {
@@ -84,8 +85,10 @@ class DesktopAppSubscriptionRefreshTest {
                     assertTrue(attempted.await(5, TimeUnit.SECONDS), "Automatic refresh should reach loopback server")
                     openSingboxSettings(settingsScroll)
                     scrollToSubscription(cached.id)
-                    awaitText("Сервер подписки вернул ошибку HTTP.")
-                    onNodeWithText("Сервер подписки вернул ошибку HTTP.").assertIsDisplayed()
+                    toggleSingboxGroup(cached.id)
+                    settle()
+                    awaitText("Ошибка обновления: сервер вернул ошибку HTTP")
+                    onNodeWithText("Ошибка обновления: сервер вернул ошибку HTTP").assertIsDisplayed()
                     onNodeWithTag("singbox-group-menu-${cached.id}").performClick()
                     onNodeWithText("Сведения").performClick()
                     onNodeWithText("Показаны данные предыдущей загрузки: обновить серверы не удалось.")
@@ -131,10 +134,13 @@ class DesktopAppSubscriptionRefreshTest {
                     settle()
                     assertTrue(!unexpectedRequest.await(250, TimeUnit.MILLISECONDS))
                     openSingboxSettings(settingsScroll)
+                    toggleSingboxGroup(cached.id)
+                    settle()
                     scrollToProfile(cached)
                     onNodeWithText("Cached primary").assertIsDisplayed()
                     assertTrue(
-                        onAllNodesWithText("Сервер подписки вернул ошибку HTTP.").fetchSemanticsNodes().isEmpty(),
+                        onAllNodesWithText("сервер вернул ошибку HTTP", substring = true)
+                            .fetchSemanticsNodes().isEmpty(),
                     )
                 }
             }
@@ -173,10 +179,12 @@ class DesktopAppSubscriptionRefreshTest {
                     assertTrue(!attempted.await(250, TimeUnit.MILLISECONDS))
                     openSingboxSettings(settingsScroll)
                     scrollToSubscription(cached.id)
+                    toggleSingboxGroup(cached.id)
+                    settle()
                     onNodeWithContentDescription("Обновить").assertIsDisplayed().performClick()
                     settle()
                     assertTrue(attempted.await(5, TimeUnit.SECONDS), "Manual refresh should reach loopback server")
-                    awaitText("Сервер подписки вернул ошибку HTTP.")
+                    awaitText("Ошибка обновления: сервер вернул ошибку HTTP")
                     scrollToProfile(cached)
                     onNodeWithText("Cached primary").assertIsDisplayed()
                 }
@@ -190,15 +198,58 @@ class DesktopAppSubscriptionRefreshTest {
         }
     }
 
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    fun `toolbar cancels an outstanding manual request and keeps the saved subscription`() {
+        DesktopPreferencesStore().save(DesktopUserPreferences())
+        val requests = AtomicInteger()
+        val attempted = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val server = localSubscriptionServer(503, requests, attempted, release)
+        try {
+            val cached = seedSubscription("http://127.0.0.1:${server.address.port}/subscription", autoUpdate = false)
+            withApp { fixture ->
+                runComposeUiTest {
+                    mainClock.autoAdvance = false
+                    val settingsScroll = LazyListState()
+                    val singboxScroll = LazyListState()
+                    setContent {
+                        fixture.Content(settingsScrollState = settingsScroll, singboxSettingsScrollState = singboxScroll)
+                    }
+                    settle()
+                    openSingboxSettings(settingsScroll)
+                    onNodeWithTag("singbox_refresh_all_button").performClick()
+                    settle()
+                    assertTrue(attempted.await(5, TimeUnit.SECONDS))
+                    onNodeWithTag("singbox_cancel_refresh_button").assertIsDisplayed().performClick()
+                    settle()
+                    onNodeWithTag("singbox_refresh_all_button").assertIsDisplayed()
+                    release.countDown()
+                    toggleSingboxGroup(cached.id)
+                    settle()
+                    scrollToProfile(cached)
+                    onNodeWithText("Cached primary").assertIsDisplayed()
+                }
+            }
+            assertEquals(1, requests.get())
+            assertEquals(cached, DesktopSubscriptionStore().load().single())
+        } finally {
+            release.countDown()
+            server.stop(0)
+        }
+    }
+
     private fun localSubscriptionServer(
         statusCode: Int,
         requests: AtomicInteger,
         requestLatch: CountDownLatch? = null,
+        release: CountDownLatch? = null,
     ): HttpServer =
         HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/subscription") { exchange ->
                 requests.incrementAndGet()
                 requestLatch?.countDown()
+                release?.await(15, TimeUnit.SECONDS)
                 exchange.sendResponseHeaders(statusCode, -1)
                 exchange.close()
             }

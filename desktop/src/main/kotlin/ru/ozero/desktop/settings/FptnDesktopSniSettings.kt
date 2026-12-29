@@ -16,8 +16,10 @@ data class FptnSniEditorUiActions(
 
 data class FptnSniSaveResult(
     val preferences: DesktopUserPreferences? = null,
-    val error: String? = null,
+    val error: FptnSniSaveError? = null,
 )
+
+enum class FptnSniSaveError { INVALID, SAVE }
 
 /** Validates and atomically persists the operator's nonsecret FPTN SNI setting. */
 internal object DesktopFptnSniSettings {
@@ -36,13 +38,13 @@ internal object DesktopFptnSniSettings {
         candidate: String,
     ): FptnSniSaveResult {
         val domain = validate(candidate)
-            ?: return FptnSniSaveResult(error = "Укажите корректный домен SNI.")
+            ?: return FptnSniSaveResult(error = FptnSniSaveError.INVALID)
         val updated = current.copy(fptnSniDomain = domain)
         return try {
             store.save(updated)
             FptnSniSaveResult(preferences = updated)
         } catch (_: Exception) {
-            FptnSniSaveResult(error = "Не удалось сохранить домен SNI. Предыдущее значение сохранено.")
+            FptnSniSaveResult(error = FptnSniSaveError.SAVE)
         }
     }
 }

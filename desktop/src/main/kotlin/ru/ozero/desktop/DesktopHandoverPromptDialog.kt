@@ -15,6 +15,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import java.util.concurrent.CompletableFuture
 import javax.swing.SwingUtilities
+import ru.ozero.desktop.settings.LocalDesktopLanguageTag
+import ru.ozero.desktop.settings.desktopString
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
 import ru.ozero.desktop.vpn.core.DesktopVpnHandoverManager
@@ -30,6 +32,7 @@ private class HandoverDialogAttempt {
 @Composable
 internal fun DesktopAppState.HandoverPromptDialog() {
     handoverPrompt?.let { prompt ->
+        val language = LocalDesktopLanguageTag.current
         val attempt = remember(prompt) { HandoverDialogAttempt() }
         val automatic = canAutomaticallyHandover(prompt)
         fun dismiss() {
@@ -40,12 +43,9 @@ internal fun DesktopAppState.HandoverPromptDialog() {
         }
         AlertDialog(
             onDismissRequest = ::dismiss,
-            title = { Text(desktopRouteConflictTitle(prompt)) },
+            title = { Text(desktopRouteConflictTitle(prompt, language)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(desktopRouteConflictInstructions(prompt, automatic))
-                    handoverRetryError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                }
+                HandoverPromptDetails(prompt, automatic, handoverRetryError)
             },
             confirmButton = {
                 Button(
@@ -60,19 +60,43 @@ internal fun DesktopAppState.HandoverPromptDialog() {
                     TextButton(
                         enabled = !attempt.cancelRequested && attempt.control != null,
                         onClick = { cancelHandoverPrompt(prompt, attempt) },
-                    ) { Text(if (attempt.cancelRequested) "Отмена…" else "Отменить подключение") }
+                    ) {
+                        Text(
+                            desktopString(
+                                if (attempt.cancelRequested) "dialog_handover_cancelling" else "dialog_handover_cancel",
+                            ),
+                        )
+                    }
                 } else {
-                    TextButton(onClick = ::dismiss) { Text("Оставить как есть") }
+                    TextButton(onClick = ::dismiss) { Text(desktopString("dialog_handover_leave")) }
                 }
             },
         )
     }
 }
 
+@Composable
+internal fun HandoverPromptDetails(prompt: DesktopRouteConflictPrompt, automatic: Boolean, error: String?) {
+    val language = LocalDesktopLanguageTag.current
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(desktopRouteConflictInstructions(prompt, automatic, language))
+        error?.let {
+            val key = when (it) {
+                "Не удалось запустить выбранный движок." -> "dialog_handover_engine_failed"
+                "Не удалось повторить подключение." -> "dialog_handover_retry_failed"
+                "Подключение отменено." -> "dialog_handover_cancelled"
+                else -> null
+            }
+            Text(if (key == null) it else desktopString(key), color = MaterialTheme.colorScheme.error)
+        }
+    }
+}
+
+@Composable
 private fun handoverRetryLabel(inProgress: Boolean, automatic: Boolean): String = when {
-    inProgress -> "Подключение…"
-    automatic -> "Отключить и продолжить"
-    else -> "Повторить"
+    inProgress -> desktopString("dialog_handover_connecting")
+    automatic -> desktopString("dialog_handover_disconnect")
+    else -> desktopString("dialog_handover_retry")
 }
 
 private fun DesktopAppState.retryHandoverPrompt(

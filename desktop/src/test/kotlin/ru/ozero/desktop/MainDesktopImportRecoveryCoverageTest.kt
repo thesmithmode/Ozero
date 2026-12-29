@@ -90,6 +90,7 @@ internal class MainDesktopImportRecoveryCoverageTest : MainDesktopActionFixture(
         Files.writeString(destination, "previous")
         val password = "secret".toCharArray()
         with(state) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             backupDialogLauncher = object : DesktopBackupDialogLauncher {
                 override fun chooseBackupFile(save: Boolean): File {
                     assertTrue(save)
@@ -118,6 +119,7 @@ internal class MainDesktopImportRecoveryCoverageTest : MainDesktopActionFixture(
         val destination = home.resolve("existing.backup")
         Files.writeString(destination, "previous")
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             assertFalse(subscriptionStoreAvailable)
             backupDialogLauncher = object : DesktopBackupDialogLauncher {
                 override fun chooseBackupFile(save: Boolean): File = error("Export must be blocked before the dialog")

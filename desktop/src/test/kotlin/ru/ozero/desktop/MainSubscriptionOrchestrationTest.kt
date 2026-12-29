@@ -59,6 +59,7 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
         val initial = DesktopUserPreferences(manualEngineId = "SINGBOX")
         preferences.save(initial)
         app(SettingsDestination.Singbox) {
+            expandGroup(group)
             blockWrites(DesktopPaths.current.preferences()) {
                 click(profileAction(group, first, "Выбрать"))
                 singboxText("Не удалось сохранить выбор профиля в настройках ПК.").assertExists()
@@ -66,7 +67,7 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
             assertEquals(initial, preferences.load())
             click(profileAction(group, first, "Выбрать"))
             assertEquals("sb-${first.id}", preferences.load().singboxSelectionId)
-            profileAction(group, first, "Выбран").assertIsNotEnabled()
+            profileAction(group, first, "Выбран").assertIsSelected()
             blockWrites(DesktopPaths.current.preferences()) {
                 click(profileAction(group, second, "Добавить в цепочку"))
                 singboxText("Не удалось сохранить цепочку sing-box.").assertExists()
@@ -86,8 +87,9 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
             assertEquals(listOf(first.id), preferences.load().singboxChainProfileIds)
         }
         app(SettingsDestination.Singbox) {
+            expandGroup(group)
             profileAction(group, first, "Узел 1").assertExists()
-            profileAction(group, second, "Выбран").assertIsNotEnabled()
+            profileAction(group, second, "Выбран").assertIsSelected()
             blockWrites(DesktopPaths.current.subscriptions()) {
                 removeSource(group)
                 singboxText("Не удалось удалить подписку.").assertExists()
@@ -114,15 +116,17 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
             auto.assertIsSelected()
             assertTrue(preferences.load().singboxAutoSelect)
             assertEquals(listOf(group), store.load())
+            expandGroup(group)
             group.profiles.forEach { profileAction(group, it, "Выбрать").assertExists() }
         }
         app(SettingsDestination.Singbox) {
             locateSingbox(hasTestTag("singbox_auto_mode_item")).assertIsSelected()
             assertEquals(listOf(group), store.load())
+            expandGroup(group)
             group.profiles.forEach { profileAction(group, it, "Выбрать").assertExists() }
             click(profileAction(group, group.profiles.first(), "Выбрать"))
             assertEquals("sb-${group.profiles.first().id}", preferences.load().singboxSelectionId)
-            profileAction(group, group.profiles.first(), "Выбран").assertIsNotEnabled()
+            profileAction(group, group.profiles.first(), "Выбран").assertIsSelected()
             locateSingbox(hasTestTag("singbox_auto_mode_item")).assertIsNotSelected()
             assertFalse(preferences.load().singboxAutoSelect)
         }
@@ -192,6 +196,7 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
             click(sort)
             click(onNode(hasTestTag("singbox_advanced_back")))
             assertTrue(preferences.load().singboxSortByName)
+            expandGroup(group)
             scrollLazy("profile:${group.id}:${group.profiles.last().id}")
             assertTrue(
                 onNodeWithText("Local Alpha").fetchSemanticsNode().positionInRoot.y <

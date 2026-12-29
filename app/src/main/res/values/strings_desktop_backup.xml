@@ -1,0 +1,37 @@
+<resources>
+    <string name="desktop_logs_copied">Журнал скопирован в буфер обмена.</string>
+    <string name="desktop_logs_copy_failed">Не удалось скопировать журнал.</string>
+    <string name="desktop_logs_exported">Файл журнала сохранён.</string>
+    <string name="desktop_logs_export_failed">Не удалось сохранить файл журнала.</string>
+    <string name="desktop_logs_write_failed">Не удалось сохранить журнал на этом устройстве.</string>
+    <string name="desktop_logs_read_failed">Не удалось прочитать журнал на этом устройстве.</string>
+    <string name="desktop_logs_clear_failed">Не удалось очистить журнал на этом устройстве.</string>
+    <string name="desktop_backup_interrupted">Операция резервного копирования прервана.</string>
+    <string name="desktop_backup_wait_subscriptions">Дождитесь завершения обновления подписок перед экспортом настроек.</string>
+    <string name="desktop_backup_wait_profiles">Дождитесь завершения изменения профилей перед экспортом настроек.</string>
+    <string name="desktop_backup_wait_import">Дождитесь завершения импорта %1$s перед восстановлением.</string>
+    <string name="desktop_backup_wait_operations">Перед восстановлением завершите все операции VPN и подписок.</string>
+    <string name="desktop_backup_singbox_failed">Не удалось прочитать сохранённый профиль sing-box.</string>
+    <string name="desktop_backup_saved">Зашифрованная резервная копия сохранена.</string>
+    <string name="desktop_backup_save_failed">Не удалось создать резервную копию. Проверьте пароль и место сохранения.</string>
+    <string name="desktop_backup_unreadable">Не удалось прочитать %1$s, поэтому резервная копия не создана.</string>
+    <string name="desktop_backup_source_app">настройки приложения</string>
+    <string name="desktop_backup_source_subscriptions">подписки</string>
+    <string name="desktop_backup_source_singbox">сохранённый профиль sing-box</string>
+    <string name="desktop_backup_source_routing">правила маршрутизации</string>
+    <string name="desktop_backup_source_warp">WARP-профили</string>
+    <string name="desktop_backup_source_fptn">токен FPTN</string>
+    <string name="desktop_backup_source_masque">настройки MASQUE</string>
+    <string name="desktop_backup_source_gfvpn">настройки gfVPN</string>
+    <string name="desktop_backup_source_byedpi">настройки ByeDPI</string>
+    <string name="desktop_backup_restored">Резервная копия восстановлена.</string>
+    <string name="desktop_backup_core_fptn">Настройки, WARP, FPTN и sing-box</string>
+    <string name="desktop_backup_core_legacy">Настройки, WARP и sing-box</string>
+    <string name="desktop_backup_applied">Восстановлено: %1$s.</string>
+    <string name="desktop_backup_missing_gfvpn">В файле нет сохранённых настроек gfVPN; текущие настройки gfVPN не изменены.</string>
+    <string name="desktop_backup_absent">Нет в файле: %1$s.</string>
+    <string name="desktop_backup_none_selected">В файле нет выбранных категорий. Текущие настройки не изменены.</string>
+    <string name="desktop_backup_write_failed">Не удалось записать настройки. Предыдущие настройки сохранены.</string>
+    <string name="desktop_backup_rollback_failed">Импорт прерван, и откат настроек тоже не завершён. Перезапустите приложение и проверьте сохранённые настройки.</string>
+    <string name="desktop_backup_restore_failed">Не удалось восстановить копию. Проверьте файл и пароль.</string>
+</resources>

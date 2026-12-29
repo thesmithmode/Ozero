@@ -27,6 +27,7 @@ import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.nativeStartupFailureOutcome
 import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
+import ru.ozero.desktop.vpn.routing.RoutingHostname
 import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroupAction
@@ -132,7 +133,7 @@ internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String
             it.message ?: DesktopGfVpnController.MISSING_NODES_MESSAGE
         }
     DesktopEngineOption.SINGBOX.name -> resolveConfiguredSingbox().exceptionOrNull()?.let {
-        it.message ?: SINGBOX_SETUP
+        it.publicStartupReason(SINGBOX_SETUP)
     } ?: if (userPreferences.desktopProxyChainEnabled) byeDpiSetupFailure() else null
     DesktopEngineOption.BYEDPI.name -> byeDpiSetupFailure()
     else -> null
@@ -617,10 +618,21 @@ private fun DesktopAppState.startConfiguredByeDpiChain(
     )
 }
 
+internal fun Throwable.publicStartupReason(fallback: String): String =
+    message?.takeIf { DesktopStartupNotice.known(it) } ?: fallback
+
 internal fun DesktopAppState.resolveConfiguredSingbox(
     requireChainConfig: Boolean = userPreferences.desktopProxyChainEnabled,
+    attempt: DesktopEngineSwitch.Cancellation? = null,
 ): Result<SingboxDesktopProfile> = runCatching {
-    if (singboxAutomaticSelected) return@runCatching singboxAutomaticPlan.getOrThrow().profile
+    if (singboxAutomaticSelected) {
+        val automatic = singboxAutomaticPlan(attempt?.singboxCandidateOrder).getOrThrow().profile
+        // The protected handover was admitted against the numeric-only preview.
+        if (attempt?.protectedAutoStart != null && !automatic.upstreamHosts.all(RoutingHostname::isNumericCandidate)) {
+            return@runCatching singboxAutomaticPlan.getOrThrow().profile
+        }
+        return@runCatching automatic
+    }
     val selected = checkNotNull(manualSingboxProfileForStart) { SINGBOX_SETUP }
     if (selected.isLocalProxy) {
         require(
@@ -667,12 +679,12 @@ private fun DesktopAppState.startConfiguredSingbox(
     handoverRoute: DesktopVpnRouteOwner?,
     cancellation: DesktopEngineSwitch.Cancellation?,
 ): CompletableFuture<DesktopEngineStartOutcome> {
-    val composed = resolveConfiguredSingbox().getOrElse {
-        return failedBeforeStart(it.message ?: SINGBOX_SETUP)
+    val composed = resolveConfiguredSingbox(attempt = cancellation).getOrElse {
+        return failedBeforeStart(it.publicStartupReason(SINGBOX_SETUP))
     }
     if (composed.isEnterpriseVpn) {
         runCatching { DesktopEnterpriseVpnEngine.requireSupported(composed) }.getOrElse {
-            return failedBeforeStart(it.message ?: SINGBOX_SETUP)
+            return failedBeforeStart(it.publicStartupReason(SINGBOX_SETUP))
         }
     }
     if (userPreferences.desktopProxyChainEnabled) {
@@ -681,7 +693,7 @@ private fun DesktopAppState.startConfiguredSingbox(
     val runtime = runCatching {
         if (composed.isEnterpriseVpn) BundledSingboxRuntime.extractEnterpriseVpn() else BundledSingboxRuntime.extract()
     }.getOrElse {
-        return failedBeforeStart(it.message ?: "Не удалось подготовить sing-box runtime.")
+        return failedBeforeStart(it.publicStartupReason("Не удалось подготовить sing-box runtime."))
     }
     val ownedEngine: ru.ozero.desktop.vpn.core.DesktopProxyEngine = try {
         if (composed.isEnterpriseVpn) {
@@ -693,7 +705,7 @@ private fun DesktopAppState.startConfiguredSingbox(
         return CompletableFuture.completedFuture(
             DesktopEngineStartOutcome.Failed(
                 closeUnusedResources(listOf(runtime)),
-                failure.message ?: "Не удалось подготовить sing-box runtime.",
+                failure.publicStartupReason("Не удалось подготовить sing-box runtime."),
             ),
         )
     }

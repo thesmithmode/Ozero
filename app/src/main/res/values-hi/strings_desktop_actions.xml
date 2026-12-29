@@ -1,0 +1,37 @@
+<resources>
+    <string name="desktop_action_subscriptions_load">sing-box सदस्यताएँ लोड नहीं हो सकीं।</string>
+    <string name="desktop_action_profile_busy">sing-box प्रोफ़ाइल बदलने से पहले प्रक्रिया पूरी होने दें और VPN डिस्कनेक्ट करें।</string>
+    <string name="desktop_action_profile_selection_changed">प्रोफ़ाइल का चयन बदल गया है। फिर से चुनें।</string>
+    <string name="desktop_action_profile_local_unavailable">सहेजी गई स्थानीय प्रोफ़ाइल बदल गई है या उपलब्ध नहीं है।</string>
+    <string name="desktop_action_profile_selection_save">डेस्कटॉप सेटिंग में चुनी गई प्रोफ़ाइल सहेजी नहीं जा सकी।</string>
+    <string name="desktop_action_chain_limit">चेन में अधिकतम %1$d नोड हो सकते हैं।</string>
+    <string name="desktop_action_chain_add_no_route">चेन में नोड जोड़ने के बाद स्वतः चयन के लिए कोई मार्ग नहीं है।</string>
+    <string name="desktop_action_chain_change_no_route">चेन बदलने के बाद स्वतः चयन के लिए कोई मार्ग नहीं है।</string>
+    <string name="desktop_action_chain_save">sing-box चेन सहेजी नहीं जा सकी।</string>
+    <string name="desktop_action_server_order_save">sing-box सर्वरों का क्रम सहेजा नहीं जा सका।</string>
+    <string name="desktop_action_subscription_save_safe">रीफ़्रेश की गई सदस्यता सुरक्षित रूप से सहेजी नहीं जा सकी।</string>
+    <string name="desktop_action_subscription_selection_changed">sing-box चयन अपडेट करें; सदस्यता सर्वर बदल गया है।</string>
+    <string name="desktop_action_subscriptions_auto_refresh_failed">%2$d में से %1$d सदस्यताएँ अपने आप रीफ़्रेश नहीं की जा सकीं।</string>
+    <string name="desktop_action_subscriptions_refresh_failed">%2$d में से %1$d सदस्यताएँ रीफ़्रेश नहीं की जा सकीं।</string>
+    <string name="desktop_action_subscriptions_save_safe">रीफ़्रेश की गई सदस्यताएँ सुरक्षित रूप से सहेजी नहीं जा सकीं।</string>
+    <string name="desktop_action_subscriptions_defaults_save">डिफ़ॉल्ट sing-box सदस्यताएँ सहेजी नहीं जा सकीं।</string>
+    <string name="desktop_action_subscription_url_invalid">http:// या https:// से शुरू होने वाला पूरा सदस्यता URL दर्ज करें।</string>
+    <string name="desktop_action_subscription_save_invalid">सदस्यता सहेजी नहीं जा सकी। नाम और URL जाँचें।</string>
+    <string name="desktop_action_subscription_source_unavailable">सदस्यता का स्रोत अब उपलब्ध नहीं है।</string>
+    <string name="desktop_action_subscription_selection_reset">बदली हुई सदस्यता का चयन रीसेट नहीं किया जा सका।</string>
+    <string name="desktop_action_chain_deleted_profiles_clear">sing-box चेन से हटाई गई प्रोफ़ाइलें नहीं हटाई जा सकीं।</string>
+    <string name="desktop_action_subscription_delete">सदस्यता हटाई नहीं जा सकी।</string>
+    <string name="desktop_action_subscriptions_order_save">सदस्यताओं का क्रम बदला नहीं जा सका।</string>
+    <string name="desktop_action_subscription_tls_save">TLS सेटिंग सहेजी नहीं जा सकी।</string>
+    <string name="desktop_action_subscription_tls_verify">TLS सत्यापन चालू नहीं किया जा सका।</string>
+    <string name="desktop_action_subscription_auto_refresh_save">सदस्यता का स्वतः रीफ़्रेश सहेजा नहीं जा सका।</string>
+    <string name="desktop_action_subscription_server_changed">सदस्यता सर्वर बदल गया है या हटा दिया गया है। फिर से चुनें।</string>
+    <string name="desktop_action_subscription_server_unsupported">यह सदस्यता सर्वर डेस्कटॉप पर समर्थित नहीं है।</string>
+    <string name="desktop_action_subscription_disconnect_first">सदस्यता सर्वर बदलने से पहले sing-box डिस्कनेक्ट करें।</string>
+    <string name="desktop_action_connection_finished">कनेक्शन का प्रयास पहले ही समाप्त हो चुका है। स्थिति जाँचें।</string>
+    <string name="desktop_action_proxy_stop_failed">स्थानीय प्रॉक्सी बंद नहीं की जा सकी। फिर से डिस्कनेक्ट करने का प्रयास करें।</string>
+    <string name="desktop_action_urnetwork_disconnect_failed">URnetwork डिस्कनेक्ट नहीं किया जा सका।</string>
+    <string name="desktop_action_engine_save">डेस्कटॉप सेटिंग में चुना गया इंजन सहेजा नहीं जा सका।</string>
+    <string name="desktop_action_ipv6_save">IPv6 सेटिंग सहेजी नहीं जा सकी।</string>
+    <string name="desktop_action_autoconnect_unavailable">स्वतः कनेक्शन विफल हुआ। चुने गए इंजन और उसकी प्रोफ़ाइल को कॉन्फ़िगर करें।</string>
+</resources>

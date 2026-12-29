@@ -65,6 +65,7 @@ internal class MainCorruptDesktopStoresRecoveryTest : MainDesktopActionFixture()
         }
 
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             assertTrue(loadedSubscriptionGroups.isFailure)
             assertTrue(loadedWarpProfiles.isFailure)
             assertTrue(loadedMasqueSettings.isFailure)

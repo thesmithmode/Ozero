@@ -43,17 +43,28 @@ internal class MainDesktopActionRecoveryCoverageTest : MainDesktopActionFixture(
             val selected = userPreferences
             changeSingboxChainMember(primary.id, true)
             changeSingboxChainMember("removed", true)
-            changeSingboxChainMember(wrapper.id, false, missingOnly = true)
+            changeSingboxChainMember(wrapper.id, false, missingSnapshot = emptyList())
             assertEquals(selected, userPreferences)
 
             changeSingboxChainMember(wrapper.id, true)
             assertEquals(listOf(wrapper.id), preferencesStore.load().singboxChainProfileIds)
             changeSingboxChainMember(wrapper.id, true)
-            changeSingboxChainMember(wrapper.id, false, missingOnly = true)
+            changeSingboxChainMember(wrapper.id, false, missingSnapshot = listOf(wrapper.id))
             assertEquals(listOf(wrapper.id), userPreferences.singboxChainProfileIds)
 
             subscriptionGroups = emptyList()
-            changeSingboxChainMember(wrapper.id, false, missingOnly = true)
+            changeSingboxChainMember(wrapper.id, false)
+            assertEquals(listOf(wrapper.id), preferencesStore.load().singboxChainProfileIds)
+            changeSingboxChainMember(wrapper.id, false, missingSnapshot = listOf("earlier", wrapper.id))
+            assertEquals(listOf(wrapper.id), preferencesStore.load().singboxChainProfileIds)
+            subscriptionStoreAvailable = false
+            changeSingboxChainMember(wrapper.id, false, missingSnapshot = listOf(wrapper.id))
+            subscriptionStoreAvailable = true
+            refreshingSubscriptionId = group.id
+            changeSingboxChainMember(wrapper.id, false, missingSnapshot = listOf(wrapper.id))
+            refreshingSubscriptionId = null
+            assertEquals(listOf(wrapper.id), preferencesStore.load().singboxChainProfileIds)
+            changeSingboxChainMember(wrapper.id, false, missingSnapshot = listOf(wrapper.id))
             assertTrue(preferencesStore.load().singboxChainProfileIds.isEmpty())
             assertEquals(selected.selectedServerId, userPreferences.selectedServerId)
         }
@@ -64,6 +75,7 @@ internal class MainDesktopActionRecoveryCoverageTest : MainDesktopActionFixture(
         val group = cachedSource("Chain")
         val (primary, wrapper) = group.profiles
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             subscriptionGroups = listOf(group)
             selectSubscriptionProfile(primary)
             val selected = userPreferences
@@ -99,6 +111,7 @@ internal class MainDesktopActionRecoveryCoverageTest : MainDesktopActionFixture(
     fun `invalid subscription input and unavailable catalog leave stored sources intact`() {
         val group = cachedSource("Source")
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             subscriptionGroups = listOf(group)
             subscriptionStore.save(subscriptionGroups)
             assertFalse(addSubscription("Bad", "file:///tmp/list"))
@@ -124,6 +137,7 @@ internal class MainDesktopActionRecoveryCoverageTest : MainDesktopActionFixture(
         val password = "secret".toCharArray()
         var dialogs = 0
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             backupDialogLauncher = object : DesktopBackupDialogLauncher {
                 override fun chooseBackupFile(save: Boolean): File {
                     assertFalse(save)
@@ -155,6 +169,7 @@ internal class MainDesktopActionRecoveryCoverageTest : MainDesktopActionFixture(
         Files.writeString(destination, "previous backup")
         val password = "secret".toCharArray()
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             backupDialogLauncher = object : DesktopBackupDialogLauncher {
                 override fun chooseBackupFile(save: Boolean): File {
                     assertTrue(save)
@@ -227,6 +242,7 @@ internal class MainDesktopActionRecoveryCoverageTest : MainDesktopActionFixture(
     @Test
     fun `failed connection completion clears pending and drops a queued switch`() {
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             autoConnectPending = true
             homeSwitchQueued = true
             homeSwitchSelection = DesktopHomeSwitchSelection("WARP", "SINGBOX")

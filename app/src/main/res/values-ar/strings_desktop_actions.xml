@@ -1,0 +1,37 @@
+<resources>
+    <string name="desktop_action_subscriptions_load">تعذّر تحميل اشتراكات sing-box.</string>
+    <string name="desktop_action_profile_busy">انتظر اكتمال العملية وافصل VPN قبل تغيير ملف sing-box.</string>
+    <string name="desktop_action_profile_selection_changed">تغير اختيار الملف. اختره مجددًا.</string>
+    <string name="desktop_action_profile_local_unavailable">تغير الملف المحلي المحفوظ أو لم يعد متاحًا.</string>
+    <string name="desktop_action_profile_selection_save">تعذر حفظ الملف المحدد في إعدادات سطح المكتب.</string>
+    <string name="desktop_action_chain_limit">يمكن أن تتضمن السلسلة %1$d عقد كحد أقصى.</string>
+    <string name="desktop_action_chain_add_no_route">لا يوجد مسار للاختيار التلقائي بعد إضافة عقدة للسلسلة.</string>
+    <string name="desktop_action_chain_change_no_route">لا يوجد مسار للاختيار التلقائي بعد تغيير السلسلة.</string>
+    <string name="desktop_action_chain_save">تعذر حفظ سلسلة sing-box.</string>
+    <string name="desktop_action_server_order_save">تعذر حفظ ترتيب خوادم sing-box.</string>
+    <string name="desktop_action_subscription_save_safe">تعذر حفظ الاشتراك المحدّث بأمان.</string>
+    <string name="desktop_action_subscription_selection_changed">حدّث اختيار sing-box، فقد تغير خادم الاشتراك.</string>
+    <string name="desktop_action_subscriptions_auto_refresh_failed">تعذر تحديث %1$d من أصل %2$d اشتراكات تلقائيًا.</string>
+    <string name="desktop_action_subscriptions_refresh_failed">تعذر تحديث %1$d من أصل %2$d اشتراكات.</string>
+    <string name="desktop_action_subscriptions_save_safe">تعذر حفظ الاشتراكات المحدّثة بأمان.</string>
+    <string name="desktop_action_subscriptions_defaults_save">تعذر حفظ اشتراكات sing-box الافتراضية.</string>
+    <string name="desktop_action_subscription_url_invalid">أدخل عنوان الاشتراك الكامل الذي يبدأ بـ http:// أو https://.</string>
+    <string name="desktop_action_subscription_save_invalid">تعذر حفظ الاشتراك. تحقق من الاسم والعنوان.</string>
+    <string name="desktop_action_subscription_source_unavailable">لم يعد مصدر الاشتراك متاحًا.</string>
+    <string name="desktop_action_subscription_selection_reset">تعذر إعادة تعيين اختيار الاشتراك المتغير.</string>
+    <string name="desktop_action_chain_deleted_profiles_clear">تعذر إزالة الملفات المحذوفة من سلسلة sing-box.</string>
+    <string name="desktop_action_subscription_delete">تعذر حذف الاشتراك.</string>
+    <string name="desktop_action_subscriptions_order_save">تعذر تغيير ترتيب الاشتراكات.</string>
+    <string name="desktop_action_subscription_tls_save">تعذر حفظ إعداد TLS.</string>
+    <string name="desktop_action_subscription_tls_verify">تعذر تفعيل التحقق من TLS.</string>
+    <string name="desktop_action_subscription_auto_refresh_save">تعذر حفظ التحديث التلقائي للاشتراك.</string>
+    <string name="desktop_action_subscription_server_changed">تغير خادم الاشتراك أو حُذف. اختره مجددًا.</string>
+    <string name="desktop_action_subscription_server_unsupported">خادم الاشتراك غير مدعوم على سطح المكتب.</string>
+    <string name="desktop_action_subscription_disconnect_first">افصل sing-box قبل تغيير خادم الاشتراك.</string>
+    <string name="desktop_action_connection_finished">انتهت محاولة الاتصال بالفعل. تحقق من الحالة.</string>
+    <string name="desktop_action_proxy_stop_failed">تعذر إيقاف الوكيل المحلي. حاول قطع الاتصال مجددًا.</string>
+    <string name="desktop_action_urnetwork_disconnect_failed">تعذر قطع اتصال URnetwork.</string>
+    <string name="desktop_action_engine_save">تعذر حفظ المحرك المحدد في إعدادات سطح المكتب.</string>
+    <string name="desktop_action_ipv6_save">تعذر حفظ إعداد IPv6.</string>
+    <string name="desktop_action_autoconnect_unavailable">فشل الاتصال التلقائي. اضبط المحرك المحدد وملفه.</string>
+</resources>

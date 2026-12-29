@@ -1,0 +1,33 @@
+<resources>
+    <string name="desktop_singbox_local_profile">Perfil local</string>
+    <string name="desktop_singbox_local_unavailable">El perfil local no está disponible.</string>
+    <string name="desktop_singbox_selected_unavailable">El perfil sing-box seleccionado anteriormente no está disponible. Importa JSON o selecciona un servidor de suscripción.</string>
+    <string name="desktop_singbox_status">Estado</string>
+    <string name="desktop_singbox_refresh_all">Actualizando todas las suscripciones…</string>
+    <string name="desktop_singbox_refresh_auto">Actualizando suscripciones automáticamente…</string>
+    <string name="desktop_singbox_chain_primary">Selecciona primero un perfil principal de suscripción para la cadena.</string>
+    <string name="desktop_singbox_chain_limit">Se alcanzó el límite de %1$d nodos.</string>
+    <string name="desktop_singbox_chain_missing">Algunos nodos ya no están en las suscripciones. Actualiza la suscripción o elimínalos explícitamente para cambiar la ruta.</string>
+    <string name="desktop_singbox_save_subscription">Guardar suscripción</string>
+    <string name="desktop_singbox_source_changed">La suscripción cambió o se eliminó. Cancela la edición y vuelve a abrir el origen.</string>
+    <string name="desktop_singbox_delete_source">Se eliminarán el origen «%1$s» y sus servidores guardados.</string>
+    <string name="desktop_singbox_tls_title">¿Desactivar la verificación TLS?</string>
+    <string name="desktop_singbox_tls_warning">No se pudo verificar el certificado del origen. Continúa solo si confías en esta URL. El tráfico al servidor de suscripción podría ser interceptado.</string>
+    <string name="desktop_singbox_tls_confirm">Confiar y reintentar</string>
+    <string name="desktop_singbox_unavailable_node">Nodo no disponible %1$d</string>
+    <string name="desktop_singbox_details">Detalles</string>
+    <string name="desktop_singbox_move_up">Mover arriba</string>
+    <string name="desktop_singbox_move_down">Mover abajo</string>
+    <string name="desktop_singbox_auto_disable">Desactivar actualizaciones automáticas</string>
+    <string name="desktop_singbox_auto_enable">Activar actualizaciones automáticas</string>
+    <string name="desktop_singbox_selection_saved">Selección guardada</string>
+    <string name="desktop_singbox_save_selected">Guardar perfil seleccionado</string>
+    <string name="desktop_singbox_export">Exportar perfil JSON</string>
+    <string name="desktop_singbox_export_error">No se pudo exportar el perfil. Elige una ubicación accesible y vuelve a intentarlo.</string>
+    <string name="desktop_singbox_export_done">Perfil JSON exportado.</string>
+    <string name="desktop_singbox_export_title">¿Exportar perfil sing-box?</string>
+    <string name="desktop_singbox_export_warning">El archivo JSON contiene direcciones de servidores y datos de autenticación. Guárdalo en un lugar seguro.</string>
+    <string name="desktop_singbox_choose_file">Elegir archivo</string>
+    <string name="desktop_singbox_export_dialog_title">Exportar perfil sing-box</string>
+    <string name="desktop_singbox_export_filter">Perfil sing-box (*.json)</string>
+</resources>

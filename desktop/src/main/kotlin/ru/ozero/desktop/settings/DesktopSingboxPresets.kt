@@ -1,6 +1,7 @@
 package ru.ozero.desktop.settings
 
 import org.json.JSONObject
+import ru.ozero.singboxfmt.BuiltinSubscriptionPolicy
 
 /** Android app/src/main/assets/singbox/preset_groups.json, bundled into the desktop build unchanged. */
 internal data class DesktopSingboxPresetGroup(val name: String, val url: String)
@@ -23,20 +24,27 @@ internal object DesktopSingboxPresets {
         }.distinctBy(DesktopSingboxPresetGroup::url)
     }
 
+    fun keys(subscriptions: List<DesktopSubscriptionGroup>): Set<String> {
+        val urls = groups.map { it.url }
+        return subscriptions.mapNotNull { BuiltinSubscriptionPolicy.key(it.url, urls) }.toSet()
+    }
+
     /** Android seeds absent bundled URLs on launch. Never overwrite user-edited sources or cached nodes. */
     fun seedMissing(
         subscriptions: List<DesktopSubscriptionGroup>,
         presets: List<DesktopSingboxPresetGroup> = groups,
+        previouslyAddedKeys: Set<String> = emptySet(),
     ): List<DesktopSubscriptionGroup> {
         val available = (DesktopSubscriptionStore.MAX_GROUPS - subscriptions.size).coerceAtLeast(0)
-        val additions = missing(subscriptions, presets).take(available).mapIndexed { index, preset ->
-            DesktopSubscriptionGroup(
-                id = DesktopSubscriptionStore.newGroupId(),
-                name = preset.name,
-                url = preset.url,
-                userOrder = subscriptions.size + index,
-            )
-        }
+        val additions = missing(subscriptions, presets, previouslyAddedKeys, automatic = true)
+            .take(available).mapIndexed { index, preset ->
+                DesktopSubscriptionGroup(
+                    id = DesktopSubscriptionStore.newGroupId(),
+                    name = preset.name,
+                    url = preset.url,
+                    userOrder = subscriptions.size + index,
+                )
+            }
         return subscriptions + additions
     }
 
@@ -44,8 +52,17 @@ internal object DesktopSingboxPresets {
     fun missing(
         subscriptions: List<DesktopSubscriptionGroup>,
         presets: List<DesktopSingboxPresetGroup> = groups,
+    ): List<DesktopSingboxPresetGroup> = missing(subscriptions, presets, emptySet(), automatic = false)
+
+    private fun missing(
+        subscriptions: List<DesktopSubscriptionGroup>,
+        presets: List<DesktopSingboxPresetGroup>,
+        previouslyAddedKeys: Set<String>,
+        automatic: Boolean,
     ): List<DesktopSingboxPresetGroup> {
-        val urls = subscriptions.mapTo(mutableSetOf()) { it.url.trim() }
-        return presets.distinctBy(DesktopSingboxPresetGroup::url).filterNot { it.url in urls }
+        val urls = BuiltinSubscriptionPolicy.missing(
+            presets.map { it.url }, subscriptions.map { it.url }, previouslyAddedKeys, automatic,
+        ).toSet()
+        return presets.distinctBy { it.url.trim() }.filter { it.url.trim() in urls }
     }
 }

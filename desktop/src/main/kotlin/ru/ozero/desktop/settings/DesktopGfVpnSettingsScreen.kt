@@ -81,11 +81,7 @@ internal fun desktopGfVpnPresentation(
             presentation("main_status_disconnected", true, "desktop_gfvpn_connect")
         DesktopVpnController.State.STARTING ->
             if (canCancelStart) {
-                DesktopGfVpnPresentation(
-                    label("main_status_connecting"),
-                    false,
-                    if (languageTag.startsWith("ru")) "Отмена" else "Cancel",
-                )
+                presentation("main_status_connecting", false, "singbox_cancel")
             } else {
                 presentation("main_status_connecting", null, "main_status_connecting")
             }
@@ -216,10 +212,9 @@ fun DesktopGfVpnSettingsScreen(
     val languageTag = LocalDesktopLanguageTag.current
     val presentation = desktopGfVpnPresentation(state, languageTag, feedback.canCancelStart)
     val configured = hasGfVpnStartInput(settings, nodes)
-    val russian = languageTag.startsWith("ru", ignoreCase = true)
     val enabled = editingEnabled && !unsaved && pendingPublicSource == null && callbacks.onRefresh != null
     val openCyberportal = rememberGfVpnBrowser(
-        cyberportalCatalog, settings, enabled && !cyberportalCatalog.loading, russian, actions, runtimeSupported,
+        cyberportalCatalog, settings, enabled && !cyberportalCatalog.loading, actions, runtimeSupported,
         requestConsent = { consentCyberportalVisible = true },
         onAdd = {
             sourceFeedback = false
@@ -273,7 +268,7 @@ fun DesktopGfVpnSettingsScreen(
                 GfVpnAdvancedContent(
                     callbacks = callbacks, presentation = presentation, state = state, feedback = feedback,
                     autoEnabled = autoEnabled, runtimeSupported = runtimeSupported,
-                    feedbackNearSources = feedbackNearSources, russian = russian, enabled = enabled,
+                    feedbackNearSources = feedbackNearSources, enabled = enabled,
                     cyberportalCatalog = cyberportalCatalog, openCyberportal = openCyberportal,
                     editor = GfVpnSourceEditorState(
                         settings = settings, manual = manual, subscriptions = subscriptions,
@@ -294,7 +289,6 @@ fun DesktopGfVpnSettingsScreen(
     )
     GfVpnCyberportalConsentOverlay(
         visible = consentCyberportalVisible,
-        russian = russian,
         loading = cyberportalCatalog.loading,
         onDismiss = { consentCyberportalVisible = false },
         onConfirm = {
@@ -355,7 +349,6 @@ private data class GfVpnAdvancedContent(
     val autoEnabled: Boolean,
     val runtimeSupported: Boolean,
     val feedbackNearSources: Boolean,
-    val russian: Boolean,
     val enabled: Boolean,
     val cyberportalCatalog: DesktopGfVpnCatalogState,
     val openCyberportal: (() -> Unit)?,
@@ -375,7 +368,6 @@ private fun LazyListScope.gfVpnAdvancedItems(content: GfVpnAdvancedContent) {
     val runtimeSupported = content.runtimeSupported
     val editingEnabled = content.editor.editingEnabled
     val feedbackNearSources = content.feedbackNearSources
-    val russian = content.russian
     val enabled = content.enabled
     val cyberportalCatalog = content.cyberportalCatalog
     val openCyberportal = content.openCyberportal
@@ -403,7 +395,6 @@ private fun LazyListScope.gfVpnAdvancedItems(content: GfVpnAdvancedContent) {
     gfVpnPublicItems(
         settings = settings,
         callbacks = callbacks,
-        russian = russian,
         enabled = enabled,
         packs = cyberportalCatalog.packs,
         loading = cyberportalCatalog.loading,
@@ -487,20 +478,18 @@ private fun LazyListScope.gfVpnSourceEditorItems(
 @Composable
 private fun GfVpnCyberportalConsentOverlay(
     visible: Boolean,
-    russian: Boolean,
     loading: Boolean,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
     if (visible) {
-        GfVpnCyberportalConsentDialog(russian, loading, onDismiss, onConfirm)
+        GfVpnCyberportalConsentDialog(loading, onDismiss, onConfirm)
     }
 }
 
 private fun LazyListScope.gfVpnPublicItems(
     settings: GfVpnV2Settings,
     callbacks: DesktopGfVpnActions,
-    russian: Boolean,
     enabled: Boolean,
     packs: List<GfVpnCyberportalPack>,
     loading: Boolean,
@@ -521,7 +510,6 @@ private fun LazyListScope.gfVpnPublicItems(
     }
     item("public-source") {
         GfVpnCyberportalCard(
-            russian = russian,
             enabled = enabled && !loading && onLoadPacks != null,
             loading = loading,
             packs = packs.filterNot { it.url in settings.subscriptionUrls },
@@ -530,7 +518,6 @@ private fun LazyListScope.gfVpnPublicItems(
     }
     item("public-subscription") {
         GfVpnPublicSubscriptionCard(
-            russian = russian,
             enabled = enabled && callbacks.onRefresh != null,
             settings = settings,
             onLoad = {
@@ -561,7 +548,6 @@ private fun GfVpnV2Settings.hasSameSourceInputs(other: GfVpnV2Settings): Boolean
 
 @Composable
 private fun GfVpnPublicSubscriptionCard(
-    russian: Boolean,
     enabled: Boolean,
     settings: GfVpnV2Settings,
     onLoad: () -> Unit,
@@ -572,15 +558,7 @@ private fun GfVpnPublicSubscriptionCard(
     var confirming by remember(settings, enabled) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            if (russian) {
-                "Бесплатный список Pawdroid на GitHub: при загрузке GitHub увидит ваш IP. " +
-                    "Узлы сторонние и могут видеть ваш трафик; после загрузки список периодически обновляется. " +
-                    "Загружайте только если доверяете источнику."
-            } else {
-                "Free Pawdroid list on GitHub: GitHub sees your IP when loading. " +
-                    "Third-party nodes can see your traffic; the list refreshes periodically after loading. " +
-                    "Load only if you trust the source."
-            },
+            desktopString("desktop_engine_gfvpn_pawdroid"),
             style = MaterialTheme.typography.bodySmall,
         )
         OutlinedButton(
@@ -594,11 +572,11 @@ private fun GfVpnPublicSubscriptionCard(
                 }
             },
         ) {
-            Text(if (russian) "Загрузить список Pawdroid" else "Load Pawdroid list")
+            Text(desktopString("desktop_engine_gfvpn_load_pawdroid"))
         }
     }
     if (confirming) {
-        GfVpnPublicRefreshDialog(russian, onDismiss = { confirming = false }) {
+        GfVpnPublicRefreshDialog(onDismiss = { confirming = false }) {
             confirming = false
             onLoad()
         }
@@ -606,31 +584,19 @@ private fun GfVpnPublicSubscriptionCard(
 }
 
 @Composable
-private fun GfVpnPublicRefreshDialog(russian: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+private fun GfVpnPublicRefreshDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (russian) "Обновить все источники gfVPN?" else "Refresh all gfVPN sources?") },
-        text = {
-            Text(
-                if (russian) {
-                    "Pawdroid будет сохранён в подписках. Обновятся все подписки и данные с настроенного " +
-                        "сервера get_config. GitHub и другие источники увидят ваш IP. Список будет обновляться " +
-                        "периодически. Выбранные узлы могут видеть ваш трафик."
-                } else {
-                    "Pawdroid will be saved as a subscription. All subscriptions and the configured get_config " +
-                        "server will be refreshed. GitHub and the other sources will see your IP. The list will " +
-                        "refresh periodically. Selected nodes may see your traffic."
-                },
-            )
-        },
+        title = { Text(desktopString("desktop_engine_gfvpn_refresh_all")) },
+        text = { Text(desktopString("desktop_engine_gfvpn_refresh_consent")) },
         confirmButton = {
             TextButton(onClick = onConfirm, modifier = Modifier.testTag("gfvpn-public-refresh-confirm")) {
-                Text(if (russian) "Обновить все" else "Refresh all")
+                Text(desktopString("singbox_refresh_all_button"))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss, modifier = Modifier.testTag("gfvpn-public-refresh-cancel")) {
-                Text(if (russian) "Отмена" else "Cancel")
+                Text(desktopString("singbox_cancel"))
             }
         },
     )
@@ -638,7 +604,6 @@ private fun GfVpnPublicRefreshDialog(russian: Boolean, onDismiss: () -> Unit, on
 
 @Composable
 private fun GfVpnCyberportalCard(
-    russian: Boolean,
     enabled: Boolean,
     loading: Boolean,
     packs: List<GfVpnCyberportalPack>,
@@ -646,13 +611,7 @@ private fun GfVpnCyberportalCard(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            if (russian) {
-                "Сторонний каталог Cyberportal. Сайт увидит ваш IP; выбранные серверы могут видеть " +
-                    "ваш трафик. Выберите пакет из каталога без ручного ввода ссылки."
-            } else {
-                "Third-party Cyberportal catalogue. The site sees your IP; selected servers may see " +
-                    "your traffic. Choose a pack without entering a subscription link."
-            },
+            desktopString("desktop_engine_gfvpn_cyberportal"),
             style = MaterialTheme.typography.bodySmall,
         )
         OutlinedButton(
@@ -660,16 +619,12 @@ private fun GfVpnCyberportalCard(
             onClick = onLoad,
             modifier = Modifier.testTag("gfvpn-load-cyberportal-catalog"),
         ) {
-            Text(
-                when {
-                    loading && russian -> "Загрузка каталога…"
-                    loading -> "Loading catalogue…"
-                    packs.isNotEmpty() && russian -> "Выбрать пакет Cyberportal"
-                    packs.isNotEmpty() -> "Choose a Cyberportal pack"
-                    russian -> "Показать пакеты Cyberportal"
-                    else -> "Browse Cyberportal packs"
-                },
-            )
+            val label = when {
+                loading -> "desktop_engine_gfvpn_loading_catalog"
+                packs.isNotEmpty() -> "desktop_engine_gfvpn_choose"
+                else -> "desktop_engine_gfvpn_browse"
+            }
+            Text(desktopString(label))
         }
     }
 }
@@ -680,7 +635,6 @@ private fun rememberGfVpnBrowser(
     catalog: DesktopGfVpnCatalogState,
     settings: GfVpnV2Settings,
     enabled: Boolean,
-    russian: Boolean,
     actions: DesktopGfVpnActions,
     runtimeSupported: Boolean,
     requestConsent: () -> Unit,
@@ -691,7 +645,6 @@ private fun rememberGfVpnBrowser(
     var open by remember(catalog.packs) { mutableStateOf(packs.isNotEmpty()) }
     if (open && enabled && packs.isNotEmpty()) {
         GfVpnCyberportalPicker(
-            russian = russian,
             packs = packs,
             dismiss = { open = false },
             quickStart = actions.onQuickStart.takeIf { runtimeSupported && settings.allowsQuickStart() },
@@ -708,7 +661,6 @@ private fun rememberGfVpnBrowser(
 
 @Composable
 private fun GfVpnCyberportalPicker(
-    russian: Boolean,
     packs: List<GfVpnCyberportalPack>,
     dismiss: () -> Unit,
     quickStart: ((List<GfVpnCyberportalPack>) -> Unit)?,
@@ -716,12 +668,12 @@ private fun GfVpnCyberportalPicker(
 ) {
     AlertDialog(
         onDismissRequest = { dismiss() },
-        title = { Text(if (russian) "Пакеты Cyberportal" else "Cyberportal packs") },
+        title = { Text(desktopString("desktop_engine_gfvpn_pack_title")) },
         text = {
             LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
                 if (quickStart != null) {
                     item("quick-start") {
-                        GfVpnQuickStartOffer(packs, russian) {
+                        GfVpnQuickStartOffer(packs) {
                             dismiss()
                             quickStart(it)
                         }
@@ -741,7 +693,7 @@ private fun GfVpnCyberportalPicker(
         },
         confirmButton = {
             TextButton(onClick = { dismiss() }) {
-                Text(if (russian) "Закрыть" else "Close")
+                Text(desktopString("fptn_close"))
             }
         },
     )

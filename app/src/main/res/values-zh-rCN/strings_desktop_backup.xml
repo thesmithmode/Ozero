@@ -1,0 +1,37 @@
+<resources>
+    <string name="desktop_logs_copied">日志已复制到剪贴板。</string>
+    <string name="desktop_logs_copy_failed">无法复制日志。</string>
+    <string name="desktop_logs_exported">日志文件已保存。</string>
+    <string name="desktop_logs_export_failed">无法保存日志文件。</string>
+    <string name="desktop_logs_write_failed">无法在此设备上保存日志。</string>
+    <string name="desktop_logs_read_failed">无法读取此设备上的日志。</string>
+    <string name="desktop_logs_clear_failed">无法清除此设备上的日志。</string>
+    <string name="desktop_backup_interrupted">备份操作已中断。</string>
+    <string name="desktop_backup_wait_subscriptions">请等待订阅更新完成后再导出设置。</string>
+    <string name="desktop_backup_wait_profiles">请等待配置修改完成后再导出设置。</string>
+    <string name="desktop_backup_wait_import">请等待 %1$s 导入完成后再恢复备份。</string>
+    <string name="desktop_backup_wait_operations">请先完成所有 VPN 和订阅操作，再恢复备份。</string>
+    <string name="desktop_backup_singbox_failed">无法读取已保存的 sing-box 配置。</string>
+    <string name="desktop_backup_saved">加密备份已保存。</string>
+    <string name="desktop_backup_save_failed">无法创建备份。请检查密码和保存位置。</string>
+    <string name="desktop_backup_unreadable">无法读取%1$s，未创建备份。</string>
+    <string name="desktop_backup_source_app">应用设置</string>
+    <string name="desktop_backup_source_subscriptions">订阅</string>
+    <string name="desktop_backup_source_singbox">已保存的 sing-box 配置</string>
+    <string name="desktop_backup_source_routing">路由规则</string>
+    <string name="desktop_backup_source_warp">WARP 配置</string>
+    <string name="desktop_backup_source_fptn">FPTN 令牌</string>
+    <string name="desktop_backup_source_masque">MASQUE 设置</string>
+    <string name="desktop_backup_source_gfvpn">gfVPN 设置</string>
+    <string name="desktop_backup_source_byedpi">ByeDPI 设置</string>
+    <string name="desktop_backup_restored">备份已恢复。</string>
+    <string name="desktop_backup_core_fptn">设置、WARP、FPTN 和 sing-box</string>
+    <string name="desktop_backup_core_legacy">设置、WARP 和 sing-box</string>
+    <string name="desktop_backup_applied">已恢复：%1$s。</string>
+    <string name="desktop_backup_missing_gfvpn">文件中没有已保存的 gfVPN 设置。当前 gfVPN 设置未更改。</string>
+    <string name="desktop_backup_absent">文件中缺少：%1$s。</string>
+    <string name="desktop_backup_none_selected">文件中没有所选类别。当前设置未更改。</string>
+    <string name="desktop_backup_write_failed">无法写入设置。已保留原有设置。</string>
+    <string name="desktop_backup_rollback_failed">导入已中断，设置回滚也未完成。请重启应用并检查已保存的设置。</string>
+    <string name="desktop_backup_restore_failed">无法恢复备份。请检查文件和密码。</string>
+</resources>

@@ -22,22 +22,22 @@ internal data class DesktopAppUiOverrides(
     val operaSettingsScrollState: ScrollState? = null,
     val trafficStatsListState: LazyListState? = null,
     val navigationState: DesktopAppNavigationState? = null,
-    val backupDialogLauncher: DesktopBackupDialogLauncher = SystemDesktopBackupDialogLauncher,
+    val backupDialogLauncher: DesktopBackupDialogLauncher? = null,
     val backupRestoration: AtomicBoolean = AtomicBoolean(false),
     val flushDiagnostics: AtomicReference<(() -> Boolean)?> = AtomicReference(null),
     // The installed application opts into network refresh; isolated UI hosts do not.
     val autoUpdateRuleSets: Boolean = false,
     val seedBundledSubscriptions: Boolean = false,
-    val chooseSingboxProfileFile: () -> File? = ::chooseSingboxProfileFile,
-    val chooseWarpProfileFile: () -> File? = ::chooseWarpProfileFile,
+    val chooseSingboxProfileFile: (String?) -> File? = { DesktopFileDialogs(it).chooseSingboxProfileFile() },
+    val chooseWarpProfileFile: (String?) -> File? = { DesktopFileDialogs(it).chooseWarpProfileFile() },
     val initialOnboarding: Boolean = false,
     val singboxServerProbe: ru.ozero.desktop.engines.singbox.DesktopSingboxServerProbe =
         ru.ozero.desktop.engines.singbox.DesktopSingboxServerProbe(),
     val byeDpiStrategyScan: ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyScan =
         ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyScan(),
     val warpRuntimeSupport: DesktopWarpRuntimeSupport? = null,
-    val chooseFptnTokenFile: () -> File? = ::chooseFptnTokenFile,
-    val chooseLogExportFile: () -> File? = ::chooseDesktopLogExportFile,
+    val chooseFptnTokenFile: (String?) -> File? = { DesktopFileDialogs(it).chooseFptnTokenFile() },
+    val chooseLogExportFile: (String?) -> File? = { DesktopFileDialogs(it).chooseDesktopLogExportFile() },
     val copyText: (String) -> Unit = { text ->
         Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
     },

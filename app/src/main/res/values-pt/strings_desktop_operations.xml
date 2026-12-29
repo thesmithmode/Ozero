@@ -1,0 +1,6 @@
+<resources>
+    <string name="desktop_operation_singbox_stop_failed">Não foi possível parar o sing-box de teste. Tente pará-lo novamente.</string>
+    <string name="desktop_operation_warp_limit">O limite de perfis WARP salvos foi atingido.</string>
+    <string name="desktop_operation_warp_registration_failed">Não foi possível obter a configuração WARP. As fontes estão indisponíveis ou retornaram um perfil inválido.</string>
+    <string name="desktop_operation_warp_public_registration_failed">Não foi possível obter a configuração WARP do gerador público.</string>
+</resources>

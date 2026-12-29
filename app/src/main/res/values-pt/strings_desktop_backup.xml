@@ -1,0 +1,37 @@
+<resources>
+    <string name="desktop_logs_copied">Log copiado para a área de transferência.</string>
+    <string name="desktop_logs_copy_failed">Não foi possível copiar o log.</string>
+    <string name="desktop_logs_exported">Arquivo de log salvo.</string>
+    <string name="desktop_logs_export_failed">Não foi possível salvar o arquivo de log.</string>
+    <string name="desktop_logs_write_failed">Não foi possível salvar o log neste dispositivo.</string>
+    <string name="desktop_logs_read_failed">Não foi possível ler o log neste dispositivo.</string>
+    <string name="desktop_logs_clear_failed">Não foi possível limpar o log neste dispositivo.</string>
+    <string name="desktop_backup_interrupted">A operação de backup foi interrompida.</string>
+    <string name="desktop_backup_wait_subscriptions">Aguarde a atualização das assinaturas antes de exportar as configurações.</string>
+    <string name="desktop_backup_wait_profiles">Aguarde a conclusão das alterações nos perfis antes de exportar as configurações.</string>
+    <string name="desktop_backup_wait_import">Aguarde o fim da importação de %1$s antes de restaurar o backup.</string>
+    <string name="desktop_backup_wait_operations">Conclua todas as operações de VPN e assinaturas antes da restauração.</string>
+    <string name="desktop_backup_singbox_failed">Não foi possível ler o perfil salvo do sing-box.</string>
+    <string name="desktop_backup_saved">Backup criptografado salvo.</string>
+    <string name="desktop_backup_save_failed">Não foi possível criar o backup. Verifique a senha e o local de destino.</string>
+    <string name="desktop_backup_unreadable">Não foi possível ler %1$s. O backup não foi criado.</string>
+    <string name="desktop_backup_source_app">as configurações do aplicativo</string>
+    <string name="desktop_backup_source_subscriptions">as assinaturas</string>
+    <string name="desktop_backup_source_singbox">o perfil salvo do sing-box</string>
+    <string name="desktop_backup_source_routing">as regras de roteamento</string>
+    <string name="desktop_backup_source_warp">os perfis do WARP</string>
+    <string name="desktop_backup_source_fptn">o token do FPTN</string>
+    <string name="desktop_backup_source_masque">as configurações do MASQUE</string>
+    <string name="desktop_backup_source_gfvpn">as configurações do gfVPN</string>
+    <string name="desktop_backup_source_byedpi">as configurações do ByeDPI</string>
+    <string name="desktop_backup_restored">Backup restaurado.</string>
+    <string name="desktop_backup_core_fptn">Configurações, WARP, FPTN e sing-box</string>
+    <string name="desktop_backup_core_legacy">Configurações, WARP e sing-box</string>
+    <string name="desktop_backup_applied">Itens restaurados: %1$s.</string>
+    <string name="desktop_backup_missing_gfvpn">O arquivo não contém configurações salvas do gfVPN. As configurações atuais do gfVPN não foram alteradas.</string>
+    <string name="desktop_backup_absent">Itens ausentes no arquivo: %1$s.</string>
+    <string name="desktop_backup_none_selected">O arquivo não contém nenhuma das categorias selecionadas. As configurações atuais não foram alteradas.</string>
+    <string name="desktop_backup_write_failed">Não foi possível gravar as configurações. As configurações anteriores foram mantidas.</string>
+    <string name="desktop_backup_rollback_failed">A importação foi interrompida e a reversão das alterações não foi concluída. Reinicie o aplicativo e confira as configurações salvas.</string>
+    <string name="desktop_backup_restore_failed">Não foi possível restaurar o backup. Verifique o arquivo e a senha.</string>
+</resources>

@@ -1,0 +1,37 @@
+<resources>
+    <string name="desktop_logs_copied">Protokoll in die Zwischenablage kopiert.</string>
+    <string name="desktop_logs_copy_failed">Protokoll konnte nicht kopiert werden.</string>
+    <string name="desktop_logs_exported">Protokolldatei gespeichert.</string>
+    <string name="desktop_logs_export_failed">Protokolldatei konnte nicht gespeichert werden.</string>
+    <string name="desktop_logs_write_failed">Protokoll konnte auf diesem Gerät nicht gespeichert werden.</string>
+    <string name="desktop_logs_read_failed">Protokoll konnte auf diesem Gerät nicht gelesen werden.</string>
+    <string name="desktop_logs_clear_failed">Protokoll konnte auf diesem Gerät nicht geleert werden.</string>
+    <string name="desktop_backup_interrupted">Der Sicherungsvorgang wurde unterbrochen.</string>
+    <string name="desktop_backup_wait_subscriptions">Warten Sie vor dem Export der Einstellungen, bis die Abonnements aktualisiert sind.</string>
+    <string name="desktop_backup_wait_profiles">Warten Sie vor dem Export der Einstellungen, bis die Profiländerungen abgeschlossen sind.</string>
+    <string name="desktop_backup_wait_import">Warten Sie vor der Wiederherstellung, bis der Import von %1$s abgeschlossen ist.</string>
+    <string name="desktop_backup_wait_operations">Beenden Sie vor der Wiederherstellung alle VPN- und Abonnementvorgänge.</string>
+    <string name="desktop_backup_singbox_failed">Das gespeicherte sing-box-Profil konnte nicht gelesen werden.</string>
+    <string name="desktop_backup_saved">Verschlüsselte Sicherung gespeichert.</string>
+    <string name="desktop_backup_save_failed">Sicherung konnte nicht erstellt werden. Prüfen Sie Passwort und Speicherort.</string>
+    <string name="desktop_backup_unreadable">Lesefehler: %1$s. Es wurde keine Sicherung erstellt.</string>
+    <string name="desktop_backup_source_app">App-Einstellungen</string>
+    <string name="desktop_backup_source_subscriptions">Abonnements</string>
+    <string name="desktop_backup_source_singbox">gespeichertes sing-box-Profil</string>
+    <string name="desktop_backup_source_routing">Routingregeln</string>
+    <string name="desktop_backup_source_warp">WARP-Profile</string>
+    <string name="desktop_backup_source_fptn">FPTN-Token</string>
+    <string name="desktop_backup_source_masque">MASQUE-Einstellungen</string>
+    <string name="desktop_backup_source_gfvpn">gfVPN-Einstellungen</string>
+    <string name="desktop_backup_source_byedpi">ByeDPI-Einstellungen</string>
+    <string name="desktop_backup_restored">Sicherung wiederhergestellt.</string>
+    <string name="desktop_backup_core_fptn">Einstellungen, WARP, FPTN und sing-box</string>
+    <string name="desktop_backup_core_legacy">Einstellungen, WARP und sing-box</string>
+    <string name="desktop_backup_applied">Wiederhergestellt: %1$s.</string>
+    <string name="desktop_backup_missing_gfvpn">Die Datei enthält keine gespeicherten gfVPN-Einstellungen. Die aktuellen gfVPN-Einstellungen bleiben unverändert.</string>
+    <string name="desktop_backup_absent">Fehlt in der Datei: %1$s.</string>
+    <string name="desktop_backup_none_selected">Die Datei enthält keine der ausgewählten Kategorien. Die aktuellen Einstellungen bleiben unverändert.</string>
+    <string name="desktop_backup_write_failed">Einstellungen konnten nicht geschrieben werden. Die bisherigen Einstellungen wurden beibehalten.</string>
+    <string name="desktop_backup_rollback_failed">Der Import wurde unterbrochen und die Änderungen wurden nur unvollständig rückgängig gemacht. Starten Sie die App neu und prüfen Sie die gespeicherten Einstellungen.</string>
+    <string name="desktop_backup_restore_failed">Sicherung konnte nicht wiederhergestellt werden. Prüfen Sie Datei und Passwort.</string>
+</resources>

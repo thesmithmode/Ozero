@@ -7,10 +7,13 @@ import java.security.SecureRandom
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.X509TrustManager
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -44,16 +47,27 @@ class DesktopSubscriptionClient(
         fetchCandidatePool(group, now, retainCached = false).capSubscriptionProfiles(emptySet())
 
     /** Only the caller about to commit the catalogue may consume the temporary bounded extra candidates. */
-    internal fun refreshCandidatePool(group: DesktopSubscriptionGroup, now: Long): DesktopSubscriptionGroup =
-        fetchCandidatePool(group, now, retainCached = true)
+    internal suspend fun refreshCandidatePool(group: DesktopSubscriptionGroup, now: Long): DesktopSubscriptionGroup =
+        suspendCancellableCoroutine { continuation ->
+            // The caller runs on IO. Cancellation must close the socket even during a blocking body read.
+            val active = AtomicReference<Call?>()
+            continuation.invokeOnCancellation { active.get()?.cancel() }
+            continuation.resumeWith(runCatching {
+                fetchCandidatePool(group, now, retainCached = true) { call ->
+                    active.set(call)
+                    if (!continuation.isActive) call.cancel()
+                }
+            })
+        }
 
     private fun fetchCandidatePool(
         group: DesktopSubscriptionGroup,
         now: Long,
         retainCached: Boolean,
+        onCall: (Call) -> Unit = {},
     ): DesktopSubscriptionGroup {
         requireSupportedUrl(group.url)
-        val (responseBody, userInfo) = fetch(group)
+        val (responseBody, userInfo) = fetch(group, onCall)
         val pool = convertProfiles(group, parseBeans(responseBody), retainCached)
         val info = SubscriptionInfoParser.parseQuota(userInfo)
         val usedBytes = info?.let {
@@ -78,10 +92,10 @@ class DesktopSubscriptionClient(
     }
 
     /** Downloads the bounded subscription body and its Subscription-Userinfo header. */
-    private fun fetch(group: DesktopSubscriptionGroup): Pair<String, String?> {
+    private fun fetch(group: DesktopSubscriptionGroup, onCall: (Call) -> Unit): Pair<String, String?> {
         var responseReceived = false
         try {
-            return fetchFollowingRedirects(group) { responseReceived = true }
+            return fetchFollowingRedirects(group, onCall) { responseReceived = true }
         } catch (failure: DesktopSubscriptionRefreshException) {
             throw failure
         } catch (failure: Exception) {
@@ -99,6 +113,7 @@ class DesktopSubscriptionClient(
 
     private fun fetchFollowingRedirects(
         group: DesktopSubscriptionGroup,
+        onCall: (Call) -> Unit,
         onResponse: () -> Unit,
     ): Pair<String, String?> {
         var request = Request.Builder()
@@ -112,6 +127,7 @@ class DesktopSubscriptionClient(
         while (true) {
             val client = if (redirects == 0 && allowInitialInsecure) insecureClient else secureClient
             val call = client.newCall(request)
+            onCall(call)
             call.timeout().deadlineNanoTime(deadline)
             call.execute().use { response ->
                 onResponse()

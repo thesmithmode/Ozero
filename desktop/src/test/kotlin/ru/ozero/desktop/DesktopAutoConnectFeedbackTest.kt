@@ -8,13 +8,13 @@ import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator.Result
 internal class DesktopAutoConnectFeedbackTest {
     @Test
     fun `exhausted attempts retain the actual failure`() {
-        assertEquals("Не удалось подключиться: Нет сети", autoConnectFeedback(Result.Exhausted("Нет сети"), null))
+        assertEquals("Не удалось подключиться: Нет сети", autoConnectFeedback(Result.Exhausted("Нет сети"), null)?.render("ru"))
     }
 
     @Test
     fun `cancel and success are silent but incomplete attempts and cleanup failures are visible`() {
         fun feedback(result: Result?, failure: Throwable? = null) =
-            autoConnectFeedback(result, failure)
+            autoConnectFeedback(result, failure)?.render("ru")
 
         assertNull(feedback(Result.Cancelled))
         assertNull(feedback(Result.Connected("WARP")))

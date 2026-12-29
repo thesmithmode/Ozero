@@ -1,0 +1,16 @@
+<resources>
+    <string name="desktop_subscription_source">Abonnementquelle</string>
+    <string name="desktop_subscription_list_limit">(Listenlimit)</string>
+    <string name="desktop_subscription_server_count">Server: %1$d</string>
+    <string name="desktop_subscription_updated">Aktualisiert</string>
+    <string name="desktop_subscription_cached_warning">Vorherige Daten werden angezeigt, da die Serveraktualisierung fehlgeschlagen ist.</string>
+    <string name="desktop_subscription_attempt_success">erfolgreich</string>
+    <string name="desktop_subscription_attempt_failure">fehlgeschlagen</string>
+    <string name="desktop_subscription_last_check">Letzte Prüfung</string>
+    <string name="desktop_subscription_expiry">Abonnement läuft ab</string>
+    <string name="desktop_subscription_no_expiry">Kein Ablaufdatum für das Abonnement angegeben.</string>
+    <string name="desktop_subscription_tls_retry">Ohne Zertifikatsprüfung erneut versuchen</string>
+    <string name="desktop_subscription_tls_disabled">TLS-Zertifikat nicht prüfen</string>
+    <string name="desktop_subscription_quota_left">%1$d MB verbleibend</string>
+    <string name="desktop_subscription_quota_used">%1$d MB verbraucht</string>
+</resources>

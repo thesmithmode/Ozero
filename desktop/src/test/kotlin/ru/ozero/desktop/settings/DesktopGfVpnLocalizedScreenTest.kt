@@ -27,6 +27,40 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 @OptIn(ExperimentalTestApi::class)
 internal class DesktopGfVpnLocalizedScreenTest {
     @Test
+    fun `Spanish source cards and consent dialogs keep the selected language`() = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme(languageTag = "es") {
+                Box(Modifier.size(700.dp, 900.dp)) {
+                    DesktopGfVpnSettingsScreen(
+                        settings = GfVpnV2Settings(subscriptionUrls = listOf("https://example.org/list")),
+                        nodes = emptyList(),
+                        latencies = emptyMap(),
+                        autoEnabled = false,
+                        feedback = DesktopGfVpnScreenFeedback(),
+                        state = DesktopVpnController.State.STOPPED,
+                        actions = DesktopGfVpnActions(onLoadCyberportalPacks = {}),
+                        advanced = true,
+                    )
+                }
+            }
+        }
+        gfVpnText("Ver paquetes de Cyberportal").performClick()
+        onNodeWithText("Cargar catálogo").assertExists()
+        onNodeWithText("Cancelar").performClick()
+        gfVpnText("Cargar lista de Pawdroid").performClick()
+        onNodeWithText("¿Actualizar todas las fuentes de gfVPN?").assertExists()
+        onNodeWithText("Actualizar todo").assertExists()
+    }
+
+    @Test
+    fun `a pending connection can be cancelled in every supported language`() {
+        DesktopStrings.SUPPORTED_TAGS.filter(String::isNotEmpty).forEach { tag ->
+            val start = desktopGfVpnPresentation(DesktopVpnController.State.STARTING, tag, canCancelStart = true)
+            assertEquals(DesktopStrings.get("singbox_cancel", tag), start.label)
+        }
+    }
+
+    @Test
     fun `selecting English changes the actual server screen and keeps the missing-profile gate`() = runComposeUiTest {
         setContent {
             OzeroDesktopTheme(languageTag = "en") {

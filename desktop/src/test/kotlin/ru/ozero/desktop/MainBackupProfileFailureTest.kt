@@ -16,6 +16,7 @@ internal class MainBackupProfileFailureTest : MainDesktopActionFixture() {
         Files.writeString(file, "{broken")
         var dialogs = 0
         with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
             backupDialogLauncher = object : DesktopBackupDialogLauncher {
                 override fun chooseBackupFile(save: Boolean): File? {
                     dialogs++

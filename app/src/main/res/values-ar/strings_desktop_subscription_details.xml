@@ -1,0 +1,16 @@
+<resources>
+    <string name="desktop_subscription_source">مصدر الاشتراك</string>
+    <string name="desktop_subscription_list_limit">(حد القائمة)</string>
+    <string name="desktop_subscription_server_count">الخوادم: %1$d</string>
+    <string name="desktop_subscription_updated">آخر تحديث</string>
+    <string name="desktop_subscription_cached_warning">تُعرض البيانات السابقة لتعذر تحديث الخوادم.</string>
+    <string name="desktop_subscription_attempt_success">ناجح</string>
+    <string name="desktop_subscription_attempt_failure">فشل</string>
+    <string name="desktop_subscription_last_check">آخر فحص</string>
+    <string name="desktop_subscription_expiry">انتهاء الاشتراك</string>
+    <string name="desktop_subscription_no_expiry">لم يُحدد تاريخ انتهاء الاشتراك.</string>
+    <string name="desktop_subscription_tls_retry">إعادة المحاولة دون التحقق من الشهادة</string>
+    <string name="desktop_subscription_tls_disabled">عدم التحقق من شهادة TLS</string>
+    <string name="desktop_subscription_quota_left">المتبقي %1$d ميغابايت</string>
+    <string name="desktop_subscription_quota_used">المستخدم %1$d ميغابايت</string>
+</resources>

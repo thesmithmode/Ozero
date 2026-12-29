@@ -162,7 +162,7 @@ internal val DesktopAppState.recordDesktopEvent: (DesktopLogStore.Level, String,
         } catch (failure: Exception) {
             DesktopApplicationExceptionLogging.recordCaught("Desktop", "Write diagnostic event", failure)
             withContext(Dispatchers.Main) {
-                desktopLogError = "Не удалось сохранить журнал на этом устройстве."
+                logErrorMessage.setResource("desktop_logs_write_failed")
             }
         }
     }
@@ -180,7 +180,7 @@ internal val DesktopAppState.recordDesktopFailure: (String, String, Throwable) -
         } catch (failure: Exception) {
             DesktopApplicationExceptionLogging.recordCaught("Desktop", "Write diagnostic failure", failure)
             withContext(Dispatchers.Main) {
-                desktopLogError = "Не удалось сохранить журнал на этом устройстве."
+                logErrorMessage.setResource("desktop_logs_write_failed")
             }
         }
     }
@@ -197,7 +197,7 @@ internal val DesktopAppState.refreshDesktopLogs: () -> Unit get() = {
         } catch (failure: Exception) {
             DesktopApplicationExceptionLogging.recordCaught("Desktop", "Read diagnostics", failure)
             withContext(Dispatchers.Main) {
-                desktopLogError = "Не удалось прочитать журнал на этом устройстве."
+                logErrorMessage.setResource("desktop_logs_read_failed")
             }
         }
     }
@@ -214,7 +214,7 @@ internal val DesktopAppState.clearDesktopLogs: () -> Unit get() = {
         } catch (failure: Exception) {
             DesktopApplicationExceptionLogging.recordCaught("Desktop", "Clear diagnostics", failure)
             withContext(Dispatchers.Main) {
-                desktopLogError = "Не удалось очистить журнал на этом устройстве."
+                logErrorMessage.setResource("desktop_logs_clear_failed")
             }
         }
     }
@@ -343,7 +343,7 @@ internal suspend fun DesktopAppState.persistRegisteredWarpProfile(
     }
     val slot = existing ?: run {
         if (currentProfiles.size >= MAX_DESKTOP_WARP_PROFILES) {
-            throw IllegalStateException("Достигнут лимит сохранённых WARP-профилей.")
+            throw WarpProfileLimitException()
         }
         DesktopWarpProfileSlot(
             name = nextDesktopWarpProfileSlotName(currentProfiles),
@@ -391,6 +391,14 @@ internal fun DesktopAppState.finishWarpRegistration() {
     warpCooldownRemainingMs = warpAutoConfig.remainingCooldownMs()
 }
 
+internal class WarpProfileLimitException : IllegalStateException("Достигнут лимит сохранённых WARP-профилей.")
+
+internal fun warpRegistrationErrorKey(failure: Throwable, publicGenerator: Boolean): String = when {
+    failure is WarpProfileLimitException -> "desktop_operation_warp_limit"
+    publicGenerator -> "desktop_operation_warp_public_registration_failed"
+    else -> "desktop_operation_warp_registration_failed"
+}
+
 internal val DesktopAppState.generateWarpProfile: () -> Unit get() = {
     if (warpCatalogUsable() && !warpRegistrationInProgress && warpCooldownRemainingMs == 0L) {
         beginWarpRegistration()
@@ -402,8 +410,7 @@ internal val DesktopAppState.generateWarpProfile: () -> Unit get() = {
             } catch (failure: Exception) {
                 recordDesktopFailure("WARP", "Profile registration failed", failure)
                 DesktopApplicationExceptionLogging.recordCaught("Desktop", "Generate WARP profile", failure)
-                warpProfileError = failure.message?.takeIf { it.startsWith("Достигнут лимит") }
-                    ?: "Не удалось получить WARP-конфигурацию. Источники недоступны или вернули неверный профиль."
+                warpProfileErrorMessage.setResource(warpRegistrationErrorKey(failure, false))
             }
         }
         warpRegistrationJob = registration
@@ -430,8 +437,7 @@ internal val DesktopAppState.generateWarpProfileFromCyberportal: (DesktopWarpGen
                 } catch (failure: Exception) {
                     recordDesktopFailure("WARP", "Public profile generation failed", failure)
                     DesktopApplicationExceptionLogging.recordCaught("Desktop", "Generate public WARP profile", failure)
-                    warpProfileError = failure.message?.takeIf { it.startsWith("Достигнут лимит") }
-                        ?: "Не удалось получить WARP-конфигурацию от публичного генератора."
+                    warpProfileErrorMessage.setResource(warpRegistrationErrorKey(failure, true))
                 }
             }
             warpRegistrationJob = registration
@@ -453,7 +459,7 @@ internal fun DesktopAppState.startSingboxProfileImport(
     read: (File) -> SingboxDesktopProfile = { SingboxDesktopProfile.read(it.toPath()) },
 ) {
     if (singboxProfileImportJob?.isActive == true || singboxProfileChangeBlocked()) return
-    val file = ui.chooseSingboxProfileFile() ?: return
+    val file = ui.chooseSingboxProfileFile(userPreferences.languageTag) ?: return
     if (singboxProfileImportJob?.isActive == true || singboxProfileChangeBlocked()) return
     val originalProfile = profile
     val originalSelection = userPreferences.singboxSelectionId

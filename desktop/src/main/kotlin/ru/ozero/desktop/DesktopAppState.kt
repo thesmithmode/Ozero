@@ -162,6 +162,7 @@ internal class DesktopAppState(
     var onboarding by run { mutableStateOf(initialOnboarding) }
     val preferencesStore = run { DesktopPreferencesStore() }
     val autoHistory = DesktopAutoHistory()
+    var physicalNetwork: () -> List<String>? = { DesktopPhysicalNetworkFingerprint.currentForPolicy() }
     private fun <T> invalidatingConfigState(
         initial: T,
         changed: (T, T) -> Boolean = { old, new -> old != new },
@@ -213,8 +214,12 @@ internal class DesktopAppState(
     var settingsDestination by navigationState.settingsDestinationState
     val singboxProfileStore = DesktopSingboxProfileStore()
     val singboxAutomaticCatalog = DesktopSingboxAutomaticCatalog()
+    val singboxCandidateMemory = DesktopSingboxCandidateMemory {
+        autoHistory.identity(physicalNetwork())
+    }
     var singboxImportError by run { mutableStateOf<String?>(null) }
-    var profileError by run { mutableStateOf<String?>(null) }
+    val profileErrorMessage = DesktopLocalizedMessageState { userPreferences.languageTag }
+    var profileError by profileErrorMessage
     var homeDismissedFailure by run { mutableStateOf(false) }
     var handoverPrompt by run { mutableStateOf<DesktopRouteConflictPrompt?>(null) }
 
@@ -263,13 +268,16 @@ internal class DesktopAppState(
     // Endpoint-based selection IDs survive edits; Save must reflect the committed config, not just the endpoint.
     var persistedLocalSingboxProfile by mutableStateOf(profile?.takeIf { userPreferences.isLocalSingboxSelection() })
     var refreshingSubscriptionId by run { mutableStateOf<String?>(null) }
+    var subscriptionRefreshJob by mutableStateOf<Job?>(null)
 
     // A failed catalogue write cannot persist its attempt time; keep a bounded session-only retry guard.
     val unpersistedSubscriptionAttempts = mutableMapOf<String, Long>()
     var subscriptionCatalogCommitting by mutableStateOf(false)
-    var subscriptionError by run {
-        mutableStateOf(if (loadedSubscriptionGroups.isFailure) "Не удалось загрузить подписки sing-box." else null)
+    val subscriptionErrorMessage = DesktopLocalizedMessageState { userPreferences.languageTag }.apply {
+        if (loadedSubscriptionGroups.isFailure) setResource("desktop_action_subscriptions_load")
     }
+    var subscriptionError by subscriptionErrorMessage
+    val backgroundRefreshError = DesktopLocalizedMessageState { userPreferences.languageTag }
     var manualImportErrorKey by mutableStateOf<String?>(null)
     val subscriptionClient = run { factories.subscriptionClient() }
     var singboxProbeJob: Job? = null
@@ -281,13 +289,15 @@ internal class DesktopAppState(
     )
     var singboxProbePendingIds by mutableStateOf(emptySet<String>())
     var singboxProbeTotal by mutableIntStateOf(0)
-    var singboxProbeError by mutableStateOf<String?>(null)
+    val singboxProbeErrorMessage = DesktopLocalizedMessageState { userPreferences.languageTag }
+    var singboxProbeError by singboxProbeErrorMessage
     var singboxProbeIpv6 by mutableStateOf<Boolean?>(null)
     var singboxProbeGeneration = 0L
 
     val desktopIpInfoProvider = run { DesktopIpInfoProvider() }
     val autoStartManager = run { DesktopAutoStartManager() }
-    var autoStartError by run { mutableStateOf<String?>(null) }
+    val autoStartErrorMessage = DesktopLocalizedMessageState { userPreferences.languageTag }
+    var autoStartError by autoStartErrorMessage
     val autoConnectAtLaunch = run { !initialOnboarding && userPreferences.autoConnect }
     var autoConnectStartupHandled by run { mutableStateOf(false) }
     var splitTunnelError by run { mutableStateOf<String?>(null) }
@@ -312,9 +322,10 @@ internal class DesktopAppState(
     var masqueSettings: DesktopMasqueSettings by
         invalidatingConfigState(loadedMasqueSettings.getOrDefault(DesktopMasqueSettings()))
     var masqueBusy by run { mutableStateOf(false) }
-    var masqueError by run {
-        mutableStateOf(if (loadedMasqueSettings.isFailure) "Не удалось загрузить MASQUE-профиль." else null)
+    val masqueErrorMessage = DesktopLocalizedMessageState { userPreferences.languageTag }.apply {
+        if (loadedMasqueSettings.isFailure) setResource("desktop_engine_masque_load")
     }
+    var masqueError by masqueErrorMessage
     val fptnTokenStore = run { DesktopFptnTokenStore() }
     val loadedFptnToken = run { runCatching { fptnTokenStore.load() } }
     var fptnRawToken: String? by invalidatingConfigState(loadedFptnToken.getOrNull()?.rawToken)
@@ -355,19 +366,21 @@ internal class DesktopAppState(
     var gfVpnPublicPacks by run { mutableStateOf<List<GfVpnCyberportalPack>>(emptyList()) }
     var gfVpnPublicPacksLoading by run { mutableStateOf(false) }
     var gfVpnAutoRefreshPending by mutableStateOf(false)
-    var gfVpnAutoRefreshError by mutableStateOf<String?>(null)
+    val gfVpnAutoRefreshErrorMessage = DesktopLocalizedMessageState { userPreferences.languageTag }
+    var gfVpnAutoRefreshError by gfVpnAutoRefreshErrorMessage
     var gfVpnLastAutoRefreshAttemptMs = 0L
-    var gfVpnMessage by run { mutableStateOf<String?>(null) }
-    var gfVpnError by run {
-        mutableStateOf(if (loadedGfVpnSettings.isFailure) "Не удалось загрузить настройки gfVPN." else null)
+    val gfVpnStatusMessage = DesktopLocalizedMessageState { userPreferences.languageTag }
+    var gfVpnMessage by gfVpnStatusMessage
+    val gfVpnErrorMessage = DesktopLocalizedMessageState { userPreferences.languageTag }.apply {
+        if (loadedGfVpnSettings.isFailure) setResource("desktop_engine_gfvpn_load")
     }
+    var gfVpnError by gfVpnErrorMessage
     var preferredWarpProfileId by run { mutableStateOf(savedWarpProfileId) }
     var warpImportSuccessCount by mutableStateOf(0)
-    var warpProfileError by run {
-        mutableStateOf(
-            if (loadedWarpProfiles.isFailure) "Не удалось загрузить сохранённые WARP-профили." else null,
-        )
-    }
+    val warpProfileErrorMessage = DesktopLocalizedMessageState(
+        if (loadedWarpProfiles.isFailure) "Не удалось загрузить сохранённые WARP-профили." else null,
+    ) { userPreferences.languageTag }
+    var warpProfileError by warpProfileErrorMessage
     val warpAutoConfig = run { DesktopWarpAutoConfig() }
     val warpFirstConnect = run { DesktopWarpFirstConnect(warpAutoConfig) }
     var fptnTokenImportJob: Job? = null
@@ -381,8 +394,10 @@ internal class DesktopAppState(
     var warpRegistrationJob by run { mutableStateOf<Job?>(null) }
     val warpFirstConnectCancellation = run { AtomicReference<AtomicBoolean?>(null) }
     val warpFirstConnectRegistration = run { AtomicReference<Job?>(null) }
-    var profileSaveError by run { mutableStateOf<String?>(null) }
-    var ipv6SaveError by run { mutableStateOf<String?>(null) }
+    val profileSaveErrorMessage = DesktopLocalizedMessageState { userPreferences.languageTag }
+    var profileSaveError by profileSaveErrorMessage
+    val ipv6SaveErrorMessage = DesktopLocalizedMessageState { userPreferences.languageTag }
+    var ipv6SaveError by ipv6SaveErrorMessage
     var operaServerList by run { mutableStateOf(OperaDesktopServerListState()) }
     var operaServerListJob by run { mutableStateOf<Job?>(null) }
     val operaServerListGeneration = run { AtomicLong() }
@@ -393,15 +408,17 @@ internal class DesktopAppState(
     val desktopIpMetadataLookup = run { AtomicReference<DesktopIpMetadataLookup?>(null) }
     var proxyConnectionSnapshot by run { mutableStateOf(policyRuntime.snapshot()) }
     var byeDpiState by run { mutableStateOf(byeDpiRuntime.state) }
-    var byeDpiFailure by run { mutableStateOf<String?>(byeDpiRuntime.failure?.message) }
+    val byeDpiFailureMessage = DesktopLocalizedMessageState(byeDpiRuntime.failure?.message) { userPreferences.languageTag }
+    var byeDpiFailure by byeDpiFailureMessage
     var byeDpiOperationPending by run { mutableStateOf(false) }
     val byeDpiSettingsStore = run { DesktopByeDpiSettingsStore() }
     val loadedByeDpiSettings = run { runCatching { byeDpiSettingsStore.load() } }
     var byeDpiSettings: DesktopByeDpiSettings by
         invalidatingConfigState(loadedByeDpiSettings.getOrDefault(DesktopByeDpiSettings()))
-    var byeDpiSettingsError by run {
-        mutableStateOf(if (loadedByeDpiSettings.isFailure) "Не удалось загрузить параметры ByeDPI." else null)
+    val byeDpiSettingsErrorMessage = DesktopLocalizedMessageState { userPreferences.languageTag }.apply {
+        if (loadedByeDpiSettings.isFailure) setResource("desktop_pref_byedpi_load")
     }
+    var byeDpiSettingsError by byeDpiSettingsErrorMessage
     var connectProgress by mutableStateOf<DesktopConnectProgress?>(null)
     var autoConnectPending by run { mutableStateOf(false) }
     var homeFailureCleanupComplete by mutableStateOf(false)
@@ -423,12 +440,16 @@ internal class DesktopAppState(
     }
     var fptnSni by run { mutableStateOf(userPreferences.fptnSniDomain) }
     var fptnSniDraft by run { mutableStateOf(userPreferences.fptnSniDomain) }
-    var fptnSniError by run { mutableStateOf<String?>(null) }
-    var fptnConnectionError by run { mutableStateOf<String?>(null) }
-    var fptnImportError by run {
-        mutableStateOf(if (loadedFptnToken.isFailure) "Не удалось загрузить сохранённый FPTN-токен." else null)
+    val fptnSniErrorMessage = DesktopLocalizedMessageState { userPreferences.languageTag }
+    var fptnSniError by fptnSniErrorMessage
+    val fptnConnectionErrorMessage = DesktopLocalizedMessageState { userPreferences.languageTag }
+    var fptnConnectionError by fptnConnectionErrorMessage
+    val fptnImportErrorMessage = DesktopLocalizedMessageState { userPreferences.languageTag }.apply {
+        if (loadedFptnToken.isFailure) setResource("desktop_engine_fptn_load")
     }
-    var fptnServerPreferenceError by run { mutableStateOf<String?>(null) }
+    var fptnImportError by fptnImportErrorMessage
+    val fptnServerPreferenceErrorMessage = DesktopLocalizedMessageState { userPreferences.languageTag }
+    var fptnServerPreferenceError by fptnServerPreferenceErrorMessage
     val coroutineExceptionHandler = run {
         DesktopApplicationExceptionLogging.coroutineExceptionHandler(desktopLogStore)
     }
@@ -437,8 +458,10 @@ internal class DesktopAppState(
     var desktopLogEntries by run {
         mutableStateOf(runCatching { desktopLogStore.readRecent() }.getOrDefault(emptyList()))
     }
-    var desktopLogError by run { mutableStateOf<String?>(null) }
-    var desktopLogActionMessage by run { mutableStateOf<String?>(null) }
+    val logErrorMessage = DesktopLocalizedMessageState { userPreferences.languageTag }
+    var desktopLogError by logErrorMessage
+    val logActionMessage = DesktopLocalizedMessageState { userPreferences.languageTag }
+    var desktopLogActionMessage by logActionMessage
     val initialTrafficHistory = run { runCatching { desktopTrafficStatsStore.loadForPublication() } }
     var lastPublishedTrafficHistoryRevision = initialTrafficHistory.getOrNull()?.revision ?: 0L
     var desktopTrafficSessions by run {
@@ -448,7 +471,8 @@ internal class DesktopAppState(
         mutableStateOf(if (initialTrafficHistory.isFailure) "Не удалось загрузить историю статистики." else null)
     }
     var liveTraffic by run { mutableStateOf(DesktopLiveTraffic.EMPTY) }
-    var desktopBackupMessage by run { mutableStateOf<String?>(null) }
+    val backupMessage = DesktopLocalizedMessageState { userPreferences.languageTag }
+    var desktopBackupMessage by backupMessage
     var desktopBackupBusy by run { mutableStateOf(false) }
     var desktopBackupRestoring by run { mutableStateOf(false) }
     var desktopBackupRecoveryRequired by run { mutableStateOf(false) }

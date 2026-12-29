@@ -1,0 +1,16 @@
+<resources>
+    <string name="desktop_subscription_source">सदस्यता का स्रोत</string>
+    <string name="desktop_subscription_list_limit">(सूची की सीमा)</string>
+    <string name="desktop_subscription_server_count">सर्वर: %1$d</string>
+    <string name="desktop_subscription_updated">अपडेट किया गया</string>
+    <string name="desktop_subscription_cached_warning">सर्वर अपडेट विफल होने के कारण पिछला डेटा दिखाया जा रहा है।</string>
+    <string name="desktop_subscription_attempt_success">सफल</string>
+    <string name="desktop_subscription_attempt_failure">विफल</string>
+    <string name="desktop_subscription_last_check">पिछली जाँच</string>
+    <string name="desktop_subscription_expiry">सदस्यता समाप्ति</string>
+    <string name="desktop_subscription_no_expiry">सदस्यता समाप्ति की तारीख नहीं दी गई है।</string>
+    <string name="desktop_subscription_tls_retry">प्रमाणपत्र जाँचे बिना पुनः प्रयास करें</string>
+    <string name="desktop_subscription_tls_disabled">TLS प्रमाणपत्र की जाँच न करें</string>
+    <string name="desktop_subscription_quota_left">%1$d MB शेष</string>
+    <string name="desktop_subscription_quota_used">%1$d MB उपयोग हुआ</string>
+</resources>

@@ -1,0 +1,16 @@
+<resources>
+    <string name="desktop_subscription_source">订阅来源</string>
+    <string name="desktop_subscription_list_limit">（列表上限）</string>
+    <string name="desktop_subscription_server_count">服务器：%1$d</string>
+    <string name="desktop_subscription_updated">更新时间</string>
+    <string name="desktop_subscription_cached_warning">服务器刷新失败，正在显示上次加载的数据。</string>
+    <string name="desktop_subscription_attempt_success">成功</string>
+    <string name="desktop_subscription_attempt_failure">失败</string>
+    <string name="desktop_subscription_last_check">上次检查</string>
+    <string name="desktop_subscription_expiry">订阅到期时间</string>
+    <string name="desktop_subscription_no_expiry">未指定订阅到期时间。</string>
+    <string name="desktop_subscription_tls_retry">不验证证书并重试</string>
+    <string name="desktop_subscription_tls_disabled">不验证 TLS 证书</string>
+    <string name="desktop_subscription_quota_left">剩余 %1$d MB</string>
+    <string name="desktop_subscription_quota_used">已使用 %1$d MB</string>
+</resources>

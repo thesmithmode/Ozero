@@ -39,6 +39,7 @@ import ru.ozero.app.ui.settings.engines.SingboxMainProfile
 import ru.ozero.app.ui.settings.engines.SingboxMainScreen
 import ru.ozero.app.ui.settings.engines.SingboxMainState
 import ru.ozero.app.ui.settings.engines.singboxChainPresentation
+import ru.ozero.app.ui.settings.engines.singboxChainLabels
 import ru.ozero.app.ui.settings.engines.singboxCurrentServer
 import ru.ozero.app.ui.settings.engines.singboxLatencyText
 import ru.ozero.app.ui.settings.engines.toSingboxProfileDisplay
@@ -184,7 +185,6 @@ private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
     state.pinnedProfile?.let { profiles[it.id] = it }
     val chainPresentation = singboxChainPresentation(
         state.allProfiles, { it.id }, state.selectedProfileId, state.chainProfileIds,
-        blockingMissingIds = state.unavailableChainNames.keys,
     ).withEligibleAndroidAdditions()
     return SingboxMainState(
         groups = singboxMainGroups(state),
@@ -197,9 +197,12 @@ private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
             }
         },
         chain = chainPresentation.chain.mapIndexed { index, item ->
-            SingboxMainChainEntry(
-                item.id.toString(), item.profile?.name ?: state.unavailableChainNames.getValue(item.id),
+            val (name, step) = singboxChainLabels(
+                item.profile?.name, state.unavailableChainNames[item.id], item.id.toString(),
                 stringResource(R.string.singbox_chain_step, index + 1),
+            )
+            SingboxMainChainEntry(
+                item.id.toString(), name, step,
                 enabled = chainPresentation.canReorder,
                 removeEnabled = true,
                 testTagPrefix = "android-singbox-chain-${item.id}-",

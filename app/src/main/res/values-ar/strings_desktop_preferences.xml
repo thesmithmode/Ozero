@@ -1,0 +1,27 @@
+<resources>
+    <string name="desktop_pref_language">تعذّر حفظ لغة الواجهة.</string>
+    <string name="desktop_pref_auto_order">تعذّر حفظ ترتيب الوضع التلقائي.</string>
+    <string name="desktop_pref_opera_auto">تعذّر حفظ أولوية Opera في الوضع التلقائي.</string>
+    <string name="desktop_pref_opera">تعذّر حفظ إعدادات Opera Proxy.</string>
+    <string name="desktop_pref_ur_mode">تعذّر حفظ إعدادات وضع URnetwork.</string>
+    <string name="desktop_pref_ur_region">تعذّر حفظ منطقة URnetwork.</string>
+    <string name="ur_mode_save_failed">تعذّر حفظ إعدادات الوضع.</string>
+    <string name="ur_location_save_failed">تعذّر حفظ المنطقة.</string>
+    <string name="desktop_pref_probe">تعذّر حفظ مهلة فحص sing-box.</string>
+    <string name="desktop_pref_byedpi_load">تعذّر تحميل إعدادات ByeDPI.</string>
+    <string name="desktop_pref_byedpi_save">تعذّر حفظ إعدادات ByeDPI.</string>
+    <string name="desktop_login_save">تعذّر حفظ إعداد التشغيل عند تسجيل الدخول.</string>
+    <string name="desktop_login_enable">تعذّر تفعيل تشغيل Ozero عند تسجيل الدخول.</string>
+    <string name="desktop_login_disable">تعذّر إكمال تعطيل التشغيل التلقائي لتطبيق Ozero.</string>
+    <string name="desktop_login_retry">تعذّر إكمال تعطيل التشغيل التلقائي. سيعيد Ozero التحقق عند بدء التشغيل.</string>
+    <string name="desktop_login_changed">تغيّر إدخال التشغيل التلقائي لتطبيق Ozero. لم تتم إزالته.</string>
+    <string name="desktop_login_changed_auto">تغيّر إدخال التشغيل التلقائي لتطبيق Ozero. لم تتم إزالته تلقائيًا.</string>
+    <string name="desktop_login_restore">تعذّر استعادة الإعداد السابق للتشغيل عند تسجيل الدخول.</string>
+    <string name="desktop_login_intent">تغيّر طلب تعطيل التشغيل التلقائي.</string>
+    <string name="desktop_login_mismatch">التشغيل عند تسجيل الدخول غير مسجّل لهذه النسخة المثبّتة من Ozero. تحقّق من إعدادات بدء تشغيل النظام.</string>
+    <string name="desktop_login_package">للتشغيل عند تسجيل الدخول، ثبّت حزمة Ozero لنظام Windows أو Linux.</string>
+    <string name="desktop_login_platform">التشغيل عند تسجيل الدخول مدعوم فقط على Windows وLinux.</string>
+    <string name="desktop_login_windows">لا يدير هذا التطبيق إدخال Ozero في مفتاح Run في Windows.</string>
+    <string name="desktop_login_xdg_exists">يوجد بالفعل إدخال تشغيل تلقائي غير مُدار لتطبيق Ozero في XDG.</string>
+    <string name="desktop_login_xdg_unmanaged">لا يدير هذا التطبيق إدخال التشغيل التلقائي لتطبيق Ozero في XDG.</string>
+</resources>

@@ -55,10 +55,18 @@ data class GfVpnV2Settings(
     override fun toString(): String = "GfVpnV2Settings(<redacted>)"
 }
 
+sealed interface GfVpnRefreshError {
+    data class InvalidAddress(val index: Int) : GfVpnRefreshError
+    data class HttpsRequired(val index: Int) : GfVpnRefreshError
+    data class Subscription(val index: Int) : GfVpnRefreshError
+    data object Backend : GfVpnRefreshError
+    data class CacheLimit(val dropped: Int) : GfVpnRefreshError
+}
+
 /** Result of refreshing subscriptions and get_config. Failed sources keep their previous nodes. */
 data class GfVpnRefreshResult(
     val settings: GfVpnV2Settings,
-    val errors: List<String>,
+    val errors: List<GfVpnRefreshError>,
     internal val failedSources: Set<String> = emptySet(),
 ) {
     // Source URLs may embed credentials; never include them in diagnostic stringification.
@@ -160,7 +168,7 @@ class GfVpnV2Catalog(
         )
     }
 
-    private data class SourceRefresh(val links: List<GfVpnCachedLink>, val error: String? = null)
+    private data class SourceRefresh(val links: List<GfVpnCachedLink>, val error: GfVpnRefreshError? = null)
 
     /** Load at most four sources concurrently, preserving configuration order and cancelling all on stop. */
     private fun refreshSources(
@@ -209,9 +217,12 @@ class GfVpnV2Catalog(
         checkRefreshCancelled()
         val cached = { settings.cachedLinks.filter { it.source == source } }
         if (source != BACKEND) {
-            val validation = runCatching { GfVpnSources.requireHttpUri(source.removePrefix(SUBSCRIPTION)) }
-            if (validation.isFailure) {
-                return SourceRefresh(cached(), "Подписка ${index + 1}: ${validation.exceptionOrNull()?.message}")
+            try {
+                GfVpnSources.requireHttpUri(source.removePrefix(SUBSCRIPTION))
+            } catch (_: GfVpnSources.HttpsRequired) {
+                return SourceRefresh(cached(), GfVpnRefreshError.HttpsRequired(index + 1))
+            } catch (_: IllegalArgumentException) {
+                return SourceRefresh(cached(), GfVpnRefreshError.InvalidAddress(index + 1))
             }
         }
         return try {
@@ -221,8 +232,8 @@ class GfVpnV2Catalog(
             throw cancelled
         } catch (_: Exception) {
             checkRefreshCancelled()
-            val label = if (source == BACKEND) "get_config" else "Подписка ${index + 1}"
-            SourceRefresh(cached(), "$label: не удалось загрузить серверы")
+            val reason = if (source == BACKEND) GfVpnRefreshError.Backend else GfVpnRefreshError.Subscription(index + 1)
+            SourceRefresh(cached(), reason)
         }
     }
 

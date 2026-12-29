@@ -1,0 +1,33 @@
+<resources>
+    <string name="desktop_singbox_local_profile">स्थानीय प्रोफ़ाइल</string>
+    <string name="desktop_singbox_local_unavailable">स्थानीय प्रोफ़ाइल उपलब्ध नहीं है।</string>
+    <string name="desktop_singbox_selected_unavailable">पहले चुनी गई sing-box प्रोफ़ाइल उपलब्ध नहीं है। JSON आयात करें या सदस्यता का सर्वर चुनें।</string>
+    <string name="desktop_singbox_status">स्थिति</string>
+    <string name="desktop_singbox_refresh_all">सभी सदस्यताएँ अपडेट हो रही हैं…</string>
+    <string name="desktop_singbox_refresh_auto">सदस्यताएँ अपने आप अपडेट हो रही हैं…</string>
+    <string name="desktop_singbox_chain_primary">श्रृंखला बनाने से पहले सदस्यता की मुख्य प्रोफ़ाइल चुनें।</string>
+    <string name="desktop_singbox_chain_limit">%1$d नोड की सीमा पूरी हो गई है।</string>
+    <string name="desktop_singbox_chain_missing">कुछ नोड अब सदस्यताओं में नहीं हैं। मार्ग बदलने के लिए सदस्यता अपडेट करें या उन्हें स्पष्ट रूप से हटाएँ।</string>
+    <string name="desktop_singbox_save_subscription">सदस्यता सहेजें</string>
+    <string name="desktop_singbox_source_changed">सदस्यता बदल गई है या हटा दी गई है। संपादन रद्द करें और स्रोत फिर से खोलें।</string>
+    <string name="desktop_singbox_delete_source">स्रोत “%1$s” और उसके सहेजे गए सर्वर हटाए जाएँगे।</string>
+    <string name="desktop_singbox_tls_title">TLS सत्यापन बंद करें?</string>
+    <string name="desktop_singbox_tls_warning">स्रोत के प्रमाणपत्र का सत्यापन नहीं हो सका। केवल इस URL पर भरोसा होने पर आगे बढ़ें। सदस्यता सर्वर तक का ट्रैफ़िक बीच में रोका जा सकता है।</string>
+    <string name="desktop_singbox_tls_confirm">भरोसा करें और फिर प्रयास करें</string>
+    <string name="desktop_singbox_unavailable_node">अनुपलब्ध नोड %1$d</string>
+    <string name="desktop_singbox_details">विवरण</string>
+    <string name="desktop_singbox_move_up">ऊपर ले जाएँ</string>
+    <string name="desktop_singbox_move_down">नीचे ले जाएँ</string>
+    <string name="desktop_singbox_auto_disable">स्वचालित अपडेट बंद करें</string>
+    <string name="desktop_singbox_auto_enable">स्वचालित अपडेट चालू करें</string>
+    <string name="desktop_singbox_selection_saved">चयन सहेजा गया</string>
+    <string name="desktop_singbox_save_selected">चुनी गई प्रोफ़ाइल सहेजें</string>
+    <string name="desktop_singbox_export">JSON प्रोफ़ाइल निर्यात करें</string>
+    <string name="desktop_singbox_export_error">प्रोफ़ाइल निर्यात नहीं हो सकी। उपलब्ध स्थान चुनें और फिर प्रयास करें।</string>
+    <string name="desktop_singbox_export_done">JSON प्रोफ़ाइल निर्यात हो गई।</string>
+    <string name="desktop_singbox_export_title">sing-box प्रोफ़ाइल निर्यात करें?</string>
+    <string name="desktop_singbox_export_warning">JSON फ़ाइल में सर्वर पते और प्रमाणीकरण डेटा है। इसे सुरक्षित स्थान पर रखें।</string>
+    <string name="desktop_singbox_choose_file">फ़ाइल चुनें</string>
+    <string name="desktop_singbox_export_dialog_title">sing-box प्रोफ़ाइल निर्यात करें</string>
+    <string name="desktop_singbox_export_filter">sing-box प्रोफ़ाइल (*.json)</string>
+</resources>
