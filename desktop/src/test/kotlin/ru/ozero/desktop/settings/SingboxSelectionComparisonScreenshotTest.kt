@@ -238,6 +238,7 @@ class SingboxSelectionComparisonScreenshotTest {
         onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("profile:$groupId:berlin")
         onNodeWithTag("desktop-subscription-profile-fixture:berlin").assert(hasText("Berlin")).assertIsDisplayed()
         onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG).performScrollToKey("chain")
+        saveComparisonScreenshot(viewport, "singbox-toolbar-check-360.png")
         checkSingboxToolbar()
     }
 

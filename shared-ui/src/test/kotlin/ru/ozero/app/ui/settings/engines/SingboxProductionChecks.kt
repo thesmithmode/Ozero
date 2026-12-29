@@ -30,7 +30,14 @@ internal fun SemanticsNodeInteractionsProvider.checkSingboxToolbar() {
     val layouts = mutableListOf<TextLayoutResult>()
     onNodeWithTag("singbox_title", useUnmergedTree = true)
         .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-    assertTrue(layouts.single().lineCount == 1 && !layouts.single().hasVisualOverflow)
+    val title = layouts.single()
+    assertTrue(
+        title.lineCount == 1 && !title.hasVisualOverflow,
+        "title: lines=${title.lineCount}, size=${title.size}, " +
+            "paragraph=${title.multiParagraph.width}x${title.multiParagraph.height}, " +
+            "constraints=${title.layoutInput.constraints}, " +
+            "overflowWidth=${title.didOverflowWidth}, overflowHeight=${title.didOverflowHeight}",
+    )
     onNodeWithTag("singbox_bye_dpi_chain").assertIsEnabled().assertIsOff()
     onNodeWithTag("singbox_chain_add").assertIsNotEnabled()
     onNodeWithText("Primary").assertIsSelected().assertIsEnabled()

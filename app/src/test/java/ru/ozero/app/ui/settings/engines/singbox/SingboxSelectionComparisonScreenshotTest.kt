@@ -177,7 +177,7 @@ class SingboxSelectionComparisonScreenshotTest {
         compose.onNodeWithTag("singbox_auto_mode_item").assertIsDisplayed()
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-screen-360.png") }
-        checkAndroidChainInitialState()
+        checkAndroidChainInitialState(bounds)
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-scrolled-360.png") }
         checkMissingChain(screenState, state, bounds)
         checkPinnedProfile(screenState, state, profiles, model)
@@ -202,7 +202,7 @@ class SingboxSelectionComparisonScreenshotTest {
         verify(exactly = 1) { model.onSetAutoSelect(true) }
     }
 
-    private fun checkAndroidChainInitialState() {
+    private fun checkAndroidChainInitialState(bounds: Rect) {
         compose.onNode(hasScrollToIndexAction()).performScrollToKey("chain")
         compose.onNode(hasText("Berlin") and !hasClickAction()).assertIsDisplayed()
         compose.onNodeWithTag("android-singbox-chain-2-down").assertIsDisplayed()
@@ -211,6 +211,7 @@ class SingboxSelectionComparisonScreenshotTest {
         compose.onNode(hasText("Berlin") and hasClickAction()).assertIsDisplayed()
         compose.onNodeWithTag("singbox-profile-menu-2").assertIsDisplayed()
         compose.onNode(hasScrollToIndexAction()).performScrollToKey("chain")
+        compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-toolbar-check-360.png") }
         compose.checkSingboxToolbar()
     }
 
