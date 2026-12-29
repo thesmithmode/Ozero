@@ -329,9 +329,11 @@ class DesktopHomeScreenStateMatrixTest {
         val before = discPixels()
         val bounds = onNodeWithTag("power_disc").getUnclippedBoundsInRoot()
         // The translucent disc is composited over the halo, whose reverse cycle is 4,400 ms.
-        mainClock.advanceTimeBy(1_100)
+        val beforeTime = mainClock.currentTime
+        mainClock.advanceTimeBy(1_088)
         assertEquals(bounds, onNodeWithTag("power_disc").getUnclippedBoundsInRoot())
-        mainClock.advanceTimeBy(3_300)
+        mainClock.advanceTimeBy(3_312)
+        assertEquals(4_400L, mainClock.currentTime - beforeTime)
         assertArrayEquals(before, discPixels())
         assertEquals(bounds, onNodeWithTag("power_disc").getUnclippedBoundsInRoot())
         mainClock.advanceTimeBy(9_000)
