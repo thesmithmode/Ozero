@@ -1,6 +1,7 @@
 """Pure validation of the installed-window icon evidence; no display is opened."""
 from pathlib import Path
 from types import SimpleNamespace
+import hashlib
 import runpy
 import sys
 import unittest
@@ -30,6 +31,18 @@ def record(size, pixels):
 
 
 class InstalledWindowIconEvidenceTest(unittest.TestCase):
+    def test_artwork_fingerprint_covers_every_argb_pixel(self):
+        pixels = artwork(24)
+        expected = hashlib.sha256(b''.join(pixel.to_bytes(4, 'big') for pixel in pixels)).hexdigest()
+        frames = [(24, 24, pixels)]
+        self.assertEqual([f'OZERO_ICON_SHA256 width=24 height=24 sha256={expected}'],
+                         icon['ozero_icon_hash_lines'](frames))
+        altered = pixels.copy()
+        altered[-1] ^= 1
+        self.assertNotEqual(icon['ozero_icon_hash_lines'](frames),
+                            icon['ozero_icon_hash_lines']([(24, 24, altered)]))
+        self.assertEqual([], icon['ozero_icon_hash_lines'](None))
+
     def test_multiple_sizes_require_expected_colors_and_silhouette(self):
         matches = icon["ozero_net_wm_icons"](record(24, artwork(24)) + record(64, artwork(64)))
         self.assertEqual([24, 64], [entry[0] for entry in matches])

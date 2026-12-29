@@ -1,4 +1,5 @@
 """Exercise the reviewed menu entry and close only its attested test window."""
+import hashlib
 import os
 import sys
 from pathlib import Path
@@ -163,6 +164,16 @@ def ozero_icon_diagnostic_lines(frames):
             f"dark={dark} white={white} left={left} right={right} lower={lower} "
             f"reason={','.join(failures) if failures else 'ok'}"
         )
+    return lines
+
+
+def ozero_icon_hash_lines(frames):
+    lines = []
+    for width, height, pixels in frames or []:
+        if width not in (16, 24, 32, 48, 64, 96, 128) or height != width or len(pixels) != width * height:
+            continue
+        digest = hashlib.sha256(b''.join(int(pixel).to_bytes(4, 'big') for pixel in pixels)).hexdigest()
+        lines.append(f'OZERO_ICON_SHA256 width={width} height={height} sha256={digest}')
     return lines
 
 
@@ -332,6 +343,8 @@ def verify_required_ewmh_icon(connection, icon, frames):
     print("OZERO_MINT_EWMH_ICON_DIAG entries=" + str(len(dimensions or [])) +
           " sizes=" + safe_sizes + " artwork_sizes=" + str(len(sizes)), flush=True)
     for line in ozero_icon_diagnostic_lines(frames):
+        print(line, flush=True)
+    for line in ozero_icon_hash_lines(frames):
         print(line, flush=True)
     assert len(sizes) >= 2 and sizes[-1] >= 64, "Missing Ozero artwork at multiple sizes"
     largest = max(matches, key=lambda entry: entry[0])

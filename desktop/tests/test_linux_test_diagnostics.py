@@ -130,6 +130,19 @@ class LinuxThreadDiagnosticsTest(unittest.TestCase):
 
 
 class LinuxTestDiagnosticsTest(unittest.TestCase):
+    def test_icon_fingerprint_is_bounded_and_class_scoped(self):
+        digest = 'a' * 64
+        event = {'class': 'ru.ozero.desktop.DesktopWindowIconEvidenceTest',
+                 'message': f'OZERO_ICON_SHA256 width=64 height=64 sha256={digest}\n'
+                            f'OZERO_ICON_SHA256 width=64 height=32 sha256={digest}\n'
+                            f'OZERO_ICON_SHA256 width=64 height=64 sha256={digest} secret'}
+        result = diagnostics.format_failure(event, set())
+        self.assertEqual(1, result.count('LINUX_ICON_SHA256'))
+        self.assertIn(f'LINUX_ICON_SHA256 width=64 height=64 sha256={digest}', result)
+        self.assertNotIn('secret', result)
+        event['class'] = 'ru.ozero.desktop.OtherTest'
+        self.assertNotIn('LINUX_ICON_SHA256', diagnostics.format_failure(event, set()))
+
     def test_handover_counts_are_bounded_class_scoped_and_do_not_leak(self):
         event = {'class': 'ru.ozero.desktop.MainIsolatedHandoverPolicyTest',
                  'message': 'OZERO_HANDOVER_COUNTS group=request false=1 true=2 other=0 '

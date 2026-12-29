@@ -35,6 +35,7 @@ internal class DesktopWindowIconEvidenceTest {
             print(json.dumps({
                 "sizes": [item[0] for item in matches],
                 "diagnostics": module["ozero_icon_diagnostic_lines"](frames),
+                "hashes": module["ozero_icon_hash_lines"](frames),
                 "lower_levels": [
                     [width, [sum(
                         1 for index, pixel in enumerate(pixels)
@@ -58,6 +59,8 @@ internal class DesktopWindowIconEvidenceTest {
             val widths = (0 until sizes.length()).map(sizes::getInt).toSet()
             val diagnostics = result.getJSONArray("diagnostics")
             val details = (0 until diagnostics.length()).joinToString("\n") { diagnostics.getString(it) }
+            val hashes = result.getJSONArray("hashes")
+            val fingerprints = (0 until hashes.length()).joinToString("\n") { hashes.getString(it) }
             val lowerLevels = result.getJSONArray("lower_levels")
             val brightness = (0 until lowerLevels.length()).joinToString("\n") { index ->
                 val frame = lowerLevels.getJSONArray(index)
@@ -68,7 +71,7 @@ internal class DesktopWindowIconEvidenceTest {
             }
             assertTrue(
                 widths.size >= 2 && widths.any { it >= 64 },
-                "Actual artwork did not match:\n$details\n$brightness",
+                "Actual artwork did not match:\n$details\n$brightness\n$fingerprints",
             )
         } finally {
             if (process.isAlive) process.destroyForcibly()

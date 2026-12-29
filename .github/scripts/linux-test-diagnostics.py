@@ -26,6 +26,10 @@ LOWER_LEVELS = re.compile(
     r'(\d{1,5}),(\d{1,5}),(\d{1,5}),(\d{1,5}),(\d{1,5})'
     r'(?: ==> expected: <true> but was: <false>)?'
 )
+ICON_HASH = re.compile(
+    r'OZERO_ICON_SHA256 width=(\d{1,3}) height=(\d{1,3}) sha256=([0-9a-f]{64})'
+    r'(?: ==> expected: <true> but was: <false>)?'
+)
 THREAD_STATE = re.compile(r'^\s*java\.lang\.Thread\.State: (NEW|RUNNABLE|BLOCKED|WAITING|TIMED_WAITING|TERMINATED)(?:\s.*)?$')
 THREAD_FRAME = re.compile(
     r'^\s*at ((?:ru\.ozero|java|javax|kotlin|kotlinx|androidx|org\.jetbrains\.skia)'
@@ -74,6 +78,12 @@ def icon_metrics(owner, event):
     if owner != ICON_CLASS or not isinstance(event.get('message'), str):
         return output
     for line in event['message'].splitlines()[:30]:
+        fingerprint = ICON_HASH.fullmatch(line)
+        if fingerprint:
+            width, height = map(int, fingerprint.group(1, 2))
+            if width in (16, 24, 32, 48, 64, 96, 128) and height == width:
+                output.append(f'LINUX_ICON_SHA256 width={width} height={height} sha256={fingerprint[3]}')
+            continue
         lower = lower_level_diagnostic(line)
         if lower:
             output.append(lower)
