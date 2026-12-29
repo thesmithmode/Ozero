@@ -88,8 +88,10 @@ object DesktopConnectionDiagnostics {
     }
 
     private fun isKnownFailureText(value: String): Boolean =
-        value == "Ошибка сети" || value == REALITY_VERIFICATION_FAILURE ||
-            value in proxyFallbacks || DesktopDiagnosticText.isKnown(value)
+        value == "Ошибка сети" ||
+            value == REALITY_VERIFICATION_FAILURE ||
+            value in proxyFallbacks ||
+            DesktopDiagnosticText.isKnown(value)
 
     private val proxyFallbacks = setOf(
         "Подключение на этой платформе недоступно.",

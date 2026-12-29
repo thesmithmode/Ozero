@@ -30,7 +30,8 @@ internal class DesktopEngineErrorLocalizationTest {
             "desktop_engine_gfvpn_refresh_consent", "desktop_engine_gfvpn_cyberportal", "desktop_engine_gfvpn_browse",
             "desktop_engine_gfvpn_pack_title", "desktop_engine_gfvpn_source", "desktop_engine_gfvpn_loading_catalog",
             "desktop_engine_gfvpn_load_connect", "desktop_engine_gfvpn_load_catalog", "desktop_engine_gfvpn_consent",
-            "desktop_engine_gfvpn_quick_consent", "desktop_engine_gfvpn_quick_offer", "desktop_engine_gfvpn_add_connect",
+            "desktop_engine_gfvpn_quick_consent", "desktop_engine_gfvpn_quick_offer",
+            "desktop_engine_gfvpn_add_connect",
             "desktop_engine_gfvpn_whitelist_hint", "desktop_engine_gfvpn_performance_hint",
             "desktop_engine_gfvpn_reliability_hint", "desktop_engine_gfvpn_choose",
         )

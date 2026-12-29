@@ -38,8 +38,16 @@ class DesktopDialogLanguageTest {
         setContent {
             LayeredContent(
                 modifier = Modifier.size(100.dp).testTag("layers"),
-                base = { Button(onClick = { baseClicks++ }, modifier = Modifier.fillMaxSize()) { Text("Base") } },
-                overlay = { Button(onClick = { overlayClicks++ }, modifier = Modifier.fillMaxSize()) { Text("Overlay") } },
+                base = {
+                    Button(onClick = { baseClicks++ }, modifier = Modifier.fillMaxSize()) {
+                        Text("Base")
+                    }
+                },
+                overlay = {
+                    Button(onClick = { overlayClicks++ }, modifier = Modifier.fillMaxSize()) {
+                        Text("Overlay")
+                    }
+                },
             )
         }
         onNodeWithTag("layers").performTouchInput { click(center) }

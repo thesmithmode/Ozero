@@ -445,10 +445,8 @@ internal class WarpRoutedSocksServer(
                 }
                 val frame = packet.data.copyOfRange(packet.offset, packet.offset + packet.length)
                 val decoded = WarpSocksAddressCodec.decodeUdpRequest(frame) ?: continue
-                if (clientEndpoint == null) {
-                    if (request.port != 0 && packet.port != request.port) continue
-                    clientEndpoint = source
-                }
+                if (clientEndpoint == null && request.port != 0 && packet.port != request.port) continue
+                if (clientEndpoint == null) clientEndpoint = source
                 sendWarpUdpTargets(relay, decoded, remoteMappings, ::resolve, ::isRouteActive)
             } else {
                 val encodedAddress = remoteMappings.replyAddress(source) ?: continue

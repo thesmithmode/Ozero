@@ -18,7 +18,7 @@ internal object DesktopLinuxWarpReadinessSmoke {
     fun verify(
         store: DesktopLogStore,
         brokerClientFactory: (Path, (List<String>) -> Process, (String, Throwable) -> Unit) ->
-            LinuxHelperSessionBrokerClient,
+        LinuxHelperSessionBrokerClient,
     ) {
         val helperPath = Path.of("/usr/libexec/ozero/ozero-net-helper")
         val launches = AtomicInteger()
