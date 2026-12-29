@@ -7,11 +7,11 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextReplacement
 import com.sun.net.httpserver.HttpServer
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.util.Base64
 import java.util.concurrent.CountDownLatch
@@ -39,7 +39,7 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
     private val requests = AtomicInteger()
     private val entered = CountDownLatch(1)
     private val release = CountDownLatch(1)
-    private val served = CountDownLatch(1)
+    private val responseAttempted = CountDownLatch(1)
     private val base get() = "http://127.0.0.1:${server.address.port}"
 
     @BeforeEach
@@ -58,9 +58,13 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
                 if (exchange.requestURI.path == "/fail") {
                     exchange.sendResponseHeaders(503, -1)
                 } else {
-                    exchange.sendResponseHeaders(200, body.size.toLong())
-                    exchange.responseBody.use { it.write(body) }
-                    served.countDown()
+                    try {
+                        exchange.sendResponseHeaders(200, body.size.toLong())
+                        exchange.responseBody.use { it.write(body) }
+                    } catch (failure: IOException) {
+                        if (exchange.requestURI.path != "/wait") throw failure
+                    }
+                    responseAttempted.countDown()
                 }
             }
         }
@@ -202,9 +206,10 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
             click(
                 onNode(
                     hasText("Отмена") and
-                        hasAnyAncestor(isDialog() and hasAnyDescendant(hasText("Недействительный сертификат"))),
+                        hasAnyAncestor(hasAnyDescendant(hasText(accept))),
                 ),
             )
+            assertEquals(0, requests.get())
             assertEquals(group, store.load().single())
             blockWrites(DesktopPaths.current.subscriptions()) {
                 click(onNodeWithText(review))
@@ -257,12 +262,13 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
             app(SettingsDestination.Singbox, afterDisposal = { release.countDown() }) {
                 click(groupAction(group, "Обновить"))
                 assertTrue(entered.await(5, TimeUnit.SECONDS))
-                assertEquals(1L, served.count)
+                assertEquals(1L, responseAttempted.count)
             }
         } finally {
             release.countDown()
         }
-        assertTrue(served.await(5, TimeUnit.SECONDS))
+        assertTrue(responseAttempted.await(5, TimeUnit.SECONDS))
+        assertTrue(renderedState.coroutineScope.coroutineContext[kotlinx.coroutines.Job]!!.isCancelled)
         assertEquals(group, store.load().single())
         assertEquals(before, preferences.load())
     }
