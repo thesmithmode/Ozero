@@ -133,9 +133,9 @@ internal class MainOfflineStartupTest : MainOrchestrationFixture() {
     }
 
     @Test
-    fun `failed rule group update blocks startup until a successful retry saves the new match mode`() {
+    fun `failed default routing update blocks startup until a successful retry saves it`() {
         saveLocalFptnToken()
-        DesktopPreferencesStore().save(DesktopUserPreferences(manualEngineId = "FPTN"))
+        DesktopPreferencesStore().save(DesktopUserPreferences(languageTag = "ru", manualEngineId = "FPTN"))
         val rule = DesktopRoutingRule(
             "offline", 0, true,
             domains = listOf("node.example"),
@@ -174,14 +174,31 @@ internal class MainOfflineStartupTest : MainOrchestrationFixture() {
             blockWrites(DesktopPaths.current.routingPolicy()) { click("Блокировать") }
             assertEquals(policy, store.load())
             assertEquals(migrated, store.loadConfig())
+            runOnIdle { assertFalse(renderedState.routingEditor.valid) }
             connect()
-            awaitMessage("Исправьте ошибки правил маршрутизации перед подключением.")
+            val routingFailure = "Исправьте ошибки правил маршрутизации перед подключением."
+            awaitState {
+                !renderedState.autoConnectPending &&
+                    renderedState.profileError == "Не удалось подключиться: $routingFailure"
+            }
+            awaitState { fixture.logStore.readRecent().any { routingFailure in it } }
+            awaitMessage("Ошибка")
+            onNodeWithText("Ошибка").assertIsDisplayed()
+            onNodeWithText(routingFailure).assertDoesNotExist()
             assertEquals(0, starts.get())
             navigate(DesktopTab.SplitTunnel)
             click("Блокировать")
             assertEquals(migrated.copy(finalAction = RoutingGroupAction.Block), store.loadConfig())
+            runOnIdle { assertTrue(renderedState.routingEditor.valid) }
             connect()
-            awaitMessage("Не удалось подключить FPTN. Проверьте настройки и повторите попытку.")
+            val fptnFailure = "Не удалось подключить FPTN. Проверьте настройки и повторите попытку."
+            awaitState {
+                !renderedState.autoConnectPending && renderedState.profileError == "Не удалось подключиться."
+            }
+            awaitState { fixture.logStore.readRecent().any { fptnFailure in it } }
+            awaitMessage("Ошибка")
+            onNodeWithText("Ошибка").assertIsDisplayed()
+            onNodeWithText(fptnFailure).assertDoesNotExist()
             assertEquals(1, starts.get())
             assertTrue(networkReads.get() > 0)
         }
