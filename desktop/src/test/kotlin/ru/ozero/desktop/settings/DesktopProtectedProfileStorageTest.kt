@@ -78,7 +78,7 @@ class DesktopProtectedProfileStorageTest {
         val examples = listOf(
             """{"endpoints":[{"type":"ikev2-client","server":"1.1.1.1","server_port":500,"remote_id":"vpn.example.org","username":"alice","password":"private-token"}]}""",
             """{"endpoints":[{"type":"openconnect","server":"https://1.1.1.1:443","tls":{"server_name":"vpn.example.org"},"username":"alice","password":"private-token"}]}""",
-            """{"type":"psiphon","PropagationChannelId":"private-token","SponsorId":"sponsor","TargetServerEntry":"abcd"}""",
+            """{"type":"psiphon","PropagationChannelId":"private-token","SponsorId":"sponsor","TargetServerEntry":"${"ab".repeat(16)}"}""",
         )
         for (text in examples) {
             val parsed = SingboxDesktopProfile.parse(text)
@@ -95,6 +95,12 @@ class DesktopProtectedProfileStorageTest {
             assertFalse(Files.readString(path).contains("private-token"))
             assertEquals(listOf(group), store.load())
         }
+    }
+
+    @Test
+    fun `short psiphon server entry is rejected`() {
+        val invalid = """{"type":"psiphon","PropagationChannelId":"private-token","SponsorId":"sponsor","TargetServerEntry":"abcd"}"""
+        assertThrows(IllegalArgumentException::class.java) { SingboxDesktopProfile.parse(invalid) }
     }
 
     @Test

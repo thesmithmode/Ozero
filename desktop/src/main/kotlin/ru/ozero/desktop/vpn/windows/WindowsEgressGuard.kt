@@ -1273,7 +1273,7 @@ internal object WindowsEgressGuard {
 
         @Synchronized
         fun permitUnderlayFlow(flow: UnderlayFlow): AutoCloseable {
-            check(!closed && !held && !lifecycleLease.isFiltersRemoved) { "The Windows egress guard is unavailable" }
+            checkAvailableForFlow()
             return underlayFlowLeases.acquire(
                 flow,
                 validate = {
@@ -1285,7 +1285,7 @@ internal object WindowsEgressGuard {
 
         @Synchronized
         fun prepareUnderlayFlow(flow: UnderlayFlow): WindowsPreparedScopedPermit {
-            check(!closed && !held && !lifecycleLease.isFiltersRemoved) { "The Windows egress guard is unavailable" }
+            checkAvailableForFlow()
             return underlayFlowLeases.prepare(flow) {
                 it.validate(tunnelInterfaceIndex)
                 it.validatePhysicalInterface()
@@ -1297,7 +1297,7 @@ internal object WindowsEgressGuard {
 
         @Synchronized
         fun prepareDirectFlow(flow: DirectFlow): WindowsPreparedScopedPermit {
-            check(!closed && !held && !lifecycleLease.isFiltersRemoved) { "The Windows egress guard is unavailable" }
+            checkAvailableForFlow()
             return directFlowLeases.prepare(flow) {
                 it.validate(tunnelInterfaceIndex)
                 it.validatePhysicalInterface()
@@ -1307,10 +1307,15 @@ internal object WindowsEgressGuard {
 
         @Synchronized
         fun permitWarpTelegramFlow(flow: WarpTelegramFlow): AutoCloseable {
-            check(!closed && !held && !lifecycleLease.isFiltersRemoved) { "The Windows egress guard is unavailable" }
+            checkAvailableForFlow()
             return warpTelegramFlowLeases.acquire(flow) {
                 validateWarpTelegramFlow(it, warpTelegramInterfaces)
             }
+        }
+
+        private fun checkAvailableForFlow() {
+            check(!closed && !lifecycleLease.isFiltersRemoved) { "The Windows egress guard is closing" }
+            check(!held) { "The Windows egress guard is unavailable" }
         }
 
         @Synchronized

@@ -55,7 +55,11 @@ internal class DesktopViewportTest : OzeroDesktopAppNavigationTestFixture() {
                         SettingsDestination.Singbox -> onNodeWithTag("singbox_back_button")
                         else -> onNodeWithContentDescription("Назад")
                     }
-                    backControl.assertIsDisplayed().assertIsEnabled().performClick()
+                    try {
+                        backControl.assertIsDisplayed().assertIsEnabled().performClick()
+                    } catch (error: AssertionError) {
+                        throw AssertionError("Back control: $destination at ${width}x$height", error)
+                    }
                     settle()
                     assertEquals(revision + 1, fixture.navigationState.revision)
                     assertEquals(DesktopTab.Home, fixture.navigationState.selectedTabState.value)

@@ -37,6 +37,7 @@ internal class MainByeDpiChainSelectionTest : MainDesktopActionFixture() {
             userPreferences = userPreferences.copy(
                 lastEngineId = "singbox",
                 selectedServerId = "sb-${servers.first().id}",
+                singboxSelectionId = "sb-${servers.first().id}",
                 singboxChainProfileIds = listOf(servers.last().id),
                 desktopProxyChainEnabled = true,
             )
@@ -68,6 +69,7 @@ internal class MainByeDpiChainSelectionTest : MainDesktopActionFixture() {
             userPreferences = userPreferences.copy(
                 lastEngineId = "singbox",
                 selectedServerId = "sb-${selected.id}",
+                singboxSelectionId = "sb-${selected.id}",
                 singboxChainProfileIds = listOf(wrapper.id),
                 desktopProxyChainEnabled = true,
             )

@@ -17,6 +17,7 @@ class WindowsEgressGuardFlowBoundaryTest {
     private val guard = WindowsEgressGuard
     private val warp = WindowsEgressGuard.WarpTelegramFlow("ozero", 12, "10.0.0.1", 50123, "149.154.175.50")
     private val underlay = WindowsEgressGuard.UnderlayFlow(3, "192.168.1.1", 50124, warp.remoteAddress, 443)
+    private val direct = WindowsEgressGuard.DirectFlow(3, "192.168.1.1", 50124, warp.remoteAddress, 443, 6)
 
     @Test
     fun `closed or partially released guards reject both flow types before adapter access`() {
@@ -33,7 +34,12 @@ class WindowsEgressGuardFlowBoundaryTest {
         assertTrue(lease.isFiltersRemoved)
         for (closed in listOf(false, true)) {
             if (closed) guardLease.close()
-            for ((method, flow) in listOf("permitUnderlayFlow" to underlay, "permitWarpTelegramFlow" to warp)) {
+            for ((method, flow) in listOf(
+                "permitUnderlayFlow" to underlay,
+                "prepareUnderlayFlow" to underlay,
+                "prepareDirectFlow" to direct,
+                "permitWarpTelegramFlow" to warp,
+            )) {
                 val failure = assertThrows(IllegalStateException::class.java) { call(guardLease, method, flow) }
                 assertEquals("The Windows egress guard is closing", failure.message)
             }

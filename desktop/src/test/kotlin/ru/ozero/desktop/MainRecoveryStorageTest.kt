@@ -2,15 +2,11 @@ package ru.ozero.desktop
 
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
@@ -28,7 +24,7 @@ import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSessionStatus
-import ru.ozero.desktop.settings.DesktopSingboxProfileStore
+import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 
@@ -53,7 +49,7 @@ internal class MainRecoveryStorageTest : MainOrchestrationFixture() {
     }
 
     @Test
-    fun `an imported link survives a failed save and persists only its selection fingerprint`() {
+    fun `an imported link survives a failed selection save and persists only its identifier`() {
         val store = DesktopPreferencesStore()
         val before = DesktopUserPreferences(manualEngineId = "SINGBOX")
         store.save(before)
@@ -61,34 +57,36 @@ internal class MainRecoveryStorageTest : MainOrchestrationFixture() {
         val id = "00000000-0000-4000-8000-000000000000"
         val link = "vless://$id@$address:443?encryption=none&security=tls&sni=$address#Offline"
         app(SettingsDestination.Singbox) {
-            locateSingbox(hasSetTextAction() and hasText("Ссылки серверов")).performTextReplacement(link)
-            settle()
-            click(singboxText("Разобрать ссылки"))
-            click(singboxText("Выбрать"))
+            openSingboxAdd("Добавить ссылки вручную")
+            onNodeWithTag("singbox_manual_name").performTextReplacement("Offline group")
+            onNodeWithTag("singbox_manual_input").performTextReplacement(link)
+            click(onNodeWithTag("singbox_manual_save"))
+            val group = DesktopSubscriptionStore().load().single()
+            val imported = group.profiles.single()
+            assertTrue(address in imported.profileJson)
+            expandGroup(group)
             blockWrites(DesktopPaths.current.preferences()) {
-                click(singboxText("Сохранить выбранный профиль"))
+                click(profileAction(group, imported, "Выбрать"))
                 singboxText("Не удалось сохранить выбор профиля в настройках ПК.").assertExists()
             }
             assertEquals(before, store.load())
-            singboxText("Сохранить выбранный профиль").assertIsEnabled()
-            click(singboxText("Сохранить выбранный профиль"))
-            singboxText("Выбор сохранён").assertIsNotEnabled()
+            assertEquals(group, DesktopSubscriptionStore().load().single())
+            click(profileAction(group, imported, "Выбрать"))
+            profileAction(group, imported, "Выбран").assertIsNotEnabled()
             val selected = checkNotNull(store.load().singboxSelectionId)
-            assertTrue(selected.matches(Regex("sb-[a-f0-9]{48}")))
-            val savedProfile = checkNotNull(DesktopSingboxProfileStore().load())
-            assertTrue(address in savedProfile.sourceJson)
-            assertEquals(savedProfile.desktopSelectionId(), selected)
+            assertTrue(selected.matches(Regex("sb-[a-f0-9]{64}")))
+            assertEquals("sb-${imported.id}", selected)
             assertEquals(before.copy(singboxSelectionId = selected), store.load())
             val contents = Files.readString(DesktopPaths.current.preferences())
             assertFalse(address in contents || id in contents)
         }
         app(SettingsDestination.Singbox) {
-            locateSingbox(hasTestTag("desktop-singbox-profile-actions")).performClick()
-            onNodeWithText("Экспортировать JSON-профиль").assertIsEnabled()
-            val savedProfile = checkNotNull(DesktopSingboxProfileStore().load())
-            assertTrue(address in savedProfile.sourceJson)
-            assertEquals(savedProfile.desktopSelectionId(), store.load().singboxSelectionId)
-            singboxText("Выбор сохранён").assertIsNotEnabled()
+            val group = DesktopSubscriptionStore().load().single()
+            val imported = group.profiles.single()
+            assertTrue(address in imported.profileJson)
+            assertEquals("sb-${imported.id}", store.load().singboxSelectionId)
+            expandGroup(group)
+            profileAction(group, imported, "Выбран").assertIsNotEnabled()
         }
     }
 

@@ -1,12 +1,7 @@
 package ru.ozero.desktop
 
-import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -20,6 +15,7 @@ import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
 import ru.ozero.desktop.settings.desktopGfVpnServerOptions
+import ru.ozero.desktop.settings.warpProfileAction
 
 @OptIn(ExperimentalTestApi::class)
 internal class MainProfileRecoveryTest : MainOrchestrationFixture() {
@@ -43,7 +39,7 @@ internal class MainProfileRecoveryTest : MainOrchestrationFixture() {
         store.save(listOf(original))
         val persisted = store.load().single().profile.render()
         app(SettingsDestination.Warp) {
-            click(profileActions("Изменить")[0])
+            click(warpProfileAction("Original", edit = true))
             onNode(hasSetTextAction() and hasText("1280")).performTextReplacement("bad-mtu")
             settle()
             click("Сохранить")
@@ -79,17 +75,13 @@ internal class MainProfileRecoveryTest : MainOrchestrationFixture() {
             assertEquals("warp-profile-${first.id}", preferences.load().selectedServerId)
             click("Secondary")
             assertEquals("warp-profile-${second.id}", preferences.load().selectedServerId)
-            click(profileActions("Удалить")[1])
-            click(onNode(hasText("Удалить") and hasClickAction() and hasAnyAncestor(isDialog())))
+            click(warpProfileAction("Secondary", edit = false))
             assertEquals(first.id, store.load().single().id)
             assertEquals("warp-profile-${first.id}", preferences.load().selectedServerId)
-            click(profileActions("Удалить")[0])
-            click(onNode(hasText("Удалить") and hasClickAction() and hasAnyAncestor(isDialog())))
+            click(warpProfileAction("Primary", edit = false))
             assertTrue(store.load().isEmpty())
             assertNull(preferences.load().selectedServerId)
         }
     }
 
-    private fun ComposeUiTest.profileActions(label: String) =
-        onAllNodes((hasText(label) or hasContentDescription(label)) and hasClickAction())
 }

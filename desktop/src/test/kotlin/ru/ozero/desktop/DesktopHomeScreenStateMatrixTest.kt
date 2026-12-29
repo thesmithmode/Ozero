@@ -300,12 +300,13 @@ class DesktopHomeScreenStateMatrixTest {
         mainClock.autoAdvance = false
         val attempt = DesktopConnectProgress("OPERA", { _, _, _ -> }, { _, _, _ -> })
         var active by mutableStateOf(true)
+        var stopping by mutableStateOf(false)
         setContent {
             OzeroDesktopTheme {
                 // Fix the compositing surface so the disc is compared over identical opaque pixels.
                 Box(Modifier.size(340.dp, 640.dp).background(Color(0xFF10141F))) {
                     HomePage(
-                        model = startupModel(active, attempt),
+                        model = startupModel(active, stopping, attempt),
                         actions = actions(onCancel = attempt::requestCancellation),
                     )
                 }
@@ -318,28 +319,41 @@ class DesktopHomeScreenStateMatrixTest {
         }
 
         mainClock.advanceTimeBy(500)
-        onNodeWithText("Opera Proxy · Подготовка подключения").assertIsDisplayed()
+        assertEquals(DesktopConnectPhase.PREPARING, attempt.phase)
+        onNodeWithText("Подключение…").assertIsDisplayed()
+        onNodeWithText("Для отмены нажмите", substring = true).assertDoesNotExist()
         runOnIdle { attempt.advance(DesktopConnectPhase.STARTING) }
         mainClock.advanceTimeBy(500)
-        onNodeWithText("Opera Proxy · Запускаем движок").assertIsDisplayed()
+        assertEquals(DesktopConnectPhase.STARTING, attempt.phase)
+        onNodeWithText("Подключение…").assertIsDisplayed()
         val before = discPixels()
         mainClock.advanceTimeBy(1_100)
         assertArrayEquals(before, discPixels())
         mainClock.advanceTimeBy(9_000)
-        onNodeWithText("Для отмены нажмите", substring = true).assertIsDisplayed()
+        onNodeWithText("Для отмены нажмите", substring = true).assertDoesNotExist()
         onNodeWithContentDescription("Отменить подключение").performClick()
+        runOnIdle {
+            assertTrue(attempt.cancelling)
+            stopping = true
+        }
         mainClock.advanceTimeBy(500)
-        onNodeWithText("Отменяем подключение…").assertIsDisplayed()
+        onNodeWithText("Отключение…").assertIsDisplayed()
+        onNodeWithText("Отменяем подключение…").assertDoesNotExist()
         runOnIdle { active = false }
         mainClock.advanceTimeBy(500)
         onNodeWithTag("desktop-connect-progress").assertDoesNotExist()
+        onNodeWithContentDescription("Отменить подключение").assertDoesNotExist()
         onNodeWithText("Отключено").assertIsDisplayed()
     }
 
-    private fun startupModel(active: Boolean, attempt: DesktopConnectProgress) = model(
+    private fun startupModel(active: Boolean, stopping: Boolean, attempt: DesktopConnectProgress) = model(
         otherSessionActive = active,
         otherSessionLabel = if (active) "Auto" else null,
-        otherSessionState = if (active) DesktopVpnController.State.STARTING else DesktopVpnController.State.STOPPED,
+        otherSessionState = when {
+            !active -> DesktopVpnController.State.STOPPED
+            stopping -> DesktopVpnController.State.STOPPING
+            else -> DesktopVpnController.State.STARTING
+        },
         progress = attempt.takeIf { active },
     )
 

@@ -125,11 +125,13 @@ class DesktopHomeConnectionStateTest {
         val refreshed = DesktopConnectionIpMetadata("byedpi-singbox", info, session = chained)
         assertEquals(
             refreshed,
-            desktopHomeIpMetadata(DesktopHomeAccess.Confirmed, "BYEDPI", evidence, refreshed, chained),
+            desktopHomeIpMetadata(DesktopHomeAccess.Confirmed, "byedpi-singbox", evidence, refreshed, chained),
         )
+        assertEquals(null, desktopHomeIpMetadata(DesktopHomeAccess.Confirmed, "BYEDPI", evidence, refreshed, chained))
+        assertEquals(refreshed, desktopHomeIpMetadata(DesktopHomeAccess.Confirmed, "SINGBOX", evidence, refreshed, chained))
         assertEquals(
-            DesktopConnectionIpMetadata("BYEDPI", null, loading = true, session = chained),
-            desktopHomeIpMetadata(DesktopHomeAccess.Checking, "BYEDPI", null, null, chained),
+            DesktopConnectionIpMetadata("byedpi-singbox", null, loading = true, session = chained),
+            desktopHomeIpMetadata(DesktopHomeAccess.Checking, "byedpi-singbox", null, null, chained),
         )
     }
 
@@ -378,7 +380,11 @@ class DesktopHomeConnectionStateTest {
             "byedpi-singbox",
             "1.1.1.1",
         )
-        assertEquals(old.copy(session = session), desktopHomeIpMetadata(checked, "BYEDPI", evidence, null, session))
+        assertEquals(null, desktopHomeIpMetadata(checked, "BYEDPI", evidence, null, session))
+        assertEquals(
+            DesktopConnectionIpMetadata("byedpi-singbox", info, session = session),
+            desktopHomeIpMetadata(checked, "byedpi-singbox", evidence, null, session),
+        )
         assertEquals(DesktopPowerDiscState.Connected, checked.powerState(DesktopPowerDiscState.Connected))
     }
 

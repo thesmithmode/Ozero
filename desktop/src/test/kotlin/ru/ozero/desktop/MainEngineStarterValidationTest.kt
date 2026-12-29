@@ -15,7 +15,6 @@ internal class MainEngineStarterValidationTest : MainOrchestrationFixture() {
     @CsvSource(
         "FPTN, Импортируйте токен и выберите сервер FPTN перед подключением.",
         "MASQUE, Зарегистрируйте MASQUE-профиль перед подключением.",
-        "URNETWORK, Подтвердите условия URnetwork перед Auto-подключением.",
     )
     fun `handover refuses incomplete engine configuration`(engine: String, expected: String) {
         DesktopAppTestFixture(home).use { fixture ->
@@ -30,12 +29,13 @@ internal class MainEngineStarterValidationTest : MainOrchestrationFixture() {
     }
 
     @Test
-    fun `accepted URnetwork passes handover validation`() {
+    fun `URnetwork handover validation does not require separate consent`() {
         DesktopAppTestFixture(home).use { fixture ->
-            val state = fixture.contentState().apply {
-                userPreferences = DesktopUserPreferences(urNetworkTermsAccepted = true)
+            val state = fixture.contentState()
+            for (accepted in listOf(false, true)) {
+                state.userPreferences = DesktopUserPreferences(urNetworkTermsAccepted = accepted)
+                assertNull(state.karingStartupSetupFailure("URNETWORK"))
             }
-            assertNull(state.karingStartupSetupFailure("URNETWORK"))
             assertNull(state.karingStartupSetupFailure("WARP"))
         }
     }

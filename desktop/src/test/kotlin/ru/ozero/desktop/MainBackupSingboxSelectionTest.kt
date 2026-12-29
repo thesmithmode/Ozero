@@ -209,7 +209,7 @@ internal class MainBackupSingboxSelectionTest : MainAppContentFixture() {
         val warp = DesktopUserPreferences(lastEngineId = "warp", selectedServerId = "warp-profile-selected")
         DesktopPreferencesStore().save(warp)
         content(SettingsDestination.Singbox) { state ->
-            scrollLazy("profile")
+            openSingboxMore("Локальный профиль")
             awaitMessage("Сохранить выбранный профиль")
             singboxText("Сохранить выбранный профиль").assertIsEnabled()
             assertNull(state.profile)

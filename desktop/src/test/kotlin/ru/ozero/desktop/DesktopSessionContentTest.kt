@@ -6,12 +6,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.performClick
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
+import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopSessionStatus
 import ru.ozero.desktop.settings.DesktopTrafficSession
@@ -22,13 +29,98 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 @OptIn(ExperimentalTestApi::class)
 class DesktopSessionContentTest {
     @Test
-    fun `standalone ByeDPI and checked chains expose separate labels without disabling disconnect`() =
+    fun `Home displays each access state and keeps the owning session stoppable`() = runComposeUiTest {
+        var access by mutableStateOf(DesktopHomeAccess.Standard)
+        var stops = 0
+        setContent {
+            OzeroDesktopTheme {
+                DesktopSessionContent(access, checkPolicy = true) {
+                    HomePage(
+                        model = DesktopHomePageModel(
+                            profileError = null,
+                            session = DesktopHomePageSession(
+                                connection = DesktopHomePageConnection(
+                                    snapshot = SingboxDesktopConnection.Snapshot(
+                                        state = DesktopVpnController.State.STOPPED,
+                                        operationPending = false,
+                                        disconnecting = false,
+                                        errorMessage = null,
+                                    ),
+                                    activeProxyEndpoint = null,
+                                    ipMetadata = null,
+                                ),
+                                warpSnapshot = DesktopWarpConnection.Snapshot(
+                                    state = DesktopWarpConnection.State.STOPPED,
+                                    operationPending = false,
+                                    errorMessage = null,
+                                    activeProfileName = null,
+                                    peerHandshakeConfirmed = false,
+                                    receivedBytes = null,
+                                    sentBytes = null,
+                                ),
+                                otherSession = DesktopHomeOtherSession(
+                                    active = true,
+                                    label = if (access == DesktopHomeAccess.Local) "ByeDPI" else "Opera",
+                                    state = DesktopVpnController.State.VERIFIED,
+                                    operationPending = false,
+                                ),
+                                liveTraffic = DesktopLiveTraffic.EMPTY,
+                                access = access,
+                                switching = false,
+                                switchingFrom = null,
+                            ),
+                            controls = DesktopHomePageControls(
+                                manualEngineId = null,
+                                engineAutoPriority = emptyList(),
+                                selectedEngineAvailable = true,
+                                selectedEngineSupported = false,
+                            ),
+                            autoConnectAtLaunch = false,
+                            showCancelConnect = false,
+                            progress = null,
+                            failureCleanupComplete = false,
+                        ),
+                        actions = DesktopHomePageActions(
+                            onAutoConnectHandled = {}, onAutoConnectUnavailable = {},
+                            onManualEngineSelect = { true }, onCancelConnect = {}, onConnect = {},
+                            onDisconnect = {}, onDisconnectOther = { stops++ },
+                            onOpenManualEngineSettings = {}, onRefreshIp = {},
+                        ),
+                    )
+                }
+            }
+        }
+        listOf(
+            Triple(DesktopHomeAccess.Standard, "Подключено", "Opera"),
+            Triple(DesktopHomeAccess.Checking, "Подключение…", "Opera"),
+            Triple(DesktopHomeAccess.Recovering, "Переподключение…", "Opera"),
+            Triple(DesktopHomeAccess.RecoveryExhausted, "Ошибка", "Opera"),
+            Triple(DesktopHomeAccess.Confirmed, "Подключено", "Opera"),
+            Triple(DesktopHomeAccess.Unconfirmed, "Подключение…", "Opera"),
+            Triple(DesktopHomeAccess.Failed, "Ошибка", "Opera"),
+            Triple(DesktopHomeAccess.Local, "Подключение…", "ByeDPI"),
+        ).forEach { (state, title, owner) ->
+            runOnIdle { access = state }
+            onNodeWithText(title).assertIsDisplayed()
+            onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertTextEquals(owner)
+            val stop = if (state == DesktopHomeAccess.Local) "Остановить ByeDPI" else "Отключить VPN"
+            onNodeWithContentDescription(stop).assertIsEnabled().performClick()
+        }
+        runOnIdle { assertEquals(8, stops) }
+    }
+
+    @Test
+    fun `ByeDPI settings receives access status without adding runtime controls`() =
         runComposeUiTest {
             var access by mutableStateOf(DesktopHomeAccess.Local)
+            var checkPolicy by mutableStateOf(true)
+            var observed: String? = null
             var stops = 0
             setContent {
                 OzeroDesktopTheme {
-                    DesktopSessionContent(access, checkPolicy = true) {
+                    DesktopSessionContent(access, checkPolicy = checkPolicy) {
+                        val status = LocalDesktopSessionStatus.current
+                        SideEffect { observed = status }
                         ByeDpiDesktopSettingsScreen(
                             availability = ByeDpiScreenAvailability(true, ""),
                             state = DesktopVpnController.State.VERIFIED,
@@ -44,16 +136,31 @@ class DesktopSessionContentTest {
                     }
                 }
             }
-            onNodeWithText("Локальный режим · без внешнего VPN").assertIsDisplayed()
+            val statuses = listOf(
+                DesktopHomeAccess.Local to "Локальный режим · без внешнего VPN",
+                DesktopHomeAccess.Confirmed to "Интернет проверен при запуске",
+                DesktopHomeAccess.Failed to "Ошибка соединения",
+                DesktopHomeAccess.Recovering to "Восстановление: проверка сети…",
+                DesktopHomeAccess.Checking to "Проверка подключения…",
+                DesktopHomeAccess.Unconfirmed to "Доступ в интернет не подтверждён",
+                DesktopHomeAccess.RecoveryExhausted to "Доступ в интернет не подтверждён",
+                DesktopHomeAccess.Standard to "Доступ в интернет не подтверждён",
+            )
+            for ((value, label) in statuses) {
+                runOnIdle { access = value }
+                runOnIdle { assertEquals(label, observed) }
+                onNodeWithText(label).assertDoesNotExist()
+            }
             onNodeWithText("Подключено").assertDoesNotExist()
-            runOnIdle { access = DesktopHomeAccess.Unconfirmed }
-            onNodeWithText("Доступ в интернет не подтверждён").assertIsDisplayed()
             onNodeWithText("Отключить ByeDPI").assertDoesNotExist()
             runOnIdle {
                 assertEquals(0, stops)
-                access = DesktopHomeAccess.Confirmed
+                checkPolicy = false
             }
-            onNodeWithText("Интернет проверен при запуске").assertIsDisplayed()
+            runOnIdle { assertEquals(null, observed) }
+            runOnIdle { access = DesktopHomeAccess.Local }
+            runOnIdle { assertEquals("Локальный режим · без внешнего VPN", observed) }
+            onNodeWithTag("byedpi_mode_segmented").assertIsDisplayed()
         }
 
     @Test

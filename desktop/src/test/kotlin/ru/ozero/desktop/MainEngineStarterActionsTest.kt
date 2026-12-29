@@ -41,11 +41,11 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
     }
 
     @ParameterizedTest
-    @EnumSource(value = DesktopEngineOption::class, mode = EnumSource.Mode.EXCLUDE, names = ["OPERA"])
+    @EnumSource(value = DesktopEngineOption::class, mode = EnumSource.Mode.EXCLUDE, names = ["OPERA", "URNETWORK"])
     fun `missing credentials and unsupported engines stop before creating any session`(engine: DesktopEngineOption) {
         desktop.userPreferences = desktop.userPreferences.copy(languageTag = "ru")
         val expected = when (engine) {
-            DesktopEngineOption.URNETWORK -> "Подтвердите условия URnetwork перед Auto-подключением."
+            DesktopEngineOption.URNETWORK -> error("URnetwork does not require separate consent")
             DesktopEngineOption.WARP -> "Импортируйте профиль WARP перед подключением."
             DesktopEngineOption.SINGBOX -> "Импортируйте профиль sing-box в настройках движка."
             DesktopEngineOption.FPTN -> "Импортируйте токен и выберите сервер FPTN перед подключением."
@@ -115,6 +115,7 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
             userPreferences = userPreferences.copy(
                 lastEngineId = "singbox",
                 selectedServerId = "sb-${selected.id}",
+                singboxSelectionId = "sb-${selected.id}",
                 singboxChainProfileIds = listOf(invalid.id),
             )
             profile = SingboxDesktopProfile.parse(selected.profileJson)
@@ -163,10 +164,10 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
                 assertEquals(
                     "Routing policy references unavailable live targets: warp. " +
                         "Configure the referenced engine before connecting.",
-                    failure("BYEDPI"),
+                    failure("SINGBOX"),
                 )
                 byeDpiSettings = DesktopByeDpiSettings(hostsMode = DesktopByeDpiHostsMode.WHITELIST)
-                assertEquals("Параметры ByeDPI некорректны.", failure("BYEDPI"))
+                assertEquals("Параметры ByeDPI некорректны.", failure("SINGBOX"))
             }
         }
     }

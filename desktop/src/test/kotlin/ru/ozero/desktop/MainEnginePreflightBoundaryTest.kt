@@ -91,6 +91,7 @@ internal class MainEnginePreflightBoundaryTest : MainDesktopActionFixture() {
             userPreferences = userPreferences.copy(
                 lastEngineId = "singbox",
                 selectedServerId = "sb-${selected.id}",
+                singboxSelectionId = "sb-${selected.id}",
                 singboxChainProfileIds = listOf(wrapper.id),
             )
             assertEquals(

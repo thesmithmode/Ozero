@@ -2,8 +2,10 @@ package ru.ozero.desktop
 
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -100,6 +102,37 @@ internal class MainOfflineStartupTest : MainOrchestrationFixture() {
     }
 
     @Test
+    fun `home cancellation follows the real FPTN owner until startup is stopped`() {
+        saveLocalFptnToken()
+        val token = checkNotNull(DesktopFptnTokenStore().load()).token
+        val fptn = FptnDesktopConnection.forTesting(runnerStarter = { _, _, _, _, _ ->
+            entered.countDown()
+            release.await(20, TimeUnit.SECONDS)
+            throw IOException("offline runner")
+        })
+        app(fixture = DesktopAppTestFixture(home, fptnConnection = fptn)) {
+            val result = fptn.connectEgressAsync(token, token.servers.single(), DesktopUserPreferences().fptnSniDomain)
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                awaitState { onAllNodesWithContentDescription("Отменить подключение").fetchSemanticsNodes().size == 1 }
+                assertEquals(DesktopVpnController.State.STARTING, fptn.snapshot().state)
+                onNodeWithText("Подключение…").assertIsDisplayed()
+                onNodeWithText("Для отмены нажмите", substring = true).assertDoesNotExist()
+                click(onNodeWithContentDescription("Отменить подключение"))
+                assertEquals(DesktopVpnController.State.STARTING, fptn.snapshot().state)
+                onNodeWithText("Отменяем подключение…").assertDoesNotExist()
+            } finally {
+                release.countDown()
+            }
+            assertEquals(FptnDesktopConnection.StartAttemptResult.CANCELLED, result.get(5, TimeUnit.SECONDS))
+            awaitState { onAllNodesWithContentDescription("Подключить VPN").fetchSemanticsNodes().size == 1 }
+            assertEquals(DesktopVpnController.State.STOPPED, fptn.snapshot().state)
+            assertNull(fptn.snapshot().diagnosticFailure)
+            onNodeWithText("Отключено").assertIsDisplayed()
+        }
+    }
+
+    @Test
     fun `failed rule group update blocks startup until a successful retry saves the new match mode`() {
         saveLocalFptnToken()
         DesktopPreferencesStore().save(DesktopUserPreferences(manualEngineId = "FPTN"))
@@ -118,6 +151,15 @@ internal class MainOfflineStartupTest : MainOrchestrationFixture() {
             throw IOException("offline runner")
         })
         app(fixture = DesktopAppTestFixture(home, routingPolicyStore = store, fptnConnection = fptn)) { fixture ->
+            val networkReads = AtomicInteger()
+            runOnIdle {
+                renderedState.takeoverRouteSnapshot = { emptySet() }
+                renderedState.karingHandover = offlineKaringHandover()
+                renderedState.physicalNetwork = {
+                    networkReads.incrementAndGet()
+                    listOf("offline-test-network")
+                }
+            }
             fun navigate(tab: DesktopTab) {
                 runOnIdle { fixture.navigationState.openTab(tab) }
                 settle()
@@ -141,6 +183,7 @@ internal class MainOfflineStartupTest : MainOrchestrationFixture() {
             connect()
             awaitMessage("Не удалось подключить FPTN. Проверьте настройки и повторите попытку.")
             assertEquals(1, starts.get())
+            assertTrue(networkReads.get() > 0)
         }
     }
 }
