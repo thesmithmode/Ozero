@@ -4,9 +4,6 @@ import java.util.UUID
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONObject
@@ -91,8 +88,8 @@ internal class LinuxHelperSessionBrokerClient(
         pending,
         { process },
         ::checkAvailable,
-        ::await,
-        ::awaitNanos,
+        LinuxHelperBrokerAwait::await,
+        LinuxHelperBrokerAwait::awaitNanos,
         requestNanoTime,
         { closed.get() },
         { failBroker(it) },
@@ -291,7 +288,7 @@ internal class LinuxHelperSessionBrokerClient(
         }
         val (leaseState, stopFuture, owner) = stopState
         if (!owner) {
-            await(stopFuture, timeoutMillis, "Linux helper lease stop")
+            LinuxHelperBrokerAwait.await(stopFuture, timeoutMillis, "Linux helper lease stop")
             return
         }
 
@@ -489,7 +486,7 @@ internal class LinuxHelperSessionBrokerClient(
             } else {
                 CompletableFuture.anyOf(signal, leaseState.cancelledBeforeRequest).thenApply { Unit }
             }
-            await(completion, timeoutMillis, action)
+            LinuxHelperBrokerAwait.await(completion, timeoutMillis, action)
         } catch (stageFailure: LinuxHelperBrokerException) {
             throw handleStartupFailure(stageFailure)
         }
@@ -597,27 +594,6 @@ internal class LinuxHelperSessionBrokerClient(
         }
         failBroker(LinuxHelperBrokerException("Linux helper session broker closed"), recordDiagnostic = false)
         closeCompleted = true
-    }
-
-    private fun <T> await(future: CompletableFuture<T>, timeoutMillis: Long, action: String): T =
-        awaitNanos(future, TimeUnit.MILLISECONDS.toNanos(timeoutMillis), action)
-
-    private fun <T> awaitNanos(future: CompletableFuture<T>, timeoutNanos: Long, action: String): T {
-        return try {
-            future.get(timeoutNanos, TimeUnit.NANOSECONDS)
-        } catch (timeout: TimeoutException) {
-            throw LinuxHelperBrokerException("$action timed out", timeout)
-        } catch (interrupted: InterruptedException) {
-            Thread.currentThread().interrupt()
-            throw LinuxHelperBrokerException("$action was interrupted", interrupted)
-        } catch (failed: ExecutionException) {
-            throw executionFailure(action, failed)
-        }
-    }
-
-    private fun executionFailure(action: String, failure: ExecutionException): LinuxHelperBrokerException {
-        val cause = failure.cause ?: failure
-        return cause as? LinuxHelperBrokerException ?: LinuxHelperBrokerException("$action failed", cause)
     }
 
     private companion object {

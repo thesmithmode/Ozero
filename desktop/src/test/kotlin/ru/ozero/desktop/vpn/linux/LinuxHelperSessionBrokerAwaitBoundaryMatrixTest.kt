@@ -25,7 +25,6 @@ class LinuxHelperSessionBrokerAwaitBoundaryMatrixTest {
         failureKind: FailureKind,
     ) {
         val interruptedBefore = Thread.interrupted()
-        val client = LinuxHelperSessionBrokerClient(launchBroker = { error("No broker should launch") })
         val future = CompletableFuture<String>()
         when (failureKind) {
             FailureKind.TIMEOUT -> Unit
@@ -37,7 +36,7 @@ class LinuxHelperSessionBrokerAwaitBoundaryMatrixTest {
         }
 
         try {
-            val failure = invokeAwaitFailure(client, methodName, future)
+            val failure = invokeAwaitFailure(methodName, future)
             assertTrue(failure is LinuxHelperBrokerException)
             when (failureKind) {
                 FailureKind.TIMEOUT -> {
@@ -61,41 +60,31 @@ class LinuxHelperSessionBrokerAwaitBoundaryMatrixTest {
         } finally {
             Thread.interrupted()
             if (interruptedBefore) Thread.currentThread().interrupt()
-            client.close()
         }
     }
 
     @ParameterizedTest(name = "{0} returns completed value")
     @MethodSource("awaitMethodNames")
     fun `await paths return a completed value`(methodName: String) {
-        val client = LinuxHelperSessionBrokerClient(launchBroker = { error("No broker should launch") })
         val future = CompletableFuture.completedFuture("ready")
 
-        try {
-            assertEquals("ready", invokeAwait(client, methodName, future))
-        } finally {
-            client.close()
-        }
+        assertEquals("ready", invokeAwait(methodName, future))
     }
 
     @Test
     fun `execution failure without cause uses the execution wrapper as cause`() {
-        val client = LinuxHelperSessionBrokerClient(launchBroker = { error("No broker should launch") })
-        val method = LinuxHelperSessionBrokerClient::class.java.getDeclaredMethod(
+        val method = LinuxHelperBrokerAwait::class.java.getDeclaredMethod(
             "executionFailure",
             String::class.java,
             ExecutionException::class.java,
         ).apply { isAccessible = true }
         val executionFailure = ExecutionException("completion failed", null)
 
-        try {
-            val mapped = method.invoke(client, "Linux helper request", executionFailure) as LinuxHelperBrokerException
+        val mapped = method.invoke(LinuxHelperBrokerAwait, "Linux helper request", executionFailure)
+            as LinuxHelperBrokerException
 
-            assertEquals("Linux helper request failed", mapped.message)
-            assertSame(executionFailure, mapped.cause)
-        } finally {
-            client.close()
-        }
+        assertEquals("Linux helper request failed", mapped.message)
+        assertSame(executionFailure, mapped.cause)
     }
 
     @ParameterizedTest(name = "{0}")
@@ -111,26 +100,24 @@ class LinuxHelperSessionBrokerAwaitBoundaryMatrixTest {
     }
 
     private fun invokeAwaitFailure(
-        client: LinuxHelperSessionBrokerClient,
         methodName: String,
         future: CompletableFuture<String>,
     ): Throwable = assertThrows(InvocationTargetException::class.java) {
-        invokeAwait(client, methodName, future)
+        invokeAwait(methodName, future)
     }.cause ?: error("Reflection wrapper had no cause")
 
     private fun invokeAwait(
-        client: LinuxHelperSessionBrokerClient,
         methodName: String,
         future: CompletableFuture<String>,
     ): String {
-        val method = LinuxHelperSessionBrokerClient::class.java.getDeclaredMethod(
+        val method = LinuxHelperBrokerAwait::class.java.getDeclaredMethod(
             methodName,
             CompletableFuture::class.java,
             Long::class.javaPrimitiveType!!,
             String::class.java,
         ).apply { isAccessible = true }
         val timeout = if (methodName == "await") 1L else TimeUnit.MILLISECONDS.toNanos(2)
-        return method.invoke(client, future, timeout, "Linux helper request") as String
+        return method.invoke(LinuxHelperBrokerAwait, future, timeout, "Linux helper request") as String
     }
 
     private fun readBoundedLine(bytes: ByteArray, limit: Int): String =
