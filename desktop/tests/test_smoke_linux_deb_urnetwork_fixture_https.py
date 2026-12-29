@@ -33,6 +33,31 @@ def ipv6_control(kind, source="fe80::1", destination="ff02::2", hop=255, options
 
 
 class UrnetworkFixtureHttpsTest(unittest.TestCase):
+    def test_runner_egress_reports_safe_timeout_and_actual_eof_side(self):
+        output = io.StringIO()
+        with mock.patch.object(smoke["proxy"], "delayed_egress", side_effect=TimeoutError("secret")) as runner, \
+                contextlib.redirect_stdout(output), self.assertRaises(TimeoutError):
+            smoke["delayed_egress"]("1", "2")
+        runner.assert_called_once_with("1", "2", observe=smoke["observe_egress"])
+        self.assertEqual("OZERO_URNETWORK_FIXTURE_EGRESS=timeout\n", output.getvalue())
+        output = io.StringIO()
+        channel, remote = mock.Mock(), mock.Mock()
+        channel.recv.return_value = b""
+        with contextlib.redirect_stdout(output):
+            wrapped = smoke["observe_egress"](channel, "channel")
+            self.assertEqual(b"", wrapped.recv(1))
+            wrapped = smoke["observe_egress"](remote, "remote")
+            remote.recv.side_effect = TimeoutError("secret")
+            with self.assertRaises(TimeoutError):
+                wrapped.recv(1)
+            remote.recv.side_effect = None
+            remote.recv.return_value = b""
+            self.assertEqual(b"", wrapped.recv(1))
+            wrapped.sendall(b"secret")
+        remote.sendall.assert_called_once_with(b"secret")
+        self.assertEqual("OZERO_URNETWORK_FIXTURE_EGRESS=channel_eof\n"
+                         "OZERO_URNETWORK_FIXTURE_EGRESS=remote_eof\n", output.getvalue())
+
     def test_underlay_mtu_carries_a_full_tun_packet_without_fragmentation(self):
         self.assertGreaterEqual(smoke["UNDERLAY_MTU"], smoke["TUN_MTU"] + 20 + 8)
         calls = []

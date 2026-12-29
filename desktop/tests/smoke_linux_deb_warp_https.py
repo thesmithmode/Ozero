@@ -59,7 +59,7 @@ def bridge(left, right):
                 return
 
 
-def egress(*descriptors):
+def egress(*descriptors, observe=None):
     require(os.geteuid() != 0, "Runner egress must run unprivileged")
     results = socket.getaddrinfo(HOST, 443, socket.AF_INET, socket.SOCK_STREAM)
     target = public_ipv4(results[0][4][0])
@@ -71,7 +71,10 @@ def egress(*descriptors):
             require(channel.recv(1) == b"H", "Missing peer connection")
             channel.settimeout(10)
             with socket.create_connection((target, 443), timeout=10) as remote:
-                bridge(channel, remote)
+                if observe is None:
+                    bridge(channel, remote)
+                else:
+                    bridge(observe(channel, "channel"), observe(remote, "remote"))
 
 
 def inherited_channel(descriptor):

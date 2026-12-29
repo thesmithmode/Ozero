@@ -111,15 +111,18 @@ def launch(uid, script, *arguments):
         require(egress.wait(timeout=10) == 0, "Runner HTTPS egress failed")
 
 
-def delayed_egress(data_fd, gate_fd):
+def delayed_egress(data_fd, gate_fd, observe=None):
     require(os.geteuid() != 0, "Runner egress must be unprivileged")
     with https.inherited_channel(gate_fd) as gate:
         gate.settimeout(540)
         require(gate.recv(1) == b"G", "Missing isolated HTTPS request")
-    https.egress(data_fd)
+    if observe is None:
+        https.egress(data_fd)
+    else:
+        https.egress(data_fd, observe=observe)
 
 
-def launch_delayed(uid, script, *arguments):
+def launch_delayed(uid, script, *arguments, egress_script=None):
     """Start an unprivileged, one-destination relay only when the private lab is ready."""
     require(os.geteuid() == 0 and uid > 0, "Expected root and a non-root owner")
     user = pwd.getpwuid(uid)
@@ -131,7 +134,7 @@ def launch_delayed(uid, script, *arguments):
         egress = subprocess.Popen(
             [sys.executable, "-I", "-B", "-c",
              'import runpy,sys; runpy.run_path(sys.argv[1])["delayed_egress"](*sys.argv[2:])',
-             str(Path(__file__).resolve()), str(data_left.fileno()), str(gate_left.fileno())],
+             str(Path(egress_script or __file__).resolve()), str(data_left.fileno()), str(gate_left.fileno())],
             pass_fds=(data_left.fileno(), gate_left.fileno()), user=user.pw_uid,
             group=user.pw_gid, extra_groups=[], stdin=subprocess.DEVNULL,
             env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/"},

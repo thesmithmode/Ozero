@@ -240,6 +240,43 @@ CLIENT_STAGES = ("connect", "tls", "http", "http_sent", "http_response")
 CLIENT_FAILURES = {"timeout", "eof", "http", "http_status", "io", "other"}
 
 
+def egress_event(event):
+    try:
+        print("OZERO_URNETWORK_FIXTURE_EGRESS=" + event, flush=True)
+    except OSError:
+        pass
+
+
+class EgressStream:
+    def __init__(self, stream, side):
+        self.stream, self.side = stream, side
+
+    def fileno(self):
+        return self.stream.fileno()
+
+    def recv(self, size):
+        data = self.stream.recv(size)
+        if not data:
+            egress_event(self.side + "_eof")
+        return data
+
+    def sendall(self, data):
+        self.stream.sendall(data)
+
+
+def observe_egress(stream, side):
+    require(side in ("channel", "remote"), "Unexpected egress side")
+    return EgressStream(stream, side)
+
+
+def delayed_egress(data_fd, gate_fd):
+    try:
+        proxy.delayed_egress(data_fd, gate_fd, observe=observe_egress)
+    except Exception as error:
+        egress_event("timeout" if isinstance(error, TimeoutError) else "error")
+        raise
+
+
 def client_failure_category(error):
     if isinstance(error, TimeoutError):
         return "timeout"
@@ -710,7 +747,8 @@ def main():
         with open(os.devnull, "w", encoding="ascii") as sink:
             os.dup2(sink.fileno(), 2)
             stage = "supervisor"
-            proxy.launch_delayed(args.owner_uid, SCRIPT, launcher, "1" if args.handover_fixture else "0")
+            proxy.launch_delayed(args.owner_uid, SCRIPT, launcher, "1" if args.handover_fixture else "0",
+                                 egress_script=SCRIPT)
     finally:
         os.dup2(saved_stderr, 2)
         os.close(saved_stderr)
