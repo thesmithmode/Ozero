@@ -1,3 +1,5 @@
+import io
+import json
 import os
 import subprocess
 import tempfile
@@ -81,6 +83,23 @@ class GitComparison(unittest.TestCase):
         self.git('add', '.')
         self.assertEqual(list(gate.compare(self.base, staged=True)),
                          [('new.py', 'added', 1, 'function_lines', 0, 81, 80)])
+
+    def test_empty_tree_report_is_advisory_and_ci_still_rejects_growth(self):
+        self.path.write_text(self.path.read_text() + '    pass\n')
+        self.git('commit', '-qam', 'regression')
+        empty_tree = subprocess.check_output(
+            ['git', 'hash-object', '-t', 'tree', '--stdin'], input='', text=True).strip()
+        with patch('sys.argv', ['gate.py', '--base', empty_tree]), \
+             patch('sys.stdout', new_callable=io.StringIO) as output:
+            self.assertEqual(gate.main(), 0)
+            self.assertIn('WARNING old name.py:1: run: function_lines 0 -> 83', output.getvalue())
+        event = Path('event.json')
+        event.write_text(json.dumps({'before': self.base, 'ref': 'refs/heads/PC'}))
+        with patch.dict(os.environ, {'GITHUB_EVENT_PATH': str(event)}), \
+             patch('sys.argv', ['gate.py', '--ci']), \
+             patch('sys.stdout', new_callable=io.StringIO) as output:
+            self.assertEqual(gate.main(), 1)
+            self.assertIn('function_lines 82 -> 83', output.getvalue())
 
     def test_event_bases(self):
         self.git('update-ref', 'refs/remotes/origin/main', self.base)
