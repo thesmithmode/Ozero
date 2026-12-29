@@ -863,6 +863,7 @@ class SingboxSubscriptionLifecycleScreenTest {
 
         listOf("first", "second").forEach { toggleSubscriptionFlags(it) }
         assertTrue("secure:first" in events, events.toString())
+        assertTrue(events.none { it.startsWith("engine-chain:") }, events.toString())
         assertTrue(events.any { it.startsWith("auto:") }, events.toString())
 
         verifyTlsRetryAndEditing(events)
@@ -1784,7 +1785,7 @@ private fun ComposeUiTest.deleteGroup(id: String): SemanticsNodeInteraction {
 private fun ComposeUiTest.toggleSubscriptionFlags(id: String) {
     if (id == "first") {
         openDetails(id)
-        onNode(isToggleable()).performClick()
+        onNode(isToggleable() and !hasTestTag("singbox_bye_dpi_chain")).performClick()
         closeDetails()
     }
     groupMenuAction(id, "Отключить автообновление").performClick()
