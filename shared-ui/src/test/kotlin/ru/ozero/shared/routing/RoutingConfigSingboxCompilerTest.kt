@@ -48,6 +48,46 @@ class RoutingConfigSingboxCompilerTest {
     private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
 
     @Test
+    fun `Android preserves compound user rules before private and probe routes`() {
+        val disabled = RoutingGroup(
+            "disabled", "Disabled", false, RoutingGroupAction.Block,
+            RoutingGroupSources(processPaths = listOf("/unsupported")),
+        )
+        val compound = RoutingGroup(
+            "compound", "Compound", true, RoutingGroupAction.Block,
+            RoutingGroupSources(
+                domains = listOf("probe.example"), ports = listOf(443), portRanges = listOf("8000:9000"),
+            ),
+            matchAll = true,
+        )
+        val later = RoutingGroup(
+            "later", "Later", true, RoutingGroupAction.Direct,
+            RoutingGroupSources(domains = listOf("later.example")),
+        )
+        val result = RoutingConfigSingboxCompiler.compile(
+            RoutingConfig(listOf(disabled, compound, later), RoutingGroupAction.Direct, privateDirect = true),
+            engine, fakeipServerTag = "fake", directDnsServerTag = "direct-dns",
+            probeHosts = listOf("probe.example"), android = true,
+        )
+        val routes = result.routeRules.objects()
+        assertEquals(
+            listOf("block", "direct", "direct", "engine", "direct"), routes.map { it.getString("outbound") },
+        )
+        assertEquals("and", routes[0].getString("mode"))
+        val conditions = routes[0].getJSONArray("rules").objects()
+        assertEquals(2, conditions.size)
+        assertEquals(listOf("probe.example"), conditions[0].getJSONArray("domain").toList())
+        assertEquals(listOf(443), conditions[1].getJSONArray("port").toList())
+        assertEquals(listOf("8000:9000"), conditions[1].getJSONArray("port_range").toList())
+        assertEquals(listOf("later.example"), routes[1].getJSONArray("domain").toList())
+        assertTrue(routes[2].getBoolean("ip_is_private"))
+        assertEquals(listOf("probe.example"), routes[3].getJSONArray("domain").toList())
+        assertFalse(routes[4].has("domain"))
+        assertEquals(listOf("fake"), result.dnsRules.objects().map { it.getString("server") })
+        assertFalse(result.usesDirectDns)
+    }
+
+    @Test
     fun `IP selectors resolve through protected DNS before route decisions`() {
         val group = RoutingGroup(
             "ip", "IP", true, RoutingGroupAction.Block,
