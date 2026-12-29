@@ -1055,6 +1055,59 @@ def python_arcs(details: dict, statements: dict) -> dict:
     return arcs
 
 
+def python_statements(node, source: str, details: dict):
+    statements = {}
+    for line in node.findall("./lines/line"):
+        number = int(line.attrib["number"])
+        if number <= 0 or number in statements:
+            raise ValueError(f"invalid or duplicate XML line {source}:{number}")
+        statements[number] = line.attrib
+    executed = set(details["executed_lines"])
+    missed = set(details["missing_lines"])
+    arcs = python_arcs(details, statements)
+    summary = details["summary"]
+    if len(executed) != len(details["executed_lines"]) or len(missed) != len(details["missing_lines"]):
+        raise ValueError(f"duplicate Python line numbers in {source}")
+    if not statements or missed != statements.keys() - executed or len(statements) != summary["num_statements"]:
+        raise ValueError(f"inconsistent Python statements in {source}")
+    if len(missed) != summary["missing_lines"] or len(statements) - len(missed) != summary["covered_lines"]:
+        raise ValueError(f"inconsistent Python line totals in {source}")
+    if (
+        sum(map(len, arcs.values())) != summary["num_branches"]
+        or len(details["executed_branches"]) != summary["covered_branches"]
+        or len(details["missing_branches"]) != summary["missing_branches"]
+    ):
+        raise ValueError(f"inconsistent Python branch total in {source}")
+    return statements, executed, arcs
+
+
+def merge_python_statement(source: str, number: int, attrs: dict, hit: bool, outcomes: dict,
+                           mapping: dict, canonical: dict, seen: dict) -> None:
+    fraction = re.search(r"\((\d+)/(\d+)\)", attrs.get("condition-coverage", ""))
+    counts = tuple(map(int, fraction.groups())) if fraction else (0, 0)
+    if int(attrs["hits"]) != hit or counts != (sum(outcomes.values()), len(outcomes)):
+        raise ValueError(f"XML and JSON disagree at {source}:{number}")
+    if source == HELPER:
+        key = mapping[number]
+        normalized = {}
+        for end, covered in outcomes.items():
+            destination, index = mapping[abs(end)]
+            if destination != key[0]:
+                raise ValueError(f"cross-source Python branch {number}->{end}")
+            normalized[index if end > 0 else -index] = covered
+        outcomes = normalized
+    else:
+        key = (source, number)
+    if key in canonical:
+        previous_hit, previous = canonical[key]
+        if previous.keys() != outcomes.keys():
+            raise ValueError(f"incompatible Python branches at {key}")
+        hit |= previous_hit
+        outcomes = {end: value or previous[end] for end, value in outcomes.items()}
+    canonical[key] = hit, outcomes
+    seen[source].add(key)
+
+
 def add_python_lines(report: Path, lines: dict, branches: dict) -> set[str]:
     mapping = helper_mapping(Path.cwd())
     payload = json.loads(report.with_suffix(".json").read_text(), object_pairs_hook=unique_fields)
@@ -1072,54 +1125,9 @@ def add_python_lines(report: Path, lines: dict, branches: dict) -> set[str]:
     for node in ET.parse(report).findall(".//class"):
         source = python_source(node.attrib["filename"])
         details = files.pop(source)
-        statements = {}
-        for line in node.findall("./lines/line"):
-            number = int(line.attrib["number"])
-            if number <= 0 or number in statements:
-                raise ValueError(f"invalid or duplicate XML line {source}:{number}")
-            statements[number] = line.attrib
-        executed = set(details["executed_lines"])
-        missed = set(details["missing_lines"])
-        arcs = python_arcs(details, statements)
-        summary = details["summary"]
-        if len(executed) != len(details["executed_lines"]) or len(missed) != len(details["missing_lines"]):
-            raise ValueError(f"duplicate Python line numbers in {source}")
-        if not statements or missed != statements.keys() - executed or len(statements) != summary["num_statements"]:
-            raise ValueError(f"inconsistent Python statements in {source}")
-        if len(missed) != summary["missing_lines"] or len(statements) - len(missed) != summary["covered_lines"]:
-            raise ValueError(f"inconsistent Python line totals in {source}")
-        if (
-            sum(map(len, arcs.values())) != summary["num_branches"]
-            or len(details["executed_branches"]) != summary["covered_branches"]
-            or len(details["missing_branches"]) != summary["missing_branches"]
-        ):
-            raise ValueError(f"inconsistent Python branch total in {source}")
+        statements, executed, arcs = python_statements(node, source, details)
         for number, attrs in statements.items():
-            hit = number in executed
-            outcomes = arcs[number]
-            fraction = re.search(r"\((\d+)/(\d+)\)", attrs.get("condition-coverage", ""))
-            counts = tuple(map(int, fraction.groups())) if fraction else (0, 0)
-            if int(attrs["hits"]) != hit or counts != (sum(outcomes.values()), len(outcomes)):
-                raise ValueError(f"XML and JSON disagree at {source}:{number}")
-            if source == HELPER:
-                key = mapping[number]
-                normalized = {}
-                for end, covered in outcomes.items():
-                    destination, index = mapping[abs(end)]
-                    if destination != key[0]:
-                        raise ValueError(f"cross-source Python branch {number}->{end}")
-                    normalized[index if end > 0 else -index] = covered
-                outcomes = normalized
-            else:
-                key = (source, number)
-            if key in canonical:
-                previous_hit, previous = canonical[key]
-                if previous.keys() != outcomes.keys():
-                    raise ValueError(f"incompatible Python branches at {key}")
-                hit |= previous_hit
-                outcomes = {end: value or previous[end] for end, value in outcomes.items()}
-            canonical[key] = hit, outcomes
-            seen[source].add(key)
+            merge_python_statement(source, number, attrs, number in executed, arcs[number], mapping, canonical, seen)
 
     if files or set(seen) != {HELPER, *PYTHON_MODULES, POLICY_PROBE}:
         raise ValueError("incomplete Python coverage files")
@@ -1144,8 +1152,28 @@ def add_powershell_lines(report: Path, lines: dict, branches: dict) -> None:
     add_decision_lines(report, lines, branches, "PowerShell", POWERSHELL_TARGETS, outcomes)
 
 
-def add_decision_lines(report: Path, lines: dict, branches: dict, language: str, targets, valid_outcomes) -> None:
+def collect_decision_file(item: dict, language: str, valid_outcomes, hits: dict, counts: dict) -> None:
     pattern = r"([1-9][0-9]*):([1-9][0-9]*):(.+)"
+    source = item["path"]
+    size = len(Path(source).read_bytes().splitlines())
+    if not item["lines"] or not item["branches"]:
+        raise ValueError(f"empty {language} coverage for {source}")
+    for number, hit in item["lines"].items():
+        if not re.fullmatch(r"[1-9][0-9]*", number) or int(number) > size or type(hit) is not bool:
+            raise ValueError(f"invalid {language} line {source}:{number}")
+        hits[source, int(number)] = hit
+    decisions = defaultdict(set)
+    for label, hit in item["branches"].items():
+        match = re.fullmatch(pattern, label)
+        if not match or int(match[1]) > size or type(hit) is not bool:
+            raise ValueError(f"invalid {language} branch {source}:{label}")
+        decisions[match[1], match[2]].add(match[3])
+        counts[source, int(match[1])].append(hit)
+    if any(outcomes not in valid_outcomes for outcomes in decisions.values()):
+        raise ValueError(f"incomplete {language} branch pair in {source}")
+
+
+def add_decision_lines(report: Path, lines: dict, branches: dict, language: str, targets, valid_outcomes) -> None:
     data = json.loads(report.read_text(), object_pairs_hook=unique_fields)
     if language == "Go" and data.get("complete") is not True:
         raise ValueError("incomplete Go coverage report")
@@ -1157,22 +1185,7 @@ def add_decision_lines(report: Path, lines: dict, branches: dict, language: str,
         if source not in pending:
             raise ValueError(f"duplicate or unknown {language} file {source}")
         pending.remove(source)
-        size = len(Path(source).read_bytes().splitlines())
-        if not item["lines"] or not item["branches"]:
-            raise ValueError(f"empty {language} coverage for {source}")
-        for number, hit in item["lines"].items():
-            if not re.fullmatch(r"[1-9][0-9]*", number) or int(number) > size or type(hit) is not bool:
-                raise ValueError(f"invalid {language} line {source}:{number}")
-            hits[source, int(number)] = hit
-        decisions = defaultdict(set)
-        for label, hit in item["branches"].items():
-            match = re.fullmatch(pattern, label)
-            if not match or int(match[1]) > size or type(hit) is not bool:
-                raise ValueError(f"invalid {language} branch {source}:{label}")
-            decisions[match[1], match[2]].add(match[3])
-            counts[source, int(match[1])].append(hit)
-        if any(outcomes not in valid_outcomes for outcomes in decisions.values()):
-            raise ValueError(f"incomplete {language} branch pair in {source}")
+        collect_decision_file(item, language, valid_outcomes, hits, counts)
     if pending:
         raise ValueError(f"missing {language} files: " + ", ".join(sorted(pending)))
     for key, hit in hits.items():
@@ -1187,6 +1200,27 @@ def gcov_hit(count: int) -> bool:
     return count > 0
 
 
+def collect_gcov_file(source_file: dict, source: str, hits: dict, functions: dict) -> None:
+    size = len(Path(source).read_bytes().splitlines())
+    for item in source_file["lines"]:
+        number = item["line_number"]
+        if type(number) is not int or not 1 <= number <= size:
+            raise ValueError(f"invalid line number in {source}")
+        key = (source, number)
+        hits[key] = gcov_hit(item["count"]) or hits.get(key, False)
+        function = (key, item["function_name"])
+        outcomes = item["branches"]
+        layout = [
+            (b["fallthrough"], b["throw"], b.get("source_block_id"), b.get("destination_block_id"))
+            for b in outcomes
+        ]
+        previous, seen = functions.setdefault(function, (layout, [False] * len(layout)))
+        if previous != layout:
+            raise ValueError(f"incompatible gcov branches for {function}")
+        for index, outcome in enumerate(outcomes):
+            seen[index] |= gcov_hit(outcome["count"])
+
+
 def add_gcov_lines(reports: list[Path], lines: dict, branches: dict, targets: set[str]) -> set[str]:
     hits = {}
     functions = {}
@@ -1198,24 +1232,7 @@ def add_gcov_lines(reports: list[Path], lines: dict, branches: dict, targets: se
             source = next((name for name in targets if path == name or path.endswith("/" + name)), None)
             if source is None:
                 continue
-            size = len(Path(source).read_bytes().splitlines())
-            for item in source_file["lines"]:
-                number = item["line_number"]
-                if type(number) is not int or not 1 <= number <= size:
-                    raise ValueError(f"invalid line number in {source}")
-                key = (source, number)
-                hits[key] = gcov_hit(item["count"]) or hits.get(key, False)
-                function = (key, item["function_name"])
-                outcomes = item["branches"]
-                layout = [
-                    (b["fallthrough"], b["throw"], b.get("source_block_id"), b.get("destination_block_id"))
-                    for b in outcomes
-                ]
-                previous, seen = functions.setdefault(function, (layout, [False] * len(layout)))
-                if previous != layout:
-                    raise ValueError(f"incompatible gcov branches for {function}")
-                for index, outcome in enumerate(outcomes):
-                    seen[index] |= gcov_hit(outcome["count"])
+            collect_gcov_file(source_file, source, hits, functions)
 
     for key, hit in hits.items():
         lines[key].append(hit)
@@ -1251,29 +1268,7 @@ def print_target(label: str, sources, lines: dict, branches: dict) -> None:
     print(f"Measured target {label}: lines {sum(hits)}/{len(hits)}, branches {covered}/{total}")
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--android-shards", action="store_true")
-    parser.add_argument("artifact_root", type=Path)
-    parser.add_argument("--jacoco-cli", type=Path, required=True)
-    args = parser.parse_args()
-    root = args.artifact_root
-    repo = Path.cwd()
-    shard_missing = []
-    if args.android_shards:
-        if __package__:
-            from .android_shards import assemble
-        else:
-            from android_shards import assemble
-        assemble(root, (os.environ.get("GITHUB_RUN_ID", ""), os.environ.get("GITHUB_SHA", "")), shard_missing)
-    reports, missing = collect_reports(root)
-    missing.extend(shard_missing)
-    expected = None
-    if "GITHUB_RUN_ID" in os.environ or "GITHUB_SHA" in os.environ:
-        expected = (os.environ.get("GITHUB_RUN_ID", ""), os.environ.get("GITHUB_SHA", ""))
-    origin = verify_origins(root, missing, expected)
-    verify_execution_inventory(root, missing)
-    verify_installed_execution_receipt(root, origin, missing)
+def classify_reports(root: Path, reports: list[tuple[str, Path]], missing: list[str]):
     all_classes = set()
     grouped_classes: dict[str, set[str]] = defaultdict(set)
     covered_classes: dict[str, set[str]] = defaultdict(set)
@@ -1297,25 +1292,26 @@ def main() -> int:
             all_classes.update(classes)
             grouped_classes[group].update(measured)
             covered_classes[group].update(covered)
+    return all_classes, grouped_classes, covered_classes, python_report, go_report, powershell_report, native_reports
 
-    temporary = tempfile.TemporaryDirectory(prefix="whole-repo-coverage-")
-    work = Path(temporary.name)
+
+def prepare_jacoco_inputs(root: Path, cli: Path, work: Path, grouped_classes: dict, missing: list[str]):
     android_exec = merge_exec_group(
-        args.jacoco_cli,
+        cli,
         exec_files(root, "coverage-android"),
         work / "android.exec",
         "Android",
         missing,
     )
     gfvpn_exec = merge_exec_group(
-        args.jacoco_cli,
+        cli,
         exec_files(root, "coverage-gfvpn"),
         work / "gfvpn.exec",
         "GFVPN",
         missing,
     )
     desktop_files = exec_files(root, "coverage-desktop")
-    desktop_exec = merge_exec_group(args.jacoco_cli, desktop_files, work / "desktop.exec", "Desktop", missing)
+    desktop_exec = merge_exec_group(cli, desktop_files, work / "desktop.exec", "Desktop", missing)
     inputs = {
         "android": [("Android", android_exec, grouped_classes["android"])],
         "gfvpn": [("GFVPN", gfvpn_exec, grouped_classes["gfvpn"])],
@@ -1327,6 +1323,12 @@ def main() -> int:
         missing.append("Linux Desktop: missing test.exec")
     for path in desktop_files:
         inputs["desktop"].append((str(path.relative_to(desktop_root)), path, grouped_classes["desktop"]))
+    return android_exec, gfvpn_exec, desktop_exec, inputs
+
+
+def collect_jacoco_hits(root: Path, repo: Path, cli: Path, work: Path, reports: list, missing: list[str],
+                        all_classes: set, grouped_classes: dict, covered_classes: dict,
+                        android_exec: Path | None, inputs: dict):
     hits = defaultdict(set)
     platform_hits = {"android": defaultdict(set), "desktop": defaultdict(set)}
     raw = defaultdict(set)
@@ -1336,13 +1338,13 @@ def main() -> int:
     measured_classes = set().union(*grouped_classes.values())
     if android_exec is not None:
         additional = additional_production_classes(
-            root, sources, all_classes, args.jacoco_cli, android_exec, work, missing, owners
+            root, sources, all_classes, cli, android_exec, work, missing, owners
         )
         all_classes.update(additional)
         measured_classes.update(additional)
     for group, files in inputs.items():
         group_hits = production_hits(
-            args.jacoco_cli, files, missing, root=root, raw=raw, measured=measured_classes
+            cli, files, missing, root=root, raw=raw, measured=measured_classes
         )
         absent = covered_classes[group].difference(group_hits)
         if absent:
@@ -1350,28 +1352,39 @@ def main() -> int:
         for name, ids in group_hits.items():
             hits[name].update(ids)
             platform_hits["desktop" if group == "desktop" else "android"][name].update(ids)
+    return hits, platform_hits, raw, sources, owners, measured_classes
 
-    execs = [path for path in (android_exec, gfvpn_exec, desktop_exec) if path is not None]
+
+def merge_jacoco_inputs(cli: Path, work: Path, executions: tuple, missing: list[str],
+                        measured_classes: set, raw: dict):
+    execs = [path for path in executions if path is not None]
     merged_exec = None
     if len(execs) == 3:
         merged_exec = work / "merged.exec"
         try:
-            run_cli(args.jacoco_cli, "merge", *(str(path) for path in execs), "--destfile", str(merged_exec))
+            run_cli(cli, "merge", *(str(path) for path in execs), "--destfile", str(merged_exec))
         except (subprocess.CalledProcessError, OSError) as exc:
             missing.append(f"All JaCoCo execution data could not be merged: {exc}")
             merged_exec = None
 
     if merged_exec is not None:
-        merged_ids = exec_class_ids(args.jacoco_cli, merged_exec, missing, "merged")
+        merged_ids = exec_class_ids(cli, merged_exec, missing, "merged")
         for name in measured_classes:
             ids = merged_ids.get(name, set())
             if raw.get(name, set()) != ids:
                 missing.append(f"JaCoCo merged execution IDs differ from raw inputs for {name}")
+    return merged_exec
+
+
+def produce_jacoco_reports(root: Path, repo: Path, cli: Path, work: Path, reports: list, missing: list[str],
+                           all_classes: set, grouped_classes: dict, hits: dict, platform_hits: dict,
+                           sources: dict, owners: dict, merged_exec: Path | None,
+                           android_exec: Path | None, desktop_exec: Path | None):
     inventories = [path for group, path in reports if group in grouped_classes]
     inventories.extend(path for path in (work / "unreported.xml", *work.glob("variant-*.xml")) if path.is_file())
     shared = shared_ui_classes(inventories, sources, owners) & all_classes
     incompatible = stage_production_classes(
-        root, all_classes - shared, hits, work / "classes", missing, args.jacoco_cli, merged_exec
+        root, all_classes - shared, hits, work / "classes", missing, cli, merged_exec
     )
     shared_reports = []
     for platform, execution in (("android", android_exec), ("desktop", desktop_exec)):
@@ -1380,7 +1393,7 @@ def main() -> int:
         directory = work / f"shared-{platform}"
         stage_shared_ui(root, shared, platform_hits[platform], platform, directory, missing)
         report = create_merged_jacoco_report(
-            args.jacoco_cli, execution, directory, source_roots(repo), work / f"shared-{platform}.xml", missing
+            cli, execution, directory, source_roots(repo), work / f"shared-{platform}.xml", missing
         )
         if report is None:
             missing.append(f"JaCoCo {platform}: shared UI report missing")
@@ -1393,7 +1406,7 @@ def main() -> int:
     jacoco_xml = None
     if merged_exec is not None:
         jacoco_xml = create_merged_jacoco_report(
-            args.jacoco_cli,
+            cli,
             merged_exec,
             work / "classes",
             source_roots(repo),
@@ -1407,9 +1420,12 @@ def main() -> int:
         missing.append(
             f"Merged JaCoCo report omitted {len(absent)} production classes from source reports"
         )
+    return incompatible, jacoco_xml, shared_reports
 
-    line_hits: dict[tuple[str, int], list[bool]] = defaultdict(list)
-    branch_counts: dict[tuple[str, int], list[tuple[int, int]]] = defaultdict(list)
+
+def reconcile_jacoco_reports(jacoco_xml: Path | None, shared_reports: list, reports: list, grouped_classes: dict,
+                             sources: dict, owners: dict, work: Path, missing: list[str],
+                             line_hits: dict, branch_counts: dict) -> None:
     if jacoco_xml:
         verify_production_sources(sources, jacoco_xml, missing, tuple(path for _, path in shared_reports))
         original_reports = [(group, path) for group, path in reports if group in grouped_classes]
@@ -1425,8 +1441,10 @@ def main() -> int:
             verify_jacoco_reports(inputs, report, missing)
             add_jacoco_lines(report, line_hits, branch_counts, namespace=platform)
         add_jacoco_lines(jacoco_xml, line_hits, branch_counts)
-    temporary.cleanup()
 
+
+def reconcile_other_reports(python_report: Path | None, go_report: Path | None, powershell_report: Path | None,
+                            native_reports: dict, missing: list[str], line_hits: dict, branch_counts: dict) -> None:
     python_measured: set[str] = set()
     if python_report:
         try:
@@ -1461,6 +1479,9 @@ def main() -> int:
         except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError) as exc:
             missing.append(f"{group} coverage could not be reconciled: {exc}")
 
+
+def print_coverage_summary(root: Path, origin: tuple[str, str] | None, reports: list, missing: list[str],
+                           incompatible: set, line_hits: dict, branch_counts: dict) -> int:
     print("WHOLE-REPOSITORY COVERAGE")
     print(f"Measured run ID: {origin[0] if origin else 'unverified'}")
     print(f"Measured SHA: {origin[1] if origin else 'unverified'}")
@@ -1484,6 +1505,57 @@ def main() -> int:
         return 1
 
     return check_totals(line_hits, branch_counts)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--android-shards", action="store_true")
+    parser.add_argument("artifact_root", type=Path)
+    parser.add_argument("--jacoco-cli", type=Path, required=True)
+    args = parser.parse_args()
+    root = args.artifact_root
+    repo = Path.cwd()
+    shard_missing = []
+    if args.android_shards:
+        if __package__:
+            from .android_shards import assemble
+        else:
+            from android_shards import assemble
+        assemble(root, (os.environ.get("GITHUB_RUN_ID", ""), os.environ.get("GITHUB_SHA", "")), shard_missing)
+    reports, missing = collect_reports(root)
+    missing.extend(shard_missing)
+    expected = None
+    if "GITHUB_RUN_ID" in os.environ or "GITHUB_SHA" in os.environ:
+        expected = (os.environ.get("GITHUB_RUN_ID", ""), os.environ.get("GITHUB_SHA", ""))
+    origin = verify_origins(root, missing, expected)
+    verify_execution_inventory(root, missing)
+    verify_installed_execution_receipt(root, origin, missing)
+    (all_classes, grouped_classes, covered_classes, python_report, go_report,
+     powershell_report, native_reports) = classify_reports(root, reports, missing)
+    temporary = tempfile.TemporaryDirectory(prefix="whole-repo-coverage-")
+    work = Path(temporary.name)
+    android_exec, gfvpn_exec, desktop_exec, inputs = prepare_jacoco_inputs(
+        root, args.jacoco_cli, work, grouped_classes, missing
+    )
+    hits, platform_hits, raw, sources, owners, measured_classes = collect_jacoco_hits(
+        root, repo, args.jacoco_cli, work, reports, missing, all_classes, grouped_classes,
+        covered_classes, android_exec, inputs
+    )
+    merged_exec = merge_jacoco_inputs(
+        args.jacoco_cli, work, (android_exec, gfvpn_exec, desktop_exec), missing, measured_classes, raw
+    )
+    incompatible, jacoco_xml, shared_reports = produce_jacoco_reports(
+        root, repo, args.jacoco_cli, work, reports, missing, all_classes, grouped_classes,
+        hits, platform_hits, sources, owners, merged_exec, android_exec, desktop_exec
+    )
+    line_hits: dict[tuple[str, int], list[bool]] = defaultdict(list)
+    branch_counts: dict[tuple[str, int], list[tuple[int, int]]] = defaultdict(list)
+    reconcile_jacoco_reports(jacoco_xml, shared_reports, reports, grouped_classes, sources, owners,
+                             work, missing, line_hits, branch_counts)
+    temporary.cleanup()
+    reconcile_other_reports(python_report, go_report, powershell_report, native_reports,
+                            missing, line_hits, branch_counts)
+    return print_coverage_summary(root, origin, reports, missing, incompatible, line_hits, branch_counts)
 
 
 def check_totals(line_hits: dict, branch_counts: dict) -> int:
