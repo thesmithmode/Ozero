@@ -90,6 +90,8 @@ internal class DesktopStartupNotice private constructor(
                 .associateBy { DesktopStrings.getExact(it, "ru") } + mapOf(
                 "ByeDPI desktop runtime supports Linux and Windows only" to "desktop_start_bye_os",
                 "ByeDPI desktop runtime supports x86_64 only" to "desktop_start_bye_cpu",
+                "Bundled ByeDPI supports x86_64 only" to "desktop_start_bye_cpu",
+                "The bundled sing-box runtime is available on x64 only." to "desktop_start_singbox_runtime",
                 "ByeDPI full-tunnel use is unavailable on Windows until process-scoped WFP routing is available" to
                     "desktop_start_bye_windows",
             )

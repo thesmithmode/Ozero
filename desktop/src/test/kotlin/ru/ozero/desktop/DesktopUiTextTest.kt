@@ -9,6 +9,22 @@ import ru.ozero.desktop.settings.DesktopStrings
 
 class DesktopUiTextTest {
     @Test
+    fun `fixed connection fallbacks survive while arbitrary details remain private`() {
+        val fallback = "Не удалось подключить VPN-движок. Проверьте конфигурацию и права доступа к TUN."
+        assertEquals(fallback, DesktopConnectionDiagnostics.sanitizeMessage(null, fallback))
+        assertFalse(DesktopConnectionDiagnostics.sanitizeMessage(null, "$fallback secret").contains("secret"))
+        assertFalse(DesktopConnectionDiagnostics.sanitizeMessage("private secret", fallback).contains("secret"))
+    }
+
+    @Test
+    fun `known runtime architecture failures remain safe only as exact messages`() {
+        val message = "The bundled sing-box runtime is available on x64 only."
+        org.junit.jupiter.api.Assertions.assertTrue(DesktopStartupNotice.known(message))
+        assertFalse(DesktopStartupNotice.known("$message private secret"))
+        assertEquals(message, IllegalStateException(message).publicStartupReason("fallback"))
+    }
+
+    @Test
     fun `safe connection diagnostics follow language changes and preserve only numeric exit status`() {
         var language = "ru"
         val raw = "sing-box config rejected (exit -17)."

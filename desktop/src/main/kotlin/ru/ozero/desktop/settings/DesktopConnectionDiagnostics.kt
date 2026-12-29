@@ -88,7 +88,15 @@ object DesktopConnectionDiagnostics {
     }
 
     private fun isKnownFailureText(value: String): Boolean =
-        value == "Ошибка сети" || value == REALITY_VERIFICATION_FAILURE || DesktopDiagnosticText.isKnown(value)
+        value == "Ошибка сети" || value == REALITY_VERIFICATION_FAILURE ||
+            value in proxyFallbacks || DesktopDiagnosticText.isKnown(value)
+
+    private val proxyFallbacks = setOf(
+        "Подключение на этой платформе недоступно.",
+        "Параметры VPN-движка недопустимы.",
+        "Не удалось подключить VPN-движок. Проверьте конфигурацию и права доступа.",
+        "Не удалось подключить VPN-движок. Проверьте конфигурацию и права доступа к TUN.",
+    )
 
     /**
      * Only preserve the numeric status from the exact messages emitted by DesktopSingboxProcess.
