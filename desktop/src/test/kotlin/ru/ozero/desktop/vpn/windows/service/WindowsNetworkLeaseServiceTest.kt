@@ -138,14 +138,7 @@ internal class WindowsNetworkLeaseServiceTest : WindowsNetworkLeaseFixture() {
                 events += "clear:$leaseId"
             }
         }
-        val warpJournal = object : WindowsWarpTunnelJournal {
-            override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) = Unit
-            override fun markWarpActive(leaseId: UUID) { }
-            override fun clearWarp(leaseId: UUID) {
-                events += "warp-clear"
-            }
-            override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
-        }
+        val warpJournal = policyWarpJournal(events)
         val backend = object : WindowsWarpTunnelBackend {
             override fun validateAndBuildPlan(
                 configIni: String,
@@ -185,6 +178,17 @@ internal class WindowsNetworkLeaseServiceTest : WindowsNetworkLeaseFixture() {
                 ru.ozero.desktop.vpn.routing.WarpTelegramRoute(generatedTunnel, "149.154.175.50/32"),
             ),
         )
+        verifyPolicyAttachment(service, leaseId, attachmentId, policyPlan, generatedTunnel, events)
+    }
+
+    private fun verifyPolicyAttachment(
+        service: WindowsNetworkLeaseService,
+        leaseId: UUID,
+        attachmentId: UUID,
+        policyPlan: RoutePlan,
+        generatedTunnel: String,
+        events: MutableList<String>,
+    ) {
         assertTrue(generatedTunnel != policyPlan.interfaceName)
         assertThrows(IllegalArgumentException::class.java) {
             service.attachWarpPolicy(
@@ -233,6 +237,16 @@ internal class WindowsNetworkLeaseServiceTest : WindowsNetworkLeaseFixture() {
         )
     }
 
+    private fun policyWarpJournal(events: MutableList<String>): WindowsWarpTunnelJournal =
+        object : WindowsWarpTunnelJournal {
+            override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) = Unit
+            override fun markWarpActive(leaseId: UUID) { }
+            override fun clearWarp(leaseId: UUID) {
+                events += "warp-clear"
+            }
+            override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
+        }
+
     @Test
     fun `failed policy activation retains journal cleanup state until retry`() {
         val events = mutableListOf<String>()
@@ -252,14 +266,7 @@ internal class WindowsNetworkLeaseServiceTest : WindowsNetworkLeaseFixture() {
                 if (clearAttempts == 1) error("transient journal clear failure")
             }
         }
-        val warpJournal = object : WindowsWarpTunnelJournal {
-            override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) = Unit
-            override fun markWarpActive(leaseId: UUID) = Unit
-            override fun clearWarp(leaseId: UUID) {
-                events += "warp-clear"
-            }
-            override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
-        }
+        val warpJournal = policyWarpJournal(events)
         val backend = object : WindowsWarpTunnelBackend {
             override fun validateAndBuildPlan(
                 configIni: String,
@@ -432,17 +439,21 @@ internal class WindowsNetworkLeaseServiceTest : WindowsNetworkLeaseFixture() {
             { journalClearAttempts },
             { flowPermitAttempts },
         ) {
-            service.permitWarpFlow(
-                caller,
-                leaseId,
-                UUID.randomUUID(),
-                generatedTunnel,
-                17,
-                "10.20.30.40",
-                50_123,
-                "149.154.175.50",
-            )
+            permitCleanupFlow(service, leaseId, generatedTunnel)
         }
+    }
+
+    private fun permitCleanupFlow(service: WindowsNetworkLeaseService, leaseId: UUID, generatedTunnel: String) {
+        service.permitWarpFlow(
+            caller,
+            leaseId,
+            UUID.randomUUID(),
+            generatedTunnel,
+            17,
+            "10.20.30.40",
+            50_123,
+            "149.154.175.50",
+        )
     }
 }
 
@@ -984,15 +995,7 @@ internal class WindowsNetworkLeaseFlowTest : WindowsNetworkLeaseFixture() {
     @Test
     fun `WARP flow permits are service owned and removed before route guard`() {
         val events = mutableListOf<String>()
-        val policyPlan = RoutePlan(
-            interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
-            fwmark = null,
-            tunnelRoutes = listOf("0.0.0.0/0"),
-            bypassRoutes = listOf("198.51.100.8/32"),
-            warpTelegramRoutes = listOf(
-                ru.ozero.desktop.vpn.routing.WarpTelegramRoute("ozero-warp", "149.154.175.50/32"),
-            ),
-        )
+        val policyPlan = flowPolicyPlan()
         val journal = object : WindowsNetworkLeaseJournal {
             override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) {
                 events += "route-persist"
@@ -1067,6 +1070,27 @@ internal class WindowsNetworkLeaseFlowTest : WindowsNetworkLeaseFixture() {
                 warpTelegramRoutes = policyPlan.warpTelegramRoutes.map { it.copy(interfaceName = generatedTunnel) },
             ),
         )
+        verifyFlowCleanup(service, leaseId, flowId, generatedTunnel, events)
+    }
+
+    private fun flowPolicyPlan() =
+        RoutePlan(
+            interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
+            fwmark = null,
+            tunnelRoutes = listOf("0.0.0.0/0"),
+            bypassRoutes = listOf("198.51.100.8/32"),
+            warpTelegramRoutes = listOf(
+                ru.ozero.desktop.vpn.routing.WarpTelegramRoute("ozero-warp", "149.154.175.50/32"),
+            ),
+        )
+
+    private fun verifyFlowCleanup(
+        service: WindowsNetworkLeaseService,
+        leaseId: UUID,
+        flowId: UUID,
+        generatedTunnel: String,
+        events: MutableList<String>,
+    ) {
         service.permitWarpFlow(
             caller,
             leaseId,
@@ -1102,24 +1126,7 @@ internal class WindowsNetworkLeaseFlowTest : WindowsNetworkLeaseFixture() {
 
     @Test
     fun `legacy WARP lease only permits flows for its explicitly owned host route`() {
-        val config = when (
-            val parsed = DesktopWarpProfile.parse(
-                """
-                [Interface]
-                PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
-                Address = 10.64.0.2/32
-                DNS = 1.1.1.1
-
-                [Peer]
-                PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
-                AllowedIPs = 0.0.0.0/0
-                Endpoint = 198.51.100.1:2408
-                """.trimIndent(),
-            )
-        ) {
-            is DesktopWarpProfileResult.Parsed -> parsed.profile.config
-            else -> error("Test WARP profile must parse")
-        }
+        val config = legacyWarpConfig()
         val standalone = DesktopWarpRoutePlanFactory.create(config, linux = false).routePlan
         assertTrue(standalone.warpTelegramRoutes.isEmpty())
         val plan = standalone.copy(
@@ -1176,6 +1183,16 @@ internal class WindowsNetworkLeaseFlowTest : WindowsNetworkLeaseFixture() {
             bypassLan = false,
             egressOnly = false,
         )
+        verifyLegacyFlow(service, leaseId, tunnelName, plan, events)
+    }
+
+    private fun verifyLegacyFlow(
+        service: WindowsNetworkLeaseService,
+        leaseId: UUID,
+        tunnelName: String,
+        plan: RoutePlan,
+        events: MutableList<String>,
+    ) {
         service.permitWarpFlow(
             caller,
             leaseId,
@@ -1201,6 +1218,28 @@ internal class WindowsNetworkLeaseFlowTest : WindowsNetworkLeaseFixture() {
         service.stop(caller, leaseId)
 
         assertEquals(listOf("permit:149.154.175.50", "flow-close", "warp-close", "route-close"), events)
+    }
+
+    private fun legacyWarpConfig(): ru.ozero.enginewarp.WarpConfig {
+        val key = java.util.Base64.getEncoder().encodeToString(ByteArray(32) { 1 })
+        return when (
+            val parsed = DesktopWarpProfile.parse(
+                """
+                [Interface]
+                PrivateKey = $key
+                Address = 10.64.0.2/32
+                DNS = 1.1.1.1
+
+                [Peer]
+                PublicKey = $key
+                AllowedIPs = 0.0.0.0/0
+                Endpoint = 198.51.100.1:2408
+                """.trimIndent(),
+            )
+        ) {
+            is DesktopWarpProfileResult.Parsed -> parsed.profile.config
+            else -> error("Test WARP profile must parse")
+        }
     }
 
     @Test
