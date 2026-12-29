@@ -57,7 +57,7 @@ class WindowsNetworkBrokerClient internal constructor(
             "WARP route targets require an active typed WARP egress lease"
         }
         val borrowed = reserveNetworkConnection()
-        return withReservedPacketCleanup(borrowed) { consume ->
+        return PacketStartupCleanup(this).withReservedPacketCleanup(borrowed) { consume ->
             withNativeHandover(nativeHandoverEnabled, handover, plan.consentHandover, plan.egressOnly) {
                 activateRoutes(plan, borrowed, consume)
             }
@@ -142,42 +142,42 @@ class WindowsNetworkBrokerClient internal constructor(
                 }
             }
         }
-    }
 
-    private fun <T> withReservedPacketCleanup(
-        borrowed: WindowsBrokerPipe?,
-        action: (() -> Unit) -> T,
-    ): T {
-        var retiring = false
-        try {
-            return PacketStartupCleanup(this).run {
-                runReservedPacketAction(borrowed, action) { retiring = true }
+        fun <T> withReservedPacketCleanup(
+            borrowed: WindowsBrokerPipe?,
+            action: (() -> Unit) -> T,
+        ): T {
+            var retiring = false
+            try {
+                return run {
+                    runReservedPacketAction(borrowed, action) { retiring = true }
+                }
+            } finally {
+                if (retiring) synchronized(client) { client.packetRetiring = false }
             }
-        } finally {
-            if (retiring) synchronized(this) { packetRetiring = false }
         }
-    }
 
-    private fun <T> runReservedPacketAction(
-        borrowed: WindowsBrokerPipe?,
-        action: (() -> Unit) -> T,
-        onRetiring: () -> Unit,
-    ): T {
-        var consumed = false
-        try {
-            return action { consumed = true }
-        } catch (failure: Throwable) {
-            if (borrowed != null) {
-                synchronized(this) { packetRetiring = true }
-                onRetiring()
-                activePacket?.retire()
+        private fun <T> runReservedPacketAction(
+            borrowed: WindowsBrokerPipe?,
+            action: (() -> Unit) -> T,
+            onRetiring: () -> Unit,
+        ): T = with(client) {
+            var consumed = false
+            try {
+                return@with action { consumed = true }
+            } catch (failure: Throwable) {
+                if (borrowed != null) {
+                    synchronized(this) { packetRetiring = true }
+                    onRetiring()
+                    activePacket?.retire()
+                }
+                if (!consumed && borrowed != null) {
+                    runCatching(borrowed::close).onFailure(failure::addSuppressed)
+                }
+                throw failure
+            } finally {
+                finishNetworkStart()
             }
-            if (!consumed && borrowed != null) {
-                runCatching(borrowed::close).onFailure(failure::addSuppressed)
-            }
-            throw failure
-        } finally {
-            finishNetworkStart()
         }
     }
 
@@ -358,7 +358,7 @@ class WindowsNetworkBrokerClient internal constructor(
         guard: WindowsAutoGuard? = null,
     ): HevProcessHandle {
         val borrowed = reserveNetworkConnection()
-        return withReservedPacketCleanup(borrowed) { consume ->
+        return PacketStartupCleanup(this).withReservedPacketCleanup(borrowed) { consume ->
             withNativeHandover(nativeHandoverEnabled, handover, consent = false, egressOnly = false) {
                 consume()
                 startHevSessionAfterNativeHandover(request, borrowed, guard)
