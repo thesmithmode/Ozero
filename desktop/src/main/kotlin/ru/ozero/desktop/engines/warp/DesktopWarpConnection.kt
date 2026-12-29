@@ -1,10 +1,7 @@
 package ru.ozero.desktop.engines.warp
 
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
-import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
-import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
-import ru.ozero.desktop.vpn.linux.linuxHelperInstallHint
 import ru.ozero.desktop.vpn.linux.LinuxWarpRelayStartupFailure
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionStarting
@@ -17,7 +14,6 @@ import ru.ozero.desktop.vpn.routing.LinuxRouteHandoverIdentity
 import ru.ozero.desktop.vpn.routing.WindowsRouteSafety
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 import ru.ozero.desktop.vpn.windows.WindowsScopedWarpSocketConnector
-import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.Executors
@@ -111,6 +107,9 @@ class DesktopWarpConnection internal constructor(
     private enum class Operation { CONNECT, DISCONNECT }
 
     private val lock = Any()
+    private val platformStarter = DesktopWarpPlatformStarter(
+        linuxWarpSessionProviderFactory, windowsWarpSessionStarter, windowsStartupStageReporter, upstreamResolver,
+    )
     private val executor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "ozero-desktop-warp").apply { isDaemon = true }
     }
@@ -490,12 +489,12 @@ class DesktopWarpConnection internal constructor(
                 clearTrafficSample()
                 if (cleaned || uncommittedSession == null) {
                     activeProfileName = null
-                    errorMessage = safeError(failure)
+                    errorMessage = safeWarpError(failure)
                     state = State.STOPPED
                     return@synchronized StartupAttemptResult.FailedCleanupComplete
                 } else {
                     session = uncommittedSession
-                    errorMessage = safeStopError()
+                    errorMessage = safeWarpStopError()
                     state = State.FAILED
                     return@synchronized StartupAttemptResult.FailedCleanupLeasePending
                 }
@@ -516,7 +515,7 @@ class DesktopWarpConnection internal constructor(
         cancellation: AtomicBoolean,
     ): StartupOutcome = if (egressOnly) {
         egressStartupOutcomeProvider?.invoke(profile, consentHandover)
-            ?: startPlatformSession(
+            ?: platformStarter.start(
                 profile,
                 bypassLan = false,
                 egressOnly = true,
@@ -529,7 +528,7 @@ class DesktopWarpConnection internal constructor(
     } else {
         standaloneConsentObserver?.invoke(consentHandover)
         val outcome = startupOutcomeProvider?.invoke(profile, bypassLan)
-            ?: startPlatformSession(
+            ?: platformStarter.start(
                 profile,
                 bypassLan,
                 consentHandover = consentHandover,
@@ -567,7 +566,7 @@ class DesktopWarpConnection internal constructor(
                     result = StartupAttemptResult.Cancelled
                 } else {
                     session = cleanup
-                    errorMessage = safeStopError()
+                    errorMessage = safeWarpStopError()
                     diagnosticFailure = cleanupFailure
                     state = State.FAILED
                     result = StartupAttemptResult.FailedCleanupLeasePending
@@ -655,10 +654,10 @@ class DesktopWarpConnection internal constructor(
         activeEgressTarget = null
         if (outcome.pendingCleanup != null) {
             session = outcome.pendingCleanup
-            errorMessage = safeStopError()
+            errorMessage = safeWarpStopError()
         } else {
             activeProfileName = null
-            errorMessage = safeError(outcome.failure)
+            errorMessage = safeWarpError(outcome.failure)
         }
         diagnosticFailure = outcome.failure
         state = State.FAILED
@@ -678,88 +677,6 @@ class DesktopWarpConnection internal constructor(
         }
         if (cancellation != null) cancelLinuxStart(cancellation)
         return cancellation != null
-    }
-
-    private fun startPlatformSession(
-        profile: DesktopWarpProfile,
-        bypassLan: Boolean,
-        egressOnly: Boolean = false,
-        consentHandover: Boolean = false,
-        ipv6Enabled: Boolean = true,
-        policyGroupId: String? = null,
-        handoverIdentity: LinuxRouteHandoverIdentity? = null,
-        cancellation: AtomicBoolean,
-    ): StartupOutcome {
-        var linuxProvider: LinuxWarpSessionStarting? = null
-        return try {
-            val platform = currentPlatform()
-            val linux = platform == HostPlatform.LINUX
-            reportWindowsStartupStage("route-plan-build-started")
-            val resolved = DesktopWarpRoutePlanFactory.createWithResolver(
-                profile.config,
-                upstreamResolver ?: UpstreamBypassResolver(),
-                DesktopWarpRoutePlanFactory.Options(linux, bypassLan, egressOnly, ipv6Enabled),
-            )
-            reportWindowsStartupStage("route-plan-built")
-            val runtimeProfile = ru.ozero.enginewarp.WarpIniBuilder.build(resolved.config)
-            reportWindowsStartupStage("runtime-config-built")
-            val active = when (platform) {
-                HostPlatform.LINUX -> linuxWarpSessionProviderFactory(cancellation).also {
-                    // A stop during endpoint resolution has no pending broker lease to cancel yet.
-                    if (cancellation.get()) {
-                        return StartupOutcome.Failed(CancellationException("Linux WARP startup was cancelled"))
-                    }
-                    linuxProvider = it
-                }.startWithCandidates(
-                    configIni = runtimeProfile,
-                    routePlan = resolved.routePlan.copy(
-                        consentHandover = consentHandover,
-                        policyGroupId = policyGroupId,
-                        handoverIdentity = handoverIdentity,
-                    ),
-                    dnsServers = resolved.config.dnsServers,
-                    peerEndpoints = resolved.peerEndpointCandidates,
-                )
-                HostPlatform.WINDOWS -> (
-                    windowsWarpSessionStarter ?: { config, bypass, egress, stage ->
-                        WindowsNetworkBrokerClient.shared.startWarpSession(
-                            config, bypass, egress, consentHandover, stage,
-                        )
-                    }
-                    )(runtimeProfile, bypassLan, egressOnly, ::reportWindowsStartupStage)
-                HostPlatform.UNSUPPORTED -> throw UnsupportedOperationException(
-                    "The AmneziaWG desktop runtime supports Linux and Windows x64 only.",
-                )
-            }
-            val linuxSession = active as? LinuxWarpSessionProvider.LinuxWarpSession
-            StartupOutcome.Started(
-                session = active,
-                interfaceName = (active as? WindowsNetworkBrokerClient.WindowsWarpBrokerSession)?.interfaceName
-                    ?: resolved.interfaceName,
-                upstreamHosts = resolved.upstreamHosts,
-                dnsServers = resolved.config.dnsServers,
-                peerHandshakeConfirmed = linuxSession?.peerHandshakeConfirmed ?: false,
-                onExit = linuxSession?.onExit,
-                routedSocksAllowed = if (linux) {
-                    shouldEnableLinuxWarpSocks(resolved.routePlan)
-                } else {
-                    shouldEnableWindowsWarpSocks(resolved.routePlan)
-                },
-                // An egress-only adapter intentionally owns no system routes.
-                // Its scoped full relay must use the peer's actually admitted
-                // full address families, not the empty system-route list.
-                routedSocksIpv4Only = !hasFullWarpSocksIpv6Capability(resolved, linux, ipv6Enabled),
-            )
-        } catch (failure: Throwable) {
-            StartupOutcome.Failed(
-                failure = failure,
-                pendingCleanup = linuxProvider?.takePendingCleanupSession(),
-            )
-        }
-    }
-
-    private fun reportWindowsStartupStage(stage: String) {
-        runCatching { windowsStartupStageReporter(stage) }
     }
 
     fun disconnect() {
@@ -845,7 +762,7 @@ class DesktopWarpConnection internal constructor(
                     true
                 } catch (failure: Throwable) {
                     state = State.FAILED
-                    errorMessage = safeStopError()
+                    errorMessage = safeWarpStopError()
                     diagnosticFailure = failure
                     false
                 } finally {
@@ -912,7 +829,7 @@ class DesktopWarpConnection internal constructor(
             errorMessage = null
         } catch (failure: Throwable) {
             state = State.FAILED
-            errorMessage = safeStopError()
+            errorMessage = safeWarpStopError()
             diagnosticFailure = failure
         } finally {
             synchronized(lock) {
@@ -977,59 +894,6 @@ class DesktopWarpConnection internal constructor(
 
     private fun State.isActive(): Boolean = this == State.ACTIVE_UNVERIFIED || this == State.VERIFIED
 
-    private fun currentPlatform(): HostPlatform {
-        val osName = System.getProperty("os.name").orEmpty()
-        val architecture = System.getProperty("os.arch").lowercase()
-        if (architecture !in setOf("amd64", "x86_64", "x64")) return HostPlatform.UNSUPPORTED
-        return when {
-            osName.startsWith("Linux", ignoreCase = true) -> HostPlatform.LINUX
-            osName.startsWith("Windows", ignoreCase = true) -> HostPlatform.WINDOWS
-            else -> HostPlatform.UNSUPPORTED
-        }
-    }
-
-    private fun safeError(): String = when (currentPlatform()) {
-        HostPlatform.LINUX ->
-            "Подключение WARP не удалось. Проверьте nftables или работу службы systemd-resolved, " +
-                "установку helper/runtime и права pkexec."
-        HostPlatform.WINDOWS ->
-            "Подключение WARP не удалось. Проверьте установленную системную VPN-службу Windows и профиль."
-        HostPlatform.UNSUPPORTED -> "WARP доступен только на Linux x64 и Windows x64."
-    }
-
-    private fun safeError(failure: Throwable): String {
-        linuxHelperInstallHint(failure)?.let { return it }
-        val errorCode = linuxHelperFailureDetails(failure)?.errorCode
-        if (errorCode != null) return DesktopConnectionDiagnostics.sanitizeFailure(failure, safeError())
-        return when {
-            failure.causesContain("A conflicting VPN route policy is active") ||
-                failure.causesContain("An earlier routing policy rule can bypass the Ozero tunnel") ->
-                "Обнаружено правило маршрутизации другого VPN. " +
-                    "Отключите другой VPN и повторите подключение; Ozero не менял чужие маршруты."
-            currentPlatform() == HostPlatform.LINUX &&
-                failure.causesContain("peer did not complete a handshake") ->
-                "WARP peer не ответил на handshake за отведённое время. Проверьте профиль и сетевую доступность endpoint."
-            else -> safeError()
-        }
-    }
-
-    private fun Throwable.causesContain(message: String): Boolean {
-        val visited = mutableSetOf<Throwable>()
-        var current: Throwable? = this
-        while (current != null && visited.add(current)) {
-            if (current.message?.contains(message, ignoreCase = true) == true) return true
-            current = current.cause
-        }
-        return false
-    }
-
-    private fun safeStopError(): String = when (currentPlatform()) {
-        HostPlatform.LINUX -> "Не удалось полностью очистить WARP tunnel/route lease. Нажмите «Отключить» повторно."
-        HostPlatform.WINDOWS ->
-            "Не удалось полностью очистить WARP runtime и сетевые правила Windows. Повторите отключение."
-        HostPlatform.UNSUPPORTED -> "Не удалось завершить очистку WARP runtime. Повторите отключение."
-    }
-
     private fun startTrafficSampling(interfaceName: String) {
         synchronized(lock) {
             trafficTask?.cancel(true)
@@ -1063,8 +927,6 @@ class DesktopWarpConnection internal constructor(
             trafficSample = null
         }
     }
-
-    private enum class HostPlatform { LINUX, WINDOWS, UNSUPPORTED }
 
     private companion object {
         const val STOP_WAIT_SECONDS = 5L
