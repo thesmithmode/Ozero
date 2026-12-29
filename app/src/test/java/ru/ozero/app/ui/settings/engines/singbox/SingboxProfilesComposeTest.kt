@@ -6,15 +6,17 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.isDialog
-import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasParent
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -80,6 +82,28 @@ abstract class SingboxProfilesComposeFixture {
 @Config(sdk = [34], application = Application::class, qualifiers = "w720dp-h1100dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SingboxProfilesComposeTest : SingboxProfilesComposeFixture() {
+    @Test
+    fun missingPinnedProfileDoesNotMarkReplacementAsSelectedOrPinned() {
+        val target = profile(11, "Berlin")
+        render(
+            state.value.copy(
+                expandedGroupId = group.id, allProfiles = listOf(target),
+                groupProfiles = mapOf(group.id to listOf(target)), selectedProfileId = target.id,
+                pinnedProfileId = target.id, pinnedProfile = null,
+            ),
+        )
+        val row = compose.onNodeWithText("Berlin")
+        row.assertIsNotSelected()
+        compose.onNodeWithTag("singbox-profile-menu-${target.id}").performClick()
+        text(R.string.saved_strategy_pin).assertExists().performClick()
+        verify(exactly = 1) { model.onPinProfile(target) }
+        update { copy(pinnedProfile = target) }
+        row.assertIsSelected()
+        compose.onNodeWithTag("singbox-profile-menu-${target.id}").performClick()
+        text(R.string.saved_strategy_unpin).assertExists().performClick()
+        verify(exactly = 1) { model.onUnpinProfile(target.id) }
+    }
+
     @Test
     fun `unnamed and named unavailable steps stay removable when the catalogue is empty`() {
         render(
