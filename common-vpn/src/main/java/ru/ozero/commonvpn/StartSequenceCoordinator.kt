@@ -303,24 +303,9 @@ class StartSequenceCoordinator(
                 deps.engineWatchdog.handleEngineFailure(pick.first, "network changed during startup")
                 return
             }
-            if (terminalTunFailure(killswitch, manualEngine)) {
-                if (!isLast && !deps.engineWatchdog.handleEngineFailure(pick.first, "VPN interface unavailable")) {
-                    stopVpnRequest()
-                }
-                return
-            }
+            if (handleTerminalTunFailure(pick.first, killswitch, manualEngine, isLast)) return
             if (!isLast) {
-                val latest = readStartupSetting { deps.settingsRepository.settings.first() }
-                val unchanged = sameAutoSettings(latest, settings) && configRevision() == revision
-                val cleaned = chainRuntime.resetAfterAutoCandidateFailure(pick.first, preserveTunOnFailure)
-                val canRetry = canRetryAuto(settings, network, revision)
-                if (!cleaned || !unchanged || !canRetry) {
-                    if (!state.stopping.get()) {
-                        deps.tunnelController.onProbing(pick.first)
-                        deps.engineWatchdog.handleEngineFailure(pick.first, "automatic retry interrupted")
-                    }
-                    return
-                }
+                if (!prepareNextCandidate(pick.first, preserveTunOnFailure, settings, network, revision)) return
             }
             currentCoroutineContext().ensureActive()
             if (state.stopping.get()) return
@@ -328,11 +313,43 @@ class StartSequenceCoordinator(
         }
     }
 
+    private suspend fun prepareNextCandidate(
+        engineId: EngineId,
+        preserveTunOnFailure: Boolean,
+        settings: SettingsModel,
+        network: Any?,
+        revision: Long,
+    ): Boolean {
+        val latest = readStartupSetting { deps.settingsRepository.settings.first() }
+        val unchanged = sameAutoSettings(latest, settings) && configRevision() == revision
+        val cleaned = chainRuntime.resetAfterAutoCandidateFailure(engineId, preserveTunOnFailure)
+        val canRetry = canRetryAuto(settings, network, revision)
+        if (cleaned && unchanged && canRetry) return true
+        if (!state.stopping.get()) {
+            deps.tunnelController.onProbing(engineId)
+            deps.engineWatchdog.handleEngineFailure(engineId, "automatic retry interrupted")
+        }
+        return false
+    }
+
     private fun recordCandidateFailure(engineId: EngineId, network: Any?, revision: Long) {
         if (network == null || !candidateEngineFailed || !chainRuntime.cleanupConfirmed) return
         if (configRevision() == revision && physicalNetwork() == network) {
             attemptHistory?.recordIfCurrent(revision, configRevision, network, engineId, false)
         }
+    }
+
+    private suspend fun handleTerminalTunFailure(
+        engineId: EngineId,
+        killswitch: Boolean,
+        manualEngine: EngineId?,
+        isLast: Boolean,
+    ): Boolean {
+        if (!terminalTunFailure(killswitch, manualEngine)) return false
+        if (!isLast && !deps.engineWatchdog.handleEngineFailure(engineId, "VPN interface unavailable")) {
+            stopVpnRequest()
+        }
+        return true
     }
 
     private fun terminalTunFailure(killswitch: Boolean, manualEngine: EngineId?): Boolean {
@@ -476,21 +493,32 @@ class StartSequenceCoordinator(
             return false
         }
 
-        deps.tunnelController.onEngineStarted(activeEngineId, chainResult.finalSocksPort)
+        return finishTunStartup(
+            activeEngineId, chainResult.finalSocksPort, usesCustomTun, routingEngineId, prefix != null || bridge != null,
+        )
+    }
+
+    private suspend fun finishTunStartup(
+        activeEngineId: EngineId,
+        socksPort: Int,
+        usesCustomTun: Boolean,
+        routingEngineId: EngineId,
+        chained: Boolean,
+    ): Boolean {
+        deps.tunnelController.onEngineStarted(activeEngineId, socksPort)
         val nowMs = System.currentTimeMillis()
         state.sessionStartMsRef.set(nowMs)
         state.sessionIdRef.set(
             runCatching { deps.sessionStatsRecorder.startSession(activeEngineId.name, nowMs) }.getOrDefault(-1L),
         )
         if (!usesCustomTun) {
-            runCatching { deps.healthMonitor.start(chainResult.finalSocksPort) }
+            runCatching { deps.healthMonitor.start(socksPort) }
                 .onFailure { t ->
                     if (t is CancellationException) throw t
                     PersistentLoggers.warn(TAG, "healthMonitor.start threw: ${t.message}")
                 }
         }
         if (!usesCustomTun) deps.engineWatchdog.startHealthKillswitchWatcher(activeEngineId)
-        val chained = prefix != null || bridge != null
         if (chained || needsRoutedProbe(activeEngineId, usesCustomTun)) {
             deps.engineWatchdog.startRoutedProbeWatchdog(activeEngineId, routingEngineId)
         } else if (usesCustomTun) {
