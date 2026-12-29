@@ -227,6 +227,48 @@ class SingboxInsecureRetrySecurityTest {
         assertNull(state.value.pendingInsecureRefreshGroupId)
     }
 
+    @Test
+    fun `stale results and cancellation cannot authorize insecure retries`() = runTest {
+        val first = group(10L)
+        val second = group(11L)
+        val state = MutableStateFlow(SingboxSettingsUiState())
+        val retries = mutableListOf<Long>()
+        val release = CompletableDeferred<Unit>()
+        val retry = InsecureSubscriptionRetry(this, state) {
+            retries.add(it)
+            release.await()
+        }
+        val oldGeneration = retry.beginSecureRefresh(first.id)
+        val currentGeneration = retry.beginSecureRefresh(first.id)
+        val secondGeneration = retry.beginSecureRefresh(second.id)
+
+        retry.updateInsecureRefreshEligibility(first, SubscriptionRefreshErrorCode.TLS_CERTIFICATE, oldGeneration)
+        assertNull(state.value.pendingInsecureRefreshGroupId)
+        retry.confirm(true)
+        retry.updateInsecureRefreshEligibility(first, SubscriptionRefreshErrorCode.TLS_CERTIFICATE, currentGeneration)
+        retry.updateInsecureRefreshEligibility(second, SubscriptionRefreshErrorCode.TLS_CERTIFICATE, secondGeneration)
+        retry.removeInsecureRefreshIfCurrent(first.id, oldGeneration)
+        retry.updateInsecureRefreshEligibility(first, null, oldGeneration)
+        assertEquals(first.id, state.value.pendingInsecureRefreshGroupId)
+
+        retry.updateInsecureRefreshEligibility(first, null, currentGeneration)
+        assertEquals(second.id, state.value.pendingInsecureRefreshGroupId)
+        retry.confirm(true)
+        runCurrent()
+        assertEquals(listOf(second.id), retries)
+
+        retry.updateInsecureRefreshEligibility(first, SubscriptionRefreshErrorCode.TLS_CERTIFICATE, currentGeneration)
+        retry.confirm(true)
+        retry.updateInsecureRefreshEligibility(first, SubscriptionRefreshErrorCode.TLS_CERTIFICATE, currentGeneration)
+        retry.cancel()
+        release.complete(Unit)
+        retry.confirm(true)
+        advanceUntilIdle()
+
+        assertNull(state.value.pendingInsecureRefreshGroupId)
+        assertEquals(listOf(second.id), retries)
+    }
+
     private fun viewModel(
         groupsFlow: MutableStateFlow<List<SubscriptionGroup>>,
         rawUpdater: RawUpdater,
