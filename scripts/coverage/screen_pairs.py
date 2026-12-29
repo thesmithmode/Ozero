@@ -4,6 +4,7 @@ import fnmatch
 import hashlib
 import json
 from pathlib import Path
+import re
 import struct
 import zlib
 import xml.etree.ElementTree as ET
@@ -39,6 +40,10 @@ EXPECTED_PAIRS = (
     ('warp-masque-settings-360.png', 360, 720, 'ru.ozero.desktop.settings.WarpMasqueSettingsScreenshotTest'),
     ('singbox-confirm-dialog-360.png', 360, 208, 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest'),
     ('singbox-screen-360.png', 360, 720, 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest'),
+    ('singbox-windows/pinned-menu.png', None, None, 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest'),
+    ('singbox-windows/missing-pin-menu.png', None, None, 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest'),
+    ('singbox-windows/country-excluded-dialog.png', None, None, 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest'),
+    ('singbox-missing-chain-360.png', 360, 720, 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest'),
     ('singbox-chain-enabled-360.png', 360, 720, 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest'),
     ('singbox-group-auto-360.png', 360, 720, 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest'),
     ('servers-empty-360.png', 360, 640, 'ru.ozero.desktop.settings.ServersComparisonScreenshotTest'),
@@ -165,6 +170,23 @@ def png_size(path, expected_size):
     return size
 
 
+def checked_capture(root, pair):
+    path = root / pair["file"]
+    size = pair["width"], pair["height"]
+    if size == (None, None):
+        # A popup has its own bounds inside the 360 x 720 logical viewport.
+        matches = list(path.parent.glob(f"{path.stem}-*.png"))
+        if len(matches) != 1:
+            raise ValueError(f"expected one native capture, found {len(matches)}")
+        dimensions = re.fullmatch(re.escape(path.stem) + r"-([1-9][0-9]*)x([1-9][0-9]*)\.png", matches[0].name)
+        path = matches[0]
+        if not dimensions:
+            raise ValueError(f"invalid capture name: {path.name}")
+        size = tuple(map(int, dimensions.groups()))
+    png_size(path, size)
+    return path
+
+
 def check_screens(root, pairs, platform, shard=None):
     errors = []
     for pair in pairs:
@@ -172,7 +194,7 @@ def check_screens(root, pairs, platform, shard=None):
             continue
         path = root / pair["file"]
         try:
-            png_size(path, (pair["width"], pair["height"]))
+            checked_capture(root, pair)
         except (OSError, ValueError) as error:
             errors.append(f"{path}: {error}")
     return errors

@@ -12,11 +12,17 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -144,12 +150,20 @@ class SingboxSelectionComparisonScreenshotTest {
         every { model.state } returns screenState
         val chainModel = mockk<ByeDpiChainViewModel>(relaxed = true)
         val chainState = MutableStateFlow(ByeDpiChainState(available = true, idle = true))
+        val advanced = mutableStateOf(false)
         every { chainModel.state } returns chainState
         compose.setContent {
             view = LocalView.current
             OzeroTheme {
                 Box(Modifier.size(360.dp, 720.dp).testTag("singbox_android_screen")) {
-                    SingboxEngineSettingsScreen(onBack = {}, viewModel = model, chainViewModel = chainModel)
+                    if (advanced.value) {
+                        SingboxAdvancedSettingsScreen(onBack = { advanced.value = false }, viewModel = model)
+                    } else {
+                        SingboxEngineSettingsScreen(
+                            onBack = {}, onOpenAdvanced = { advanced.value = true },
+                            viewModel = model, chainViewModel = chainModel,
+                        )
+                    }
                 }
             }
         }
@@ -160,12 +174,18 @@ class SingboxSelectionComparisonScreenshotTest {
         ).assertDoesNotExist()
         compose.onNodeWithText("Sing-box → ByeDPI").assertIsDisplayed()
         compose.onNodeWithText("Fixture subscription").assertIsDisplayed()
+        compose.onNodeWithText("Primary").assertIsSelected()
         compose.onAllNodesWithText("Berlin").assertCountEquals(2)
         compose.onAllNodesWithText("Berlin")[0].assertIsDisplayed()
         compose.onAllNodesWithText("Berlin")[1].assertIsDisplayed()
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
         compose.checkSingboxToolbar()
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-screen-360.png") }
+        checkMissingChain(screenState, state, bounds)
+        checkPinnedProfile(screenState, state, profiles, model)
+        checkMissingPinnedProfile(screenState, state, model)
+        checkExcludedCountry(screenState, state, group, model)
+        screenState.value = state
         compose.onNodeWithTag("singbox_bye_dpi_chain").performClick()
         verify(exactly = 1) { chainModel.setEnabled(true) }
         chainState.value = chainState.value.copy(enabled = true)
@@ -182,6 +202,71 @@ class SingboxSelectionComparisonScreenshotTest {
         compose.onNodeWithTag("singbox_auto_mode_item").assertIsSelected().assertIsDisplayed()
         compose.onNodeWithTag("singbox_auto_mode_item").performClick()
         verify(exactly = 1) { model.onSetAutoSelect(true) }
+    }
+
+    private fun checkMissingChain(
+        screenState: MutableStateFlow<SingboxSettingsUiState>,
+        state: SingboxSettingsUiState,
+        bounds: Rect,
+    ) {
+        screenState.value = state.copy(chainProfileIds = listOf(99, 2, 3), unavailableChainNames = mapOf(99L to "Paris"))
+        compose.onNodeWithText("Paris").assertIsDisplayed()
+        compose.onNodeWithTag("android-singbox-chain-99-down").assertIsNotEnabled()
+        compose.onNodeWithTag("android-singbox-chain-99-remove").assertIsDisplayed()
+        compose.onAllNodesWithText("Berlin").assertCountEquals(2)
+        compose.onNodeWithTag("android-singbox-chain-2-down").assertIsNotEnabled()
+        compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-missing-chain-360.png") }
+    }
+
+    private fun checkPinnedProfile(
+        screenState: MutableStateFlow<SingboxSettingsUiState>,
+        state: SingboxSettingsUiState,
+        profiles: List<ProxyProfile>,
+        model: SingboxEngineSettingsViewModel,
+    ) {
+        screenState.value = state.copy(pinnedProfileId = 1, pinnedProfile = profiles.first())
+        compose.onNodeWithTag("singbox-profile-menu-1").assertIsDisplayed().performClick()
+        val unpin = compose.onNode(hasText("Unpin") and hasClickAction()).assertIsDisplayed()
+        saveSingboxStateScreenshot(compose.onNode(isPopup()), "pinned-menu")
+        unpin.performClick()
+        verify(exactly = 1) { model.onUnpinProfile(1) }
+    }
+
+    private fun checkMissingPinnedProfile(
+        screenState: MutableStateFlow<SingboxSettingsUiState>,
+        state: SingboxSettingsUiState,
+        model: SingboxEngineSettingsViewModel,
+    ) {
+        screenState.value = state.copy(selectedProfileId = 99, pinnedProfileId = 99, pinnedProfile = null)
+        compose.onNodeWithTag("singbox_advanced_settings_button").performClick()
+        compose.onNodeWithTag("singbox_advanced_more_button").performClick()
+        val missingUnpin = compose.onNode(hasText("Unpin") and hasClickAction()).assertIsDisplayed()
+        saveSingboxStateScreenshot(compose.onNode(isPopup()), "missing-pin-menu")
+        missingUnpin.performClick()
+        verify(exactly = 1) { model.onUnpinProfile(99) }
+        compose.onNodeWithTag("singbox_advanced_back").performClick()
+    }
+
+    private fun checkExcludedCountry(
+        screenState: MutableStateFlow<SingboxSettingsUiState>,
+        state: SingboxSettingsUiState,
+        group: SubscriptionGroup,
+        model: SingboxEngineSettingsViewModel,
+    ) {
+        screenState.value = state.copy(excludedCountriesByGroup = mapOf(group.id to setOf("DE")))
+        compose.onNodeWithTag("singbox-group-menu-8").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Exclude countries").performClick()
+        compose.onNodeWithTag("singbox-country-DE").assertIsOn().assertIsDisplayed()
+        compose.onNodeWithText("Save").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").assertIsDisplayed()
+        saveSingboxStateScreenshot(compose.onNode(isDialog()), "country-excluded-dialog")
+        compose.onNodeWithText("Cancel").performClick()
+        verify(exactly = 0) { model.onSetExcludedCountries(any(), any()) }
+        compose.onNodeWithTag("singbox-group-menu-8").performClick()
+        compose.onNodeWithText("Exclude countries").performClick()
+        compose.onNodeWithTag("singbox-country-DE").assertIsOn().assertIsDisplayed()
+        compose.onNodeWithText("Save").performClick()
+        verify(exactly = 1) { model.onSetExcludedCountries(group.id, setOf("DE")) }
     }
 
     @Test

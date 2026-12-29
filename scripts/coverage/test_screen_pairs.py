@@ -156,6 +156,38 @@ class ProductionScreenPairsTest(unittest.TestCase):
             'singbox-chain-enabled-360.png': 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest',
         })
 
+    def test_singbox_policy_states_require_paired_production_captures(self):
+        owner = 'ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest'
+        self.assert_route_pairs(720, {'singbox-missing-chain-360.png': owner})
+        pairs = json.loads((HERE / 'screen_pairs.json').read_text(encoding='utf-8'))
+        for state in ('pinned-menu', 'missing-pin-menu', 'country-excluded-dialog'):
+            name = f'singbox-windows/{state}.png'
+            pair = dict(file=name, width=None, height=None, desktop_class=owner)
+            self.assertIn(pair, pairs)
+            self.assertTrue(validate_manifest([p for p in pairs if p != pair]))
+            self.assertTrue(validate_manifest(pairs + [pair]))
+            self.assertTrue(validate_manifest([dict(p, width=360) if p == pair else p for p in pairs]))
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                directory = root / 'singbox-windows'
+                directory.mkdir()
+                path = directory / f'{state}-211x137.png'
+                malformed = directory / f'{state}-other-211x137.png'
+                malformed.write_bytes(png(211, 137))
+                self.assertTrue(check_screens(root, [pair], 'android'))
+                malformed.unlink()
+                for platform, shard in (('android', None), ('desktop', None), ('desktop', shard_for(owner))):
+                    self.assertTrue(check_screens(root, [pair], platform, shard))
+                    path.write_bytes(png(210, 137))
+                    self.assertTrue(check_screens(root, [pair], platform, shard))
+                    path.write_bytes(png(211, 137))
+                    self.assertEqual([], check_screens(root, [pair], platform, shard))
+                    duplicate = directory / f'{state}-210x137.png'
+                    duplicate.write_bytes(png(210, 137))
+                    self.assertTrue(check_screens(root, [pair], platform, shard))
+                    duplicate.unlink()
+                    path.unlink()
+
     def test_russian_settings_warp_and_masque_keep_the_english_masque_pair(self):
         warp_owner = 'ru.ozero.desktop.settings.WarpMasqueSettingsScreenshotTest'
         self.assert_route_pairs(640, {

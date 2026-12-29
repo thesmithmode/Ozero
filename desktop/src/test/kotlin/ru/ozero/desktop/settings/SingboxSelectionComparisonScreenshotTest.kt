@@ -1,8 +1,8 @@
 package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
@@ -13,8 +13,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -34,8 +34,8 @@ import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.SINGBOX_AUTOMATIC_SELECTION_ID
 import ru.ozero.desktop.SINGBOX_PROFILE_ID_PREFIX
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
-import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.saveComparisonScreenshot
+import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @OptIn(ExperimentalTestApi::class)
 class SingboxSelectionComparisonScreenshotTest {
@@ -100,11 +100,16 @@ class SingboxSelectionComparisonScreenshotTest {
     fun actualDesktopScreenWithChainAt360Dp() = runComposeUiTest {
         val chainEnabled = mutableStateOf(false)
         val automaticGroup = mutableStateOf<String?>(null)
+        val chainProfiles = mutableStateOf(listOf("berlin", "tokyo"))
+        val pinnedProfile = mutableStateOf<String?>(null)
+        val advanced = mutableStateOf(false)
+        val excludedCountries = mutableStateOf<Map<String, Set<String>>>(emptyMap())
         val actions = mutableListOf<String>()
         val group = DesktopSubscriptionGroup(
             id = "fixture",
             name = "Fixture subscription",
             url = "https://example.org/sub",
+            unavailableChainNames = mapOf("missing" to "Paris"),
             profiles = listOf(
                 DesktopSubscriptionProfile("primary", "Primary", "{}"),
                 DesktopSubscriptionProfile("berlin", "Berlin", "{}"),
@@ -119,6 +124,11 @@ class SingboxSelectionComparisonScreenshotTest {
                 ) {
                     SingboxProfileSettingsScreen(
                         modifier = Modifier.fillMaxSize(),
+                        advanced = advanced.value,
+                        navigation = SingboxNavigationActions(
+                            onOpenAdvanced = { advanced.value = true },
+                            onAdvancedBack = { advanced.value = false },
+                        ),
                         importInputs = SingboxImportInputs(
                             profile = null,
                             profileId = null,
@@ -131,7 +141,9 @@ class SingboxSelectionComparisonScreenshotTest {
                         ),
                         subscriptionState = SingboxSubscriptionState(subscriptions = listOf(group)),
                         selection = SingboxSubscriptionSelection(
-                            selectedSubscriptionProfileId = if (automaticGroup.value == null) {
+                            selectedSubscriptionProfileId = if (pinnedProfile.value == "missing") {
+                                "missing"
+                            } else if (automaticGroup.value == null) {
                                 "primary"
                             } else {
                                 SINGBOX_AUTOMATIC_SELECTION_ID.removePrefix(SINGBOX_PROFILE_ID_PREFIX)
@@ -143,8 +155,12 @@ class SingboxSelectionComparisonScreenshotTest {
                                 automaticGroup.value = it
                             },
                             onPinProfile = { profile, enabled -> actions += "pin:${profile.id}:$enabled" },
+                            onUnpinMissingProfile = { actions += "unpin-missing:$it" },
                             onSelectSubscriptionProfile = { actions += "manual:${it.id}" },
-                            chainProfileIds = listOf("berlin", "tokyo"),
+                            chainProfileIds = chainProfiles.value,
+                            pinnedProfileId = pinnedProfile.value,
+                            excludedCountriesByGroup = excludedCountries.value,
+                            onSetExcludedCountries = { id, countries -> actions += "countries:$id:${countries.sorted()}" },
                             byeDpiChainEnabled = chainEnabled.value,
                             byeDpiChainAvailable = true,
                             onByeDpiChainChange = { chainEnabled.value = it },
@@ -162,12 +178,19 @@ class SingboxSelectionComparisonScreenshotTest {
         ).assertDoesNotExist()
         onNodeWithText("Sing-box → ByeDPI").assertIsDisplayed()
         onNodeWithText("Fixture subscription").assertIsDisplayed()
+        toggleSingboxGroup(group.id)
+        onNodeWithTag("desktop-subscription-profile-fixture:primary").assertIsSelected()
         onAllNodesWithText("Berlin").assertCountEquals(2)
         onAllNodesWithText("Berlin")[0].assertIsDisplayed()
         onAllNodesWithText("Berlin")[1].assertIsDisplayed()
         onNodeWithTag("desktop-singbox-chain-berlin-down").assertIsDisplayed()
         checkSingboxToolbar()
         saveComparisonScreenshot(viewport, "singbox-screen-360.png")
+        checkMissingChain(chainProfiles, viewport)
+        checkPinnedProfile(pinnedProfile, actions)
+        checkMissingPinnedProfile(pinnedProfile, actions)
+        toggleSingboxGroup(group.id)
+        checkExcludedCountry(excludedCountries, actions)
         onNodeWithTag("singbox_bye_dpi_chain").performClick()
         assertEquals(true, chainEnabled.value)
         saveComparisonScreenshot(viewport, "singbox-chain-enabled-360.png")

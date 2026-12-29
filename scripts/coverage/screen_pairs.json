@@ -156,6 +156,30 @@
     "desktop_class": "ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest"
   },
   {
+    "file": "singbox-windows/pinned-menu.png",
+    "width": null,
+    "height": null,
+    "desktop_class": "ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest"
+  },
+  {
+    "file": "singbox-windows/missing-pin-menu.png",
+    "width": null,
+    "height": null,
+    "desktop_class": "ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest"
+  },
+  {
+    "file": "singbox-windows/country-excluded-dialog.png",
+    "width": null,
+    "height": null,
+    "desktop_class": "ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest"
+  },
+  {
+    "file": "singbox-missing-chain-360.png",
+    "width": 360,
+    "height": 720,
+    "desktop_class": "ru.ozero.desktop.settings.SingboxSelectionComparisonScreenshotTest"
+  },
+  {
     "file": "singbox-chain-enabled-360.png",
     "width": 360,
     "height": 720,

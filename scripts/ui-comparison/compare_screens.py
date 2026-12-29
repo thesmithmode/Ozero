@@ -7,7 +7,7 @@ import subprocess
 
 from PIL import Image, ImageChops, ImageFilter, ImageStat
 
-from scripts.coverage.screen_pairs import HERE, png_size, shard_for, validate_manifest
+from scripts.coverage.screen_pairs import HERE, checked_capture, shard_for, validate_manifest
 
 
 def validate_source(source, sha, workflow):
@@ -30,8 +30,7 @@ def check_run_ids():
 
 
 def load_capture(directory, pair):
-    path = directory / pair["file"]
-    png_size(path, (pair["width"], pair["height"]))
+    path = checked_capture(directory, pair)
     with Image.open(path) as raw:
         image = raw.convert("RGB")
     if all(low == high for low, high in image.getextrema()):
@@ -46,6 +45,8 @@ def outside_neighborhood(image, reference):
 
 
 def compare_images(android, desktop, path):
+    if android.size != desktop.size:
+        raise ValueError(f"different dimensions: Android {android.size}, desktop {desktop.size}")
     delta = ImageChops.difference(android, desktop)
     width, height = android.size
     sheet = Image.new("RGB", (width * 3, height))
