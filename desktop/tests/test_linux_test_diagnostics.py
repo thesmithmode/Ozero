@@ -4,12 +4,54 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).resolve().parents[2] / '.github/scripts/linux-test-diagnostics.py'
 spec = importlib.util.spec_from_file_location('linux_test_diagnostics', SCRIPT)
 diagnostics = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(diagnostics)
+WATCHDOG = Path(__file__).resolve().parents[2] / '.github/scripts/linux-test-watchdog.py'
+watchdog_spec = importlib.util.spec_from_file_location('linux_test_watchdog', WATCHDOG)
+watchdog = importlib.util.module_from_spec(watchdog_spec)
+watchdog_spec.loader.exec_module(watchdog)
+
+
+class LinuxThreadDiagnosticsTest(unittest.TestCase):
+    def test_worker_selection_requires_both_gradle_worker_identity_and_descendant(self):
+        listing = ('11 worker.org.gradle.process.internal.worker.GradleWorkerMain Gradle Test Executor 1\n'
+                   '12 worker.org.gradle.process.internal.worker.GradleWorkerMain Gradle Test Executor 2\n'
+                   '13 arbitrary.Java Gradle Test Executor 3\n')
+        self.assertEqual(['11'], watchdog.select_workers(listing, {'11', '13'}))
+
+    def test_thread_dump_only_emits_allowlisted_stack_frames_and_states(self):
+        raw = '''"secret thread /private/path" #2
+   java.lang.Thread.State: RUNNABLE
+        at org.jetbrains.skia.CanvasKt._nDrawPicture(Native Method)
+        at ru.ozero.desktop.MainExample.waitFor(MainExample.kt:42)
+        at secret.Private.token(Secret.kt:9)
+        at java.lang.ProcessImpl.start(/private/argument)
+        - locked <secret>
+'''
+        result = diagnostics.safe_thread_dump(raw)
+        self.assertIn('Thread state: RUNNABLE', result)
+        self.assertIn('org.jetbrains.skia.CanvasKt._nDrawPicture', result)
+        self.assertIn('ru.ozero.desktop.MainExample.waitFor', result)
+        for value in ('secret', '/private', 'Secret.kt', 'MainExample.kt', 'locked'):
+            self.assertNotIn(value, result)
+
+    def test_thread_dump_rejects_malformed_frames_and_state_injection(self):
+        raw = 'java.lang.Thread.State: RUNNABLE\n  at java.lang.Thread.run(Bad/secret:3)\n'
+        self.assertEqual('Thread state: RUNNABLE\n', diagnostics.safe_thread_dump(raw))
+
+    def test_capture_never_emits_worker_arguments_or_exception_details(self):
+        listing = '11 worker.org.gradle.process.internal.worker.GradleWorkerMain Gradle Test Executor 1 /private/secret'
+        dump = 'java.lang.Thread.State: WAITING\n  at java.lang.Thread.run(Thread.java:10)\n'
+        with patch.object(watchdog, 'descendants', return_value={'11'}), \
+             patch.object(watchdog, 'jcmd', side_effect=[listing, dump]):
+            self.assertEqual('Thread state: WAITING\n    at java.lang.Thread.run\n', watchdog.capture(1))
+        with patch.object(watchdog, 'jcmd', side_effect=OSError('/private/secret')):
+            self.assertEqual('Thread dump unavailable\n', watchdog.capture(1))
 
 
 class LinuxTestDiagnosticsTest(unittest.TestCase):

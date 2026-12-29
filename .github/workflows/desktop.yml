@@ -278,9 +278,21 @@ jobs:
           OZERO_LINUX_TEST_PROGRESS_DIR: ${{ runner.temp }}/ozero-linux-test-progress
         run: |
           set -euo pipefail
+          python3 -m unittest desktop.tests.test_linux_test_diagnostics
+          setsid python3 -I -B .github/scripts/linux-test-watchdog.py "$$" >/dev/null 2>&1 &
+          watchdog_pid=$!
+          trap 'kill -- "-$watchdog_pid" 2>/dev/null || true; wait "$watchdog_pid" 2>/dev/null || true' EXIT
           tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt)
           timeout --signal=TERM --kill-after=20s 20m bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop "${tasks[@]}" -Pkotlin.daemon.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=768m" --no-daemon --continue --max-workers=3 --console=plain --stacktrace --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle --init-script ../.github/scripts/linux-test-progress.init.gradle 2>&1 \
             | tee "$RUNNER_TEMP/desktop-kotlin-coverage.log"
+      - name: Upload filtered Linux test thread dumps
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-test-thread-dumps
+          path: ${{ runner.temp }}/ozero-linux-test-progress/*-threads-*.txt
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Verify complete Linux test results
         id: linux-test-completeness
         if: always() && !cancelled()

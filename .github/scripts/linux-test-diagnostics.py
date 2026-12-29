@@ -21,6 +21,21 @@ METRICS = re.compile(
     r'reason=(?:ok|(?:dimensions|dark|white|left|right|lower)(?:,(?:dimensions|dark|white|left|right|lower))*)'
     r'(?: ==> expected: <true> but was: <false>)?'
 )
+THREAD_STATE = re.compile(r'^\s*java\.lang\.Thread\.State: (NEW|RUNNABLE|BLOCKED|WAITING|TIMED_WAITING|TERMINATED)(?:\s.*)?$')
+THREAD_FRAME = re.compile(
+    r'^\s*at ((?:ru\.ozero|java|javax|kotlin|kotlinx|androidx|org\.jetbrains\.skia)'
+    r'(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+)\((?:[A-Za-z_$][A-Za-z0-9_.$-]*(?::[0-9]+)?|Native Method|Unknown Source)\)$'
+)
+
+
+def safe_thread_dump(raw):
+    lines = []
+    for line in raw.splitlines()[:20000]:
+        if match := THREAD_STATE.fullmatch(line):
+            lines.append(f'Thread state: {match[1]}')
+        elif match := THREAD_FRAME.fullmatch(line):
+            lines.append(f'    at {match[1]}')
+    return '\n'.join(lines) + ('\n' if lines else '')
 
 
 def project_frames(event, project_files):
