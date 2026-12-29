@@ -64,30 +64,34 @@ def gh(arguments: list[str], *, output: Path | None = None) -> bytes:
             if result.returncode:
                 raise FetchError("GitHub CLI request failed.")
             return result.stdout
-        process = subprocess.Popen(command, cwd=REPOSITORY_ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        total = 0
-        try:
-            with output.open("wb") as stream:
-                while block := process.stdout.read(1024 * 1024):
-                    total += len(block)
-                    if total > MAX_ARCHIVE_BYTES:
-                        process.kill()
-                        process.wait()
-                        output.unlink(missing_ok=True)
-                        raise FetchError("Artifact download exceeds the size limit.")
-                    stream.write(block)
-            if process.wait():
-                output.unlink(missing_ok=True)
-                raise FetchError("GitHub CLI request failed.")
-        except Exception:
-            if process.poll() is None:
-                process.kill()
-                process.wait()
-            output.unlink(missing_ok=True)
-            raise
-        return b""
+        return gh_download(command, output)
     except FileNotFoundError as error:
         raise FetchError("GitHub CLI (gh) is required and must be authenticated.") from error
+
+
+def gh_download(command: list[str], output: Path) -> bytes:
+    process = subprocess.Popen(command, cwd=REPOSITORY_ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    total = 0
+    try:
+        with output.open("wb") as stream:
+            while block := process.stdout.read(1024 * 1024):
+                total += len(block)
+                if total > MAX_ARCHIVE_BYTES:
+                    process.kill()
+                    process.wait()
+                    output.unlink(missing_ok=True)
+                    raise FetchError("Artifact download exceeds the size limit.")
+                stream.write(block)
+        if process.wait():
+            output.unlink(missing_ok=True)
+            raise FetchError("GitHub CLI request failed.")
+    except Exception:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        output.unlink(missing_ok=True)
+        raise
+    return b""
 
 
 def gh_json(arguments: list[str]) -> dict:
@@ -144,19 +148,46 @@ def validate_member(name: str, prefix: str) -> tuple[str, bool]:
     if path.is_absolute() or any(part in ("", ".", "..") for part in raw_parts):
         raise FetchError("Artifact contains an unsafe archive path.")
     for part in raw_parts:
-        if any(ord(character) < 32 or character in '<>:"|?*' for character in part):
-            raise FetchError("Artifact contains a path component that is unsafe on Windows.")
-        if part.endswith((".", " ")):
-            raise FetchError("Artifact contains a path component that is unsafe on Windows.")
-        device_name = part.split(".", 1)[0].rstrip(" .").upper()
-        if (device_name in WINDOWS_RESERVED_NAMES
-                or re.fullmatch(r"(?:COM|LPT)(?:[1-9]|[¹²³])", device_name)):
-            raise FetchError("Artifact contains a reserved Windows device name.")
+        validate_windows_component(part)
     normalized = path.as_posix().rstrip("/")
     is_directory = name.endswith("/")
     if not (normalized == prefix or normalized.startswith(prefix + "/")):
         raise FetchError("Artifact contains a path outside its component allowlist.")
     return normalized, is_directory
+
+
+def validate_windows_component(part: str) -> None:
+    if any(ord(character) < 32 or character in '<>:"|?*' for character in part):
+        raise FetchError("Artifact contains a path component that is unsafe on Windows.")
+    if part.endswith((".", " ")):
+        raise FetchError("Artifact contains a path component that is unsafe on Windows.")
+    device_name = part.split(".", 1)[0].rstrip(" .").upper()
+    if (device_name in WINDOWS_RESERVED_NAMES
+            or re.fullmatch(r"(?:COM|LPT)(?:[1-9]|[¹²³])", device_name)):
+        raise FetchError("Artifact contains a reserved Windows device name.")
+
+
+def validate_zip_entry(item: zipfile.ZipInfo, is_directory: bool) -> None:
+    mode = item.external_attr >> 16
+    file_type = stat.S_IFMT(mode)
+    expected_type = stat.S_IFDIR if is_directory else stat.S_IFREG
+    if file_type not in (0, expected_type):
+        raise FetchError("Artifact contains a non-regular filesystem entry.")
+    if item.external_attr & 0x400:
+        raise FetchError("Artifact contains a Windows reparse-point entry.")
+    if item.flag_bits & 0x1 or item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+        raise FetchError("Artifact contains an unsupported ZIP entry type.")
+
+
+def extract_member(archive: zipfile.ZipFile, item: zipfile.ZipInfo, target: Path, total_size: int) -> int:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with archive.open(item, "r") as source, target.open("xb") as output:
+        while block := source.read(1024 * 1024):
+            total_size += len(block)
+            if total_size > MAX_EXTRACTED_BYTES:
+                raise FetchError("Artifact expands beyond the size limit.")
+            output.write(block)
+    return total_size
 
 
 def extract_artifact(archive_path: Path, digest: str, destination: Path, prefix: str, required: set[str]) -> None:
@@ -178,15 +209,7 @@ def extract_artifact(archive_path: Path, digest: str, destination: Path, prefix:
         with zipfile.ZipFile(archive_path) as archive:
             for item in archive.infolist():
                 name, is_directory = validate_member(item.filename, prefix)
-                mode = item.external_attr >> 16
-                file_type = stat.S_IFMT(mode)
-                expected_type = stat.S_IFDIR if is_directory else stat.S_IFREG
-                if file_type not in (0, expected_type):
-                    raise FetchError("Artifact contains a non-regular filesystem entry.")
-                if item.external_attr & 0x400:
-                    raise FetchError("Artifact contains a Windows reparse-point entry.")
-                if item.flag_bits & 0x1 or item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
-                    raise FetchError("Artifact contains an unsupported ZIP entry type.")
+                validate_zip_entry(item, is_directory)
                 if is_directory:
                     continue
                 if name in seen or name.casefold() in seen_casefolded or item.file_size < 0:
@@ -197,13 +220,7 @@ def extract_artifact(archive_path: Path, digest: str, destination: Path, prefix:
                 if declared_size > MAX_EXTRACTED_BYTES:
                     raise FetchError("Artifact expands beyond the size limit.")
                 target = destination.joinpath(*PurePosixPath(name).parts)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with archive.open(item, "r") as source, target.open("xb") as output:
-                    while block := source.read(1024 * 1024):
-                        total_size += len(block)
-                        if total_size > MAX_EXTRACTED_BYTES:
-                            raise FetchError("Artifact expands beyond the size limit.")
-                        output.write(block)
+                total_size = extract_member(archive, item, target, total_size)
     except (OSError, zipfile.BadZipFile, RuntimeError) as error:
         raise FetchError("GitHub artifact archive could not be safely extracted.") from error
     if not required <= seen:
@@ -223,7 +240,7 @@ def ensure_no_symlink_ancestors(root: Path, target: Path) -> None:
         raise FetchError("Refusing to replace a symbolic link in the native resource path.")
 
 
-def publish(staged_root: Path, native_root: Path, prefixes: list[str]) -> None:
+def publication_targets(staged_root: Path, native_root: Path, prefixes: list[str]) -> list[tuple[Path, Path, Path | None]]:
     native_root.parent.mkdir(parents=True, exist_ok=True)
     if native_root.is_symlink():
         raise FetchError("Refusing to replace a symbolic link native resource root.")
@@ -239,7 +256,11 @@ def publish(staged_root: Path, native_root: Path, prefixes: list[str]) -> None:
             raise FetchError("Refusing to replace a non-directory native resource path.")
         backup = staged_root / f"backup-{index}" if target.exists() else None
         targets.append((source, target, backup))
+    return targets
 
+
+def publish(staged_root: Path, native_root: Path, prefixes: list[str]) -> None:
+    targets = publication_targets(staged_root, native_root, prefixes)
     published: list[tuple[Path, Path, Path | None]] = []
     try:
         for source, target, backup in targets:
@@ -265,7 +286,7 @@ def publish(staged_root: Path, native_root: Path, prefixes: list[str]) -> None:
             shutil.rmtree(backup)
 
 
-def fetch(run_id: str, source_sha: str, platform: str, archive_dir: Path | None = None) -> None:
+def verified_repository(run_id: str, source_sha: str, platform: str) -> str:
     if not re.fullmatch(r"[0-9]+", run_id):
         raise FetchError("Run ID must be a positive integer.")
     if not re.fullmatch(r"[0-9a-f]{40,64}", source_sha):
@@ -282,7 +303,10 @@ def fetch(run_id: str, source_sha: str, platform: str, archive_dir: Path | None 
             or run.get("path") != WORKFLOW_PATH or run.get("head_sha") != source_sha
             or run.get("status") != "completed"):
         raise FetchError("Run must be a completed Desktop packages workflow for the exact requested source SHA.")
+    return repository
 
+
+def verify_jobs(repository: str, run_id: str, platform: str) -> None:
     job_response = gh_json(["api", f"repos/{repository}/actions/runs/{run_id}/jobs?per_page=100&filter=latest"])
     jobs = job_response.get("jobs")
     if not isinstance(jobs, list):
@@ -304,6 +328,9 @@ def fetch(run_id: str, source_sha: str, platform: str, archive_dir: Path | None 
     if successful_jobs != expected_components.keys():
         raise FetchError("Run does not contain the complete successful native job set for this platform.")
 
+
+def select_artifacts(repository: str, run_id: str, platform: str) -> dict[str, dict]:
+    expected_components = PLATFORMS[platform]
     artifact_response = gh_json(["api", f"repos/{repository}/actions/runs/{run_id}/artifacts?per_page=100"])
     artifacts = artifact_response.get("artifacts")
     if not isinstance(artifacts, list):
@@ -323,7 +350,10 @@ def fetch(run_id: str, source_sha: str, platform: str, archive_dir: Path | None 
             selected[component] = artifact
     if selected.keys() != expected_components.keys():
         raise FetchError("Run does not contain the complete expected native artifact set.")
+    return selected
 
+
+def prepare_resource_paths(archive_dir: Path | None) -> tuple[Path, Path, Path | None]:
     resource_root = REPOSITORY_ROOT / "desktop/src/main/resources"
     for directory in (REPOSITORY_ROOT, REPOSITORY_ROOT / "desktop", REPOSITORY_ROOT / "desktop/src",
                       REPOSITORY_ROOT / "desktop/src/main", resource_root):
@@ -336,6 +366,33 @@ def fetch(run_id: str, source_sha: str, platform: str, archive_dir: Path | None 
         archive_dir = archive_dir.absolute()
         if archive_dir.is_symlink() or not archive_dir.is_dir():
             raise FetchError("Archive directory must exist as a real directory, not a symbolic link.")
+    return resource_root, native_root, archive_dir
+
+
+def stage_artifact(repository: str, artifact: dict, archive_dir: Path | None, download_root: Path,
+                   stage_root: Path, prefix: str, required: set[str]) -> None:
+    digest = parse_digest(artifact.get("digest"))
+    artifact_id = artifact.get("id")
+    if type(artifact_id) is not int or artifact_id <= 0:
+        raise FetchError("GitHub returned an invalid artifact ID.")
+    if archive_dir is None:
+        archive_path = download_root / f"{artifact['name']}.zip"
+        gh(["api", f"repos/{repository}/actions/artifacts/{artifact_id}/zip"], output=archive_path)
+    else:
+        local_archive_path = archive_dir / f"{artifact['name']}.zip"
+        if local_archive_path.is_symlink() or not local_archive_path.is_file():
+            raise FetchError("A required native artifact ZIP is missing or is not a regular file.")
+        archive_path = download_root / f"{artifact['name']}.zip"
+        stage_local_archive(local_archive_path, archive_path)
+    extract_artifact(archive_path, digest, stage_root, prefix, required)
+
+
+def fetch(run_id: str, source_sha: str, platform: str, archive_dir: Path | None = None) -> None:
+    repository = verified_repository(run_id, source_sha, platform)
+    verify_jobs(repository, run_id, platform)
+    selected = select_artifacts(repository, run_id, platform)
+    resource_root, native_root, archive_dir = prepare_resource_paths(archive_dir)
+    expected_components = PLATFORMS[platform]
     with tempfile.TemporaryDirectory(prefix="ozero-native-fetch-", dir=resource_root) as directory:
         temporary_root = Path(directory)
         download_root = temporary_root / "archives"
@@ -344,21 +401,7 @@ def fetch(run_id: str, source_sha: str, platform: str, archive_dir: Path | None 
         prefixes: list[str] = []
         executable_paths: set[str] = set()
         for component, (prefix, required_primary, required) in expected_components.items():
-            artifact = selected[component]
-            digest = parse_digest(artifact.get("digest"))
-            artifact_id = artifact.get("id")
-            if type(artifact_id) is not int or artifact_id <= 0:
-                raise FetchError("GitHub returned an invalid artifact ID.")
-            if archive_dir is None:
-                archive_path = download_root / f"{artifact['name']}.zip"
-                gh(["api", f"repos/{repository}/actions/artifacts/{artifact_id}/zip"], output=archive_path)
-            else:
-                local_archive_path = archive_dir / f"{artifact['name']}.zip"
-                if local_archive_path.is_symlink() or not local_archive_path.is_file():
-                    raise FetchError("A required native artifact ZIP is missing or is not a regular file.")
-                archive_path = download_root / f"{artifact['name']}.zip"
-                stage_local_archive(local_archive_path, archive_path)
-            extract_artifact(archive_path, digest, stage_root, prefix, required)
+            stage_artifact(repository, selected[component], archive_dir, download_root, stage_root, prefix, required)
             prefixes.append(prefix)
             executable_paths.add(required_primary)
             if platform == "linux":
