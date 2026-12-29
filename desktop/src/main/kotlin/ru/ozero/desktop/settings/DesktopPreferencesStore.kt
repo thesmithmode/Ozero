@@ -1,6 +1,5 @@
 package ru.ozero.desktop.settings
 
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -241,38 +240,7 @@ class DesktopPreferencesStore(
     private fun readSettingsProperties(
         rejectMalformed: Boolean = false,
         requireKnownPresence: Boolean = false,
-    ): Properties? {
-        if (!Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS)) {
-            if (requireKnownPresence && !Files.notExists(settingsFile, LinkOption.NOFOLLOW_LINKS)) {
-                throw IOException("Cannot establish desktop preferences availability")
-            }
-            return null
-        }
-        if (!Files.isRegularFile(settingsFile, LinkOption.NOFOLLOW_LINKS)) {
-            throw IOException("Desktop preferences path is not a regular file")
-        }
-        checkSettingsSize(Files.size(settingsFile))
-
-        val bytes = Files.newInputStream(settingsFile, LinkOption.NOFOLLOW_LINKS).use {
-            it.readNBytes(MAX_FILE_SIZE_BYTES.toInt() + 1)
-        }
-        checkSettingsSize(bytes.size.toLong())
-
-        val properties = Properties()
-        try {
-            properties.load(ByteArrayInputStream(bytes))
-        } catch (failure: IllegalArgumentException) {
-            if (rejectMalformed) throw IOException("Desktop preferences contain invalid properties", failure)
-            // A malformed Properties escape should not prevent the desktop app from starting.
-            return null
-        }
-
-        return properties
-    }
-
-    private fun checkSettingsSize(bytes: Long) {
-        if (bytes > MAX_FILE_SIZE_BYTES) throw IOException("Desktop preferences file exceeds the size limit")
-    }
+    ): Properties? = DesktopPreferencesFile.read(settingsFile, MAX_FILE_SIZE_BYTES, rejectMalformed, requireKnownPresence)
 
     private fun readUrnetworkLocation(properties: Properties): UrnetworkDesktopLocationChoice? =
         properties.getProperty(KEY_URNETWORK_LOCATION)?.let {
@@ -318,14 +286,9 @@ class DesktopPreferencesStore(
             manualEngineId = properties.getProperty(KEY_MANUAL_ENGINE_ID)
                 ?.takeIf { it in DESKTOP_SELECTABLE_ENGINE_IDS },
             warpTransportId = readWarpTransport(properties),
-            singboxChainProfileIds = properties.getProperty(KEY_SINGBOX_CHAIN_PROFILE_IDS)
-                ?.split(',')
-                ?.takeIf { ids ->
-                    ids.size <= MAX_SINGBOX_CHAIN_PROFILES &&
-                        ids.all(::isIdentifier) &&
-                        ids.distinct().size == ids.size
-                }
-                ?: emptyList(),
+            singboxChainProfileIds = DesktopPreferencesChainIds.read(
+                properties, KEY_SINGBOX_CHAIN_PROFILE_IDS, false, ::isIdentifier,
+            ),
             engineAutoPriority = priority.order,
             desktopProxyChainEnabled = properties.getProperty(KEY_DESKTOP_PROXY_CHAIN_ENABLED) == "true",
             operaRegion = properties.getProperty(KEY_OPERA_REGION)?.takeIf { it in setOf("EU", "AS", "AM") } ?: "EU",
@@ -525,30 +488,7 @@ class DesktopPreferencesStore(
         val contents = ByteArrayOutputStream().also {
             properties.store(it, "Ozero desktop preferences backup; non-secret values only")
         }.toByteArray()
-        checkBackupSize(contents.size.toLong())
-
-        val parent = destination.parent ?: throw IOException("Backup file must have a parent directory")
-        Files.createDirectories(parent)
-        val temporaryFile = DesktopPrivateFiles.temporary(parent, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX)
-        try {
-            FileChannel.open(temporaryFile, StandardOpenOption.WRITE).use { channel ->
-                val buffer = ByteBuffer.wrap(contents)
-                while (buffer.hasRemaining()) channel.write(buffer)
-                channel.force(true)
-            }
-            try {
-                Files.move(
-                    temporaryFile,
-                    destination,
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
-            } catch (unsupported: AtomicMoveNotSupportedException) {
-                throw IOException("Filesystem does not support atomic backup replacement", unsupported)
-            }
-        } finally {
-            Files.deleteIfExists(temporaryFile)
-        }
+        DesktopPreferencesBackupFile.write(destination, contents, MAX_FILE_SIZE_BYTES, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX)
     }
 
     /**
@@ -556,22 +496,7 @@ class DesktopPreferencesStore(
      */
     @Throws(IOException::class)
     fun importBackup(path: Path): DesktopUserPreferences {
-        val source = path.toAbsolutePath().normalize()
-        if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) {
-            throw IOException("Desktop preferences backup is not a regular file")
-        }
-        checkBackupSize(Files.size(source))
-        val bytes = Files.newInputStream(source, LinkOption.NOFOLLOW_LINKS).use {
-            it.readNBytes(MAX_FILE_SIZE_BYTES.toInt() + 1)
-        }
-        checkBackupSize(bytes.size.toLong())
-
-        val properties = Properties()
-        try {
-            properties.load(ByteArrayInputStream(bytes))
-        } catch (_: IllegalArgumentException) {
-            throw IOException("Desktop preferences backup is malformed")
-        }
+        val properties = DesktopPreferencesBackupFile.read(path, MAX_FILE_SIZE_BYTES)
 
         val backupVersion = validateBackupVersion(properties)
         val singboxAutoSelect = readBackupAutomaticSelection(properties, backupVersion)
@@ -589,18 +514,9 @@ class DesktopPreferencesStore(
             "true" -> true
             else -> throw IOException("Desktop preferences backup has an invalid IPv6 value")
         }
-        val chainIds = properties.getProperty(KEY_SINGBOX_CHAIN_PROFILE_IDS)
-            ?.split(',')
-            ?.takeIf { ids ->
-                ids.size <= MAX_SINGBOX_CHAIN_PROFILES &&
-                    ids.all(::isIdentifier) &&
-                    ids.distinct().size == ids.size
-            }
-            ?: if (properties.containsKey(KEY_SINGBOX_CHAIN_PROFILE_IDS)) {
-                throw IOException("Desktop preferences backup has an invalid sing-box chain")
-            } else {
-                emptyList()
-            }
+        val chainIds = DesktopPreferencesChainIds.read(
+            properties, KEY_SINGBOX_CHAIN_PROFILE_IDS, true, ::isIdentifier,
+        )
         val urNetworkTermsAccepted = when (properties.getProperty(KEY_URNETWORK_TERMS_ACCEPTED)) {
             null, "false" -> false
             "true" -> true
@@ -843,7 +759,3 @@ private fun localPreferencesBytes(properties: Properties): ByteArray = ByteArray
 }.toByteArray()
 
 private const val MAX_FILE_SIZE_BYTES = 16 * 1024L
-
-private fun checkBackupSize(bytes: Long) {
-    if (bytes > MAX_FILE_SIZE_BYTES) throw IOException("Desktop preferences backup exceeds the size limit")
-}
