@@ -97,23 +97,6 @@ internal interface WindowsWarpTunnelBackend {
     fun recover(tunnelName: String)
 }
 
-internal interface WindowsHevServiceProcess : AutoCloseable {
-    fun isAlive(): Boolean
-    fun awaitExit(timeoutMillis: Long): Boolean
-    fun exitCodeOrNull(): Int?
-    fun diagnosticTail(): String = ""
-}
-
-internal fun interface WindowsHevTunnelBackend {
-    fun start(request: WindowsNetworkBrokerProtocol.Request.StartHev): WindowsHevServiceProcess
-    fun recoverBeforeNetworkRestoration() = Unit
-}
-
-internal class WindowsHevStartFailure(
-    val retainedProcess: WindowsHevServiceProcess,
-    cause: Throwable,
-) : IllegalStateException("HEV startup failed and its service process remains owned", cause)
-
 /** Operations consumed by the broker request loop; kept separate so its transport is fakeable in tests. */
 internal interface WindowsNetworkBrokerOperations {
     fun start(caller: WindowsPipeCaller, leaseId: UUID, plan: RoutePlan)
@@ -729,36 +712,6 @@ internal class WindowsNetworkLeaseService(
     }
 }
 
-private class HevTransferResource(
-    private val process: WindowsHevServiceProcess,
-    private val routes: WindowsTransferableRouteLease,
-) : AutoCloseable {
-    private var processClosed = false
-    private var detached: WindowsTransferableEgressGuard? = null
-    private var closed = false
-
-    fun transfer(): WindowsTransferableEgressGuard {
-        check(!closed) { "HEV resource is closed" }
-        val guard = detached ?: routes.transferGuard().also { detached = it }
-        if (!processClosed) {
-            process.close()
-            processClosed = true
-        }
-        return guard
-    }
-
-    override fun close() {
-        if (closed) return
-        if (!processClosed) {
-            process.close()
-            processClosed = true
-        }
-        val guard = detached
-        if (guard == null) routes.close() else guard.close()
-        closed = true
-    }
-}
-
 private data class HeldGuard(
     val id: UUID,
     val owner: WindowsPipeCaller,
@@ -878,34 +831,6 @@ private fun recordHevExit(journal: WindowsNetworkLeaseJournal, process: WindowsH
                 if (output.isBlank()) "" else "; native output: $output",
         ),
     )
-}
-
-private fun validateWarpPlan(
-    backend: WindowsWarpTunnelBackend,
-    configIni: String,
-    tunnelName: String,
-    bypassLan: Boolean,
-    egressOnly: Boolean,
-    report: (WindowsWarpStartupStage) -> Unit,
-): RoutePlan {
-    report(WindowsWarpStartupStage.PLAN_VALIDATION_STARTED)
-    val plan = try {
-        backend.validateAndBuildPlan(configIni, tunnelName, bypassLan, egressOnly).also { validatedPlan ->
-            require(
-                validatedPlan.interfaceName == tunnelName &&
-                    validatedPlan.fwmark == null &&
-                    validatedPlan.egressOnly == egressOnly &&
-                    validatedPlan.bypassLan == bypassLan,
-            ) {
-                "Windows WARP backend returned a plan outside its service-owned tunnel identity"
-            }
-        }
-    } catch (failure: Throwable) {
-        report(WindowsWarpStartupStage.FAILED_PLAN_VALIDATION)
-        throw failure
-    }
-    report(WindowsWarpStartupStage.PLAN_VALIDATED)
-    return plan
 }
 
 private fun startWarpTransaction(
