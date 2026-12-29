@@ -1,14 +1,7 @@
 package ru.ozero.desktop.engines.fptn
 
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.io.BufferedReader
 import java.io.IOException
-import java.io.InputStream
-import java.io.OutputStream
-import java.io.StringReader
 import java.nio.file.Files
-import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -24,12 +17,11 @@ import org.junit.jupiter.api.condition.OS
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.LinuxHelperDependency
-import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class FptnDesktopConnectionLifecycleSeamMatrixTest {
     @Test
     fun `egress handoff waits for cleanup and reports a retained lease`() {
-        val fixture = FakeRunnerFixture(includeEgressTarget = true, failRouteCloseCount = 1)
+        val fixture = FptnLifecycleRunnerFixture(includeEgressTarget = true, failRouteCloseCount = 1)
         val connection = connection(fixture)
         try {
             val cleaned = connection.connectEgressAsync(token, server, "example.org")
@@ -52,7 +44,7 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
 
     @Test
     fun `active egress lease becomes verified and disconnect releases all resources`() {
-        val fixture = FakeRunnerFixture(includeEgressTarget = true)
+        val fixture = FptnLifecycleRunnerFixture(includeEgressTarget = true)
         val connection = connection(fixture)
         try {
             assertEquals(
@@ -82,7 +74,7 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
     fun `cancel during runner start closes the returned runner before completing`() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val fixture = FakeRunnerFixture()
+        val fixture = FptnLifecycleRunnerFixture()
         val connection = FptnDesktopConnection.forTesting(
             tunInterfaceExists = { true },
             runnerStarter = { _, _, _, _, _ ->
@@ -113,7 +105,7 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
     fun `disconnect during runner start queues cleanup before reporting completion`() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val fixture = FakeRunnerFixture()
+        val fixture = FptnLifecycleRunnerFixture()
         val connection = FptnDesktopConnection.forTesting(
             tunInterfaceExists = { true },
             runnerStarter = { _, _, _, _, _ ->
@@ -147,7 +139,7 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
     fun `close during runner start cancels and waits for owned cleanup`() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val fixture = FakeRunnerFixture()
+        val fixture = FptnLifecycleRunnerFixture()
         val connection = FptnDesktopConnection.forTesting(
             tunInterfaceExists = { true },
             runnerStarter = { _, _, _, _, _ ->
@@ -180,7 +172,7 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
 
     @Test
     fun `disconnect retains failed route cleanup and succeeds on retry`() {
-        val fixture = FakeRunnerFixture(failRouteCloseCount = 1)
+        val fixture = FptnLifecycleRunnerFixture(failRouteCloseCount = 1)
         val connection = connection(fixture)
         try {
             assertEquals(
@@ -208,7 +200,7 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
 
     @Test
     fun `retry after TUN cleanup failure does not release routes twice`() {
-        val fixture = FakeRunnerFixture(failTunCloseCount = 1)
+        val fixture = FptnLifecycleRunnerFixture(failTunCloseCount = 1)
         val connection = connection(fixture)
         try {
             assertEquals(
@@ -231,7 +223,7 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
 
     @Test
     fun `child exiting during stop still releases the route and tunnel`() {
-        val fixture = FakeRunnerFixture(exitDuringControlWrite = true)
+        val fixture = FptnLifecycleRunnerFixture(exitDuringControlWrite = true)
         val connection = connection(fixture)
         try {
             assertEquals(
@@ -250,7 +242,7 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
 
     @Test
     fun `unexpected process exit cleans its resources and records exit reason`() {
-        val fixture = FakeRunnerFixture()
+        val fixture = FptnLifecycleRunnerFixture()
         val connection = connection(fixture)
         try {
             assertEquals(
@@ -275,8 +267,8 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
 
     @Test
     fun `restart after unexpected exit owns a fresh runner and leases`() {
-        val first = FakeRunnerFixture()
-        val second = FakeRunnerFixture()
+        val first = FptnLifecycleRunnerFixture()
+        val second = FptnLifecycleRunnerFixture()
         val starts = AtomicInteger()
         val connection = FptnDesktopConnection.forTesting(
             tunInterfaceExists = { true },
@@ -320,7 +312,7 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
 
     @Test
     fun `egress remains hidden until the process observer is installed and vanishes on interface loss`() {
-        val fixture = FakeRunnerFixture(includeEgressTarget = true)
+        val fixture = FptnLifecycleRunnerFixture(includeEgressTarget = true)
         val connection = connection(fixture)
         val watching = CountDownLatch(1)
         val resume = CountDownLatch(1)
@@ -348,7 +340,7 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
 
     @Test
     fun `egress cannot be verified after its interface disappears`() {
-        val fixture = FakeRunnerFixture(includeEgressTarget = true)
+        val fixture = FptnLifecycleRunnerFixture(includeEgressTarget = true)
         val connection = connection(fixture)
         try {
             assertEquals(
@@ -366,7 +358,7 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
 
     @Test
     fun `egress exit observation retains the parent until the policy owner stops it`() {
-        val fixture = FakeRunnerFixture(includeEgressTarget = true)
+        val fixture = FptnLifecycleRunnerFixture(includeEgressTarget = true)
         connection(fixture).use { connection ->
             assertEquals(
                 FptnDesktopConnection.StartAttemptResult.ACTIVE,
@@ -390,7 +382,7 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
 
     @Test
     fun `packet channel failure notifies egress owner and retains resources until disconnect`() {
-        val fixture = FakeRunnerFixture(includeEgressTarget = true)
+        val fixture = FptnLifecycleRunnerFixture(includeEgressTarget = true)
         val failure = CompletableFuture<Throwable>()
         val connection = FptnDesktopConnection.forTesting(
             tunInterfaceExists = { true },
@@ -420,7 +412,7 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
     @Test
     @EnabledOnOs(OS.LINUX)
     fun `egress interface loss signals policy failure without competing for parent cleanup`() {
-        val fixture = FakeRunnerFixture(includeEgressTarget = true)
+        val fixture = FptnLifecycleRunnerFixture(includeEgressTarget = true)
         val connection = FptnDesktopConnection.forTesting(
             tunInterfaceExists = { fixture.linkPresent },
             runnerStarter = { _, _, _, _, _ -> fixture.session },
@@ -469,7 +461,7 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
 
     @Test
     fun `Auto retries a clean endpoint failure then owns only the working server`() {
-        val fixture = FakeRunnerFixture(includeEgressTarget = true)
+        val fixture = FptnLifecycleRunnerFixture(includeEgressTarget = true)
         val candidates = List(7) { index -> server.copy(name = "Candidate $index", port = 443 + index) }
         val working = candidates.last()
         val visited = mutableListOf<FptnDesktopServer>()
@@ -524,7 +516,7 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
         }
     }
 
-    private fun connection(fixture: FakeRunnerFixture) = FptnDesktopConnection.forTesting(
+    private fun connection(fixture: FptnLifecycleRunnerFixture) = FptnDesktopConnection.forTesting(
         tunInterfaceExists = { true },
         runnerStarter = { _, _, _, _, _ -> fixture.session },
     )
@@ -537,107 +529,6 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
             TimeUnit.MILLISECONDS.sleep(5)
         }
         throw AssertionError("FPTN did not reach $expected: ${connection.snapshot()}")
-    }
-
-    private class FakeRunnerFixture(
-        failRouteCloseCount: Int = 0,
-        failTunCloseCount: Int = 0,
-        includeEgressTarget: Boolean = false,
-        exitDuringControlWrite: Boolean = false,
-    ) {
-        @Volatile var linkPresent = true
-        val process = FakeProcess()
-        val controlBytes = ByteArrayOutputStream()
-        val workspace: Path = Files.createTempDirectory("ozero-fptn-lifecycle-test")
-        val routeCloseCount = AtomicInteger()
-        val tunCloseCount = AtomicInteger()
-        val session = FptnRunnerSession(
-            process = process,
-            eventReader = BufferedReader(StringReader("")),
-            controlInput = if (exitDuringControlWrite) {
-                object : OutputStream() {
-                    override fun write(value: Int) {
-                        process.exit(0)
-                        throw IOException("Child closed stdin")
-                    }
-                }
-            } else {
-                controlBytes
-            },
-            routeLease = AutoCloseable {
-                if (routeCloseCount.incrementAndGet() <= failRouteCloseCount) error("synthetic route cleanup failure")
-            },
-            tunLease = AutoCloseable {
-                if (tunCloseCount.incrementAndGet() <= failTunCloseCount) error("synthetic TUN cleanup failure")
-            },
-            workspace = workspace,
-            egressTarget = if (includeEgressTarget) {
-                DesktopFptnEgressTarget.create(
-                    plan = RoutePlan(
-                        interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
-                        addresses = listOf("10.7.0.2/32"),
-                        mtu = 1420,
-                        fwmark = null,
-                        tunnelRoutes = listOf("0.0.0.0/1"),
-                        bypassRoutes = listOf("198.51.100.1/32"),
-                        bypassLan = false,
-                        externalTunnel = false,
-                        dnsServers = listOf("1.1.1.1", "8.8.8.8"),
-                    ),
-                    processAlive = process::isAlive,
-                    exit = process.onExit().thenApply { it.exitValue() },
-                    interfaceExists = { linkPresent },
-                    parentHelperLeaseId = null,
-                    isWindows = true,
-                )
-            } else {
-                null
-            },
-        )
-    }
-
-    private class FakeProcess : Process() {
-        @Volatile private var alive = true
-        private val completion = CompletableFuture<Process>()
-        private val stdin = ByteArrayInputStream(ByteArray(0))
-        private val stdout = ByteArrayOutputStream()
-        private val stderr = ByteArrayInputStream(ByteArray(0))
-        private var code = 0
-
-        override fun getOutputStream(): OutputStream = stdout
-        override fun getInputStream(): InputStream = stdin
-        override fun getErrorStream(): InputStream = stderr
-        override fun waitFor(): Int {
-            alive = false
-            completion.complete(this)
-            return code
-        }
-        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
-            alive = false
-            completion.complete(this)
-            return true
-        }
-        override fun exitValue(): Int {
-            check(!alive) { "process is still running" }
-            return code
-        }
-        override fun destroy() {
-            alive = false
-            completion.complete(this)
-        }
-        override fun destroyForcibly(): Process {
-            destroy()
-            return this
-        }
-        override fun isAlive(): Boolean = alive
-        var onObservation: () -> Unit = {}
-        override fun onExit(): CompletableFuture<Process> = completion.also { onObservation() }
-
-        fun exit(exitCode: Int) {
-            code = exitCode
-            alive = false
-            completion.complete(this)
-        }
     }
 
     private companion object {
