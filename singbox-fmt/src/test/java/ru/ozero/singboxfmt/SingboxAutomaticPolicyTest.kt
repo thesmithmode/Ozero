@@ -8,6 +8,36 @@ class SingboxAutomaticPolicyTest {
     private data class Profile(val group: Long, val name: String)
 
     @Test
+    fun `country names in supported languages are recognized as complete words`() {
+        listOf("Germany", "Германия", "德国", "Alemania", "ألمانيا", "Allemagne", "जर्मनी", "Alemanha", "Deutschland", "ドイツ")
+            .forEach { assertEquals("DE", singboxCountryFromName("$it 01"), it) }
+        assertEquals("RU", singboxCountryFromName("RUSSIA 01"))
+        assertNull(singboxCountryFromName("supergermanyproxy"))
+        assertEquals("FR", singboxCountryFromName("🇫🇷 Germany DE-01"))
+        assertEquals("NL", singboxCountryFromName("[NL] Germany"))
+        assertEquals("FR", singboxCountryFromName("FR Germany"))
+    }
+
+    @Test
+    fun `country labels may touch numbers but not letters`() {
+        assertEquals("DE", singboxCountryFromName("Germany1"))
+        assertEquals("DE", singboxCountryFromName("DE1"))
+        assertEquals("DE", singboxCountryFromName("德国1"))
+        assertNull(singboxCountryFromName("superGermany1"))
+        assertNull(singboxCountryFromName("GermanyProxy1"))
+        assertNull(singboxCountryFromName("美国代理1"))
+    }
+
+    @Test
+    fun `localized country exclusions apply per group before the limit`() {
+        val profiles = listOf(Profile(1, "Germany 01"), Profile(2, "Германия 02"), Profile(1, "Unknown"))
+        val selected = filterSingboxAutomaticProfilesByGroup(
+            profiles, null, mapOf(1L to setOf("DE")), 2, Profile::group, Profile::name,
+        )
+        assertEquals(listOf("Германия 02", "Unknown"), selected.map(Profile::name))
+    }
+
+    @Test
     fun `group and excluded countries are filtered before candidate limit`() {
         val profiles = listOf(
             Profile(1, "🇩🇪 Frankfurt"), Profile(2, "🇳🇱 Amsterdam"),
