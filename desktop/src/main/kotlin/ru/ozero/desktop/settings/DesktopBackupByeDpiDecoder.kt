@@ -80,8 +80,8 @@ internal object DesktopBackupByeDpiDecoder {
         if (dnsFormat && !uiFormat) invalidBackup()
         val fields =
             setOf("args", "hostsMode", "hosts") + (if (savedLibrary) setOf("savedStrategies") else emptySet()) +
-            (if (uiFormat) setOf("useUiMode", "uiSettings") else emptySet()) +
-            (if (dnsFormat) setOf("dnsServers") else emptySet())
+                (if (uiFormat) setOf("useUiMode", "uiSettings") else emptySet()) +
+                (if (dnsFormat) setOf("dnsServers") else emptySet())
         val validTypes =
             value.opt("args") is String && value.opt("hostsMode") is String && value.opt("hosts") is JSONArray
         if (value.keys().asSequence().toSet() != fields || !validTypes) invalidBackup()

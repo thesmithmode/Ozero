@@ -14,7 +14,7 @@ internal class LinuxHelperBrokerRequestExchange(
     private val checkAvailable: () -> Unit,
     private val awaitWrite: (CompletableFuture<Unit>, Long, String) -> Unit,
     private val awaitResponse:
-        (CompletableFuture<LinuxHelperBrokerResponse>, Long, String) -> LinuxHelperBrokerResponse,
+    (CompletableFuture<LinuxHelperBrokerResponse>, Long, String) -> LinuxHelperBrokerResponse,
     private val nanoTime: () -> Long,
     private val isClosed: () -> Boolean,
     private val failBroker: (Throwable) -> Unit,
@@ -69,15 +69,14 @@ internal class LinuxHelperBrokerRequestExchange(
                 minOf(timeoutMillis, MAX_REQUEST_WRITE_TIMEOUT_MILLIS),
                 "Linux helper $operation request write",
             )
-        } catch (writeFailure: LinuxHelperBrokerException) {
-            pending.remove(requestId, responseFuture)
-            if (writeFailure.helperDidNotRun) throw writeFailure
-            requestWriter?.interrupt()
-            throw handleWriteFailure(writeFailure)
         } catch (writeFailure: Throwable) {
             pending.remove(requestId, responseFuture)
-            requestWriter?.interrupt()
-            throw handleWriteFailure(writeFailure)
+            throw if (writeFailure is LinuxHelperBrokerException && writeFailure.helperDidNotRun) {
+                writeFailure
+            } else {
+                requestWriter?.interrupt()
+                handleWriteFailure(writeFailure)
+            }
         }
         return try {
             val remainingNanos = remainingResponseTime(operation, timeoutMillis, requestStartedAtNanos)

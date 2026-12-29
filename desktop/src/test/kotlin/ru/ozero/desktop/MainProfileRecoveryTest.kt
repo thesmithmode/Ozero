@@ -50,7 +50,9 @@ internal class MainProfileRecoveryTest : MainOrchestrationFixture() {
             blockWrites(DesktopPaths.current.warpProfiles()) {
                 click("Сохранить")
                 onNodeWithText("Проверьте значения и сохранение профиля.").assertExists()
-                runOnIdle { assertEquals("Не удалось безопасно сохранить профиль WARP.", renderedState.warpProfileError) }
+                runOnIdle {
+                    assertEquals("Не удалось безопасно сохранить профиль WARP.", renderedState.warpProfileError)
+                }
             }
             assertEquals(persisted, store.load().single().profile.render())
             click("Сохранить")

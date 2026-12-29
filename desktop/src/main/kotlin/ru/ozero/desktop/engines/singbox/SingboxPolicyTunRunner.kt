@@ -69,6 +69,9 @@ internal class SingboxPolicyTunRunner(
     private val windowsPolicyHev: WindowsPolicyTunBridge? = null,
     private val allowWindowsDirectSmoke: Boolean = false,
 ) : AutoCloseable {
+    private val awaitInterface: (String) -> Boolean = { name ->
+        PolicyTunReadiness.awaitInterface(name, process, interfaceProbe, startupTimeoutMillis, pollIntervalMillis)
+    }
     private val lock = ReentrantLock()
     private var deviceLease: AutoCloseable? = null
     private var routeLease: AutoCloseable? = null
@@ -275,9 +278,7 @@ internal class SingboxPolicyTunRunner(
         interfaceProbe = interfaceProbe,
         windowsPolicyHev = windowsPolicyHev,
         startupTimeoutMillis = startupTimeoutMillis,
-        awaitInterface = { name ->
-            PolicyTunReadiness.awaitInterface(name, process, interfaceProbe, startupTimeoutMillis, pollIntervalMillis)
-        },
+        awaitInterface = awaitInterface,
         awaitWindowsPolicyHev = { bridge, pid ->
             awaitWindowsPolicyHev(bridge, pid, startupTimeoutMillis, pollIntervalMillis, ::checkStartupInterrupted)
         },

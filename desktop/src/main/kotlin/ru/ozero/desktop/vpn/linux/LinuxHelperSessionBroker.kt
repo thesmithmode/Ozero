@@ -475,6 +475,14 @@ internal class LinuxHelperSessionBrokerClient(
         action: String,
         received: () -> Boolean,
     ) {
+        fun handleStartupFailure(stageFailure: LinuxHelperBrokerException): LinuxHelperBrokerException {
+            checkStartupCancellation(leaseState)
+            if (received()) return stageFailure
+            return stageFailure.withNoLease(action).also {
+                failBroker(it)
+                processShutdown.terminateUnready()
+            }
+        }
         try {
             val completion = if (leaseState == null) {
                 signal
@@ -483,12 +491,7 @@ internal class LinuxHelperSessionBrokerClient(
             }
             await(completion, timeoutMillis, action)
         } catch (stageFailure: LinuxHelperBrokerException) {
-            checkStartupCancellation(leaseState)
-            if (received()) throw stageFailure
-            throw stageFailure.withNoLease(action).also {
-                failBroker(it)
-                processShutdown.terminateUnready()
-            }
+            throw handleStartupFailure(stageFailure)
         }
         checkStartupCancellation(leaseState)
     }
