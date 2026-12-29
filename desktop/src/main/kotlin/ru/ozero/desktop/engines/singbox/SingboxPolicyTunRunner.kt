@@ -120,13 +120,7 @@ internal class SingboxPolicyTunRunner(
         }
         val replacement = process.restartRetained()
         val ready = replacement is PolicyTunProcess.State.Running &&
-            PolicyTunReadiness.awaitInterface(
-                RoutePlan.SINGBOX_LINUX_INTERFACE,
-                process,
-                interfaceProbe,
-                startupTimeoutMillis,
-                pollIntervalMillis,
-            )
+            awaitInterface(RoutePlan.SINGBOX_LINUX_INTERFACE)
         if (ready && process.state() is PolicyTunProcess.State.Running && targets.none(PolicyTunTarget::isExited)) {
             classifierFailure = false
             currentState = State.Active
@@ -288,6 +282,9 @@ internal class SingboxPolicyTunRunner(
         checkInterrupted = ::checkStartupInterrupted,
         consentHandover = consentHandover,
     )
+
+    private fun awaitInterface(name: String): Boolean =
+        PolicyTunReadiness.awaitInterface(name, process, interfaceProbe, startupTimeoutMillis, pollIntervalMillis)
 
     /** On process failure, leave routes/guard active. Explicit stop removes process → routes → device. */
     fun stop(): State = lock.withLock {

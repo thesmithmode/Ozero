@@ -117,6 +117,35 @@ class SingboxPolicyTunRunnerLifecycleMatrixTest {
     }
 
     @Test
+    fun `startup waits for the configured interface before activating routes`() {
+        val events = mutableListOf<String>()
+        val target = target(events, "ready")
+        val config = config(target)
+        val probes = mutableListOf<String>()
+        val runner = SingboxPolicyTunRunner(
+            process = recordingProcess(events),
+            deviceFactory = PolicyTunDeviceLeaseFactory { AutoCloseable {} },
+            routeFactory = PolicyTunRouteLeaseFactory { _, _ ->
+                events += "routes.activate"
+                AutoCloseable {}
+            },
+            privateDataDirectory = Path.of("/private"),
+            interfaceProbe = PolicyTunInterfaceProbe { name ->
+                assertFalse(events.contains("routes.activate"))
+                probes += name
+                probes.size >= 2
+            },
+            startupTimeoutMillis = 1_000,
+            pollIntervalMillis = 1,
+        )
+
+        assertEquals(SingboxPolicyTunRunner.State.Active, runner.start(config, listOf(target)))
+        assertEquals(listOf(config.interfaceName, config.interfaceName), probes)
+        assertEquals(1, events.count { it == "routes.activate" })
+        assertEquals(SingboxPolicyTunRunner.State.Stopped, runner.stop())
+    }
+
+    @Test
     fun `interrupted readiness wait fails startup and restores interrupt status`() {
         val events = mutableListOf<String>()
         val probing = CountDownLatch(1)
