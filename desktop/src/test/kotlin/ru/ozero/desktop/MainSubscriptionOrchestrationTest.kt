@@ -242,7 +242,7 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
             locateSingbox(hasSetTextAction() and hasText("URL подписки")).performTextReplacement("invalid")
             settle()
             click(singboxText("Добавить подписку"))
-            singboxText("Введите полный URL подписки, начинающийся с http:// или https://.").assertExists()
+            singboxText("некорректный URL подписки").assertExists()
             locateSingbox(hasSetTextAction() and hasText("Offline")).assertExists()
             locateSingbox(hasSetTextAction() and hasText("invalid")).assertExists()
             assertTrue(store.load().isEmpty())

@@ -9,6 +9,8 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.settings.SingboxImportInputs
@@ -19,6 +21,21 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @OptIn(ExperimentalTestApi::class)
 internal class SubscriptionEditorParityTest : MainSubscriptionRefreshFixture() {
+    @Test
+    fun `invalid and busy subscription submissions do not write or request`() {
+        val original = desktop.subscriptionStore.load()
+        for (url in listOf("invalid", "file:///no-network")) {
+            assertFalse(desktop.addSubscription("Offline", url))
+            assertFalse(desktop.editSubscription(source.id, "Changed", url))
+        }
+        desktop.refreshingSubscriptionId = source.id
+        assertFalse(desktop.addSubscription("Offline", "https://example.org/sub"))
+        assertFalse(desktop.editSubscription(source.id, "Changed", "https://example.org/sub"))
+        assertEquals(original, desktop.subscriptionGroups)
+        assertEquals(original, desktop.subscriptionStore.load())
+        assertTrue(requests.isEmpty())
+    }
+
     @Test
     fun `form validates without altering saved sources and accepts an unnamed subscription`() = runComposeUiTest {
         val original = cachedSource("Existing")

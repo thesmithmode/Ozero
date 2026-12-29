@@ -253,7 +253,7 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
             val addButton = onNodeWithTag("singbox_add_group_confirm")
             addButton.assertIsDisplayed().assertIsEnabled().performClick()
             settle()
-            val validationError = onNodeWithText("Введите полный URL подписки, начинающийся с http:// или https://.")
+            val validationError = onNodeWithText("некорректный URL подписки")
             validationError.assertIsDisplayed()
             updatedNameField.assertExists()
             updatedUrlField.assertExists()

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTextReplacement
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -188,7 +189,19 @@ internal class MainSubscriptionEditorContentTest : MainAppContentFixture() {
             click(cancel)
             cancel.assertDoesNotExist()
             openSingboxAdd("Добавить подписку")
+            onNodeWithTag("singbox_add_group_confirm").assertIsEnabled()
+            click(onNodeWithTag("singbox_add_group_confirm"))
+            onNodeWithText("Укажите URL подписки").assertIsDisplayed()
+            assertEquals(listOf(original), state.subscriptionStore.load())
+            runOnIdle { state.refreshingSubscriptionId = original.id }
+            settle()
             onNodeWithTag("singbox_add_group_confirm").assertIsNotEnabled()
+            runOnIdle { state.refreshingSubscriptionId = null }
+            settle()
+            onNodeWithTag("singbox_add_group_url").performTextReplacement("https://example.org/sub")
+            settle()
+            onNodeWithText("Укажите URL подписки").assertDoesNotExist()
+            onNodeWithTag("singbox_add_group_confirm").assertIsEnabled()
             click("Отмена")
             assertEquals(listOf(original), state.subscriptionStore.load())
             assertNull(state.subscriptionError)
