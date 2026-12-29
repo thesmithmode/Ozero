@@ -163,7 +163,9 @@ internal class UrnetworkBridgePartialSessionTest : UrnetworkBridgeFixture() {
 
     @Test
     fun `guarded operations skip inactive sessions and isolate a failed operation from later work`() = session {
-        val method = RealUrnetworkSdkBridge::class.java.getDeclaredMethod(
+        val control = RealUrnetworkSdkBridge::class.java.getDeclaredField("provideControl")
+            .apply { isAccessible = true }.get(bridge)
+        val method = UrnetworkProvideControl::class.java.getDeclaredMethod(
             "guardedRun",
             String::class.java,
             Function0::class.java,
@@ -174,7 +176,7 @@ internal class UrnetworkBridgePartialSessionTest : UrnetworkBridgeFixture() {
                 calls += label
                 check(!fail)
             }
-            method.invoke(bridge, label, action)
+            method.invoke(control, label, action)
         }
         run("before")
         assertTrue(calls.isEmpty())

@@ -79,6 +79,7 @@ class RealUrnetworkSdkBridge(
     private val payoutWalletSetup = UrnetworkPayoutWalletSetup()
     private val preferredLocationConnector = UrnetworkPreferredLocationConnector(bridgeScope)
     private val apiHelper = UrnetworkApiHelper(deviceRef, running)
+    private val provideControl = UrnetworkProvideControl(deviceRef, running)
     private val lifecycleMutex = Mutex()
     private val subscriptionBalance =
         UrnetworkSubscriptionBalance(deviceRef, running, controllerGeneration, lifecycleMutex)
@@ -661,47 +662,15 @@ class RealUrnetworkSdkBridge(
                 name?.isNotBlank() == true
         }.getOrDefault(false)
 
-    private inline fun guardedRun(label: String, block: () -> Unit) {
-        if (!running.get()) {
-            PersistentLoggers.warn(TAG, "$label skipped - bridge not running")
-            return
-        }
-        runCatching(block).onFailure { PersistentLoggers.warn(TAG, "$label threw: ${it.message}") }
-    }
+    override fun setProvidePaused(paused: Boolean) = provideControl.setProvidePaused(paused)
 
-    override fun setProvidePaused(paused: Boolean) = guardedRun("setProvidePaused($paused)") {
-        deviceRef.get()?.providePaused = paused
-        Log.i(TAG, "setProvidePaused paused=$paused OK")
-    }
-
-    override fun isProvidePaused(): Boolean {
-        if (!running.get()) return true
-        return runCatching { deviceRef.get()?.providePaused ?: true }.getOrDefault(true)
-    }
+    override fun isProvidePaused(): Boolean = provideControl.isProvidePaused()
 
     override fun setProvideControlMode(mode: UrnetworkProvideControlMode) =
-        guardedRun("setProvideControlMode(${mode.rawValue})") {
-            val device = deviceRef.get()
-            device?.provideControlMode = mode.rawValue
-            if (mode == UrnetworkProvideControlMode.ALWAYS) {
-                device?.provideMode = Sdk.ProvideModePublic
-                runCatching { device?.networkSpace?.asyncLocalState?.localState?.provideMode = Sdk.ProvideModePublic }
-            }
-            runCatching { device?.networkSpace?.asyncLocalState?.localState?.provideControlMode = mode.rawValue }
-            Log.i(TAG, "setProvideControlMode mode=${mode.rawValue} OK")
-        }
+        provideControl.setProvideControlMode(mode)
 
     override fun setProvideNetworkMode(mode: UrnetworkProvideNetworkMode) =
-        guardedRun("setProvideNetworkMode(${mode.rawValue})") {
-            val device = deviceRef.get()
-            if (device == null) {
-                Log.i(TAG, "setProvideNetworkMode mode=${mode.rawValue} skipped - device=null")
-                return@guardedRun
-            }
-            device.provideNetworkMode = mode.rawValue
-            runCatching { device.networkSpace?.asyncLocalState?.localState?.provideNetworkMode = mode.rawValue }
-            Log.i(TAG, "setProvideNetworkMode mode=${mode.rawValue} OK")
-        }
+        provideControl.setProvideNetworkMode(mode)
 
     override fun relayDiagnostics(): String {
         val device = deviceRef.get() ?: return "device=null"

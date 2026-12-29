@@ -212,7 +212,7 @@ class UrnetworkDesktopSettingsScreenTest {
         onNodeWithText(DesktopStrings.get("urnetwork_shared_traffic_title", "ru")).assertHasClickAction().performClick()
         runOnIdle { assertEquals(1, trafficOpens) }
         onNodeWithText("Загружаем статистику…").assertDoesNotExist()
-        onNodeWithTag("urnetwork_shared_traffic_value").assertDoesNotExist()
+        onNodeWithTag("urnetwork_shared_traffic_value", useUnmergedTree = true).assertDoesNotExist()
         runOnIdle {
             assertEquals(emptyList<String>(), opened)
             services = services.copy(
@@ -220,8 +220,8 @@ class UrnetworkDesktopSettingsScreenTest {
                 sharedTrafficLoad = UrnetworkServiceLoad.READY,
             )
         }
-        scroll.performScrollToNode(hasTestTag("urnetwork_shared_traffic_value"))
-        onNodeWithTag("urnetwork_shared_traffic_value").performScrollTo().assertIsDisplayed()
+        scroll.performScrollToNode(hasText(DesktopStrings.get("urnetwork_shared_traffic_title", "ru")))
+        onNodeWithTag("urnetwork_shared_traffic_value", useUnmergedTree = true).assertIsDisplayed()
         scroll.performScrollToNode(hasTestTag("urnetwork_check_ip"))
         onNodeWithTag("urnetwork_check_ip").performScrollTo().assertIsDisplayed().performClick()
         runOnIdle {
@@ -231,7 +231,7 @@ class UrnetworkDesktopSettingsScreenTest {
         onNodeWithText(DesktopStrings.get("urnetwork_balance_empty", "ru")).assertIsDisplayed()
         onNodeWithText(DesktopStrings.get("urnetwork_location_connect_first", "ru")).assertIsDisplayed()
         onNodeWithText("0 МБ").assertExists()
-        onNodeWithTag("urnetwork_shared_traffic_value").assertDoesNotExist()
+        onNodeWithTag("urnetwork_shared_traffic_value", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test

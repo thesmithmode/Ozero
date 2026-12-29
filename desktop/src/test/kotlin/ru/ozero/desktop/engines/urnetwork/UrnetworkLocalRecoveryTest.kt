@@ -10,6 +10,7 @@ import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -182,7 +183,7 @@ class UrnetworkLocalRecoveryTest {
             unknown.set(true)
             assertEquals(0.toByte(), provideCalls.poll(3, TimeUnit.SECONDS))
             assertTrue(session.isReady())
-            assertEquals(null, provideCalls.poll(600, TimeUnit.MILLISECONDS))
+            assertNull(provideCalls.poll(600, TimeUnit.MILLISECONDS))
         } finally {
             session.close()
         }
@@ -255,7 +256,7 @@ class UrnetworkLocalRecoveryTest {
             finish.countDown()
         }
         assertEquals(0.toByte(), provideCalls.poll(2, TimeUnit.SECONDS))
-        assertEquals(null, provideCalls.poll())
+        assertNull(provideCalls.poll())
         assertTrue(auth.released.contains(4L))
     }
 
@@ -310,7 +311,7 @@ class UrnetworkLocalRecoveryTest {
             assertTrue(entered.await(2, TimeUnit.SECONDS))
             store.save(store.load().copy(urNetworkProvideNetwork = UrnetworkDesktopProvideNetwork.WIFI))
             release.countDown()
-            assertEquals(null, provideCalls.poll(800, TimeUnit.MILLISECONDS))
+            assertNull(provideCalls.poll(800, TimeUnit.MILLISECONDS))
             assertTrue(session.isReady())
         } finally {
             release.countDown()

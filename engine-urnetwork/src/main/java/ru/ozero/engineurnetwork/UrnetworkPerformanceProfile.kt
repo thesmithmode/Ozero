@@ -32,7 +32,7 @@ internal fun applyUrnetworkPerformanceProfile(
                 "allowDirect=$allowDirect OK",
         )
     }.onFailure {
-        PersistentLoggers.warn(TAG, "applyPerformanceProfile threw: ${it.message}")
+        PersistentLoggers.warn(TAG, "applyPerformanceProfile threw")
     }
 }
 

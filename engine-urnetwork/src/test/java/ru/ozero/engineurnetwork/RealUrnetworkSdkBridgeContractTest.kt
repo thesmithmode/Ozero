@@ -15,6 +15,13 @@ class RealUrnetworkSdkBridgeContractTest {
         f.readText()
     }
 
+    private val provideControlSource by lazy {
+        val moduleRoot = File(System.getProperty("user.dir") ?: ".")
+        val f = File(moduleRoot, "src/main/java/ru/ozero/engineurnetwork/UrnetworkProvideControl.kt")
+        assertTrue(f.exists(), "UrnetworkProvideControl.kt не найден: $f")
+        f.readText()
+    }
+
     @Test
     fun `start() guard already running возвращает Success — идемпотентен для RelayCoordinator`() {
         val guardBlock = source.substringAfter("if (running.get())").substringBefore("startJobRef.set")
@@ -84,7 +91,7 @@ class RealUrnetworkSdkBridgeContractTest {
     @Test
     fun `applyDeviceFields helper применяет 13 device-полей — единый источник правды`() {
         val block = source.substringAfter("private fun applyDeviceFields(")
-            .substringBefore("private inline fun guardedRun")
+            .substringBefore("private fun persistConnectLocation")
         val requiredFields = listOf(
             "providePaused",
             "routeLocal",
@@ -113,7 +120,7 @@ class RealUrnetworkSdkBridgeContractTest {
     @Test
     fun `applyDeviceFields делает default best available явным connectLocation`() {
         val block = source.substringAfter("private fun applyDeviceFields(")
-            .substringBefore("private inline fun guardedRun")
+            .substringBefore("private fun persistConnectLocation")
         assertTrue(
             block.contains("bestAvailableConnectLocation()"),
             "applyDeviceFields не должен оставлять device.connectLocation null для default Best Available — " +
@@ -163,7 +170,7 @@ class RealUrnetworkSdkBridgeContractTest {
     @Test
     fun `applyDeviceFields мигрирует provider mode до открытия SDK controllers`() {
         val block = source.substringAfter("private fun applyDeviceFields(")
-            .substringBefore("private inline fun guardedRun")
+            .substringBefore("private fun persistConnectLocation")
         assertTrue(
             block.contains("val normalizedControlMode = UrnetworkProvideControlMode.ALWAYS.rawValue"),
             "applyDeviceFields обязан принудительно мигрировать localState.provideControlMode в ALWAYS " +
@@ -186,8 +193,8 @@ class RealUrnetworkSdkBridgeContractTest {
 
     @Test
     fun `setProvideControlMode ALWAYS also applies ProvideModePublic`() {
-        val block = source.substringAfter("override fun setProvideControlMode(")
-            .substringBefore("override fun setProvideNetworkMode")
+        val block = provideControlSource.substringAfter("fun setProvideControlMode(")
+            .substringBefore("fun setProvideNetworkMode")
         assertTrue(
             block.contains("device?.provideMode = Sdk.ProvideModePublic"),
             "Runtime ALWAYS setter обязан менять provideMode, не только provideControlMode.",
@@ -222,7 +229,7 @@ class RealUrnetworkSdkBridgeContractTest {
 
     @Test
     fun `setProvideNetworkMode persists only network scope without pausing provider`() {
-        val bytecode = compiledMethodBytecode("setProvideNetworkMode")
+        val bytecode = compiledMethodBytecode("setProvideNetworkMode", "UrnetworkProvideControl")
         assertTrue(
             bytecode.contains("com/bringyour/sdk/DeviceLocal.setProvideNetworkMode"),
             "Runtime смена Wi-Fi/Wi-Fi+cellular должна обновлять SDK device.",
@@ -239,7 +246,7 @@ class RealUrnetworkSdkBridgeContractTest {
 
     @Test
     fun `setProvideNetworkMode logs missing device instead of success`() {
-        val bytecode = compiledClassBytecode(verbose = true)
+        val bytecode = compiledClassBytecode(verbose = true, className = "UrnetworkProvideControl")
         assertTrue(
             bytecode.contains("skipped - device=null"),
             "setProvideNetworkMode не должен логировать OK, если deviceRef пустой и обновлять нечего.",
@@ -522,7 +529,6 @@ class RealUrnetworkSdkBridgeContractTest {
             "connectTo", "connectBestAvailable",
             "selectedLocation", "selectedLocationInfo",
             "openLocationsViewController",
-            "setProvidePaused", "isProvidePaused",
             "applyPerformanceProfile",
             "peerCount", "fetchTransferStats",
         )
@@ -539,6 +545,25 @@ class RealUrnetworkSdkBridgeContractTest {
                     "Body=${body.take(300)}",
             )
         }
+    }
+
+    @Test
+    fun `provider operations delegate to the guarded owner with shared session state`() {
+        assertTrue(source.contains("UrnetworkProvideControl(deviceRef, running)"))
+        for (method in listOf("setProvidePaused", "isProvidePaused", "setProvideControlMode", "setProvideNetworkMode")) {
+            val block = source.substringAfter("override fun $method(").substringBefore("override fun ")
+            assertTrue(block.contains("provideControl.$method("), "$method must delegate to provide control")
+        }
+        val guard = provideControlSource.substringAfter("private inline fun guardedRun(")
+            .substringBefore("fun setProvidePaused(")
+        assertTrue(guard.indexOf("!running.get()") in 0 until guard.indexOf("runCatching(block)"))
+        for (method in listOf("setProvidePaused", "setProvideControlMode", "setProvideNetworkMode")) {
+            val block = provideControlSource.substringAfter("fun $method(").substringBefore("\n    fun ")
+            assertTrue(block.contains("guardedRun("), "$method must use the running guard")
+        }
+        val paused = provideControlSource.substringAfter("fun isProvidePaused(")
+            .substringBefore("fun setProvideControlMode(")
+        assertTrue(paused.indexOf("!running.get()") in 0 until paused.indexOf("deviceRef.get()"))
     }
 
     @Test
@@ -851,8 +876,8 @@ class RealUrnetworkSdkBridgeContractTest {
         )
     }
 
-    private fun compiledMethodBytecode(methodName: String): String {
-        val output = compiledClassBytecode()
+    private fun compiledMethodBytecode(methodName: String, className: String = "RealUrnetworkSdkBridge"): String {
+        val output = compiledClassBytecode(className = className)
         val marker = Regex("""(?m)^  .* ${Regex.escape(methodName)}\(""").find(output)
         assertTrue(marker != null, "method $methodName not found in javap output")
         val methodOutput = output.substring(marker.range.first)
@@ -864,7 +889,7 @@ class RealUrnetworkSdkBridgeContractTest {
         }
     }
 
-    private fun compiledClassBytecode(verbose: Boolean = false): String {
+    private fun compiledClassBytecode(verbose: Boolean = false, className: String = "RealUrnetworkSdkBridge"): String {
         val moduleRoot = File(System.getProperty("user.dir") ?: ".")
         val classDir = File(moduleRoot, "build/tmp/kotlin-classes/debug")
         val args = mutableListOf(
@@ -875,7 +900,7 @@ class RealUrnetworkSdkBridgeContractTest {
             "-p",
         )
         if (verbose) args += "-v"
-        args += "ru.ozero.engineurnetwork.RealUrnetworkSdkBridge"
+        args += "ru.ozero.engineurnetwork.$className"
         val process = ProcessBuilder(args)
             .redirectErrorStream(true)
             .start()

@@ -33,12 +33,14 @@ internal class UrnetworkDesktopHostAdapter(
     private val endpointResolver: ((String) -> List<String>)? = null,
     private val performanceSettings: () -> UrnetworkDesktopPerformanceSettings? = { null },
     private val sdkLoader: (String) -> UrnetworkNativeLibrary.Loaded = UrnetworkNativeLibrary::load,
-    private val credentialVault: UrnetworkCredentialVault = urnetworkCredentialVault(storageDirectory),
+    credentialVault: UrnetworkCredentialVault? = null,
     private val selectedLocation: () -> UrnetworkDesktopLocationChoice? = { null },
     private val provideSettings: () -> UrnetworkDesktopProvideNetwork = { UrnetworkDesktopProvideNetwork.WIFI },
     private val networkUnmetered: () -> Boolean = { UrnetworkNetworkCost.unmetered() },
     private val providePolicyIntervalMillis: Long = 10_000L,
 ) {
+    private val sessionCredentialVault by lazy { credentialVault ?: urnetworkCredentialVault(storageDirectory) }
+
     private fun mayProvide(): Boolean {
         return provideSettings() == UrnetworkDesktopProvideNetwork.ALL || networkUnmetered()
     }
@@ -70,7 +72,7 @@ internal class UrnetworkDesktopHostAdapter(
                 providePolicy = ::mayProvide,
                 providePolicyIntervalMillis = providePolicyIntervalMillis,
                 sdkLoader = sdkLoader,
-                credentialVault = credentialVault,
+                credentialVault = sessionCredentialVault,
             )
         } catch (failure: Throwable) {
             val pendingRoutes = routeLease ?: (failure as? RouteConfigurationException)?.pendingCleanup
@@ -138,7 +140,7 @@ internal class UrnetworkDesktopHostAdapter(
                     providePolicy = ::mayProvide,
                     providePolicyIntervalMillis = providePolicyIntervalMillis,
                     sdkLoader = sdkLoader,
-                    credentialVault = credentialVault,
+                    credentialVault = sessionCredentialVault,
                     controlPinsJson = if (linux) controlPlanePinsJson(metadata.controlPlaneEndpoints) else null,
                 )
             }
