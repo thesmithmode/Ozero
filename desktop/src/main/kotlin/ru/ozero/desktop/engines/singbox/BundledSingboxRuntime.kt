@@ -384,91 +384,14 @@ class SingboxDesktopConnection internal constructor(
                     message = "The sing-box startup result is unknown; cleanup could not be confirmed.",
                 )
                 try {
-                    val connectionProfile = if (wrapperProfiles.isEmpty()) {
-                        profile
+                    startConnection(profile, wrapperProfiles, bypassLan)
+                    startOutcome = if (cancelConnectRequested) {
+                        cancelStartedConnection()
                     } else {
-                        val chainedJson = DesktopSingboxChainConfig.build(
-                            profile.sourceJson,
-                            wrapperProfiles.map(SingboxDesktopProfile::sourceJson),
-                        )
-                        SingboxDesktopProfile.parse(chainedJson)
-                    }
-                    val tunnelConfig = HevSocksTunnelConfig()
-                    val routePlan = DesktopRoutePlanFactory.create(
-                        tunnelConfig = tunnelConfig,
-                        upstreamHosts = connectionProfile.upstreamHosts,
-                        bypassLan = bypassLan,
-                    )
-                    val activeEngine = (
-                        engineFactory?.invoke(connectionProfile) ?: run {
-                            val bundle = runtime ?: BundledSingboxRuntime.extract().also { runtime = it }
-                            bundle.createEngine(connectionProfile)
-                        }
-                        ).also { engine = it }
-                    val state = controller.connect(
-                        engine = activeEngine,
-                        configJson = connectionProfile.sourceJson,
-                        tunnelConfig = tunnelConfig,
-                        routePlan = routePlan,
-                        privilegedProvider = currentPrivilegedProvider(),
-                    )
-                    check(
-                        state == DesktopVpnController.State.ACTIVE_UNVERIFIED &&
-                            controller.currentState == DesktopVpnController.State.ACTIVE_UNVERIFIED
-                    ) { "Sing-box did not reach an active startup state" }
-                    if (cancelConnectRequested) {
-                        val stopped = controller.stop() == DesktopVpnController.State.STOPPED && closeRuntimeIfIdle()
-                        if (stopped) {
-                            errorMessage = null
-                            diagnosticFailure = null
-                            startOutcome = DesktopEngineStartOutcome.Cancelled
-                        } else {
-                            diagnosticFailure = diagnosticFailure
-                                ?: IllegalStateException("Sing-box cancellation cleanup is incomplete")
-                            val message = "Не удалось завершить очистку после отмены. Нажмите «Отключить» повторно."
-                            errorMessage = message
-                            startOutcome = DesktopEngineStartOutcome.Failed(false, message)
-                        }
-                    } else {
-                        startOutcome = DesktopEngineStartOutcome.Started
+                        DesktopEngineStartOutcome.Started
                     }
                 } catch (failure: Throwable) {
-                    diagnosticFailure = failure
-                    val helperFailure = structuredLinuxHelperFailure(failure)
-                    val failureMessage = safeConnectError(failure, helperFailure)
-                    val stopState = if (controller.currentState == DesktopVpnController.State.STOPPED) {
-                        DesktopVpnController.State.STOPPED
-                    } else {
-                        try {
-                            controller.stop()
-                        } catch (stopFailure: Throwable) {
-                            diagnosticFailure = stopFailure
-                            DesktopVpnController.State.FAILED
-                        }
-                    }
-                    val cleaned = stopState == DesktopVpnController.State.STOPPED && closeRuntimeIfIdle()
-                    diagnosticFailure?.let { addSuppressedFailure(failure, it) }
-                    if (cancelConnectRequested && cleaned) {
-                        errorMessage = null
-                        diagnosticFailure = null
-                        startOutcome = DesktopEngineStartOutcome.Cancelled
-                    } else {
-                        diagnosticFailure = failure
-                        val message = if (cleaned) {
-                            failureMessage
-                        } else {
-                            "$failureMessage Не удалось завершить очистку; нажмите «Отключить» повторно."
-                        }
-                        errorMessage = message
-                        startOutcome = DesktopEngineStartOutcome.Failed(
-                            cleanupComplete = cleaned,
-                            message = message,
-                            errorCode = helperFailure?.errorCode,
-                            conflictInterface = helperFailure?.conflictInterface,
-                            conflictOwner = helperFailure?.conflictOwner,
-                            handoverManager = helperFailure?.handoverManager,
-                        )
-                    }
+                    startOutcome = rollbackConnectFailure(failure)
                 } finally {
                     synchronized(lock) {
                         operation = null
@@ -479,6 +402,96 @@ class SingboxDesktopConnection internal constructor(
                 }
             }
         }
+    }
+
+    private fun startConnection(
+        profile: SingboxDesktopProfile,
+        wrapperProfiles: List<SingboxDesktopProfile>,
+        bypassLan: Boolean,
+    ) {
+        val connectionProfile = if (wrapperProfiles.isEmpty()) {
+            profile
+        } else {
+            val chainedJson = DesktopSingboxChainConfig.build(
+                profile.sourceJson,
+                wrapperProfiles.map(SingboxDesktopProfile::sourceJson),
+            )
+            SingboxDesktopProfile.parse(chainedJson)
+        }
+        val tunnelConfig = HevSocksTunnelConfig()
+        val routePlan = DesktopRoutePlanFactory.create(
+            tunnelConfig = tunnelConfig,
+            upstreamHosts = connectionProfile.upstreamHosts,
+            bypassLan = bypassLan,
+        )
+        val activeEngine = (
+            engineFactory?.invoke(connectionProfile) ?: run {
+                val bundle = runtime ?: BundledSingboxRuntime.extract().also { runtime = it }
+                bundle.createEngine(connectionProfile)
+            }
+            ).also { engine = it }
+        val state = controller.connect(
+            engine = activeEngine,
+            configJson = connectionProfile.sourceJson,
+            tunnelConfig = tunnelConfig,
+            routePlan = routePlan,
+            privilegedProvider = currentPrivilegedProvider(),
+        )
+        check(
+            state == DesktopVpnController.State.ACTIVE_UNVERIFIED &&
+                controller.currentState == DesktopVpnController.State.ACTIVE_UNVERIFIED
+        ) { "Sing-box did not reach an active startup state" }
+    }
+
+    private fun cancelStartedConnection(): DesktopEngineStartOutcome {
+        val stopped = controller.stop() == DesktopVpnController.State.STOPPED && closeRuntimeIfIdle()
+        if (stopped) {
+            errorMessage = null
+            diagnosticFailure = null
+            return DesktopEngineStartOutcome.Cancelled
+        }
+        diagnosticFailure = diagnosticFailure ?: IllegalStateException("Sing-box cancellation cleanup is incomplete")
+        val message = "Не удалось завершить очистку после отмены. Нажмите «Отключить» повторно."
+        errorMessage = message
+        return DesktopEngineStartOutcome.Failed(false, message)
+    }
+
+    private fun rollbackConnectFailure(failure: Throwable): DesktopEngineStartOutcome {
+        diagnosticFailure = failure
+        val helperFailure = structuredLinuxHelperFailure(failure)
+        val failureMessage = safeConnectError(failure, helperFailure)
+        val stopState = if (controller.currentState == DesktopVpnController.State.STOPPED) {
+            DesktopVpnController.State.STOPPED
+        } else {
+            try {
+                controller.stop()
+            } catch (stopFailure: Throwable) {
+                diagnosticFailure = stopFailure
+                DesktopVpnController.State.FAILED
+            }
+        }
+        val cleaned = stopState == DesktopVpnController.State.STOPPED && closeRuntimeIfIdle()
+        diagnosticFailure?.let { addSuppressedFailure(failure, it) }
+        if (cancelConnectRequested && cleaned) {
+            errorMessage = null
+            diagnosticFailure = null
+            return DesktopEngineStartOutcome.Cancelled
+        }
+        diagnosticFailure = failure
+        val message = if (cleaned) {
+            failureMessage
+        } else {
+            "$failureMessage Не удалось завершить очистку; нажмите «Отключить» повторно."
+        }
+        errorMessage = message
+        return DesktopEngineStartOutcome.Failed(
+            cleanupComplete = cleaned,
+            message = message,
+            errorCode = helperFailure?.errorCode,
+            conflictInterface = helperFailure?.conflictInterface,
+            conflictOwner = helperFailure?.conflictOwner,
+            handoverManager = helperFailure?.handoverManager,
+        )
     }
 
     fun cancelConnect(): Boolean = synchronized(lock) {
