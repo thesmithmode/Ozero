@@ -76,7 +76,11 @@ internal class DesktopStartupNotice private constructor(
     private val exhausted: Boolean,
 ) {
     fun render(tag: String): String {
-        val text = if (key != null) DesktopStrings.get(key, tag) else DesktopUiText.render(checkNotNull(diagnostic), tag)
+        val text = if (key != null) {
+            DesktopStrings.get(key, tag)
+        } else {
+            DesktopUiText.render(checkNotNull(diagnostic), tag)
+        }
         return if (exhausted) DesktopStrings.get("desktop_start_exhausted", tag, text) else text
     }
 

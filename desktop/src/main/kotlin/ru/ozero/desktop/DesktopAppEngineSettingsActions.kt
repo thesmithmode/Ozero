@@ -92,12 +92,14 @@ private fun readFptnTokenFile(file: File): String {
     return file.inputStream().use { input ->
         val bytes = input.readNBytes((MAX_FPTN_TOKEN_BYTES + 1).toInt())
         if (bytes.size > MAX_FPTN_TOKEN_BYTES) throw FptnFileError(FptnFileError.Reason.TOO_LARGE)
-        try {
-            bytes.decodeToString(throwOnInvalidSequence = true)
-        } catch (_: CharacterCodingException) {
-            throw FptnFileError(FptnFileError.Reason.ENCODING)
-        }
+        decodeFptnToken(bytes)
     }
+}
+
+private fun decodeFptnToken(bytes: ByteArray): String = try {
+    bytes.decodeToString(throwOnInvalidSequence = true)
+} catch (_: CharacterCodingException) {
+    throw FptnFileError(FptnFileError.Reason.ENCODING)
 }
 
 internal fun DesktopAppState.startFptnTokenImport(read: (File) -> String = ::readFptnTokenFile) {

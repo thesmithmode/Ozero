@@ -150,9 +150,7 @@ private suspend fun DesktopAppState.launchStartupEngine(
     helperConsent: Boolean,
     linuxHandoverIdentity: DesktopVpnRouteOwner?,
 ): DesktopEngineStartOutcome = with(startup.attempt) {
-    if (!cancellation.isCancelled && singboxAutomaticSelected &&
-        requiredPolicyEngineIds(engineId.lowercase()).any { it == "singbox" || it == "byedpi-singbox" }
-    ) {
+    if (!cancellation.isCancelled && singboxAutomaticSelected && hasSingboxPolicy(engineId)) {
         cancellation.singboxCandidateOrder = singboxCandidateMemory.orderForStart()
     }
     val stale = selection.recovery != null && (!selection.current() || !canStartUnderAutoGuard(engineId))
@@ -171,3 +169,6 @@ private suspend fun DesktopAppState.launchStartupEngine(
     if (start != null && cancellation.isCancelled) cancelDesktopEngineOwner(engineId)
     start?.await() ?: DesktopEngineStartOutcome.Cancelled
 }
+
+private fun DesktopAppState.hasSingboxPolicy(engineId: String): Boolean =
+    requiredPolicyEngineIds(engineId.lowercase()).any { it == "singbox" || it == "byedpi-singbox" }

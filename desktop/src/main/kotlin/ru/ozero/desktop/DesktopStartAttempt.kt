@@ -194,20 +194,22 @@ private suspend fun DesktopAppState.runDesktopAttempt(attempt: DesktopStartAttem
             engineSwitch.connect(
                 engineId, sessions, cancellation, allowReplacement = !resumed, retryGuard = selection.retryGuard,
             ) {
-                if (cancellation.isCancelled) {
-                    return@connect DesktopEngineStartOutcome.Cancelled
-                }
-                if (recovery != null && !recovery.current(appState)) {
-                    return@connect DesktopEngineStartOutcome.Cancelled
-                }
-                if (manualProfile != null) {
-                    return@connect startManualProxy(manualProfile, selection, cancellation)
-                }
-                beginDesktopVpnStartup(attempt)
+                launchDesktopAttempt(attempt, manualProfile)
             }
         }
         if (recovery == null) outcome else outcome.withRecoveryCleanup(policyRuntime)
     }
+}
+
+private suspend fun DesktopAppState.launchDesktopAttempt(
+    attempt: DesktopStartAttempt,
+    manualProfile: SingboxDesktopProfile?,
+): DesktopEngineStartOutcome = with(attempt) {
+    if (cancellation.isCancelled || selection.recovery?.current(this@launchDesktopAttempt) == false) {
+        return DesktopEngineStartOutcome.Cancelled
+    }
+    if (manualProfile != null) return startManualProxy(manualProfile, selection, cancellation)
+    beginDesktopVpnStartup(attempt)
 }
 
 private suspend fun DesktopAppState.startManualProxy(

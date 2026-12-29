@@ -36,7 +36,9 @@ private fun DesktopAppState.startPanelEngine(
     update: () -> Unit,
 ) {
     val owner = AtomicReference<DesktopEngineSwitch.Cancellation>()
-    startRegisteredDesktopAttempt(engine.name, false, null, DesktopSelection(), owner::set).whenComplete { result, failure ->
+    startRegisteredDesktopAttempt(
+        engine.name, false, null, DesktopSelection(), owner::set,
+    ).whenComplete { result, failure ->
         val stopping = owner.get()?.state == DesktopEngineSwitch.ConnectionLifecycleState.STOPPING
         SwingUtilities.invokeLater {
             update()

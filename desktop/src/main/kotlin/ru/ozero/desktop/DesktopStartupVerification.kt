@@ -155,7 +155,8 @@ private suspend fun DesktopAppState.startupProbeResult(
     result: LinuxPolicyProbeResult?,
 ): LinuxPolicyProbeResult? {
     val standaloneWindowsWarp = startup.attempt.engineId == DesktopEngineOption.WARP.name &&
-        startup.expectedPolicyEngineId == null && System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+        startup.expectedPolicyEngineId == null &&
+        System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
     if (!standaloneWindowsWarp) return result
     return verifyStandaloneWindowsWarp(startup.attempt.cancellation, startup.metadataRequestGeneration) ?: result
 }
@@ -189,7 +190,9 @@ private fun DesktopAppState.recordStartupProbe(
 private suspend fun DesktopAppState.recordVerificationFailure(engineId: String, finalized: DesktopEngineStartOutcome) {
     if (finalized == DesktopEngineStartOutcome.Cancelled) return
     if (finalized is DesktopEngineStartOutcome.Failed && finalized.errorCode == "EGRESS_UNREACHABLE") {
-        recordDesktopEvent(DesktopLogStore.Level.WARN, engineId, DesktopLogStore.sanitizeNetworkOutput(finalized.message))
+        recordDesktopEvent(
+            DesktopLogStore.Level.WARN, engineId, DesktopLogStore.sanitizeNetworkOutput(finalized.message),
+        )
         return
     }
     val failure =

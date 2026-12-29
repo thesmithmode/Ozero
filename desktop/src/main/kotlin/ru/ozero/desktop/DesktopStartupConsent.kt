@@ -2,7 +2,8 @@ package ru.ozero.desktop
 
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 
-internal const val HANDOVER_ROUTE_CHANGED = "VPN изменился или его маршрут не удалось определить. Повторите подключение."
+internal const val HANDOVER_ROUTE_CHANGED =
+    "VPN изменился или его маршрут не удалось определить. Повторите подключение."
 internal const val OPERA_ATTEMPT_CHANGED = "Настройки Opera изменились во время подключения. Повторите подключение."
 
 internal fun handoverRouteChanged(autoPriority: List<String>?) = DesktopEngineStartOutcome.Failed(
@@ -33,14 +34,16 @@ internal fun desktopStartupConsent(
 ): DesktopStartupConsent? {
     val confirmed = original?.let { desktopConfirmedHandoverRoute(it, observed) }
     val changed = registrationRequired && before != observed
-    if (original != null && (!systemVpn || confirmed == null || changed)) return null
+    val invalidRoute = !systemVpn || confirmed == null || changed
+    if (original != null && invalidRoute) return null
 
     val single = observed?.singleOrNull()
     val effective = desktopConsentAfterRegistration(requested, registrationRequired, before, observed) &&
         (!systemVpn || confirmed?.interfaceIndex != null || single?.interfaceIndex != null)
     val karing = desktopConsentAfterRegistration(
         requested || allowVerifiedKaring, registrationRequired, before, observed,
-    ) && (confirmed == null || confirmed.handoverManager == "karing")
+    ) &&
+        (confirmed == null || confirmed.handoverManager == "karing")
     val identity = confirmed?.takeIf { single != null && it.handoverManager in linuxManagers }
     val helper = effective && helperAllowed(systemVpn, linux, confirmed, identity, identityCapable)
     return DesktopStartupConsent(
