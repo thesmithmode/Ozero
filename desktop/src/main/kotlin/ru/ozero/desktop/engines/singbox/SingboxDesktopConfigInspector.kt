@@ -248,13 +248,8 @@ object SingboxDesktopConfigInspector {
     }
 
     private fun parseIpv6(value: String): List<Int>? {
-        if (':' !in value || value.any { it !in "0123456789abcdefABCDEF:." } || ":::" in value) {
-            return null
-        }
-        if (value.startsWith(':') && !value.startsWith("::")) return null
-        if (value.endsWith(':') && !value.endsWith("::")) return null
+        if (!isValidIpv6Syntax(value)) return null
         val compressionIndex = value.indexOf("::")
-        if (compressionIndex >= 0 && value.indexOf("::", compressionIndex + 2) >= 0) return null
 
         val leftText = if (compressionIndex >= 0) value.substring(0, compressionIndex) else value
         val rightText = if (compressionIndex >= 0) value.substring(compressionIndex + 2) else ""
@@ -273,6 +268,16 @@ object SingboxDesktopConfigInspector {
             leftGroups
         }
         return groups.takeIf { it.size == 8 }
+    }
+
+    private fun isValidIpv6Syntax(value: String): Boolean {
+        if (':' !in value || value.any { it !in "0123456789abcdefABCDEF:." } || ":::" in value) {
+            return false
+        }
+        if (value.startsWith(':') && !value.startsWith("::")) return false
+        if (value.endsWith(':') && !value.endsWith("::")) return false
+        val compressionIndex = value.indexOf("::")
+        return compressionIndex < 0 || value.indexOf("::", compressionIndex + 2) < 0
     }
 
     private fun parseIpv6Groups(parts: List<String>): List<Int>? {
