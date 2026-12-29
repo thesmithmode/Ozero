@@ -974,6 +974,12 @@ class SingboxSubscriptionSettingsScreenTest {
         onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertDoesNotExist()
         update(initial)
         onNodeWithTag("singbox_refresh_all_button").assertIsEnabled()
+        update(initial.copy(backgroundRefreshError = "Background failure"))
+        onNodeWithText("Background failure").assertDoesNotExist()
+        onNodeWithText("Отмена").assertDoesNotExist()
+        update(initial.copy(subscriptionError = "Manual failure"))
+        onNodeWithText("Manual failure").assertIsDisplayed()
+        update(initial)
         addAction("Добавить подписку").performClick()
         update(
             initial.copy(
