@@ -108,19 +108,13 @@ class StartSequenceCoordinator(
     private val configRevision: () -> Long = { 0L },
     private val vpnPermissionGranted: () -> Boolean = { true },
 ) {
-    private data class AutoRound(
-        val engine: EngineId,
-        val remaining: List<Pair<EngineId, EngineConfig>>,
-        val settings: SettingsModel,
-        val split: SplitTunnelConfig,
-        val mode: TrafficMode,
-        val killswitch: Boolean,
-        val network: Any?,
-        val revision: Long,
-    )
     private val autoRound = AtomicReference<AutoRound?>(null)
     private val tunEstablisher = StartTunEstablisher(packageName, deps, state, stopVpnRequest)
     private val chainRuntime = StartChainRuntime(deps, state, tunEstablisher, stopVpnRequest)
+    private val retryState = StartRetryState(
+        deps, state, tunEstablisher, chainRuntime, stopVpnRequest, attemptHistory,
+        physicalNetwork, configRevision, vpnPermissionGranted,
+    ) { readStartupSetting { deps.settingsRepository.settings.first() } }
     private var candidateEngineFailed = false
 
     suspend fun run(explicit: Boolean = false) {
@@ -303,13 +297,13 @@ class StartSequenceCoordinator(
                 deps.engineWatchdog.handleEngineFailure(pick.first, "network changed during startup")
                 return
             }
-            if (handleTerminalTunFailure(pick.first, killswitch, manualEngine, isLast)) return
+            if (retryState.handleTerminalTunFailure(pick.first, killswitch, manualEngine, isLast)) return
             if (!isLast) {
                 if (!prepareNextCandidate(pick.first, preserveTunOnFailure, settings, network, revision)) return
             }
             currentCoroutineContext().ensureActive()
             if (state.stopping.get()) return
-            recordCandidateFailure(pick.first, network, revision)
+            retryState.recordCandidateFailure(pick.first, network, revision, candidateEngineFailed)
         }
     }
 
@@ -323,47 +317,13 @@ class StartSequenceCoordinator(
         val latest = readStartupSetting { deps.settingsRepository.settings.first() }
         val unchanged = sameAutoSettings(latest, settings) && configRevision() == revision
         val cleaned = chainRuntime.resetAfterAutoCandidateFailure(engineId, preserveTunOnFailure)
-        val canRetry = canRetryAuto(settings, network, revision)
+        val canRetry = retryState.canRetryAuto(settings, network, revision)
         if (cleaned && unchanged && canRetry) return true
         if (!state.stopping.get()) {
             deps.tunnelController.onProbing(engineId)
             deps.engineWatchdog.handleEngineFailure(engineId, "automatic retry interrupted")
         }
         return false
-    }
-
-    private fun recordCandidateFailure(engineId: EngineId, network: Any?, revision: Long) {
-        if (network == null || !candidateEngineFailed || !chainRuntime.cleanupConfirmed) return
-        if (configRevision() == revision && physicalNetwork() == network) {
-            attemptHistory?.recordIfCurrent(revision, configRevision, network, engineId, false)
-        }
-    }
-
-    private suspend fun handleTerminalTunFailure(
-        engineId: EngineId,
-        killswitch: Boolean,
-        manualEngine: EngineId?,
-        isLast: Boolean,
-    ): Boolean {
-        if (!terminalTunFailure(killswitch, manualEngine)) return false
-        if (!isLast && !deps.engineWatchdog.handleEngineFailure(engineId, "VPN interface unavailable")) {
-            stopVpnRequest()
-        }
-        return true
-    }
-
-    private fun terminalTunFailure(killswitch: Boolean, manualEngine: EngineId?): Boolean {
-        if (!tunEstablisher.terminalFailure) return false
-        return killswitch || manualEngine != null || !runCatching(vpnPermissionGranted).getOrDefault(false)
-    }
-
-    private suspend fun canRetryAuto(settings: SettingsModel, network: Any?, revision: Long): Boolean {
-        val latest = readStartupSetting { deps.settingsRepository.settings.first() }
-        val unchanged = sameAutoSettings(latest, settings)
-        val permissionLost = tunEstablisher.terminalFailure && !runCatching(vpnPermissionGranted).getOrDefault(false)
-        if (permissionLost || configRevision() != revision) return false
-        val networkStable = network == null || physicalNetwork() == network
-        return unchanged && networkStable && !state.stopping.get()
     }
 
     private suspend fun recordSuccessfulCandidate(round: AutoRound, manualEngine: EngineId?, networkStable: Boolean) {
@@ -401,7 +361,7 @@ class StartSequenceCoordinator(
         currentCoroutineContext().ensureActive()
         if (state.stopping.get()) return
         val network = round.network ?: return
-        if (!retryAllowed(engineId, round, network, cleaned = false)) return
+        if (!retryState.retryAllowed(engineId, round, network, cleaned = false)) return
         chainRuntime.retireFailedSession()
         currentCoroutineContext().ensureActive()
         if (state.stopping.get()) return
@@ -412,20 +372,12 @@ class StartSequenceCoordinator(
         }
         currentCoroutineContext().ensureActive()
         if (state.stopping.get()) return
-        if (!retryAllowed(engineId, round, network, cleaned = true)) return
+        if (!retryState.retryAllowed(engineId, round, network, cleaned = true)) return
         attemptHistory?.recordIfCurrent(round.revision, configRevision, network, engineId, false)
         startCandidates(
             round.remaining, null, round.settings, round.split,
             round.mode, round.killswitch, round.network, round.revision,
         )
-    }
-
-    private suspend fun retryAllowed(engineId: EngineId, round: AutoRound, network: Any, cleaned: Boolean): Boolean {
-        if (canRetryAuto(round.settings, network, round.revision)) return true
-        if (state.stopping.get()) return false
-        if (cleaned) deps.tunnelController.onProbing(engineId)
-        deps.engineWatchdog.handleEngineFailure(engineId, "automatic retry interrupted")
-        return false
     }
 
     private suspend fun startSingleEngineCandidate(
@@ -724,7 +676,7 @@ class StartSequenceCoordinator(
     }
 }
 
-private fun sameAutoSettings(latest: SettingsModel?, expected: SettingsModel): Boolean =
+internal fun sameAutoSettings(latest: SettingsModel?, expected: SettingsModel): Boolean =
     latest != null &&
         latest.manualEngine == null &&
         latest.copy(trafficMode = expected.trafficMode) == expected
