@@ -223,7 +223,19 @@ def safe_peer_error(line):
     return line.startswith(prefix) and line[len(prefix):] in reasons
 
 
-PEER_STAGES = {"channel_address", "channel_handoff"}
+PEER_STAGES = {"channel_address", "channel_handoff", "relay_begin", "relay_done", "relay_failed"}
+PEER_STAGES.update(
+    f"relay_{side}_{operation}_{number}"
+    for side in ("client", "channel") for operation in ("recv", "sent") for number in range(1, 5)
+)
+PEER_STAGES.update(f"relay_{side}_eof" for side in ("client", "channel"))
+PEER_STAGES.update(
+    f"relay_{side}_{operation}_failed" for side in ("client", "channel") for operation in ("recv", "sent")
+)
+PEER_STAGES.update(
+    f"cleanup_{process}_{state}"
+    for process in ("client", "relay", "app") for state in ("begin", "done", "failed")
+)
 CLIENT_STAGES = ("connect", "tls", "http")
 CLIENT_FAILURES = {"timeout", "eof", "http", "http_status", "io", "other"}
 
@@ -256,6 +268,60 @@ def write_peer_event(descriptor, event):
     except OSError:
         # Diagnostics must never stop the fixture transport.
         return
+
+
+class ObservedRelayStream:
+    """Record bounded relay progress without recording traffic or exception details."""
+
+    def __init__(self, stream, side, event):
+        require(side in ("client", "channel"), "Unexpected relay side")
+        self.stream, self.side, self.event = stream, side, event
+        self.received = self.sent = 0
+
+    def fileno(self):
+        return self.stream.fileno()
+
+    def recv(self, size):
+        try:
+            data = self.stream.recv(size)
+        except Exception:
+            self.event(f"relay_{self.side}_recv_failed")
+            raise
+        if not data:
+            self.event(f"relay_{self.side}_eof")
+        elif self.received < 4:
+            self.received += 1
+            self.event(f"relay_{self.side}_recv_{self.received}")
+        return data
+
+    def sendall(self, data):
+        try:
+            self.stream.sendall(data)
+        except Exception:
+            self.event(f"relay_{self.side}_sent_failed")
+            raise
+        if self.sent < 4:
+            self.sent += 1
+            self.event(f"relay_{self.side}_sent_{self.sent}")
+
+
+def stop_with_diagnostics(process, name, event, stop):
+    event(f"cleanup_{name}_begin")
+    try:
+        stop(process)
+    except Exception:
+        event(f"cleanup_{name}_failed")
+        raise
+    event(f"cleanup_{name}_done")
+
+
+def print_cleanup_event(event):
+    if event not in {"cleanup_app_begin", "cleanup_app_done", "cleanup_app_failed"}:
+        return
+    try:
+        print("OZERO_URNETWORK_FIXTURE_PEER_STAGE=" + event, flush=True)
+    except OSError:
+        pass
 
 
 def safe_peer_events(text):
@@ -393,7 +459,15 @@ def serve(descriptor, uid, event_fd):
                     channel.sendall(b"H")
                     write_peer_event(event_fd, "channel_handoff")
                     connection.settimeout(10)
-                    https.bridge(connection, channel)
+                    event = lambda name: write_peer_event(event_fd, name)
+                    event("relay_begin")
+                    try:
+                        https.bridge(ObservedRelayStream(connection, "client", event),
+                                     ObservedRelayStream(channel, "channel", event))
+                    except Exception:
+                        event("relay_failed")
+                        raise
+                    event("relay_done")
                 require(not failures and all(counts), "Fixture TUN did not carry packets both ways")
                 print("relayed", flush=True)
             finally:
@@ -497,7 +571,9 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
                        *(handover.environment if handover else []), "/usr/bin/xvfb-run", "-a", launcher,
                        "--linux-installed-vpn-smoke"]
             app = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
-            stack.callback(lab.stop_process, app)
+            stack.callback(
+                stop_with_diagnostics, app, "app", print_cleanup_event, lab.stop_process,
+            )
             try:
                 probe.wait_ready(control / "ready", app)
             except Exception:
@@ -538,10 +614,14 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
                         "Invalid local IPv6 control counter")
                 print(prefix + count, flush=True)
             except Exception:
-                lab.stop_process(client_probe)
-                lab.stop_process(relay)
-                report_client_stage(client_log)
-                report_peer_events(peer_events, relay.stdout.read(4097))
+                event = lambda name: write_peer_event(peer_events.fileno(), name)
+                try:
+                    stop_with_diagnostics(client_probe, "client", event, lab.stop_process)
+                    stop_with_diagnostics(relay, "relay", event, lab.stop_process)
+                finally:
+                    report_client_stage(client_log)
+                    output = relay.stdout.read(4097) if relay.poll() is not None else ""
+                    report_peer_events(peer_events, output)
                 raise
             report_client_stage(client_log)
             report_peer_events(peer_events)

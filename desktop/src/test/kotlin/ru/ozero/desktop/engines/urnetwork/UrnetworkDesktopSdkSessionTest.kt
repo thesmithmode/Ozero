@@ -121,10 +121,16 @@ class UrnetworkDesktopSdkSessionTest {
             if (name == "urnet_release" && args.first() == 4L && fail) 0.toByte() else null
         }
         val bridge = UrnetworkPacketTunnelBridge(TestTunnel(), TestPacketPort())
-        val session = newSession(api, bootstrap(), bridge, calls, bridge.start())
+        var sdkCloses = 0
+        val session = newSession(
+            api, bootstrap(), bridge, calls, bridge.start(), sdkLease = AutoCloseable { sdkCloses++ },
+        )
         assertThrows(IllegalStateException::class.java) { session.close() }
+        assertEquals(0, sdkCloses)
         fail = false
         session.close()
+        session.close()
+        assertEquals(1, sdkCloses)
         assertEquals(1, calls.count { it == "urnet_connect_view_controller_close" })
         assertEquals(1, calls.count { it == "urnet_device_close" })
         assertEquals(1, calls.count { it == "urnet_network_space_close" })
@@ -189,6 +195,26 @@ class UrnetworkDesktopSdkSessionTest {
     }
 
     @Test
+    fun `SDK ownership release is retried after failure without repeating route cleanup`() {
+        val calls = mutableListOf<String>()
+        val bridge = UrnetworkPacketTunnelBridge(TestTunnel(), TestPacketPort())
+        var attempts = 0
+        val session = newSession(
+            nativeApi(calls), bootstrap(), bridge, calls, bridge.start(),
+            sdkLease = AutoCloseable {
+                attempts++
+                if (attempts == 1) throw IOException("SDK lease")
+            },
+        )
+        assertThrows(IllegalStateException::class.java) { session.close() }
+        assertEquals(1, calls.count { it == "route.close" })
+        session.close()
+        session.close()
+        assertEquals(2, attempts)
+        assertEquals(1, calls.count { it == "route.close" })
+    }
+
+    @Test
     fun `ready session closes native handles before releasing route lease and is idempotent`() {
         val calls = mutableListOf<String>()
         val api = nativeApi(calls)
@@ -196,13 +222,18 @@ class UrnetworkDesktopSdkSessionTest {
         val bridge = UrnetworkPacketTunnelBridge(tunnel, TestPacketPort())
         bridge.start()
         val bootstrap = bootstrap()
-        val session = newSession(api, bootstrap, bridge, calls)
+        var sdkCloses = 0
+        val session = newSession(api, bootstrap, bridge, calls, sdkLease = AutoCloseable {
+            assertEquals("route.close", calls.last())
+            sdkCloses++
+        })
 
         assertTrue(session.isReady())
         bridge.stopPumping()
         assertFalse(session.isReady())
         session.close()
         session.close()
+        assertEquals(1, sdkCloses)
 
         assertEquals(
             listOf(
@@ -245,10 +276,11 @@ class UrnetworkDesktopSdkSessionTest {
         calls: MutableList<String>,
         pump: CompletableFuture<Throwable> = CompletableFuture(),
         policy: () -> Boolean = { false },
+        sdkLease: AutoCloseable = AutoCloseable {},
         lease: AutoCloseable = AutoCloseable { calls += "route.close" },
     ): UrnetworkDesktopSdkSession {
         val constructor = UrnetworkDesktopSdkSession::class.java.declaredConstructors.single {
-            it.parameterCount == 11
+            it.parameterCount == 12
         }
         constructor.isAccessible = true
         return (
@@ -264,6 +296,7 @@ class UrnetworkDesktopSdkSessionTest {
                 policy,
                 100L,
                 15_000L,
+                sdkLease,
             ) as UrnetworkDesktopSdkSession
             ).also { it.startMonitoring() }
     }

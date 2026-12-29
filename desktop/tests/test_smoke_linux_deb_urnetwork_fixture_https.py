@@ -101,6 +101,58 @@ class UrnetworkFixtureHttpsTest(unittest.TestCase):
         self.assertEqual([], events("x" * 4097))
         event(-1, "channel_handoff")  # diagnostic I/O failure must not fail the transport
 
+    def test_relay_diagnostics_are_bounded_and_do_not_record_payloads(self):
+        stream = mock.Mock()
+        stream.recv.side_effect = [b"private", b"more", b"third", b"fourth", b"fifth", b""]
+        stream.fileno.return_value = 17
+        events = []
+        observed = smoke["ObservedRelayStream"](stream, "client", events.append)
+        self.assertEqual(17, observed.fileno())
+        for expected in (b"private", b"more", b"third", b"fourth", b"fifth", b""):
+            self.assertEqual(expected, observed.recv(16384))
+        observed.sendall(b"secret")
+        stream.sendall.assert_called_once_with(b"secret")
+        self.assertEqual(["relay_client_recv_1", "relay_client_recv_2", "relay_client_recv_3",
+                          "relay_client_recv_4", "relay_client_eof", "relay_client_sent_1"], events)
+        self.assertEqual(events, smoke["safe_peer_events"]("\n".join(events) + "\nprivate"))
+        self.assertEqual([], smoke["safe_peer_events"]("relay_client_recv_5\nrelay_secret_recv_1"))
+        stream.sendall.side_effect = OSError("private")
+        with self.assertRaises(OSError):
+            observed.sendall(b"secret")
+        self.assertEqual("relay_client_sent_failed", events[-1])
+
+    def test_observed_relay_forwards_data_and_preserves_eof(self):
+        client, channel = mock.Mock(), mock.Mock()
+        client.recv.side_effect = [b"encrypted traffic", b""]
+        events = []
+        left = smoke["ObservedRelayStream"](client, "client", events.append)
+        right = smoke["ObservedRelayStream"](channel, "channel", events.append)
+        with mock.patch.object(smoke["select"], "select", return_value=([left], [], [])):
+            smoke["https"].bridge(left, right)
+        channel.sendall.assert_called_once_with(b"encrypted traffic")
+        self.assertEqual(["relay_client_recv_1", "relay_channel_sent_1", "relay_client_eof"], events)
+
+    def test_cleanup_diagnostics_report_process_state_without_error_details(self):
+        events = []
+        process = mock.Mock()
+        smoke["stop_with_diagnostics"](process, "client", events.append, lambda _: None)
+        self.assertEqual(["cleanup_client_begin", "cleanup_client_done"], events)
+        events.clear()
+
+        def fail(_):
+            raise RuntimeError("private error")
+
+        with self.assertRaises(RuntimeError):
+            smoke["stop_with_diagnostics"](process, "client", events.append, fail)
+        self.assertEqual(["cleanup_client_begin", "cleanup_client_failed"], events)
+        self.assertEqual(["cleanup_app_begin", "cleanup_app_done"],
+                         smoke["safe_peer_events"]("cleanup_app_begin\ncleanup_app_done"))
+        with mock.patch("builtins.print", side_effect=OSError("private")):
+            smoke["print_cleanup_event"]("cleanup_app_done")
+        with mock.patch("builtins.print") as output:
+            smoke["print_cleanup_event"]("private error")
+            output.assert_not_called()
+
     def test_helper_location_is_strictly_allowlisted(self):
         safe = smoke["safe_helper_location"]
         self.assertTrue(safe("validate_singbox_parent_lease:123"))
