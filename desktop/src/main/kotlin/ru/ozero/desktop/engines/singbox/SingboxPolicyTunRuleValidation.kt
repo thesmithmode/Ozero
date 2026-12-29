@@ -68,17 +68,29 @@ internal fun validatePolicyResolveRules(rules: JSONArray, realDnsTag: String, by
                 if (global) globallyResolved = true
             }
             "route" -> {
-                require(globallyResolved || !policyRuleNeedsIpResolution(rule)) {
-                    "IP policy routes require protected DNS resolution."
-                }
-                if (byeDpiTag != null && rule.optString("outbound") == byeDpiTag && !globallyResolved) {
-                    require(isMatchingByeDpiResolve(rules.optJSONObject(index - 1), rule, realDnsTag, byeDpiTag)) {
-                        "Marked ByeDPI requires numeric destination resolution before its route."
-                    }
-                }
+                validatePolicyRouteResolution(
+                    rule, rules.optJSONObject(index - 1), globallyResolved, realDnsTag, byeDpiTag,
+                )
                 seenRoute = true
             }
             else -> throw IllegalArgumentException("Policy route action is invalid.")
+        }
+    }
+}
+
+private fun validatePolicyRouteResolution(
+    rule: JSONObject,
+    precedingRule: JSONObject?,
+    globallyResolved: Boolean,
+    realDnsTag: String,
+    byeDpiTag: String?,
+) {
+    require(globallyResolved || !policyRuleNeedsIpResolution(rule)) {
+        "IP policy routes require protected DNS resolution."
+    }
+    if (byeDpiTag != null && rule.optString("outbound") == byeDpiTag && !globallyResolved) {
+        require(isMatchingByeDpiResolve(precedingRule, rule, realDnsTag, byeDpiTag)) {
+            "Marked ByeDPI requires numeric destination resolution before its route."
         }
     }
 }
