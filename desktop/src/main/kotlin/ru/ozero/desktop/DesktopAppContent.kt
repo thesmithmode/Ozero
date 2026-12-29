@@ -488,23 +488,7 @@ internal fun DesktopAppState.DesktopAppContent() {
                 return@Surface
             }
             val policyResult = policyRuntime.currentPolicySession?.probeResult
-            LaunchedEffect(
-                homeDismissedFailure,
-                connectionSnapshot.state,
-                proxyConnectionSnapshot.state,
-                warpConnectionSnapshot.state,
-                fptnSnapshot.state,
-                byeDpiState,
-                urNetworkSnapshot.state,
-            ) {
-                val failed = connectionSnapshot.state == DesktopVpnController.State.FAILED ||
-                    proxyConnectionSnapshot.state == DesktopVpnController.State.FAILED ||
-                    warpConnectionSnapshot.state == DesktopWarpConnection.State.FAILED ||
-                    fptnSnapshot.state == DesktopVpnController.State.FAILED ||
-                    byeDpiState == DesktopVpnController.State.FAILED ||
-                    urNetworkSnapshot.state == UrnetworkDesktopConnection.State.FAILED
-                if (!failed) homeDismissedFailure = false
-            }
+            ResetDismissedHomeFailureEffect()
             val takeover by takeoverBaseline.collectAsState()
             val access = homeAccess(policyResult, takeover)
                 .let {
@@ -530,6 +514,27 @@ internal fun DesktopAppState.DesktopAppContent() {
 }
 
 @Composable
+private fun DesktopAppState.ResetDismissedHomeFailureEffect() {
+    LaunchedEffect(
+        homeDismissedFailure,
+        connectionSnapshot.state,
+        proxyConnectionSnapshot.state,
+        warpConnectionSnapshot.state,
+        fptnSnapshot.state,
+        byeDpiState,
+        urNetworkSnapshot.state,
+    ) {
+        val failed = connectionSnapshot.state == DesktopVpnController.State.FAILED ||
+            proxyConnectionSnapshot.state == DesktopVpnController.State.FAILED ||
+            warpConnectionSnapshot.state == DesktopWarpConnection.State.FAILED ||
+            fptnSnapshot.state == DesktopVpnController.State.FAILED ||
+            byeDpiState == DesktopVpnController.State.FAILED ||
+            urNetworkSnapshot.state == UrnetworkDesktopConnection.State.FAILED
+        if (!failed) homeDismissedFailure = false
+    }
+}
+
+@Composable
 private fun DesktopAppState.DesktopHomeSessionContent(
     access: DesktopHomeAccess,
     home: DesktopHomePageModel,
@@ -543,24 +548,7 @@ private fun DesktopAppState.DesktopHomeSessionContent(
             val gfVpnPage = selectedTab == DesktopTab.Servers ||
                 (selectedTab == DesktopTab.Settings && settingsDestination == SettingsDestination.GfVpn)
             val singboxPage = selectedTab == DesktopTab.Settings && settingsDestination == SettingsDestination.Singbox
-            val warpPage = selectedTab == DesktopTab.Settings &&
-                (settingsDestination == SettingsDestination.Warp || settingsDestination == SettingsDestination.Masque)
-            val sharedHeaderDestinations = setOf(
-                SettingsDestination.Servers,
-                SettingsDestination.Language,
-                SettingsDestination.About,
-                SettingsDestination.Backup,
-                SettingsDestination.Logs,
-                SettingsDestination.TrafficStats,
-                SettingsDestination.AutoMode,
-                SettingsDestination.Opera,
-                SettingsDestination.ByeDpi,
-                SettingsDestination.Fptn,
-                SettingsDestination.Urnetwork,
-            )
-            val sharedHeaderPage = selectedTab == DesktopTab.Settings && settingsDestination in sharedHeaderDestinations
-            val settingsOverview = selectedTab == DesktopTab.Settings && settingsDestination == null
-            val usesPageHeader = warpPage || sharedHeaderPage || singboxPage || settingsOverview
+            val usesPageHeader = desktopUsesPageHeader(singboxPage)
             if (selectedTab != DesktopTab.Home && !usesPageHeader) {
                 DesktopHeader(
                     title = desktopAdvancedTitleKey(singboxPage, singboxAdvanced, gfVpnPage, gfVpnAdvanced)
@@ -603,6 +591,27 @@ private fun DesktopAppState.DesktopHomeSessionContent(
         }
         HandoverPromptDialog()
     }
+}
+
+private fun DesktopAppState.desktopUsesPageHeader(singboxPage: Boolean): Boolean {
+    val warpPage = selectedTab == DesktopTab.Settings &&
+        (settingsDestination == SettingsDestination.Warp || settingsDestination == SettingsDestination.Masque)
+    val sharedHeaderDestinations = setOf(
+        SettingsDestination.Servers,
+        SettingsDestination.Language,
+        SettingsDestination.About,
+        SettingsDestination.Backup,
+        SettingsDestination.Logs,
+        SettingsDestination.TrafficStats,
+        SettingsDestination.AutoMode,
+        SettingsDestination.Opera,
+        SettingsDestination.ByeDpi,
+        SettingsDestination.Fptn,
+        SettingsDestination.Urnetwork,
+    )
+    val sharedHeaderPage = selectedTab == DesktopTab.Settings && settingsDestination in sharedHeaderDestinations
+    val settingsOverview = selectedTab == DesktopTab.Settings && settingsDestination == null
+    return warpPage || sharedHeaderPage || singboxPage || settingsOverview
 }
 
 @Composable

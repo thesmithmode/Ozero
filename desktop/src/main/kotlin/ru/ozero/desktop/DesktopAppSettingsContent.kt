@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,6 +21,7 @@ import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopProvideNetwork
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopServices
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopAboutScreen
@@ -404,11 +406,7 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
         } else {
             null
         },
-        settingsEditable = byeDpiScreenState == DesktopVpnController.State.STOPPED &&
-            !shared &&
-            !byeDpiOperationPending &&
-            !proxyConnectionSnapshot.operationPending &&
-            !byeDpiStrategyBlocksConnection,
+        settingsEditable = byeDpiSettingsEditable(byeDpiScreenState, shared),
         onSaveSettings = ::saveByeDpiScreenSettings,
         onConnect = connectByeDpi,
         onDisconnect = {
@@ -417,6 +415,13 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
         },
     )
 }
+
+private fun DesktopAppState.byeDpiSettingsEditable(state: DesktopVpnController.State, shared: Boolean): Boolean =
+    state == DesktopVpnController.State.STOPPED &&
+        !shared &&
+        !byeDpiOperationPending &&
+        !proxyConnectionSnapshot.operationPending &&
+        !byeDpiStrategyBlocksConnection
 
 private fun DesktopAppState.saveByeDpiScreenSettings(candidate: DesktopByeDpiSettings) {
     runCatching { byeDpiSettingsStore.save(candidate) }
@@ -633,26 +638,14 @@ private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
     val dailyBytesState = remember { mutableStateOf<List<SharedTrafficDay>>(emptyList()) }
     val recordedState = remember { mutableStateOf<Pair<java.time.LocalDate, Long>?>(null) }
     val servicesState = remember { mutableStateOf<UrnetworkDesktopServices?>(null) }
-    var dailyBytes by dailyBytesState
+    val dailyBytes by dailyBytesState
     val services by servicesState
     val connected = urNetworkSnapshot.state in setOf(
         UrnetworkDesktopConnection.State.CONNECTED, UrnetworkDesktopConnection.State.VERIFIED,
     )
     UrnetworkServicesEffect(connected, query, history, servicesState, dailyBytesState, recordedState)
     LaunchedEffect(showTraffic) {
-        if (showTraffic) {
-            var loadedDate: java.time.LocalDate? = null
-            while (true) {
-                val today = java.time.LocalDate.now()
-                if (today != loadedDate) {
-                    dailyBytes = withContext(Dispatchers.IO) {
-                        runCatching { history.load(today) }.getOrDefault(emptyList())
-                    }
-                    loadedDate = today
-                }
-                delay(60_000)
-            }
-        }
+        if (showTraffic) loadUrnetworkTrafficHistory(history, dailyBytesState)
     }
     if (showTraffic) {
         val peakFormat = desktopString("urnetwork_shared_traffic_chart_peak", "%s")
@@ -683,22 +676,13 @@ private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
         runtimeSupported = UrnetworkDesktopHostAdapter.isSupportedPlatform(),
         performance = userPreferences.urNetworkPerformance,
         provideNetwork = userPreferences.urNetworkProvideNetwork,
-        onProvideNetworkChange = { network ->
-            if (desktopBackupRestoring || desktopBackupBusy || desktopBackupRecoveryRequired) {
-                false
-            } else {
-                saveLocalizedPreferenceChange(
-                    userPreferences.copy(urNetworkProvideNetwork = network),
-                    "desktop_pref_ur_mode",
-                )
-            }
-        },
-        performanceEditable = !desktopBackupRestoring && !desktopBackupBusy && !desktopBackupRecoveryRequired,
+        onProvideNetworkChange = ::saveUrnetworkProvideNetwork,
+        performanceEditable = !urNetworkSettingsBlocked(),
         services = services,
         selectedLocation = userPreferences.urNetworkLocation,
         locationQuery = UrnetworkDesktopLocationQuery(query) { query = it },
         onLocationChange = { location ->
-            if (desktopBackupRestoring || desktopBackupBusy || desktopBackupRecoveryRequired) {
+            if (urNetworkSettingsBlocked()) {
                 false
             } else {
                 saveLocalizedPreferenceChange(
@@ -708,7 +692,7 @@ private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
             }
         },
         onPerformanceChange = { settings ->
-            if (desktopBackupRestoring || desktopBackupBusy || desktopBackupRecoveryRequired) {
+            if (urNetworkSettingsBlocked()) {
                 false
             } else {
                 saveLocalizedPreferenceChange(
@@ -718,6 +702,34 @@ private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
             }
         },
     )
+}
+
+private fun DesktopAppState.urNetworkSettingsBlocked(): Boolean =
+    desktopBackupRestoring || desktopBackupBusy || desktopBackupRecoveryRequired
+
+private fun DesktopAppState.saveUrnetworkProvideNetwork(network: UrnetworkDesktopProvideNetwork): Boolean {
+    if (urNetworkSettingsBlocked()) return false
+    return saveLocalizedPreferenceChange(
+        userPreferences.copy(urNetworkProvideNetwork = network),
+        "desktop_pref_ur_mode",
+    )
+}
+
+private suspend fun loadUrnetworkTrafficHistory(
+    history: UrnetworkDesktopTrafficHistory,
+    dailyBytesState: MutableState<List<SharedTrafficDay>>,
+) {
+    var loadedDate: java.time.LocalDate? = null
+    while (true) {
+        val today = java.time.LocalDate.now()
+        if (today != loadedDate) {
+            dailyBytesState.value = withContext(Dispatchers.IO) {
+                runCatching { history.load(today) }.getOrDefault(emptyList())
+            }
+            loadedDate = today
+        }
+        delay(60_000)
+    }
 }
 
 @Composable
