@@ -446,7 +446,8 @@ class StartSequenceCoordinator(
         }
 
         return finishTunStartup(
-            activeEngineId, chainResult.finalSocksPort, usesCustomTun, routingEngineId, prefix != null || bridge != null,
+            activeEngineId, chainResult.finalSocksPort, usesCustomTun, routingEngineId,
+            prefix != null || bridge != null,
         )
     }
 

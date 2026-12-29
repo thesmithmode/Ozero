@@ -26,6 +26,6 @@ internal fun saveSingboxStateScreenshot(rule: ComposeTestRule, node: SemanticsNo
     val roundedBounds = Rect(left.toFloat(), top.toFloat(), (left + width).toFloat(), (top + height).toFloat())
     File("build/reports/ui-screens/singbox-windows").mkdirs()
     rule.runOnIdle {
-        saveComparisonScreenshot(view, roundedBounds, "singbox-windows/$name-${width}x${height}.png")
+        saveComparisonScreenshot(view, roundedBounds, "singbox-windows/$name-${width}x$height.png")
     }
 }

@@ -35,7 +35,8 @@ class StartSequenceHistoryRevisionTest : StartSequenceFixture() {
                     settings = SettingsModel(trafficMode = TrafficMode.PROXY, manualEngine = engine.id),
                     history = history,
                     network = {
-                        if (stopped && checkedAfterStop && invalidate && !invalidated) {
+                        val shouldInvalidate = stopped && checkedAfterStop && invalidate
+                        if (shouldInvalidate && !invalidated) {
                             AndroidEngineAttemptHistory.invalidate()
                             invalidated = true
                         }
