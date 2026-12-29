@@ -28,12 +28,7 @@ internal class DesktopSingboxShareImportException(
 
 internal object DesktopSingboxShareLinkImporter {
     fun parse(text: String): DesktopSingboxShareImportResult {
-        if (text.isBlank()) {
-            throw DesktopSingboxShareImportException(ERROR_EMPTY, "Вставьте одну или несколько ссылок sing-box.")
-        }
-        if (text.length > MAX_INPUT_BYTES || text.toByteArray(Charsets.UTF_8).size > MAX_INPUT_BYTES) {
-            throw DesktopSingboxShareImportException(ERROR_TOO_LARGE, "Текст профиля превышает допустимый размер.")
-        }
+        validateInput(text)
 
         var rejectedModern = 0
         val beans = try {
@@ -111,6 +106,15 @@ internal object DesktopSingboxShareLinkImporter {
             )
         }
         return DesktopSingboxShareImportResult(profiles, skippedUnsupportedCount)
+    }
+
+    private fun validateInput(text: String) {
+        if (text.isBlank()) {
+            throw DesktopSingboxShareImportException(ERROR_EMPTY, "Вставьте одну или несколько ссылок sing-box.")
+        }
+        if (text.length > MAX_INPUT_BYTES || text.toByteArray(Charsets.UTF_8).size > MAX_INPUT_BYTES) {
+            throw DesktopSingboxShareImportException(ERROR_TOO_LARGE, "Текст профиля превышает допустимый размер.")
+        }
     }
 
     private fun manualProfile(bean: AbstractBean): Pair<String, String> = when (bean) {
