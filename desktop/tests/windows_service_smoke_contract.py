@@ -237,7 +237,9 @@ class WindowsServiceSmokeChecks:
                 timeout=30,
             )
         self.assertEqual(result.returncode, 0, result.stderr)
-        summary = result.stdout.strip()
+        self.assert_safe_stage_summary(result.stdout.strip())
+
+    def assert_safe_stage_summary(self, summary):
         self.assertIn("health-rpc:wait-pipe-returned", summary)
         self.assertIn("package:warp-client-broker-scm-config-size-win32-5", summary)
         self.assertIn("package:warp-installed-cleanup-attempt-1-failed", summary)
