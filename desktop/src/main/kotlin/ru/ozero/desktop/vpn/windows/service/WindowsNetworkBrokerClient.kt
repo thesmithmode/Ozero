@@ -117,22 +117,24 @@ class WindowsNetworkBrokerClient internal constructor(
         networkStarting = false
     }
 
-    private fun <T> withPacketStartupCleanup(action: () -> T): T {
-        val packet = activePacket
-        try {
-            return action()
-        } catch (failure: Throwable) {
-            val networkIdle = activeLease == null && !networkStarting
-            val classifierIdle = activeClassifier == null
-            val cleanupSafe = networkIdle && classifierIdle
-            if (packet != null && activePacket === packet && cleanupSafe) {
-                packet.retire()
-                val pending = rollbackPacketAfterNetworkFailure(packet, failure)
-                if (pending != null) {
-                    throw RouteConfigurationException("Windows packet tunnel cleanup is incomplete", failure, pending)
+    private class PacketStartupCleanup(private val client: WindowsNetworkBrokerClient) {
+        fun <T> run(action: () -> T): T = with(client) {
+            val packet = activePacket
+            try {
+                action()
+            } catch (failure: Throwable) {
+                val networkIdle = activeLease == null && !networkStarting
+                val classifierIdle = activeClassifier == null
+                val cleanupSafe = networkIdle && classifierIdle
+                if (packet != null && activePacket === packet && cleanupSafe) {
+                    packet.retire()
+                    val pending = rollbackPacketAfterNetworkFailure(packet, failure)
+                    if (pending != null) {
+                        throw RouteConfigurationException("Windows packet tunnel cleanup is incomplete", failure, pending)
+                    }
                 }
+                throw failure
             }
-            throw failure
         }
     }
 
@@ -142,7 +144,7 @@ class WindowsNetworkBrokerClient internal constructor(
     ): T {
         var retiring = false
         try {
-            return withPacketStartupCleanup {
+            return PacketStartupCleanup(this).run {
                 var consumed = false
                 try {
                     action { consumed = true }

@@ -24,7 +24,9 @@ class WindowsBrokerClassifierLeaseTest {
                     val state = if (invalidState) 999 else WindowsDirectClassifierState.READY.wireCode
                     return WindowsNetworkBrokerProtocol.Response(request.requestId, true, processExitCode = state)
                 }
-                override fun close() { closes++ }
+                override fun close() {
+                    closes++
+                }
             }
         })
         val failure = assertThrows(RouteConfigurationException::class.java) {

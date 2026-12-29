@@ -1249,7 +1249,7 @@ internal class FptnStartAttemptCompletion {
             failed(
                 cleanupLeaseRetained =
                     result ==
-                    FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED,
+                FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED,
             )
         }
     }
