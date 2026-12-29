@@ -120,19 +120,7 @@ class FptnEngine(
     )
 
     override suspend fun start(config: EngineConfig, upstream: Upstream): StartResult {
-        val previousTransportFailure = transportMutex.withLock {
-            if (!transport.hasOwnedTransport) return@withLock null
-            if (!transport.cleanupPending) return@withLock "Previous FPTN session must be stopped"
-            try {
-                transport.stop()
-                null
-            } catch (failure: CancellationException) {
-                throw failure
-            } catch (failure: Exception) {
-                PersistentLoggers.error(TAG, "Previous FPTN cleanup failed: ${failure.javaClass.simpleName}")
-                "Previous FPTN transport cleanup failed"
-            }
-        }
+        val previousTransportFailure = cleanupPreviousTransport()
         if (previousTransportFailure != null) return StartResult.Failure(previousTransportFailure)
         val fptn = config as? EngineConfig.Fptn
             ?: return StartResult.Failure("Expected EngineConfig.Fptn")
@@ -172,6 +160,29 @@ class FptnEngine(
             )
         }
 
+        return authenticateStartup(fptn, tokenData, candidates, firstServer)
+    }
+
+    private suspend fun cleanupPreviousTransport(): String? = transportMutex.withLock {
+        if (!transport.hasOwnedTransport) return@withLock null
+        if (!transport.cleanupPending) return@withLock "Previous FPTN session must be stopped"
+        try {
+            transport.stop()
+            null
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (failure: Exception) {
+            PersistentLoggers.error(TAG, "Previous FPTN cleanup failed: ${failure.javaClass.simpleName}")
+            "Previous FPTN transport cleanup failed"
+        }
+    }
+
+    private suspend fun authenticateStartup(
+        fptn: EngineConfig.Fptn,
+        tokenData: FptnTokenData,
+        candidates: List<FptnServer>,
+        firstServer: FptnServer,
+    ): StartResult {
         val authStartedNs = System.nanoTime()
         PersistentLoggers.debug(
             TAG,
@@ -486,9 +497,7 @@ class FptnEngine(
         val candidate = data.servers.indexOf(server) + 1
         val startedNs = System.nanoTime()
         fun diagnose(phase: String, response: FptnNativeResponse? = null, error: String? = null) {
-            val status = response?.let {
-                if (it.code >= 600) "nativeCode=${it.code}" else "httpStatus=${it.code}"
-            } ?: "status=exception"
+            val status = fptnAuthDiagnosticStatus(response)
             PersistentLoggers.debug(
                 TAG,
                 "authenticate: request=$request candidate=$candidate phase=$phase $status " +
@@ -727,6 +736,10 @@ private fun String?.normalizedCountryCode(): String? =
 private fun String.displayCountryName(displayLocale: Locale): String? =
     Locale("", this).getDisplayCountry(displayLocale).takeIf { it.isNotBlank() && it != this }
 
+private fun fptnAuthDiagnosticStatus(response: FptnNativeResponse?): String = response?.let {
+    if (it.code >= 600) "nativeCode=${it.code}" else "httpStatus=${it.code}"
+} ?: "status=exception"
+
 internal fun fptnAuthDiagnosticCategory(response: FptnNativeResponse?, error: String?): String {
     val code = response?.code
     val signal = error.orEmpty().lowercase(Locale.ROOT)
@@ -735,12 +748,16 @@ internal fun fptnAuthDiagnosticCategory(response: FptnNativeResponse?, error: St
         code == 608 || signal.hasAny("timeout", "timed out") -> "timeout"
         code == 603 || signal.hasAny("unknownhost", "resolve", "dns") -> "dns"
         code == 609 || signal.hasAny("unreachable", "no route") -> "unreachable"
-        signal.hasAny("certificate", "fingerprint") -> "tls_certificate"
-        signal.hasAny("handshake", "ssl", "tls") -> "tls_handshake"
-        signal.contains("connection reset") -> "connection_reset"
-        signal.contains("refused") -> "connection_refused"
-        signal.hasAny("end of file", "eof", "stream truncated") -> "connection_closed"
-        code != null && code in 300..599 -> "http_error"
-        else -> "transport_unknown"
+        else -> fptnAuthTransportCategory(code, signal)
     }
+}
+
+private fun fptnAuthTransportCategory(code: Int?, signal: String): String = when {
+    signal.hasAny("certificate", "fingerprint") -> "tls_certificate"
+    signal.hasAny("handshake", "ssl", "tls") -> "tls_handshake"
+    signal.contains("connection reset") -> "connection_reset"
+    signal.contains("refused") -> "connection_refused"
+    signal.hasAny("end of file", "eof", "stream truncated") -> "connection_closed"
+    code != null && code in 300..599 -> "http_error"
+    else -> "transport_unknown"
 }
