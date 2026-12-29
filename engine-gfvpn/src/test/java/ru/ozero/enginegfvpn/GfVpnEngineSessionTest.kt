@@ -517,30 +517,38 @@ class GfVpnEngineNetworkSessionTest : GfVpnEngineSessionFixture() {
     @Test
     fun `network callbacks retry after rejected refresh and are removed on failed stop`() = runBlocking {
         attachSession()
-        val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val connectivity = shadowOf(manager)
-        val before = connectivity.networkCallbacks.toSet()
-        GfVpnEngine::class.java.getDeclaredMethod("observeNetworks", GfVpnRuntime::class.java).apply {
-            isAccessible = true
-        }.invoke(engine, runtime)
-        val listeners = connectivity.networkCallbacks - before
-        assertEquals(2, listeners.size)
-        val network = ShadowNetwork.newInstance(901)
-        rejected = GfVpnProcessService.NETWORK_CHANGED
-        listeners.forEach { it.onLinkPropertiesChanged(network, LinkProperties()) }
-        awaitRefreshes(1)
-        rejected = -1
-        listeners.forEach { it.onAvailable(network) }
-        awaitRefreshes(2)
-        listeners.forEach { it.onLost(network) }
-        awaitRefreshes(3)
-        rejected = GfVpnProcessService.STOP
-        drain { engine.stop() }
-        assertFalse(engine.isStoppedForRetry())
-        assertEquals(1, requests.count { it == GfVpnProcessService.STOP })
-        assertEquals(before, connectivity.networkCallbacks)
-        assertEquals(1, unbinds)
-        assertEquals(ProbeResult.Failure("gfVPN not started"), engine.probe())
+        try {
+            val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val connectivity = shadowOf(manager)
+            val before = connectivity.networkCallbacks.toSet()
+            GfVpnEngine::class.java.getDeclaredMethod("observeNetworks", GfVpnRuntime::class.java).apply {
+                isAccessible = true
+            }.invoke(engine, runtime)
+            val listeners = connectivity.networkCallbacks - before
+            assertEquals(2, listeners.size)
+            val network = ShadowNetwork.newInstance(901)
+            rejected = GfVpnProcessService.NETWORK_CHANGED
+            listeners.forEach { it.onLinkPropertiesChanged(network, LinkProperties()) }
+            awaitRefreshes(1)
+            rejected = -1
+            listeners.forEach { it.onAvailable(network) }
+            awaitRefreshes(2)
+            listeners.forEachIndexed { index, listener ->
+                listener.onLost(network)
+                awaitRefreshes(3 + index)
+            }
+            assertEquals(4, requests.count { it == GfVpnProcessService.NETWORK_CHANGED })
+            rejected = GfVpnProcessService.STOP
+            drain { engine.stop() }
+            assertFalse(engine.isStoppedForRetry())
+            assertEquals(1, requests.count { it == GfVpnProcessService.STOP })
+            assertEquals(before, connectivity.networkCallbacks)
+            assertEquals(1, unbinds)
+            assertEquals(ProbeResult.Failure("gfVPN not started"), engine.probe())
+        } finally {
+            runtime.close()
+            drain { engine.stop() }
+        }
     }
 
     @Test

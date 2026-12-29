@@ -183,7 +183,12 @@ class LogsScreenExportComposeTest {
         compose.onNodeWithTag(LogsScreenTestTags.SHARE_MENU)
             .assertContentDescriptionEquals(app.getString(R.string.logs_share_cd))
         pick(LogsScreenTestTags.SHARE_MENU, LogLevel.WARN)
-        val chooser = checkNotNull(shadowOf(compose.activity).nextStartedActivity)
+        var launched: Intent? = null
+        compose.waitUntil(timeoutMillis = 5_000) {
+            launched = shadowOf(compose.activity).nextStartedActivity ?: shadowOf(app).nextStartedActivity
+            launched != null
+        }
+        val chooser = checkNotNull(launched)
         assertEquals(Intent.ACTION_CHOOSER, chooser.action)
         val send = checkNotNull(chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java))
         assertEquals(Intent.ACTION_SEND, send.action)

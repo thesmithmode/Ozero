@@ -19,6 +19,10 @@ class SingboxEngineExitIpProbeSentinelTest {
             System.getProperty("user.dir") ?: ".",
             "src/main/java/ru/ozero/enginesingbox/SingboxEngine.kt",
         ).readText()
+        val configSource = File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/enginesingbox/SingboxRuntimeConfig.kt",
+        ).readText()
 
         assertTrue(
             source.contains("pendingSocksPort = probePort") &&
@@ -26,21 +30,22 @@ class SingboxEngineExitIpProbeSentinelTest {
             "TUN mode must keep the probe SOCKS port pending until sing-box runtime accepts startWithConfig.",
         )
         assertTrue(
-            source.hasCallWithArgs(
-                "ConfigBuilder.buildSingboxConfigFromCanonical",
-                "canonicalBean",
-                "probeSocksPort",
-                "config.dnsServers",
-                "config.ipv6Enabled",
-            ) &&
-                source.hasCallWithArgs(
+            source.hasCallWithArgs("buildPendingConfig", "config", "probePort") &&
+                configSource.hasCallWithArgs(
+                    "ConfigBuilder.buildSingboxConfigFromCanonical",
+                    "canonicalBean",
+                    "probeSocksPort",
+                    "config.dnsServers",
+                    "config.ipv6Enabled",
+                ) &&
+                configSource.hasCallWithArgs(
                     "ConfigBuilder.buildSingboxAutoConfig",
                     "decoded.beans.take(MAX_AUTO_SELECT_OUTBOUNDS)",
                     "probeSocksPort",
                     "config.dnsServers",
                     "config.ipv6Enabled,",
                 ) &&
-                source.hasCallWithArgs(
+                configSource.hasCallWithArgs(
                     "ConfigBuilder.buildProfileChainConfigFromCanonical",
                     "canonicalBean",
                     "wrappers.beans",
@@ -205,7 +210,7 @@ class SingboxEngineExitIpProbeSentinelTest {
 }
 
 private fun String.hasCallWithArgs(call: String, vararg args: String): Boolean {
-    val compact = filterNot { it.isWhitespace() }
-    val expected = "$call(${args.joinToString(",")})".filterNot { it.isWhitespace() }
+    val compact = filterNot { it.isWhitespace() }.replace(",)", ")")
+    val expected = "$call(${args.joinToString(",")})".filterNot { it.isWhitespace() }.replace(",)", ")")
     return compact.contains(expected)
 }

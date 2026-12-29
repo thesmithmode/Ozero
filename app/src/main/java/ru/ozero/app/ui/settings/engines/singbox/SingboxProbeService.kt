@@ -255,20 +255,31 @@ class SingboxProbeService internal constructor(
                         pending,
                     )
                 }
-                batch.forEach candidateLoop@{ candidate ->
-                    val profileId = candidate.profile.id
-                    val outcome = batchResults.outcomes[profileId]
-                        ?: SingboxProbeOutcome.Failure(PROBE_ERROR_FAILED)
-                    if (profileId in batchResults.persistedProfileIds) return@candidateLoop
-                    val saved = persistProbeOutcome(candidate, outcome, results)
-                    if (saved) pending.remove(profileId)
-                    onProfileTestingChanged(profileId, false)
-                    onProfileCompleted(profileId)
-                }
+                processBatchOutcomes(batch, batchResults, results, pending, onProfileTestingChanged, onProfileCompleted)
                 recordConfirmedProbes(probes, batchResults.historyOutcomes, settings.ipv6Enabled)
             } finally {
                 if (session != null) candidateMemory?.cancel(session)
             }
+        }
+    }
+
+    private suspend fun processBatchOutcomes(
+        batch: List<IndexedProbeCandidate>,
+        batchResults: ProbeBatchResults,
+        results: ConcurrentLinkedQueue<ProbeResult>,
+        pending: MutableMap<Long, ProxyProfile>,
+        onProfileTestingChanged: (Long, Boolean) -> Unit,
+        onProfileCompleted: (Long) -> Unit,
+    ) {
+        batch.forEach candidateLoop@{ candidate ->
+            val profileId = candidate.profile.id
+            val outcome = batchResults.outcomes[profileId]
+                ?: SingboxProbeOutcome.Failure(PROBE_ERROR_FAILED)
+            if (profileId in batchResults.persistedProfileIds) return@candidateLoop
+            val saved = persistProbeOutcome(candidate, outcome, results)
+            if (saved) pending.remove(profileId)
+            onProfileTestingChanged(profileId, false)
+            onProfileCompleted(profileId)
         }
     }
 
@@ -553,7 +564,7 @@ internal fun Int?.normalizedSingboxProbeTimeoutMs(): Int =
         SingboxProbeService.MAX_PROBE_TIMEOUT_MS,
     )
 
-private class SingboxServiceProfileProbe(
+internal class SingboxServiceProfileProbe(
     private val context: Context,
 ) : SingboxProfileProbe, SingboxBatchProfileProbe {
     private val mutex = Mutex()

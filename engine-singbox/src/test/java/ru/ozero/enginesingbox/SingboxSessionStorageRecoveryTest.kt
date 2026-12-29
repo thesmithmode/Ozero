@@ -365,6 +365,30 @@ class SingboxSessionStorageRecoveryTest {
     }
 
     @Test
+    fun `TUN probe listener is present for single auto and chained profiles`() {
+        val selected = config()
+        val scenarios = listOf(
+            selected to setOf("node.example"),
+            selected.copy(autoSelectBeanBlobs = listOf(blob("auto.example"))) to setOf("auto.example"),
+            selected.copy(chainBeanBlobs = listOf(blob("wrapper.example"))) to
+                setOf("node.example", "wrapper.example"),
+        )
+        for ((input, expectedServers) in scenarios) {
+            val result = assertIs<BuildConfigResult.Success>(buildPendingConfig(input, 39000))
+            val json = JSONObject(result.json)
+            val inbounds = json.getJSONArray("inbounds")
+            val socks = (0 until inbounds.length()).map(inbounds::getJSONObject)
+                .single { it.optString("type") == "socks" }
+            assertEquals("127.0.0.1", socks.getString("listen"))
+            assertEquals(39000, socks.getInt("listen_port"))
+            val outbounds = json.getJSONArray("outbounds")
+            val servers = (0 until outbounds.length()).map(outbounds::getJSONObject)
+                .filter { it.has("server") }.map { it.getString("server") }.toSet()
+            assertTrue(servers.containsAll(expectedServers))
+        }
+    }
+
+    @Test
     fun `losing the binder between the health reply and publication rolls back the remote owner`() = runTest {
         val logger = mockk<PersistentLogger>(relaxed = true)
         val previous = PersistentLoggers.instance
@@ -431,7 +455,7 @@ class SingboxSessionStorageRecoveryTest {
     }
 
     @Test
-    fun `explicit SOCKS upstream replaces missing stored wrappers only for that start`() = runTest {
+    fun `explicit SOCKS upstream rejects missing stored wrappers and accepts a single profile`() = runTest {
         val missing = config(proxy = true).copy(
             chainBeanBlobs = listOf(byteArrayOf()),
             chainProfileIds = listOf(17L),
@@ -440,7 +464,13 @@ class SingboxSessionStorageRecoveryTest {
         val configs = mutableListOf<String>()
         every { process.startProxyMode(any(), capture(configs), any()) } returns Unit
         try {
-            val result = engine.start(missing, Upstream.Socks5("127.0.0.1", 9999))
+            assertEquals(
+                StartResult.Failure("chain unavailable"),
+                engine.start(missing, Upstream.Socks5("127.0.0.1", 9999)),
+            )
+            assertTrue(connections.isEmpty())
+            assertTrue(configs.isEmpty())
+            val result = engine.start(config(proxy = true), Upstream.Socks5("127.0.0.1", 9999))
             assertTrue(assertIs<StartResult.Success>(result).socksPort > 0)
             val outbounds = JSONObject(configs.single()).getJSONArray("outbounds")
             val byTag = (0 until outbounds.length()).map(outbounds::getJSONObject).associateBy { it.getString("tag") }

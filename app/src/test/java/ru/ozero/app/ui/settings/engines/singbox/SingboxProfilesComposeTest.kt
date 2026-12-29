@@ -10,7 +10,6 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.isDialog
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasParent
 import androidx.compose.ui.test.hasSetTextAction
@@ -82,7 +81,7 @@ abstract class SingboxProfilesComposeFixture {
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SingboxProfilesComposeTest : SingboxProfilesComposeFixture() {
     @Test
-    fun `only the saved unavailable step stays removable when the catalogue is empty`() {
+    fun `unnamed and named unavailable steps stay removable when the catalogue is empty`() {
         render(
             state.value.copy(
                 chainProfileIds = listOf(99L, 2L),
@@ -90,15 +89,19 @@ class SingboxProfilesComposeTest : SingboxProfilesComposeFixture() {
             ),
         )
         compose.onNodeWithText("Berlin").assertIsDisplayed()
+        compose.onNodeWithText(app.getString(R.string.singbox_chain_step, 1)).assertIsDisplayed()
+        compose.onNodeWithText("99").assertDoesNotExist()
         compose.onNodeWithTag("singbox_chain_add").assertIsNotEnabled()
         val remove = compose.onAllNodesWithContentDescription(app.getString(R.string.singbox_chain_remove))
-        remove.assertCountEquals(1)
+        remove.assertCountEquals(2)
         remove[0].performClick()
+        verify(exactly = 1) { model.onChainProfileRemove(99L) }
+        remove[1].performClick()
         verify(exactly = 1) { model.onChainProfileRemove(2L) }
     }
 
     @Test
-    fun `chain excludes active and missing entries and offers only unused profiles`() {
+    fun `chain shows missing entries and excludes active profile while offering unused profiles`() {
         val active = profile(1, "Active")
         val first = profile(2, "First")
         val second = profile(3, "Second")
@@ -114,10 +117,10 @@ class SingboxProfilesComposeTest : SingboxProfilesComposeFixture() {
         compose.onNodeWithText(app.getString(R.string.singbox_current_server, active.name)).assertIsDisplayed()
         compose.onNodeWithText(app.getString(R.string.singbox_chain_step, 1)).assertIsDisplayed()
         compose.onNodeWithText(app.getString(R.string.singbox_chain_step, 2)).assertIsDisplayed()
-        compose.onNodeWithText(app.getString(R.string.singbox_chain_step, 3)).assertDoesNotExist()
+        compose.onNodeWithText(app.getString(R.string.singbox_chain_step, 3)).assertIsDisplayed()
         val remove = compose.onAllNodesWithContentDescription(app.getString(R.string.singbox_chain_remove))
-        remove.assertCountEquals(2)
-        remove[1].performClick()
+        remove.assertCountEquals(3)
+        remove[2].performClick()
         verify(exactly = 1) { model.onChainProfileRemove(second.id) }
 
         val add = compose.onNodeWithTag("singbox_chain_add")
@@ -330,6 +333,7 @@ class SingboxProfilesComposeTest : SingboxProfilesComposeFixture() {
         }
         render(state.value.copy(groups = groups, expandedGroupId = 1, groupRefreshErrors = mapOf(1L to "dns")))
         cases.forEachIndexed { index, (_, resource) ->
+            compose.onNode(hasScrollAction()).performScrollToNode(hasTestTag("singbox-group-auto-${groups[index].id}"))
             compose.onNodeWithText(
                 app.getString(
                     R.string.singbox_group_status_error_after_update,
@@ -339,6 +343,7 @@ class SingboxProfilesComposeTest : SingboxProfilesComposeFixture() {
                 ),
             ).assertExists()
         }
+        compose.onNode(hasScrollAction()).performScrollToNode(hasTestTag("singbox-group-auto-1"))
         compose.onNodeWithText(
             app.getString(R.string.singbox_refresh_error, app.getString(R.string.singbox_refresh_error_dns)),
         ).assertExists()
@@ -417,16 +422,18 @@ class SingboxProfilesComposeTest : SingboxProfilesComposeFixture() {
                 chainProfileIds = ids,
             ),
         )
-        // Each step has up, down and remove in that order. The final action is Add.
-        val controls = compose.onAllNodes(hasClickAction() and hasAnyAncestor(hasScrollAction()))
-        controls.assertCountEquals(10)
-        controls[0].assertIsNotEnabled()
-        controls[7].assertIsNotEnabled()
-        controls[9].assertIsNotEnabled()
-        controls[3].assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        val firstUp = compose.onNodeWithTag("android-singbox-chain-${first.id}-up")
+        val middleUp = compose.onNodeWithTag("android-singbox-chain-${middle.id}-up")
+        val middleDown = compose.onNodeWithTag("android-singbox-chain-${middle.id}-down")
+        val lastDown = compose.onNodeWithTag("android-singbox-chain-${last.id}-down")
+        firstUp.assertIsNotEnabled()
+        lastDown.assertIsNotEnabled()
+        compose.onNodeWithTag("singbox_chain_add").assertIsNotEnabled()
+        compose.onAllNodesWithContentDescription(app.getString(R.string.singbox_chain_remove)).assertCountEquals(3)
+        middleUp.assertIsEnabled().performClick()
         verify(exactly = 1) { model.onChainProfileMove(middle.id, -1) }
         update { copy(chainProfileIds = listOf(middle.id, first.id, last.id)) }
-        controls[1].assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        middleDown.assertIsEnabled().performClick()
         verify(exactly = 1) { model.onChainProfileMove(middle.id, 1) }
         verify(exactly = 0) { model.onChainProfileRemove(any()) }
         update { copy(chainProfileIds = ids, groups = listOf(group), selectedProfileId = middle.id) }
@@ -448,17 +455,16 @@ class SingboxProfilesComposeTest : SingboxProfilesComposeFixture() {
                 isPinging = setOf(group.id),
             ),
         )
-        val controls = compose.onAllNodes(hasClickAction() and hasParent(hasText(group.name)))
+        val cancel = compose.onNodeWithTag("singbox-group-cancel-${group.id}")
         val network = app.getString(R.string.singbox_refresh_error_network)
         val error = compose.onNodeWithText(app.getString(R.string.singbox_refresh_error, network))
         error.assertExists()
-        controls.assertCountEquals(2)
-        controls[0].performSemanticsAction(SemanticsActions.OnClick)
+        cancel.assertIsEnabled().performClick()
         verify(exactly = 1) { model.onCancel(refresh = true) }
         verify(exactly = 0) { model.onCancel(ping = true) }
         update { copy(isRefreshing = emptySet(), pendingProfileIds = setOf(cached.id)) }
         compose.onNodeWithText("0 ms").assertDoesNotExist()
-        controls[0].performSemanticsAction(SemanticsActions.OnClick)
+        cancel.assertIsEnabled().performClick()
         verify(exactly = 1) { model.onCancel(ping = true) }
         update {
             copy(

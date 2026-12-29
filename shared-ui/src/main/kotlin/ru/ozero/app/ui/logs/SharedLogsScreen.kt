@@ -132,37 +132,44 @@ private fun LogsTopBar(
     menu: String?,
     setMenu: (String?) -> Unit,
 ) {
-    TopAppBar(
-        title = { Text(labels.title) },
-        navigationIcon = {
-            IconButton(onClick = onBack, modifier = Modifier.testTag("logs_back")) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = labels.back)
+    val actionsContent: @Composable () -> Unit = {
+        Box {
+            TextButton(onClick = { setMenu("copy") }, modifier = Modifier.testTag("logs_copy_menu")) {
+                Text(labels.copy)
             }
-        },
-        actions = {
-            Box {
-                TextButton(onClick = { setMenu("copy") }, modifier = Modifier.testTag("logs_copy_menu")) {
-                    Text(labels.copy)
-                }
-                LogExportMenu(menu == "copy", "copy", { setMenu(null) }) {
-                    setMenu(null)
-                    actions.onCopy(it)
-                }
+            LogExportMenu(menu == "copy", "copy", { setMenu(null) }) {
+                setMenu(null)
+                actions.onCopy(it)
             }
-            Box {
-                IconButton(onClick = { setMenu("share") }, modifier = Modifier.testTag("logs_share_menu")) {
-                    Icon(Icons.Default.Share, contentDescription = labels.share)
-                }
-                LogExportMenu(menu == "share", "share", { setMenu(null) }) {
-                    setMenu(null)
-                    actions.onShare(it)
-                }
+        }
+        Box {
+            IconButton(onClick = { setMenu("share") }, modifier = Modifier.testTag("logs_share_menu")) {
+                Icon(Icons.Default.Share, contentDescription = labels.share)
             }
-            IconButton(onClick = actions.onClear, modifier = Modifier.testTag("logs_clear_top")) {
-                Icon(Icons.Default.Delete, contentDescription = labels.clear)
+            LogExportMenu(menu == "share", "share", { setMenu(null) }) {
+                setMenu(null)
+                actions.onShare(it)
             }
-        },
-    )
+        }
+        IconButton(onClick = actions.onClear, modifier = Modifier.testTag("logs_clear_top")) {
+            Icon(Icons.Default.Delete, contentDescription = labels.clear)
+        }
+    }
+    Column {
+        val separateActions = LocalDensity.current.fontScale > 1f
+        TopAppBar(
+            title = { Text(labels.title) },
+            navigationIcon = {
+                IconButton(onClick = onBack, modifier = Modifier.testTag("logs_back")) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = labels.back)
+                }
+            },
+            actions = { if (!separateActions) actionsContent() },
+        )
+        if (separateActions) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { actionsContent() }
+        }
+    }
 }
 
 @Composable
@@ -240,32 +247,14 @@ private fun <T> LogsPanel(
 
 @Composable
 private fun LogsFooter(labels: SharedLogsLabels, onClear: () -> Unit, onShare: () -> Unit) {
-    Row(
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            labels.count,
-            style = MaterialTheme.typography.labelSmall,
-            color = OzeroPalette.Text3,
-            fontFamily = FontFamily.Monospace,
-            modifier = Modifier.weight(1f),
-        )
-        TextButton(
-            onClick = onShare,
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-            modifier = Modifier.testTag("logs_export_footer"),
-        ) {
-            Text(labels.export, style = MaterialTheme.typography.labelSmall, color = OzeroPalette.Text2)
-        }
-        TextButton(
-            onClick = onClear,
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-            modifier = Modifier.testTag("logs_clear_footer"),
-        ) {
-            Text(labels.clear, style = MaterialTheme.typography.labelSmall, color = OzeroPalette.StateDanger)
-        }
-    }
+    SharedLogFooter(
+        state = LogFooterState(labels.count, labels.export, labels.clear),
+        actions = LogFooterActions(onShare, onClear),
+        colors = logColors,
+        dangerColor = OzeroPalette.StateDanger,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        tags = LogFooterTags("logs_export_footer", "logs_clear_footer"),
+    )
 }
 
 @Composable

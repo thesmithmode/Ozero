@@ -92,10 +92,12 @@ class TorSessionTest {
                 val greeting = executor.submit<ByteArray> { serveListenerReply(server, reply, ready) }
                 assertTrue(ready.await(5, TimeUnit.SECONDS), "listener handler did not start")
                 val session = TorSession()
-                session.start(LocalProxyBean().apply {
-                    protocol = "tor"
-                    serverPort = server.localPort
-                })
+                session.start(
+                    LocalProxyBean().apply {
+                        protocol = "tor"
+                        serverPort = server.localPort
+                    },
+                )
                 assertEquals(expected, session.isReady())
                 assertTrue(greeting.get(5, TimeUnit.SECONDS).contentEquals(byteArrayOf(5, 1, 0)))
                 session.stop()
@@ -119,10 +121,12 @@ class TorSessionTest {
     fun `closed listener is not ready and cannot verify a route`() = runTest {
         val server = ServerSocket(0, 1, java.net.InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
         val session = TorSession()
-        session.start(LocalProxyBean().apply {
-            protocol = "tor"
-            serverPort = server.localPort
-        })
+        session.start(
+            LocalProxyBean().apply {
+                protocol = "tor"
+                serverPort = server.localPort
+            },
+        )
         server.close()
         assertFalse(session.isReady())
         assertFalse(session.verifyRoute(session.port))

@@ -240,5 +240,4 @@ class SingboxRuntimeConfigFingerprintTest : RuntimeConfigRestartObserverFixture(
 
         assertEquals(3L, connectedProfileIds.last())
     }
-
 }

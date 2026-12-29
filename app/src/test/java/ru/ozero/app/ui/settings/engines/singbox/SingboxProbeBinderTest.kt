@@ -54,10 +54,11 @@ class SingboxProbeBinderTest {
     private val testing = mutableListOf<Boolean>()
     private val flags = Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT
     private val dao = mockk<ProxyProfileDao>()
+    private val runtimeProbe = SingboxServiceProfileProbe(context)
     private val service = SingboxProbeService(
         dao,
         mockk<DataStore<Preferences>> { every { data } returns flowOf(emptyPreferences()) },
-        context,
+        runtimeProbe,
         mockk<SettingsRepository> { every { settings } returns flowOf(SettingsModel.DEFAULT) },
     )
 
@@ -78,10 +79,6 @@ class SingboxProbeBinderTest {
         }
     }
 
-    private val runtimeProbe by lazy {
-        service.javaClass.getDeclaredField("profileProbe").apply { isAccessible = true }
-            .get(service) as SingboxProfileProbe
-    }
     private val settings = SingboxProfileProbeSettings(3_000, listOf("1.1.1.1"), ipv6Enabled = true)
 
     private fun candidate(id: Int) = VLESSBean().apply {

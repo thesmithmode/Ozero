@@ -110,7 +110,9 @@ class StartSequenceChainSafetyTest : StartSequenceFixture() {
                 assertTrue(upstream.startedConfigs.isEmpty())
                 coVerify(exactly = 0) { singbox.start(any(), any()) }
                 assertTrue(fixture.stopRequested.get())
-                verify(exactly = 1) { fixture.engineWatchdog.handleEngineFailure(EngineId.SINGBOX, "chain unavailable") }
+                verify(exactly = 1) {
+                    fixture.engineWatchdog.handleEngineFailure(EngineId.SINGBOX, "chain unavailable")
+                }
             }
         }
     }

@@ -182,7 +182,6 @@ internal suspend fun singboxRuntimeFingerprint(
     val hasIncompleteSelection = selectedProfileId != null && fingerprint.selectedProfile == null
     val hasIncompleteChain = fingerprint.chainProfiles.any { it.profile == null }
     val pinnedMissing = hasIncompleteSelection &&
-        selectedProfileId != null &&
         prefs[ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY] == selectedProfileId
     return fingerprint.takeUnless { (hasIncompleteSelection || hasIncompleteChain) && !pinnedMissing }
 }

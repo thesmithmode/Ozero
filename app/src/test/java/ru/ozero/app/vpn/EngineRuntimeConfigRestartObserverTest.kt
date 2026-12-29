@@ -171,5 +171,4 @@ class EngineRuntimeConfigRestartObserverTest : RuntimeConfigRestartObserverFixtu
 
         assertEquals(listOf("fptn changed"), restarts)
     }
-
 }

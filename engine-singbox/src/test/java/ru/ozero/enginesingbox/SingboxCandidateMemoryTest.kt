@@ -75,6 +75,24 @@ class SingboxCandidateMemoryTest {
     }
 
     @Test
+    fun `removed profile cannot retain success or failure from an in flight probe`() {
+        for (successful in listOf(true, false)) {
+            if (!successful) {
+                val previous = memory.begin(false)
+                val known = requireNotNull(memory.startProbe(previous, second))
+                memory.success(known, false, second)
+                memory.cancel(previous)
+            }
+            val session = memory.begin(false)
+            val probe = requireNotNull(memory.startProbe(session, second))
+            if (successful) memory.success(probe, false, null) else memory.failure(probe, false, null)
+            memory.cancel(session)
+            val expected = if (successful) first else second
+            assertEquals(listOf(expected), memory.prioritize(listOf(first, second), 1, false))
+        }
+    }
+
+    @Test
     fun `ambiguous network cannot prioritize a remembered server`() {
         val session = memory.begin(false)
         val probe = requireNotNull(memory.startProbe(session, second))

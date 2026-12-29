@@ -23,7 +23,8 @@ class TrafficModeTranslationParityTest {
         assertEquals(qualifiers.keys, LocaleApplier.SUPPORTED_TAGS.filter { it.isNotBlank() }.toSet())
         val desktop = File(root, "desktop/src/main/kotlin/ru/ozero/desktop/settings/DesktopStrings.kt").readText()
         val declaration = desktop.lineSequence().first { "val SUPPORTED_TAGS:" in it }
-        val tags = Regex("\"([^\"]+)\"").findAll(declaration).map { it.groupValues[1] }.toSet()
+        val tags = Regex("\"([^\"]*)\"").findAll(declaration)
+            .map { it.groupValues[1] }.filter { it.isNotBlank() }.toSet()
         assertEquals(qualifiers.keys, tags)
     }
 

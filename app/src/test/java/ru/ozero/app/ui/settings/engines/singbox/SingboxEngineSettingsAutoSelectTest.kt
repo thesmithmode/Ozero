@@ -131,7 +131,9 @@ class SingboxEngineSettingsAutoSelectTest {
 
         override fun getAllFlow(): Flow<List<ProxyChainStep>> = chainStepsFlow
         override suspend fun getAll(): List<ProxyChainStep> = chainStepsFlow.value
-        override fun getEditorStepsFlow() = chainStepsFlow.map { steps -> steps.map { ChainEditorStep(it.profileId, null) } }
+        override fun getEditorStepsFlow() = chainStepsFlow.map { steps ->
+            steps.map { ChainEditorStep(it.profileId, null) }
+        }
         override suspend fun deleteUnusedReferences() = Unit
         override suspend fun deleteSteps() {
             chainStepsFlow.value = emptyList()

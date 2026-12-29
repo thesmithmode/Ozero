@@ -569,7 +569,7 @@ private fun SingboxMainGroupItem(
                 if (!group.refreshing || canCancelRefresh) {
                     IconButton(
                         onClick = if (group.refreshing) actions.cancelRefresh else actions.cancelPing,
-                        modifier = Modifier.size(36.dp),
+                        modifier = Modifier.size(36.dp).testTag("singbox-group-cancel-${group.id}"),
                     ) {
                         Icon(Icons.Default.Close, contentDescription = null)
                     }

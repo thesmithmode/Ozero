@@ -17,7 +17,6 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -88,7 +87,7 @@ class LogComparisonScreenshotTest {
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "logs-route-360.png") }
         routes = emptyList()
         compose.checkRouteFilterReset()
-        compose.onNodeWithTag(LogsScreenTestTags.filterChip("ERROR")).performScrollTo().performClick()
+        compose.onNodeWithTag(LogsScreenTestTags.filterChip("ERROR")).assertIsDisplayed().performClick()
         compose.onNodeWithText("comparison info").assertDoesNotExist()
         compose.onNodeWithText(safe).assertIsDisplayed()
         compose.onNodeWithTag(LogsScreenTestTags.CLEAR_FOOTER).performClick()

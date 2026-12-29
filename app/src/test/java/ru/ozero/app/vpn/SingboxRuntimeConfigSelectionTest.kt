@@ -203,5 +203,4 @@ class SingboxRuntimeConfigSelectionTest : RuntimeConfigRestartObserverFixture() 
 
         assertNotEquals(baseline, anyProfileChanged)
     }
-
 }

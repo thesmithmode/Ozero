@@ -313,5 +313,4 @@ class RuntimeConfigProviderObservationTest : RuntimeConfigRestartObserverFixture
         assertTrue(diSources.contains("EngineRuntimeConfigProvider"))
         assertTrue(diSources.contains("override val adoptedBaselineFrom = null"))
     }
-
 }

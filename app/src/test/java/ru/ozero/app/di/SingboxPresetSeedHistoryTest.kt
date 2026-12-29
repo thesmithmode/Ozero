@@ -18,7 +18,10 @@ class SingboxPresetSeedHistoryTest {
     fun `trusted catalog is loaded once for multiple records`() = runBlocking {
         val catalog = listOf("https://first.example/sub", "https://second.example/sub")
         var reads = 0
-        val history = SingboxPresetSeedHistory(MemoryStore()) { reads++; catalog }
+        val history = SingboxPresetSeedHistory(MemoryStore()) {
+            reads++
+            catalog
+        }
         history.remember(requireNotNull(BuiltinSubscriptionPolicy.key(catalog[0], catalog)))
         history.remember(requireNotNull(BuiltinSubscriptionPolicy.key(catalog[1], catalog)))
         assertEquals(1, reads)

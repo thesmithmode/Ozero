@@ -263,5 +263,4 @@ class FptnRuntimeConfigReplayTest : RuntimeConfigRestartObserverFixture() {
 
         assertEquals(listOf("fptn changed"), restarts)
     }
-
 }
