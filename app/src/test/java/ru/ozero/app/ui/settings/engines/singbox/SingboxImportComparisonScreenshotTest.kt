@@ -2,6 +2,7 @@ package ru.ozero.app.ui.settings.engines.singbox
 
 import android.app.Application
 import android.view.View
+import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import androidx.test.espresso.AppNotIdleException
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -34,6 +36,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowDialog
 import ru.ozero.app.ui.saveComparisonScreenshot
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.singboxroom.entity.SubscriptionGroup
@@ -84,7 +87,12 @@ class SingboxImportComparisonScreenshotTest {
         compose.mainClock.autoAdvance = false
         compose.onNodeWithText("Add subscription").performClick()
         compose.mainClock.advanceTimeBy(300)
-        compose.onNodeWithText("New subscription").assertIsDisplayed()
+        try {
+            compose.onNodeWithText("New subscription").assertIsDisplayed()
+        } catch (failure: AppNotIdleException) {
+            addIdleDiagnostic(failure, state.value)
+            throw failure
+        }
         compose.onNodeWithTag("singbox_add_group_confirm").assertIsEnabled()
         saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "subscription-empty-dialog")
         compose.onNodeWithTag("singbox_add_group_name").performTextInput("Fixture")
@@ -143,5 +151,38 @@ class SingboxImportComparisonScreenshotTest {
         compose.onNodeWithText("Refresh error: network error").assertIsDisplayed()
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-failed-group-360.png") }
+    }
+
+    private fun addIdleDiagnostic(failure: AppNotIdleException, state: SingboxSettingsUiState) {
+        if (System.getenv("GITHUB_ACTIONS") != "true") return
+        try {
+            val details = compose.runOnUiThread {
+                val dialog = ShadowDialog.getLatestDialog()
+                val window = dialog?.window
+                val roots = listOfNotNull(compose.activity.window.decorView, window?.decorView)
+                buildString {
+                    append("subscription idle diagnostic: menu=${state.showAddMenu} dialog=${state.showAddGroupDialog}")
+                    append(" showing=${dialog?.isShowing} window=${window?.attributes?.width}x${window?.attributes?.height}")
+                    var remaining = 0
+                    fun record(node: View, depth: Int) {
+                        if (remaining-- <= 0) return
+                        append("\n${" ".repeat(depth)}${node.javaClass.simpleName}")
+                        append(" size=${node.width}x${node.height} measured=${node.measuredWidth}x${node.measuredHeight}")
+                        append(" layoutRequested=${node.isLayoutRequested} attached=${node.isAttachedToWindow}")
+                        if (node is ViewGroup && depth < 8) {
+                            for (i in 0 until minOf(node.childCount, 16)) record(node.getChildAt(i), depth + 1)
+                        }
+                    }
+                    roots.forEachIndexed { index, root ->
+                        append("\nroot[$index]")
+                        remaining = 32
+                        record(root, 0)
+                    }
+                }
+            }
+            failure.addSuppressed(AssertionError(details))
+        } catch (diagnosticFailure: Throwable) {
+            failure.addSuppressed(AssertionError("Idle diagnostic failed: ${diagnosticFailure.javaClass.name}"))
+        }
     }
 }
