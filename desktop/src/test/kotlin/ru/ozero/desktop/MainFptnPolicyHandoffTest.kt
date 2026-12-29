@@ -122,7 +122,7 @@ internal class MainFptnPolicyHandoffTest : MainOrchestrationFixture() {
         savePolicy("masque", "opera", "singbox")
         // Reject ownership before any of the secondary target factories can run.
         assertTrue(runtime.stopAndClose())
-        verifyFailure("Другое переключение уже выполняется.")
+        verifyFailure("Протокол не запустился: состояние сеанса изменилось.")
     }
 
     @Test
