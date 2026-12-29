@@ -1,0 +1,16 @@
+<resources>
+    <string name="routing_feedback_load">تعذر تحميل قواعد التوجيه.</string>
+    <string name="routing_feedback_change">رُفض تغيير قواعد التوجيه.</string>
+    <string name="routing_feedback_empty">أضف قائمة أو نطاقًا أو عنوانًا أو عملية واحدة على الأقل لتفعيل المجموعة.</string>
+    <string name="routing_feedback_json">JSON غير صالح. تحقق من الصياغة وأعد الاستيراد.</string>
+    <string name="routing_feedback_version">إصدار JSON غير مدعوم.</string>
+    <string name="routing_feedback_domains">يجب أن تكون النطاقات بالتنسيق القياسي.</string>
+    <string name="routing_feedback_suffix">تحقق من لواحق النطاقات.</string>
+    <string name="routing_feedback_domain">تحقق من اسم النطاق.</string>
+    <string name="routing_feedback_cidr">تحقق من عناوين IP والشبكات الفرعية.</string>
+    <string name="routing_feedback_keyword">يجب ألا تحتوي الكلمات المفتاحية على مسافات.</string>
+    <string name="routing_feedback_regex">تحقق من التعبير النمطي للنطاق.</string>
+    <string name="routing_feedback_process">أدخل اسم ملف العملية.</string>
+    <string name="routing_feedback_path">أدخل المسار المطلق للعملية.</string>
+    <string name="routing_direct_unavailable">المسار المباشر غير متاح في Windows: يسمح مفتاح قطع الاتصال بمرور البيانات عبر VPN فقط.</string>
+</resources>

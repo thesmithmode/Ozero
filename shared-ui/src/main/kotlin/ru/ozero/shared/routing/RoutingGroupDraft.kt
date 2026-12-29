@@ -41,11 +41,13 @@ data class RoutingGroupDraft(
     fun toggleRuleSet(id: String): RoutingGroupDraft =
         copy(ruleSets = if (id in ruleSets) ruleSets - id else ruleSets + id)
 
-    fun saveRemoteRuleSet(previousId: String?, id: String, url: String, kind: RuleSetKind): RoutingGroupDraft {
+    fun saveRemoteRuleSet(
+        previousId: String?, id: String, url: String, kind: RuleSetKind, languageTag: String = "ru",
+    ): RoutingGroupDraft {
         val cleanId = id.trim()
         val cleanUrl = url.trim()
-        validateRemoteAddress(cleanId, cleanUrl)
-        val index = validateRemotePosition(previousId, cleanId)
+        validateRemoteAddress(cleanId, cleanUrl, languageTag)
+        val index = validateRemotePosition(previousId, cleanId, languageTag)
         val entry = RemoteRuleSet(cleanId, cleanUrl, kind)
         val entries = remoteRuleSets.toMutableList()
         if (index < 0) entries.add(entry) else entries[index] = entry
@@ -57,25 +59,27 @@ data class RoutingGroupDraft(
         return copy(remoteRuleSets = entries, remoteRuleSetIds = selected)
     }
 
-    private fun validateRemoteAddress(cleanId: String, cleanUrl: String) {
+    private fun validateRemoteAddress(cleanId: String, cleanUrl: String, languageTag: String) {
         if (!RoutingModelRules.isIdentifier(cleanId)) {
             throw RoutingDraftFailure(
-                "ID должен содержать до 128 букв латиницы, цифр, точек, дефисов или подчёркиваний.",
+                routingEditorText("remote_error_id", languageTag),
             )
         }
         if (!isSafeRuleSetUrl(cleanUrl)) {
-            throw RoutingDraftFailure("Укажите HTTPS URL без учётных данных и фрагмента.")
+            throw RoutingDraftFailure(routingEditorText("remote_error_url", languageTag))
         }
     }
 
-    private fun validateRemotePosition(previousId: String?, cleanId: String): Int {
+    private fun validateRemotePosition(previousId: String?, cleanId: String, languageTag: String): Int {
         val index = remoteRuleSets.indexOfFirst { it.id == previousId }
-        if (previousId != null && index < 0) throw RoutingDraftFailure("Список правил больше не существует.")
+        if (previousId != null && index < 0) {
+            throw RoutingDraftFailure(routingEditorText("remote_error_missing", languageTag))
+        }
         if (remoteRuleSets.any { it.id == cleanId && it.id != previousId }) {
-            throw RoutingDraftFailure("Список с таким ID уже существует.")
+            throw RoutingDraftFailure(routingEditorText("remote_error_duplicate", languageTag))
         }
         if (previousId == null && remoteRuleSets.size >= RoutingModelRules.MAX_VALUES) {
-            throw RoutingDraftFailure("Достигнут предел числа списков правил.")
+            throw RoutingDraftFailure(routingEditorText("remote_error_limit", languageTag))
         }
         return index
     }
@@ -103,34 +107,36 @@ data class RoutingGroupDraft(
             (uri.port == -1 || uri.port in 1..65535)
     }
 
-    /** Builds the group; throws [IllegalArgumentException] with a Russian message identifying the field. */
-    fun toGroup(creating: Boolean = false): RoutingGroup {
-        val trimmedName = validatedName()
-        val action = routingAction()
+    /** Builds the group; throws [IllegalArgumentException] with a localized message identifying the field. */
+    fun toGroup(creating: Boolean = false, languageTag: String = "ru"): RoutingGroup {
+        val trimmedName = validatedName(languageTag)
+        val action = routingAction(languageTag)
         val portLines = RoutingGroupOps.lines(ports)
-        val singlePorts = parseSinglePorts(portLines)
+        val singlePorts = parseSinglePorts(portLines, languageTag)
         val sources = original.sources.copy(
             ruleSets = original.sources.ruleSets.filter { it in ruleSets } +
                 (ruleSets - original.sources.ruleSets.toSet()).sorted(),
             remoteRuleSets = remoteRuleSets.filter { it.id in remoteRuleSetIds },
-            domains = canonical(domains, "домен", RoutingConfigCodec::canonicalDomain),
+            domains = canonical(
+                domains, routingEditorText("invalid_domain", languageTag), RoutingConfigCodec::canonicalDomain,
+            ),
             domainSuffixes = canonical(
                 domainSuffixes,
-                "суффикс домена",
+                routingEditorText("invalid_suffix", languageTag),
                 RoutingConfigCodec::canonicalDomain,
             ),
             domainKeywords = RoutingGroupOps.lines(domainKeywords).distinct(),
             domainRegexes = RoutingGroupOps.lines(domainRegexes).distinct(),
             ipCidrs = canonical(
                 ipCidrs,
-                "IP-адрес или подсеть",
+                routingEditorText("invalid_cidr", languageTag),
                 RoutingConfigCodec::canonicalCidr,
             ),
             ports = singlePorts.distinct(),
             portRanges = portLines.filter { ':' in it }.distinct(),
             processNames = RoutingGroupOps.lines(processNames).distinct(),
             processPaths = RoutingGroupOps.lines(processPaths).distinct(),
-            userIds = parseUserIds(),
+            userIds = parseUserIds(languageTag),
             networks = original.sources.networks.filter { it in networks } +
                 RoutingNetwork.values().filter { it in networks && it !in original.sources.networks },
             protocols = original.sources.protocols.filter { it in protocols } +
@@ -149,33 +155,33 @@ data class RoutingGroupDraft(
         return group
     }
 
-    private fun validatedName(): String = name.trim().ifEmpty {
-        throw RoutingDraftFailure("Введите название группы.")
+    private fun validatedName(languageTag: String): String = name.trim().ifEmpty {
+        throw RoutingDraftFailure(routingEditorText("group_name_required", languageTag))
     }
 
-    private fun routingAction(): RoutingGroupAction = when (actionKind) {
+    private fun routingAction(languageTag: String): RoutingGroupAction = when (actionKind) {
         RoutingGroupActionKind.ENGINE -> RoutingGroupAction.engine(
-            engineId ?: throw RoutingDraftFailure("Выберите движок."),
+            engineId ?: throw RoutingDraftFailure(routingEditorText("engine_required", languageTag)),
         )
         RoutingGroupActionKind.AUTO -> RoutingGroupAction.Auto
         RoutingGroupActionKind.DIRECT -> RoutingGroupAction.Direct
         RoutingGroupActionKind.BLOCK -> RoutingGroupAction.Block
     }
 
-    private fun parseSinglePorts(lines: List<String>): List<Int> =
+    private fun parseSinglePorts(lines: List<String>, languageTag: String): List<Int> =
         lines.filter { ':' !in it }.map { line ->
             line.toIntOrNull()?.takeIf { it in 1..65535 }
-                ?: throw RoutingDraftFailure("Проверьте порт. Допустимы значения от 1 до 65535.")
+                ?: throw RoutingDraftFailure(routingEditorText("invalid_port", languageTag))
         }
 
-    private fun parseUserIds(): List<Int> =
+    private fun parseUserIds(languageTag: String): List<Int> =
         RoutingGroupOps.lines(userIds).map { line ->
             line.toIntOrNull()?.takeIf { it >= 0 }
-                ?: throw RoutingDraftFailure("Проверьте UID пользователя.")
+                ?: throw RoutingDraftFailure(routingEditorText("invalid_uid", languageTag))
         }.distinct()
 
-    private fun canonical(text: String, what: String, normalize: (String) -> String?): List<String> =
+    private fun canonical(text: String, error: String, normalize: (String) -> String?): List<String> =
         RoutingGroupOps.lines(text).map {
-            normalize(it) ?: throw RoutingDraftFailure("Проверьте поле «$what».")
+            normalize(it) ?: throw RoutingDraftFailure(error)
         }.distinct()
 }

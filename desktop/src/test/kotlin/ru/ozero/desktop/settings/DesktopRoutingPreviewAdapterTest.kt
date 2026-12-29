@@ -16,6 +16,18 @@ import ru.ozero.shared.routingui.RuleSetEntry
 import ru.ozero.shared.routingui.RuleSetKind
 
 class DesktopRoutingPreviewAdapterTest {
+    @Test
+    fun `preview uses the selected language for invalid domains and default actions`() {
+        val config = RoutingConfig(finalAction = RoutingGroupAction.Block, privateDirect = false)
+        assertEquals(
+            "Enter a valid domain without a page URL or IP address.",
+            desktopRoutingPreviewMessage(config, "192.0.2.1", checker, "en"),
+        )
+        assertEquals(
+            "No group matched → default route: Block",
+            desktopRoutingPreviewMessage(config, "example.org", checker, "en"),
+        )
+    }
     private val files = object : RoutingRuleSetFiles {
         override fun catalogPath(entry: RuleSetEntry): String? =
             if (entry.id == "geosite:telegram") "/lists/telegram.srs" else null

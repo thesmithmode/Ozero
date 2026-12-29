@@ -1,0 +1,16 @@
+<resources>
+    <string name="routing_feedback_load">ルーティングルールを読み込めませんでした。</string>
+    <string name="routing_feedback_change">ルーティングルールの変更が拒否されました。</string>
+    <string name="routing_feedback_empty">グループを有効にするには、リスト、ドメイン、アドレス、プロセスを少なくとも一つ追加してください。</string>
+    <string name="routing_feedback_json">JSON が無効です。構文を確認して再度インポートしてください。</string>
+    <string name="routing_feedback_version">この JSON のバージョンには対応していません。</string>
+    <string name="routing_feedback_domains">ドメインは正規形式にする必要があります。</string>
+    <string name="routing_feedback_suffix">ドメインのサフィックスを確認してください。</string>
+    <string name="routing_feedback_domain">ドメイン名を確認してください。</string>
+    <string name="routing_feedback_cidr">IP アドレスとサブネットを確認してください。</string>
+    <string name="routing_feedback_keyword">キーワードに空白を含めることはできません。</string>
+    <string name="routing_feedback_regex">ドメインの正規表現を確認してください。</string>
+    <string name="routing_feedback_process">プロセスのファイル名を入力してください。</string>
+    <string name="routing_feedback_path">プロセスの絶対パスを入力してください。</string>
+    <string name="routing_direct_unavailable">Windows では直接ルートを利用できません。キルスイッチは VPN 経由の通信のみを許可します。</string>
+</resources>

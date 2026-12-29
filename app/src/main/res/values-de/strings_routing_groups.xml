@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="routing_group_edit">Bearbeiten</string>
+    <string name="routing_groups_heading">Regelgruppen</string>
+    <string name="routing_groups_add">Gruppe hinzufügen</string>
+    <string name="routing_groups_priority">Priorität %1$d</string>
+    <string name="routing_groups_unsupported">Die Bedingungen oder die Engine sind auf diesem Gerät nicht verfügbar. Bearbeite oder lösche die Gruppe.</string>
+    <string name="routing_group_editor_title">Regelgruppe</string>
+    <string name="routing_group_name">Gruppenname</string>
+    <string name="routing_group_action">Aktion</string>
+</resources>

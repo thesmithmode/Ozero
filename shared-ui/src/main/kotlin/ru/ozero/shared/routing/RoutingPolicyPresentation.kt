@@ -5,16 +5,22 @@ import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupActionKind
 
 /** Describes the requested DNS preference before the compiler applies its safety checks. */
-fun routingDnsPreferenceLabel(mode: RoutingDnsMode, action: RoutingGroupActionKind, directAllowed: Boolean): String {
+fun routingDnsPreferenceLabel(
+    mode: RoutingDnsMode,
+    action: RoutingGroupActionKind,
+    directAllowed: Boolean,
+    languageTag: String = "ru",
+): String {
     val direct = mode == RoutingDnsMode.DIRECT ||
         (mode == RoutingDnsMode.AUTO && action == RoutingGroupActionKind.DIRECT)
-    return when {
-        direct && !directAllowed -> "DNS через VPN, прямой DNS недоступен"
-        mode == RoutingDnsMode.AUTO && direct -> "Авто: прямой DNS"
-        mode == RoutingDnsMode.AUTO -> "Авто: через VPN"
-        direct -> "Прямой DNS"
-        else -> "Через VPN"
+    val key = when {
+        direct && !directAllowed -> "dns_restricted"
+        mode == RoutingDnsMode.AUTO && direct -> "dns_auto_direct"
+        mode == RoutingDnsMode.AUTO -> "dns_auto_tunnel"
+        direct -> "dns_direct"
+        else -> "dns_tunnel"
     }
+    return routingEditorText(key, languageTag)
 }
 
 /** Counts selector values consistently in the Android and desktop group lists. */

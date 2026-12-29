@@ -3,11 +3,13 @@ import re
 import unittest
 from functools import lru_cache
 from pathlib import Path
+from visual_copy_guard import require_no_similar_copy
 
 ROOT = Path(__file__).resolve().parents[2]
 ANDROID = 'app/src/main/java/ru/ozero/app/ui/'
 DESKTOP = 'desktop/src/main/kotlin/ru/ozero/desktop/'
 SHARED = 'shared-ui/src/main/kotlin/ru/ozero/app/ui/'
+ROUTING_OWNER = 'shared-ui/src/main/kotlin/ru/ozero/shared/routing/RoutingPolicyScreen.kt'
 
 
 def clean(source):
@@ -423,11 +425,39 @@ def require_no_copy(sources, symbol, owner):
             raise AssertionError(f'{symbol}: duplicated body in {path}')
 
 
+def require_shared_renderer(sources, symbol, owner):
+    require_owner(sources, symbol, owner)
+    require_no_copy(sources, symbol, owner)
+    if owner != ROUTING_OWNER and symbol not in ('WarpProfileScreen', 'WarpEditScreen', 'MasqueScreenContent'):
+        sources = {path: source for path, source in sources.items()
+                   if path == owner or path.startswith(('app/src/main/', 'desktop/src/main/'))}
+    require_no_similar_copy(sources, symbol, owner)
+
+
 def read(path):
     return (ROOT / path).read_text(encoding='utf-8')
 
 
 class SharedRoutes(unittest.TestCase):
+    def test_warp_renderers_reject_renamed_modified_copies(self):
+        for symbol, filename in (
+            ('WarpProfileScreen', 'WarpProfileScreen.kt'),
+            ('WarpEditScreen', 'WarpEditScreen.kt'),
+            ('MasqueScreenContent', 'MasqueScreenContent.kt'),
+        ):
+            owner = SHARED + 'settings/engines/' + filename
+            source = read(owner)
+            renamed = source.replace('fun ' + symbol + '(', 'fun AlternateWarp(', 1)
+            start, end = body_span(renamed, 'AlternateWarp')
+            original_body = renamed[start:end]
+            changed_body = re.sub(r'\bModifier\b', 'AlternateModifier', original_body, count=1)
+            self.assertNotEqual(source, renamed)
+            self.assertNotEqual(original_body, changed_body)
+            copy = renamed[:start] + changed_body + renamed[end:]
+            for root in (ANDROID, DESKTOP, SHARED):
+                with self.subTest(symbol=symbol, root=root), self.assertRaises(AssertionError):
+                    require_shared_renderer({owner: source, root + 'AlternateWarp.kt': copy}, symbol, owner)
+
     def test_about_has_no_platform_content_or_visual_slots(self):
         def check_adapter(source, function, allowed):
             require_root_renderer(source, function, 'SharedAboutScreen', allowed)
@@ -922,6 +952,7 @@ class SharedRoutes(unittest.TestCase):
                   'SettingsNetworkContent': 'settings/SettingsNetworkSecurityContent.kt',
                   'SettingsSecurityContent': 'settings/SettingsNetworkSecurityContent.kt',
                   'WarpProfileScreen': 'settings/engines/WarpProfileScreen.kt',
+                  'WarpEditScreen': 'settings/engines/WarpEditScreen.kt',
                   'GfVpnSettingsContent': 'settings/engines/GfVpnMainScreen.kt',
                   'UrnetworkSettingsScreen': 'settings/engines/UrnetworkSettingsScreen.kt',
                   'UrnetworkReadyContent': 'settings/engines/UrnetworkLocationScreen.kt',
@@ -935,11 +966,11 @@ class SharedRoutes(unittest.TestCase):
             for platform in ('app/src/main/', 'desktop/src/main/', 'shared-ui/src/main/')
             for source in (ROOT / platform).rglob('*.kt')
         }
-        for symbol, path in owners.items():
+        owners = {symbol: SHARED + path for symbol, path in owners.items()}
+        owners['RoutingPolicyScreen'] = ROUTING_OWNER
+        for symbol, owner in owners.items():
             with self.subTest(symbol=symbol):
-                owner = SHARED + path
-                require_no_copy(sources, symbol, owner)
-                require_owner(sources, symbol, owner)
+                require_shared_renderer(sources, symbol, owner)
                 for platform in (ANDROID, DESKTOP, SHARED):
                     duplicate = dict(sources)
                     duplicate[platform + 'ContractDuplicate.kt'] = '@Composable fun ' + symbol + '() {}'

@@ -20,7 +20,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import ru.ozero.shared.routing.RoutingConfigCodec
+import ru.ozero.shared.routing.RoutingImportConfirmation
 import ru.ozero.shared.routing.RoutingTransferDialog
+import ru.ozero.shared.routing.routingEditorText
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroupActionKind
 
@@ -73,8 +75,10 @@ internal fun canApplyRoutingImport(enabled: Boolean, current: RoutingConfig?, pr
 internal fun AndroidRoutingPolicyTransfer(
     config: RoutingConfig?,
     enabled: Boolean,
+    languageTag: String = "ru",
     onImport: (RoutingConfig) -> Unit,
 ) {
+    fun text(key: String) = routingEditorText(key, languageTag)
     var importing by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<RoutingImportError?>(null) }
@@ -100,9 +104,9 @@ internal fun AndroidRoutingPolicyTransfer(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Перенос правил", style = MaterialTheme.typography.titleMedium)
+        Text(text("transfer"), style = MaterialTheme.typography.titleMedium)
         Text(
-            "JSON может содержать частные домены и адреса списков. Проверяйте его перед ручным копированием.",
+            text("transfer_warning"),
             style = MaterialTheme.typography.bodySmall,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -114,14 +118,15 @@ internal fun AndroidRoutingPolicyTransfer(
                     export = null
                 },
                 enabled = enabled,
-            ) { Text(if (importing) "Закрыть" else "Импорт") }
+            ) { Text(text(if (importing) "close" else "import")) }
             TextButton(onClick = { exportWarning = true }, enabled = enabled && config != null) {
-                Text("Экспорт")
+                Text(text("export"))
             }
         }
         if (importing) {
             RoutingTransferImportFields(
                 input = input,
+                languageTag = languageTag,
                 error = error,
                 enabled = enabled,
                 onInputChange = { value ->
@@ -142,16 +147,17 @@ internal fun AndroidRoutingPolicyTransfer(
         }
         export?.let { json ->
             SelectionContainer { Text(json, style = MaterialTheme.typography.bodySmall) }
-            TextButton(onClick = { export = null }) { Text("Скрыть экспорт") }
+            TextButton(onClick = { export = null }) { Text(text("export_hide")) }
         }
-        if (exportFailed) Text("Не удалось подготовить экспорт.", color = MaterialTheme.colorScheme.error)
+        if (exportFailed) Text(text("export_failed"), color = MaterialTheme.colorScheme.error)
     }
 
     if (exportWarning) {
         RoutingTransferDialog(
-            title = "Показать JSON правил?",
-            message = "JSON может содержать частные данные. Копирование выполняется вручную.",
-            confirmLabel = "Показать",
+            title = text("export_title"),
+            message = text("export_warning"),
+            confirmLabel = text("export_show"),
+            cancelLabel = text("cancel"),
             enabled = enabled && config != null,
             onDismiss = { exportWarning = false },
             onConfirm = {
@@ -171,13 +177,12 @@ internal fun AndroidRoutingPolicyTransfer(
         )
     }
     pending?.let { candidate ->
-        AndroidRoutingImportConfirmation(
-            candidate = candidate,
-            config = config,
-            enabled = enabled,
+        RoutingImportConfirmation(
+            languageTag = languageTag,
+            enabled = canApplyRoutingImport(enabled, config, candidate.previous),
             onDismiss = { pending = null },
-            onImport = {
-                onImport(it)
+            onConfirm = {
+                onImport(candidate.next)
                 importing = false
                 input = ""
                 error = null
@@ -188,31 +193,8 @@ internal fun AndroidRoutingPolicyTransfer(
 }
 
 @Composable
-private fun AndroidRoutingImportConfirmation(
-    candidate: PendingRoutingImport,
-    config: RoutingConfig?,
-    enabled: Boolean,
-    onDismiss: () -> Unit,
-    onImport: (RoutingConfig) -> Unit,
-) {
-    val canApply = canApplyRoutingImport(enabled, config, candidate.previous)
-    RoutingTransferDialog(
-        title = "Заменить текущую политику?",
-        message = if (canApply) {
-            "Все группы, маршрут по умолчанию и настройки DNS будут заменены. " +
-                "Несохранённые изменения редактора будут потеряны."
-        } else {
-            "Политика изменилась или редактирование недоступно. Закройте окно и проверьте импорт заново."
-        },
-        confirmLabel = "Заменить",
-        enabled = canApply,
-        onDismiss = onDismiss,
-        onConfirm = { if (canApply) onImport(candidate.next) },
-    )
-}
-
-@Composable
 private fun RoutingTransferImportFields(
+    languageTag: String,
     input: String,
     error: RoutingImportError?,
     enabled: Boolean,
@@ -222,25 +204,26 @@ private fun RoutingTransferImportFields(
     OutlinedTextField(
         value = input,
         onValueChange = onInputChange,
-        label = { Text("Вставьте JSON правил") },
+        label = { Text(routingEditorText("paste", languageTag)) },
         modifier = Modifier.fillMaxWidth(),
         minLines = 4,
         enabled = enabled,
     )
     error?.let { reason ->
         Text(
-            when (reason) {
-                RoutingImportError.TOO_LARGE -> "JSON превышает допустимый размер."
-                RoutingImportError.INVALID -> "Некорректный или неподдерживаемый формат JSON."
-                RoutingImportError.UNSUPPORTED ->
-                    "Политика содержит неподдерживаемый движок или настольные условия. " +
-                        "Правила по пакетам требуют Android 10 или новее."
-            },
+            routingEditorText(
+                when (reason) {
+                    RoutingImportError.TOO_LARGE -> "json_size"
+                    RoutingImportError.INVALID -> "json_invalid"
+                    RoutingImportError.UNSUPPORTED -> "json_unsupported"
+                },
+                languageTag,
+            ),
             color = MaterialTheme.colorScheme.error,
         )
     }
     Button(
         onClick = onCheck,
         enabled = enabled && input.isNotBlank() && error != RoutingImportError.TOO_LARGE,
-    ) { Text("Проверить импорт") }
+    ) { Text(routingEditorText("check", languageTag)) }
 }

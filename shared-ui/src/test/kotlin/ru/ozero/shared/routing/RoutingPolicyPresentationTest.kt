@@ -15,6 +15,10 @@ class RoutingPolicyPresentationTest {
     @Test
     fun `automatic DNS reflects the action and direct routing restrictions`() {
         assertEquals(
+            "DNS via VPN, direct DNS unavailable",
+            routingDnsPreferenceLabel(RoutingDnsMode.AUTO, RoutingGroupActionKind.DIRECT, false, "en"),
+        )
+        assertEquals(
             "Авто: прямой DNS",
             routingDnsPreferenceLabel(RoutingDnsMode.AUTO, RoutingGroupActionKind.DIRECT, true),
         )

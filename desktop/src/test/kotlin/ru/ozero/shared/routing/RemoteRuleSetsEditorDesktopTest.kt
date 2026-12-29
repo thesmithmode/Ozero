@@ -43,7 +43,7 @@ internal class RemoteRuleSetsEditorDesktopTest {
         setContent {
             MaterialTheme {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    RemoteRuleSetsEditor(draft, form, { form = it }, { draft = it })
+                    RemoteRuleSetsEditor(draft, form, "ru", { form = it }, { draft = it })
                 }
             }
         }
@@ -75,5 +75,33 @@ internal class RemoteRuleSetsEditorDesktopTest {
             assertTrue(draft.remoteRuleSetIds.isEmpty())
             assertEquals("example.org", draft.domains)
         }
+    }
+
+    @Test
+    fun `group editor passes selected language to remote list form and validation`() = runComposeUiTest {
+        var draft by mutableStateOf(
+            RoutingGroupDraft(RoutingGroup("group", "Group", true, RoutingGroupAction.Block, RoutingGroupSources())),
+        )
+        setContent {
+            MaterialTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    RoutingGroupEditor(
+                        draft = draft,
+                        availableEngineIds = emptyList(),
+                        directAllowed = true,
+                        onDraftChange = { draft = it },
+                        onCancel = {},
+                        onSave = {},
+                        languageTag = "en",
+                    )
+                }
+            }
+        }
+        onNodeWithText("Custom rule sets").performScrollTo().assertExists()
+        onNodeWithText("Add HTTPS list").performScrollTo().performClick()
+        onNodeWithText("IP subnets").performScrollTo().assertExists()
+        onNodeWithText("Apply list").performScrollTo().performClick()
+        onNodeWithText("ID must contain at most 128 Latin letters, digits, dots, hyphens or underscores.")
+            .performScrollTo().assertExists()
     }
 }

@@ -97,10 +97,10 @@ class DesktopSplitTunnelScreenTest {
         val mode = mutableStateOf(DesktopSplitTunnelMode.ALL)
         show(state, mode)
         onNodeWithText("Все приложения").assertExists()
-        onNodeWithTag("split_tunnel_bypass_lan").assertIsOff().performClick().assertIsOn()
+        onNodeWithTag("split_tunnel_bypass_lan").performScrollTo().assertIsOff().performClick().assertIsOn()
         assertEquals(DesktopSplitTunnelMode.BYPASS_LAN, mode.value)
         onNodeWithText("Все приложения").assertExists()
-        onNodeWithTag("split_tunnel_bypass_lan").performClick().assertIsOff()
+        onNodeWithTag("split_tunnel_bypass_lan").performScrollTo().performClick().assertIsOff()
         assertEquals(DesktopSplitTunnelMode.ALL, mode.value)
     }
 
@@ -117,7 +117,8 @@ class DesktopSplitTunnelScreenTest {
         val final = scroll.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
         assertTrue(final.value() > 0f)
         assertEquals(final.maxValue(), final.value(), 0.1f)
-        onNodeWithText("Сохранённые изменения правил применятся при следующем подключении.").assertExists()
+        onNodeWithText("Сохранённые изменения правил применятся при следующем подключении.").assertDoesNotExist()
+        onNodeWithTag(ru.ozero.shared.routingui.RoutingPolicyEditorTags.EXPORT).assertExists()
     }
 
     @Test
@@ -144,7 +145,7 @@ class DesktopSplitTunnelScreenTest {
         show(state)
         fun edit(id: String) {
             onNode(
-                hasText("Изменить") and hasClickAction() and
+                hasText("Редактировать") and hasClickAction() and
                     hasAnyAncestor(hasTestTag(DesktopRoutingScreenTags.GROUP + id)),
             )
                 .performScrollTo().performClick()
@@ -190,7 +191,7 @@ class DesktopSplitTunnelScreenTest {
         store().saveConfig(RoutingConfig(groups = listOf(group)))
         show(DesktopRoutingEditorState(store(), "Linux"))
         onNode(
-            hasText("Изменить") and hasClickAction() and
+            hasText("Редактировать") and hasClickAction() and
                 hasAnyAncestor(hasTestTag(DesktopRoutingScreenTags.GROUP + group.id)),
         )
             .performScrollTo().performClick()

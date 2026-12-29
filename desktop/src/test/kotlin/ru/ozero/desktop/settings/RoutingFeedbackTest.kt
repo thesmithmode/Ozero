@@ -14,6 +14,47 @@ class RoutingFeedbackTest {
     lateinit var root: Path
 
     @Test
+    fun `direct route warning uses the selected language`() {
+        val warning = DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE
+        assertEquals(warning, routingFeedbackText(warning, "ru"))
+        assertEquals(
+            "On Windows, a direct route is unavailable: the kill switch allows traffic only through VPN.",
+            routingFeedbackText(warning, "en"),
+        )
+        for (language in DesktopStrings.SUPPORTED_TAGS.filter { it.isNotEmpty() && it != "ru" }) {
+            assertTrue(routingFeedbackText(warning, language).isNotBlank())
+            assertFalse(routingFeedbackText(warning, language) == warning)
+        }
+    }
+
+    @Test
+    fun `routing failures use translated feedback for every supported language`() {
+        val messages = listOf(
+            DesktopRoutingEditorState.LOAD_FAILED, DesktopRoutingEditorState.SAVE_FAILED,
+            DesktopRoutingEditorState.INVALID_CHANGE, DesktopRoutingEditorState.EMPTY_GROUP_MESSAGE,
+        ) + listOf(
+            "Routing policy JSON is invalid", "Routing policy version is unsupported",
+            "Routing policy JSON exceeds the size limit", "Domains must be canonical",
+            "Domain suffixes must be canonical", "Domain selector is invalid",
+            "IP networks must be canonical CIDR prefixes", "Domain keywords must not contain whitespace",
+            "Domain regex is invalid", "Process names must be file names", "Process paths must be absolute",
+        ).map { routingFailureMessage(IllegalArgumentException(it), DesktopRoutingEditorState.INVALID_CHANGE) }
+        for (message in messages) {
+            assertEquals(message, routingFeedbackText(message, "ru"))
+            for (language in DesktopStrings.SUPPORTED_TAGS.filter { it.isNotEmpty() && it != "ru" }) {
+                val translated = routingFeedbackText(message, language)
+                assertTrue(translated.isNotBlank())
+                assertFalse(translated == message)
+            }
+        }
+        val keys = listOf("load", "change", "empty", "json", "version", "domains", "suffix", "domain", "cidr", "keyword", "regex", "process", "path")
+            .map { "routing_feedback_$it" } + listOf("routing_direct_unavailable", "routing_region_save_failed")
+        for (language in DesktopStrings.SUPPORTED_TAGS.filter(String::isNotEmpty)) {
+            for (key in keys) assertTrue(DesktopStrings.getExact(key, language).isNotBlank())
+        }
+    }
+
+    @Test
     fun `invalid import is safe and a corrected import clears the error`() {
         val file = root.resolve("policy.json")
         val state = DesktopRoutingEditorState(DesktopRoutingPolicyStore(file), "Linux")

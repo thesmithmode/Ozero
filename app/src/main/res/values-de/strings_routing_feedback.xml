@@ -1,0 +1,16 @@
+<resources>
+    <string name="routing_feedback_load">Routingregeln konnten nicht geladen werden.</string>
+    <string name="routing_feedback_change">Die Änderung der Routingregeln wurde abgelehnt.</string>
+    <string name="routing_feedback_empty">Füge mindestens eine Liste, Domain, Adresse oder einen Prozess hinzu, um die Gruppe zu aktivieren.</string>
+    <string name="routing_feedback_json">Ungültiges JSON. Prüfe die Syntax und importiere erneut.</string>
+    <string name="routing_feedback_version">Die JSON-Version wird nicht unterstützt.</string>
+    <string name="routing_feedback_domains">Domains müssen im kanonischen Format vorliegen.</string>
+    <string name="routing_feedback_suffix">Prüfe die Domain-Suffixe.</string>
+    <string name="routing_feedback_domain">Prüfe den Domainnamen.</string>
+    <string name="routing_feedback_cidr">Prüfe IP-Adressen und Subnetze.</string>
+    <string name="routing_feedback_keyword">Schlüsselwörter dürfen keine Leerzeichen enthalten.</string>
+    <string name="routing_feedback_regex">Prüfe den regulären Ausdruck der Domain.</string>
+    <string name="routing_feedback_process">Gib den Dateinamen des Prozesses ein.</string>
+    <string name="routing_feedback_path">Gib den absoluten Pfad des Prozesses ein.</string>
+    <string name="routing_direct_unavailable">Unter Windows ist eine direkte Route nicht verfügbar: Der Kill Switch lässt Datenverkehr nur über VPN zu.</string>
+</resources>

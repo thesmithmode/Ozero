@@ -186,6 +186,31 @@ internal fun routingFailureMessage(failure: Throwable, fallback: String): String
         else -> fallback
     }
 
+internal fun routingFeedbackText(message: String, languageTag: String): String = when (message) {
+    DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE -> DesktopStrings.get("routing_direct_unavailable", languageTag)
+    DesktopRoutingEditorState.SAVE_FAILED -> DesktopStrings.get("routing_region_save_failed", languageTag)
+    "JSON превышает допустимый размер." -> ru.ozero.shared.routing.routingEditorText("json_size", languageTag)
+    else -> {
+        val key = when (message) {
+            DesktopRoutingEditorState.LOAD_FAILED -> "load"
+            DesktopRoutingEditorState.INVALID_CHANGE -> "change"
+            DesktopRoutingEditorState.EMPTY_GROUP_MESSAGE -> "empty"
+            "Некорректный JSON. Проверьте синтаксис и повторите импорт." -> "json"
+            "Версия JSON не поддерживается." -> "version"
+            "Домены должны быть в каноническом формате." -> "domains"
+            "Проверьте суффиксы доменов." -> "suffix"
+            "Проверьте доменное имя." -> "domain"
+            "Проверьте IP-адреса и подсети." -> "cidr"
+            "Ключевые слова не должны содержать пробелы." -> "keyword"
+            "Проверьте регулярное выражение домена." -> "regex"
+            "Укажите имя файла процесса." -> "process"
+            "Укажите абсолютный путь к процессу." -> "path"
+            else -> null
+        }
+        if (key == null) message else DesktopStrings.get("routing_feedback_$key", languageTag)
+    }
+}
+
 internal fun DesktopRoutingEditorState.checkPlatform(next: RoutingConfig) {
     if (directAllowed) return
     val direct = next.finalAction.kind == RoutingGroupActionKind.DIRECT ||

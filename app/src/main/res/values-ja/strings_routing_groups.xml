@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="routing_group_edit">編集</string>
+    <string name="routing_groups_heading">ルールグループ</string>
+    <string name="routing_groups_add">グループを追加</string>
+    <string name="routing_groups_priority">優先度 %1$d</string>
+    <string name="routing_groups_unsupported">この端末では条件またはエンジンを利用できません。グループを編集または削除してください。</string>
+    <string name="routing_group_editor_title">ルールグループ</string>
+    <string name="routing_group_name">グループ名</string>
+    <string name="routing_group_action">アクション</string>
+</resources>

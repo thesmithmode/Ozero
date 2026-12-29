@@ -78,7 +78,9 @@ class DesktopAppSplitTunnelSaveRecoveryTest {
                 try {
                     Files.createDirectory(settingsFile)
                     Files.writeString(settingsFile.resolve("blocker"), "prevent replacement")
-                    onNodeWithTag(bypassLanTag).performClick()
+                    val firstToggle = onNodeWithTag(bypassLanTag)
+                    scrollToTarget(splitTunnelScroll, DESKTOP_SPLIT_TUNNEL_SCROLL_TAG, firstToggle)
+                    firstToggle.performClick()
                     settle()
                     val saveError = onNodeWithText("Не удалось сохранить режим раздельного туннелирования.")
                     scrollToTarget(splitTunnelScroll, DESKTOP_SPLIT_TUNNEL_SCROLL_TAG, saveError)

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="routing_group_edit">संपादित करें</string>
+    <string name="routing_groups_heading">नियम समूह</string>
+    <string name="routing_groups_add">समूह जोड़ें</string>
+    <string name="routing_groups_priority">प्राथमिकता %1$d</string>
+    <string name="routing_groups_unsupported">इस डिवाइस पर शर्तें या इंजन उपलब्ध नहीं हैं। समूह संपादित करें या हटाएँ।</string>
+    <string name="routing_group_editor_title">नियम समूह</string>
+    <string name="routing_group_name">समूह का नाम</string>
+    <string name="routing_group_action">कार्रवाई</string>
+</resources>

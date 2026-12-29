@@ -1,0 +1,16 @@
+<resources>
+    <string name="routing_feedback_load">Не удалось загрузить правила маршрутизации.</string>
+    <string name="routing_feedback_change">Изменение правил маршрутизации отклонено.</string>
+    <string name="routing_feedback_empty">Добавьте в группу хотя бы один список, домен, адрес или процесс, чтобы включить её.</string>
+    <string name="routing_feedback_json">Некорректный JSON. Проверьте синтаксис и повторите импорт.</string>
+    <string name="routing_feedback_version">Версия JSON не поддерживается.</string>
+    <string name="routing_feedback_domains">Домены должны быть в каноническом формате.</string>
+    <string name="routing_feedback_suffix">Проверьте суффиксы доменов.</string>
+    <string name="routing_feedback_domain">Проверьте доменное имя.</string>
+    <string name="routing_feedback_cidr">Проверьте IP-адреса и подсети.</string>
+    <string name="routing_feedback_keyword">Ключевые слова не должны содержать пробелы.</string>
+    <string name="routing_feedback_regex">Проверьте регулярное выражение домена.</string>
+    <string name="routing_feedback_process">Укажите имя файла процесса.</string>
+    <string name="routing_feedback_path">Укажите абсолютный путь к процессу.</string>
+    <string name="routing_direct_unavailable">На Windows прямой маршрут недоступен: kill switch пропускает трафик только через VPN.</string>
+</resources>

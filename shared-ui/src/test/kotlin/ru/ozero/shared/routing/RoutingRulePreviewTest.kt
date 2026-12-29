@@ -13,6 +13,18 @@ import ru.ozero.shared.routingui.RoutingNetwork
 import ru.ozero.shared.routingui.RuleSetKind
 
 class RoutingRulePreviewTest {
+    @Test
+    fun `preview messages use selected language and retain match details`() {
+        assertEquals(
+            "Enter a valid domain without a page URL or IP address.",
+            routingRulePreviewMessage(RoutingRulePreviewResult.InvalidDomain, "en"),
+        )
+        val matched = group("example", RoutingGroupSources(domains = listOf("example.org")), RoutingGroupAction.Block)
+        assertEquals(
+            "First match: 1. example → Block",
+            routingRulePreviewMessage(RoutingRulePreviewResult.Match(matched, 1), "en"),
+        )
+    }
     private fun group(
         id: String,
         sources: RoutingGroupSources,

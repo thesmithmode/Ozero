@@ -245,14 +245,14 @@ class DesktopRoutingScreenTest {
         onNode(hasText(text) and hasClickAction() and hasAnyAncestor(hasTestTag(tag)))
 
     @Test
-    fun `Windows explains why Russia preset is unavailable`() = runComposeUiTest {
+    fun `Windows keeps Russia preset unavailable without an extra explanation`() = runComposeUiTest {
         val state = DesktopRoutingEditorState(store(), "Windows 11")
         show(state)
 
-        onNodeWithText("Пресет «Россия»").assertIsNotEnabled()
+        onNodeWithText("Россия").assertIsNotEnabled()
         onNodeWithText(
             "В Windows пресет недоступен: прямой трафик нельзя безопасно привязать к физическому адаптеру.",
-        ).assertExists()
+        ).assertDoesNotExist()
         onNodeWithTag("routing_region_selector.open").performScrollTo().performClick()
         onNodeWithText(DesktopStrings.get("routing_region_windows_effect", "ru")).assertExists()
         onNodeWithTag("routing_region_selector.cancel").performScrollTo().performClick()
@@ -261,14 +261,16 @@ class DesktopRoutingScreenTest {
     }
 
     @Test
-    fun `routing screen hides DNS selector and preserves the saved provider`() = runComposeUiTest {
+    fun `routing screen preserves saved DNS and allows returning to engine DNS`() = runComposeUiTest {
         val provider = ru.ozero.shared.routingui.DnsProvider.GOOGLE
         store().saveConfig(RoutingConfig(dnsProvider = provider))
         val state = DesktopRoutingEditorState(store(), "Linux")
         show(state)
-        onNodeWithTag("routing_dns_provider_google").assertDoesNotExist()
+        onNodeWithTag("routing_dns_provider_google").performScrollTo().assertIsSelected()
         assertTrue(state.setPrivateDirect(false))
         assertEquals(provider, store().loadConfig().dnsProvider)
+        onNodeWithTag("routing_dns_provider_engine").performScrollTo().performClick().assertIsSelected()
+        assertEquals(ru.ozero.shared.routingui.DnsProvider.ENGINE, store().loadConfig().dnsProvider)
     }
 
     @Test
@@ -302,10 +304,10 @@ class DesktopRoutingScreenTest {
         val state = DesktopRoutingEditorState(store(), "Linux")
         show(state)
         onNodeWithText("Движок Opera · протоколов: 1").assertExists()
-        inside(DesktopRoutingScreenTags.GROUP + group.id, "Изменить").performScrollTo().performClick()
+        inside(DesktopRoutingScreenTags.GROUP + group.id, "Редактировать").performScrollTo().performClick()
         waitForIdle()
         inside(DesktopRoutingScreenTags.EDITOR, "Движок Opera").assertIsSelected()
-        field("Название").performScrollTo().performTextReplacement("Renamed")
+        field("Название группы").performScrollTo().performTextReplacement("Renamed")
         onNodeWithText("Сохранить").performScrollTo().performClick()
         waitForIdle()
         assertEquals(group.copy(name = "Renamed"), store().loadConfig().groups.single())
@@ -318,7 +320,7 @@ class DesktopRoutingScreenTest {
         val original = state.config
         show(state)
         onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performScrollTo().performClick()
-        field("Название").performScrollTo().performTextReplacement("Draft")
+        field("Название группы").performScrollTo().performTextReplacement("Draft")
         assertEquals(original, store().loadConfig())
         onNodeWithText("Отмена").performScrollTo().performClick()
         waitForIdle()
@@ -336,18 +338,17 @@ class DesktopRoutingScreenTest {
         val state = DesktopRoutingEditorState(store(), "Linux")
         show(state)
         val groupTag = DesktopRoutingScreenTags.GROUP + group.id
-        inside(groupTag, "Изменить").performScrollTo().performClick()
-        field("Название").performScrollTo().performTextReplacement("Черновик")
-        onNodeWithTag("desktop_routing_edit_groups").performScrollTo().performClick()
-        inside(groupTag, "Изменить").performScrollTo().performClick()
-        field("Название").assertTextContains("Черновик")
+        inside(groupTag, "Редактировать").performScrollTo().performClick()
+        field("Название группы").performScrollTo().performTextReplacement("Черновик")
+        inside(groupTag, "Редактировать").performScrollTo().performClick()
+        field("Название группы").assertTextContains("Черновик")
         onNodeWithTag(DesktopRoutingScreenTags.GROUP_SWITCH + group.id).performScrollTo().performClick()
         onNodeWithText("Сохранить").performScrollTo().performClick()
         onNodeWithText("Группа была изменена. Откройте её заново.").performScrollTo().assertExists()
         assertEquals(group.copy(enabled = false), store().loadConfig().groups.single())
-        inside(groupTag, "Изменить").performScrollTo().performClick()
-        field("Название").assertTextContains("Исходная")
-        field("Название").performScrollTo().performTextReplacement("Новое")
+        inside(groupTag, "Редактировать").performScrollTo().performClick()
+        field("Название группы").assertTextContains("Исходная")
+        field("Название группы").performScrollTo().performTextReplacement("Новое")
         onNodeWithText("Сохранить").performScrollTo().performClick()
         waitForIdle()
         assertEquals(group.copy(name = "Новое", enabled = false), store().loadConfig().groups.single())
@@ -362,7 +363,7 @@ class DesktopRoutingScreenTest {
         store().saveConfig(RoutingConfig(groups = listOf(group)))
         val state = DesktopRoutingEditorState(store(), "Linux")
         show(state, processes = (0..40).map { DesktopRunningProcess("app$it", "/opt/app$it") })
-        inside(DesktopRoutingScreenTags.GROUP + group.id, "Изменить").performScrollTo().performClick()
+        inside(DesktopRoutingScreenTags.GROUP + group.id, "Редактировать").performScrollTo().performClick()
         onNodeWithText("Выбрать из запущенных процессов").performScrollTo().performClick()
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Поиск процесса").fetchSemanticsNodes().isNotEmpty() }
         field("Поиск процесса").performScrollTo().performTextReplacement("app0")
@@ -386,7 +387,7 @@ class DesktopRoutingScreenTest {
         store().saveConfig(RoutingConfig(groups = listOf(group), privateDirect = false))
         val state = DesktopRoutingEditorState(store(), "Linux")
         show(state)
-        inside(DesktopRoutingScreenTags.GROUP + group.id, "Изменить").performScrollTo().performClick()
+        inside(DesktopRoutingScreenTags.GROUP + group.id, "Редактировать").performScrollTo().performClick()
         onNodeWithText("TCP").performScrollTo().performClick()
         onNodeWithText("UDP").performScrollTo().performClick()
         onNodeWithText("TLS").performScrollTo().performClick()
@@ -417,7 +418,7 @@ class DesktopRoutingScreenTest {
         show(state)
         onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performScrollTo().performClick()
         waitForIdle()
-        field("Название").performScrollTo().performTextReplacement("Custom")
+        field("Название группы").performScrollTo().performTextReplacement("Custom")
         field("Ключевые слова в домене").performScrollTo().performTextReplacement("stream")
         field("Регулярные выражения").performScrollTo().performTextReplacement("^example")
         field("IP-адреса и подсети").performScrollTo().performTextReplacement("192.0.2.0/24")

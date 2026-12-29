@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -36,6 +37,8 @@ import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.desktopScreenTitle
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
+import ru.ozero.shared.routing.RoutingPolicyDefaults
+import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
@@ -45,6 +48,31 @@ import ru.ozero.shared.routingui.RoutingGroupSources
 class DesktopRoutingNarrowLayoutTest {
     @TempDir
     lateinit var root: Path
+
+    @Test
+    fun `locked defaults keep one disabled provider selector with its saved choice`() = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme(languageTag = "en") {
+                Column {
+                    RoutingPolicyDefaults(
+                        config = RoutingConfig(dnsProvider = DnsProvider.GOOGLE),
+                        engines = emptyList(),
+                        directAllowed = true,
+                        actionLabel = { it.kind.name },
+                        privateLabel = "LAN",
+                        onFinalAction = {},
+                        onDnsProvider = { error("Disabled provider changed") },
+                        onPrivateDirect = {},
+                        enabled = false,
+                        languageTag = "en",
+                    )
+                }
+            }
+        }
+        onNodeWithText("DNS provider").assertExists()
+        onNodeWithTag("routing_dns_provider_engine").assertIsNotEnabled()
+        onNodeWithTag("routing_dns_provider_google").assertIsSelected().assertIsNotEnabled()
+    }
 
     @Test
     fun `group actions leave room for names and opening editor scrolls into view`() = runComposeUiTest {
@@ -57,6 +85,8 @@ class DesktopRoutingNarrowLayoutTest {
         }
         store.saveConfig(RoutingConfig(groups = groups))
         val state = DesktopRoutingEditorState(store, "Linux")
+        var opened = 0
+        val preset = ru.ozero.enginewarp.DnsPresets.ALL.first()
         setContent {
             OzeroDesktopTheme(languageTag = "ru") {
                 Surface(
@@ -70,6 +100,8 @@ class DesktopRoutingNarrowLayoutTest {
                             DesktopRoutingChecker { _, _ -> error("Unexpected check") },
                             { emptyList() }, DesktopSplitTunnelMode.ALL, {}, {},
                             modifier = Modifier.weight(1f),
+                            dnsPresetId = preset.id,
+                            onOpenDns = { opened++ },
                         )
                     }
                 }
@@ -78,6 +110,10 @@ class DesktopRoutingNarrowLayoutTest {
         val viewport = onNodeWithTag("routing_360_capture").assertIsDisplayed()
         val viewportBounds = viewport.getUnclippedBoundsInRoot()
         assertEquals(360.dp, viewportBounds.right - viewportBounds.left)
+        onNodeWithText("Проверка условий и порядка групп", substring = true).assertDoesNotExist()
+        onNodeWithText("Маршрутизация").assertDoesNotExist()
+        onNodeWithTag("routing_dns_provider_engine").assertIsSelected()
+        onNodeWithText("DNS-провайдер").assertExists()
         val image = viewport.captureToImage()
         val pixels = IntArray(image.width * image.height)
         image.readPixels(pixels)
@@ -87,6 +123,12 @@ class DesktopRoutingNarrowLayoutTest {
         val directory = File("build/reports/ui-screens")
         directory.mkdirs()
         assertTrue(ImageIO.write(output, "png", directory.resolve("routing-360.png")))
+        onNodeWithText("DNS для TUN").performScrollTo().performClick()
+        assertEquals(1, opened)
+        onNodeWithTag("routing_dns_provider_google").performScrollTo().performClick().assertIsSelected()
+        onNodeWithText("DNS для TUN").assertDoesNotExist()
+        onNodeWithTag("routing_dns_provider_engine").performScrollTo().performClick().assertIsSelected()
+        onNodeWithText("DNS для TUN").assertExists()
         onNodeWithTag("routing_preset_russia").performScrollTo()
         val previewTop = onNodeWithTag(DesktopRoutingScreenTags.CHECK_INPUT).getUnclippedBoundsInRoot().top
         val presetTop = onNodeWithTag("routing_preset_russia").getUnclippedBoundsInRoot().top
@@ -95,14 +137,15 @@ class DesktopRoutingNarrowLayoutTest {
         val name = onNodeWithText(groups.first().name).fetchSemanticsNode().boundsInRoot
         assertTrue(name.width > 100, "Group name needs usable width")
         val firstGroup = hasTestTag(DesktopRoutingScreenTags.GROUP + groups.first().id)
-        val editFirst = onNode(hasText("Изменить") and hasAnyAncestor(firstGroup))
+        val editFirst = onNode(hasText("Редактировать") and hasAnyAncestor(firstGroup))
         editFirst.performScrollTo().performClick()
         mainClock.advanceTimeBy(2_000)
         onNode(hasSetTextAction() and hasText(groups.first().name)).assertIsDisplayed()
+        onNodeWithText("Значения одного типа", substring = true).assertDoesNotExist()
+        onNodeWithText("Прямой DNS применяется", substring = true).assertDoesNotExist()
         onNodeWithTag("routing_dns_mode_auto").performScrollTo().assertIsSelected()
         onNodeWithTag("routing_dns_mode_direct").performScrollTo().performClick().assertIsSelected()
         onNodeWithTag("routing_dns_mode_tunnel").performScrollTo().performClick().assertIsSelected()
-        onNodeWithTag("desktop_routing_edit_groups").performScrollTo().performClick()
         editFirst.performScrollTo().performClick()
         mainClock.advanceTimeBy(2_000)
         onNode(hasSetTextAction() and hasText(groups.first().name)).assertIsDisplayed()
@@ -125,6 +168,6 @@ class DesktopRoutingNarrowLayoutTest {
         }
         onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performScrollTo().performClick()
         mainClock.advanceTimeBy(2_000)
-        onNode(hasSetTextAction() and hasText("Название")).assertIsDisplayed()
+        onNode(hasSetTextAction() and hasText("Название группы")).assertIsDisplayed()
     }
 }

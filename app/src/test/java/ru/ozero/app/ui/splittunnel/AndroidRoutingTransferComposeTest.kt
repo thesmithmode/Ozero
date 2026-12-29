@@ -37,6 +37,24 @@ class AndroidRoutingTransferComposeTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
+    fun transferUsesSelectedLanguageForFieldsErrorsAndDialogs() {
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    AndroidRoutingPolicyTransfer(RoutingConfig(), true, languageTag = "en") {}
+                }
+            }
+        }
+        compose.onNodeWithText("Import").performScrollTo().performClick()
+        compose.onNodeWithText("Paste rules JSON").performScrollTo().performTextReplacement("oops")
+        compose.onNodeWithText("Check import").performScrollTo().performClick()
+        compose.onNodeWithText("Invalid or unsupported JSON format.").performScrollTo().assertExists()
+        compose.onNodeWithText("Export").performScrollTo().performClick()
+        compose.onNodeWithText("Show rules JSON?").assertExists()
+        compose.onNodeWithText("Cancel").performClick()
+    }
+
+    @Test
     fun rejectedOversizePasteKeepsThePolicyAndRequiresAValidReplacementBeforeImport() {
         val current = RoutingConfig()
         val next = current.copy(dnsProvider = DnsProvider.QUAD9)

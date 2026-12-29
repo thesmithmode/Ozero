@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="routing_group_edit">تعديل</string>
+    <string name="routing_groups_heading">مجموعات القواعد</string>
+    <string name="routing_groups_add">إضافة مجموعة</string>
+    <string name="routing_groups_priority">الأولوية %1$d</string>
+    <string name="routing_groups_unsupported">الشروط أو المحرك غير متاحة على هذا الجهاز. عدّل المجموعة أو احذفها.</string>
+    <string name="routing_group_editor_title">مجموعة القواعد</string>
+    <string name="routing_group_name">اسم المجموعة</string>
+    <string name="routing_group_action">الإجراء</string>
+</resources>

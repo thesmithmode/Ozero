@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="routing_group_edit">Edit</string>
+    <string name="routing_groups_heading">Rule groups</string>
+    <string name="routing_groups_add">Add group</string>
+    <string name="routing_groups_priority">Priority %1$d</string>
+    <string name="routing_groups_unsupported">The conditions or engine are unavailable on this device. Edit or delete the group.</string>
+    <string name="routing_group_editor_title">Rule group</string>
+    <string name="routing_group_name">Group name</string>
+    <string name="routing_group_action">Action</string>
+</resources>

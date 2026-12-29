@@ -50,7 +50,7 @@ internal class MainRoutingTargetsContentTest : MainAppContentFixture() {
             standalone.assertIsSelected()
             assertEquals(RoutingGroupAction.engine("singbox"), state.routingPolicyStore.loadConfig().finalAction)
             if (GraphicsEnvironment.isHeadless()) {
-                click("Экспортировать")
+                click("Экспорт")
                 onNodeWithText("Не удалось экспортировать правила маршрутизации.").assertExists()
                 assertEquals(state.routingEditor.config, state.routingPolicyStore.loadConfig())
             }

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -125,7 +126,8 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
                 "Локальные и специальные адреса обходят туннель. " +
                     "Для остальных действуют правила и маршрут по умолчанию.",
             )
-                .assertExists()
+                .assertDoesNotExist()
+            onNodeWithTag("split_tunnel_bypass_lan").assertIsOn()
             onNodeWithTag("split_tunnel_bypass_lan").performSemanticsAction(SemanticsActions.OnClick)
             settle()
             assertEquals(DesktopSplitTunnelMode.ALL, preferences.load().splitTunnelMode)

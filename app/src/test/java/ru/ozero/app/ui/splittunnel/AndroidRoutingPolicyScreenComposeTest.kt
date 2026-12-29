@@ -52,7 +52,7 @@ import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class, qualifiers = "w360dp-h800dp-mdpi")
+@Config(sdk = [34], application = Application::class, qualifiers = "ru-w360dp-h800dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AndroidRoutingPolicyScreenComposeTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -64,7 +64,6 @@ class AndroidRoutingPolicyScreenComposeTest {
         val config = RoutingConfig()
         val labels = RoutingRulePreviewLabels(
             title = "Проверка",
-            description = "Локальная проверка",
             input = "Домен",
             inputTag = "custom_preview_input",
             resultTag = "custom_preview_result",
@@ -81,6 +80,7 @@ class AndroidRoutingPolicyScreenComposeTest {
                 )
             }
         }
+        compose.onNodeWithText("Проверка условий и порядка групп", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Проверить").assertIsNotEnabled()
         compose.onNodeWithTag("custom_preview_input").performTextInput("example.org")
         compose.onNodeWithText("Проверить").performClick()

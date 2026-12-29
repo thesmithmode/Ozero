@@ -35,13 +35,14 @@ internal data class RemoteRuleSetForm(
 internal fun RemoteRuleSetsEditor(
     draft: RoutingGroupDraft,
     form: RemoteRuleSetForm?,
+    languageTag: String,
     onFormChange: (RemoteRuleSetForm?) -> Unit,
     onDraftChange: (RoutingGroupDraft) -> Unit,
 ) {
     var error by remember { mutableStateOf<String?>(null) }
-    Text("Пользовательские списки правил")
+    Text(routingEditorText("remote_title", languageTag))
     Text(
-        "HTTPS URL бинарного списка sing-box (.srs). Снимите отметку, чтобы не использовать список в группе.",
+        routingEditorText("remote_hint", languageTag),
         style = MaterialTheme.typography.bodySmall,
     )
     draft.remoteRuleSets.forEach { ruleSet ->
@@ -53,7 +54,7 @@ internal fun RemoteRuleSetsEditor(
                     enabled = form == null,
                     modifier = Modifier.testTag("routing_remote_list_${ruleSet.id}"),
                 )
-                Text("${ruleSet.id} · ${ruleSet.kind.title()}")
+                Text("${ruleSet.id} · ${ruleSet.kind.title(languageTag)}")
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(
@@ -62,11 +63,11 @@ internal fun RemoteRuleSetsEditor(
                         onFormChange(RemoteRuleSetForm(ruleSet.id, ruleSet.id, ruleSet.url, ruleSet.kind))
                     },
                     enabled = form == null,
-                ) { Text("Редактировать") }
+                ) { Text(routingEditorText("remote_edit", languageTag)) }
                 TextButton(
                     onClick = { onDraftChange(draft.removeRemoteRuleSet(ruleSet.id)) },
                     enabled = form == null,
-                ) { Text("Удалить") }
+                ) { Text(routingEditorText("remote_remove", languageTag)) }
             }
         }
     }
@@ -74,10 +75,10 @@ internal fun RemoteRuleSetsEditor(
         TextButton(onClick = {
             error = null
             onFormChange(RemoteRuleSetForm())
-        }) { Text("Добавить HTTPS список") }
+        }) { Text(routingEditorText("remote_add", languageTag)) }
         return
     }
-    RemoteRuleSetFields(form) {
+    RemoteRuleSetFields(form, languageTag) {
         error = null
         onFormChange(it)
     }
@@ -85,28 +86,28 @@ internal fun RemoteRuleSetsEditor(
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = {
             try {
-                val next = draft.saveRemoteRuleSet(form.previousId, form.id, form.url, form.kind)
+                val next = draft.saveRemoteRuleSet(form.previousId, form.id, form.url, form.kind, languageTag)
                 onDraftChange(next)
                 onFormChange(null)
                 error = null
             } catch (failure: RoutingDraftFailure) {
                 error = failure.message
             }
-        }) { Text("Применить список") }
+        }) { Text(routingEditorText("remote_apply", languageTag)) }
         TextButton(onClick = {
             error = null
             onFormChange(null)
-        }) { Text("Отмена списка") }
+        }) { Text(routingEditorText("remote_cancel", languageTag)) }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RemoteRuleSetFields(form: RemoteRuleSetForm, onChange: (RemoteRuleSetForm) -> Unit) {
+private fun RemoteRuleSetFields(form: RemoteRuleSetForm, languageTag: String, onChange: (RemoteRuleSetForm) -> Unit) {
     OutlinedTextField(
         value = form.id,
         onValueChange = { onChange(form.copy(id = it)) },
-        label = { Text("ID списка") },
+        label = { Text(routingEditorText("remote_id", languageTag)) },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
@@ -122,13 +123,16 @@ private fun RemoteRuleSetFields(form: RemoteRuleSetForm, onChange: (RemoteRuleSe
             FilterChip(
                 selected = kind == form.kind,
                 onClick = { onChange(form.copy(kind = kind)) },
-                label = { Text(kind.title()) },
+                label = { Text(kind.title(languageTag)) },
             )
         }
     }
 }
 
-private fun RuleSetKind.title(): String = when (this) {
-    RuleSetKind.DOMAIN -> "Домены"
-    RuleSetKind.IP -> "IP-подсети"
-}
+private fun RuleSetKind.title(languageTag: String): String = routingEditorText(
+    when (this) {
+        RuleSetKind.DOMAIN -> "remote_domain"
+        RuleSetKind.IP -> "remote_ip"
+    },
+    languageTag,
+)

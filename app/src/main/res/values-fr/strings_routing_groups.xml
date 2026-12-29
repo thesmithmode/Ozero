@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="routing_group_edit">Modifier</string>
+    <string name="routing_groups_heading">Groupes de règles</string>
+    <string name="routing_groups_add">Ajouter un groupe</string>
+    <string name="routing_groups_priority">Priorité %1$d</string>
+    <string name="routing_groups_unsupported">Les conditions ou le moteur ne sont pas disponibles sur cet appareil. Modifiez ou supprimez le groupe.</string>
+    <string name="routing_group_editor_title">Groupe de règles</string>
+    <string name="routing_group_name">Nom du groupe</string>
+    <string name="routing_group_action">Action</string>
+</resources>

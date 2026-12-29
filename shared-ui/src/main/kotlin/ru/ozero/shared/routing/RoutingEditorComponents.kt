@@ -239,6 +239,7 @@ fun RoutingActionSelector(
     enabled: Boolean = true,
     modifierFor: (RoutingGroupAction) -> Modifier = { Modifier },
     transports: Map<String, String> = emptyMap(),
+    languageTag: String = "ru",
     onSelect: (RoutingGroupAction) -> Unit,
 ) {
     val variants = transports.filterKeys { it in engines }
@@ -277,10 +278,10 @@ fun RoutingActionSelector(
         }
     }
     if (selected.kind == RoutingGroupActionKind.ENGINE && selected.engineId !in engines) {
-        Text("Выбранный движок недоступен. Выберите доступное действие.", color = MaterialTheme.colorScheme.error)
+        Text(routingEditorText("engine_missing", languageTag), color = MaterialTheme.colorScheme.error)
     }
     if (selected.kind == RoutingGroupActionKind.DIRECT && !directAllowed) {
-        Text("Прямой маршрут недоступен в текущем режиме.", color = MaterialTheme.colorScheme.error)
+        Text(routingEditorText("direct_missing", languageTag), color = MaterialTheme.colorScheme.error)
     }
 }
 
@@ -293,21 +294,29 @@ fun defaultRoutingActionLabel(action: RoutingGroupAction): String = when (action
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun RoutingDnsProviderSelector(provider: DnsProvider, onSelect: (DnsProvider) -> Unit, enabled: Boolean = true) {
-    Text("DNS-провайдер")
+fun RoutingDnsProviderSelector(
+    provider: DnsProvider,
+    onSelect: (DnsProvider) -> Unit,
+    enabled: Boolean = true,
+    languageTag: String = "ru",
+) {
+    Text(routingEditorText("dns_provider", languageTag))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         DnsProvider.values().forEach { option ->
             FilterChip(
                 selected = option == provider,
                 onClick = { onSelect(option) },
                 enabled = enabled,
-                label = { Text(option.title) },
+                label = {
+                    val engine = option == DnsProvider.ENGINE
+                    Text(if (engine) routingEditorText("dns_engine", languageTag) else option.title)
+                },
                 modifier = Modifier.testTag("routing_dns_provider_${option.name.lowercase()}"),
             )
         }
     }
     Text(
-        "Именованные провайдеры используют DNS over HTTPS. При прямом DNS запросы идут вне VPN.",
+        routingEditorText("dns_warning", languageTag),
         style = MaterialTheme.typography.bodySmall,
     )
 }
@@ -317,14 +326,15 @@ fun RoutingDnsProviderSelector(provider: DnsProvider, onSelect: (DnsProvider) ->
 private fun RoutingGroupDnsSelector(
     draft: RoutingGroupDraft,
     directAllowed: Boolean,
+    languageTag: String,
     onSelect: (RoutingDnsMode) -> Unit,
 ) {
-    Text("DNS для доменов группы")
+    Text(routingEditorText("dns_group", languageTag))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(
-            RoutingDnsMode.AUTO to "Автоматически",
-            RoutingDnsMode.DIRECT to "Прямой DNS",
-            RoutingDnsMode.TUNNEL to "Через VPN",
+            RoutingDnsMode.AUTO to routingEditorText("dns_auto", languageTag),
+            RoutingDnsMode.DIRECT to routingEditorText("dns_direct", languageTag),
+            RoutingDnsMode.TUNNEL to routingEditorText("dns_tunnel", languageTag),
         ).forEach { (mode, title) ->
             FilterChip(
                 selected = draft.dnsMode == mode,
@@ -336,11 +346,7 @@ private fun RoutingGroupDnsSelector(
         }
     }
     Text(
-        routingDnsPreferenceLabel(draft.dnsMode, draft.actionKind, directAllowed),
-        style = MaterialTheme.typography.bodySmall,
-    )
-    Text(
-        "Прямой DNS применяется, когда приоритет можно определить по имени. Иначе используется DNS через VPN.",
+        routingDnsPreferenceLabel(draft.dnsMode, draft.actionKind, directAllowed, languageTag),
         style = MaterialTheme.typography.bodySmall,
     )
 }
@@ -375,7 +381,6 @@ fun RoutingGroupEditor(
     languageTag: String = "ru",
     platformFields: @Composable () -> Unit = {},
 ) {
-    var catalogQuery by remember(draft.original.id) { mutableStateOf("") }
     var ruleSetForm by remember(draft.original.id) { mutableStateOf<RemoteRuleSetForm?>(null) }
     Card(modifier = Modifier.fillMaxWidth().testTag(tags.editor)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -393,11 +398,6 @@ fun RoutingGroupEditor(
                     )
                 }
             }
-            Text(
-                "Значения одного типа объединяются по ИЛИ. Порты и диапазоны составляют один тип, " +
-                    "как и списки правил. В режиме «Все типы» должны совпасть все заполненные типы.",
-                style = MaterialTheme.typography.bodySmall,
-            )
             OutlinedTextField(
                 value = draft.name,
                 onValueChange = { onDraftChange(draft.copy(name = it)) },
@@ -412,78 +412,95 @@ fun RoutingGroupEditor(
                 directAllowed,
                 actionText,
                 transports = transports,
+                languageTag = languageTag,
             ) { onDraftChange(draft.copy(actionKind = it.kind, engineId = it.engineId)) }
-            RoutingGroupDnsSelector(draft, directAllowed) { onDraftChange(draft.copy(dnsMode = it)) }
-            Text(routingEditorText("catalog_heading", languageTag))
-            OutlinedTextField(
-                value = catalogQuery,
-                onValueChange = { catalogQuery = it },
-                label = { Text(routingEditorText("search", languageTag)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag(tags.catalogSearch),
-            )
-            RoutingCatalogPicker(draft, catalogQuery, tags.catalogEntry, languageTag) { id ->
-                onDraftChange(draft.toggleRuleSet(id))
+            RoutingGroupDnsSelector(draft, directAllowed, languageTag) {
+                onDraftChange(draft.copy(dnsMode = it))
             }
-            RemoteRuleSetsEditor(draft, ruleSetForm, { ruleSetForm = it }, onDraftChange)
-            RoutingListField(routingEditorText("domains", languageTag), draft.domains) {
-                onDraftChange(draft.copy(domains = it))
-            }
-            RoutingListField(routingEditorText("suffixes", languageTag), draft.domainSuffixes) {
-                onDraftChange(draft.copy(domainSuffixes = it))
-            }
-            RoutingListField(routingEditorText("keywords", languageTag), draft.domainKeywords) {
-                onDraftChange(draft.copy(domainKeywords = it))
-            }
-            RoutingListField(routingEditorText("regex", languageTag), draft.domainRegexes) {
-                onDraftChange(draft.copy(domainRegexes = it))
-            }
-            RoutingListField(routingEditorText("ip", languageTag), draft.ipCidrs) {
-                onDraftChange(draft.copy(ipCidrs = it))
-            }
-            RoutingListField(routingEditorText("ports", languageTag), draft.ports) {
-                onDraftChange(draft.copy(ports = it))
-            }
-            Text(routingEditorText("network", languageTag))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RoutingNetwork.values().forEach { network ->
-                    FilterChip(
-                        selected = network in draft.networks,
-                        onClick = {
-                            val next = if (network in draft.networks) {
-                                draft.networks - network
-                            } else {
-                                draft.networks + network
-                            }
-                            onDraftChange(draft.copy(networks = next))
-                        },
-                        label = { Text(network.singboxName.uppercase()) },
-                    )
-                }
-            }
-            Text(routingEditorText("protocols", languageTag))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RoutingModelRules.PROTOCOLS.forEach { protocol ->
-                    FilterChip(
-                        selected = protocol in draft.protocols,
-                        onClick = {
-                            val next = if (protocol in draft.protocols) {
-                                draft.protocols - protocol
-                            } else {
-                                draft.protocols + protocol
-                            }
-                            onDraftChange(draft.copy(protocols = next))
-                        },
-                        label = { Text(protocol.uppercase()) },
-                    )
-                }
-            }
+            RoutingRuleSetSearch(draft, tags, languageTag, onDraftChange)
+            RemoteRuleSetsEditor(draft, ruleSetForm, languageTag, { ruleSetForm = it }, onDraftChange)
+            RoutingGroupConditions(draft, languageTag, onDraftChange)
             platformFields()
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onSave, enabled = ruleSetForm == null) { Text(routingEditorText("save", languageTag)) }
                 TextButton(onClick = onCancel) { Text(routingEditorText("cancel", languageTag)) }
             }
+        }
+    }
+}
+
+@Composable
+private fun RoutingRuleSetSearch(
+    draft: RoutingGroupDraft,
+    tags: RoutingGroupEditorTags,
+    languageTag: String,
+    onDraftChange: (RoutingGroupDraft) -> Unit,
+) {
+    var catalogQuery by remember(draft.original.id) { mutableStateOf("") }
+    Text(routingEditorText("catalog_heading", languageTag))
+    OutlinedTextField(
+        value = catalogQuery,
+        onValueChange = { catalogQuery = it },
+        label = { Text(routingEditorText("search", languageTag)) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().testTag(tags.catalogSearch),
+    )
+    RoutingCatalogPicker(draft, catalogQuery, tags.catalogEntry, languageTag) { id ->
+        onDraftChange(draft.toggleRuleSet(id))
+    }
+}
+
+@Composable
+private fun RoutingGroupConditions(
+    draft: RoutingGroupDraft,
+    languageTag: String,
+    onDraftChange: (RoutingGroupDraft) -> Unit,
+) {
+    RoutingListField(routingEditorText("domains", languageTag), draft.domains) {
+        onDraftChange(draft.copy(domains = it))
+    }
+    RoutingListField(routingEditorText("suffixes", languageTag), draft.domainSuffixes) {
+        onDraftChange(draft.copy(domainSuffixes = it))
+    }
+    RoutingListField(routingEditorText("keywords", languageTag), draft.domainKeywords) {
+        onDraftChange(draft.copy(domainKeywords = it))
+    }
+    RoutingListField(routingEditorText("regex", languageTag), draft.domainRegexes) {
+        onDraftChange(draft.copy(domainRegexes = it))
+    }
+    RoutingListField(routingEditorText("ip", languageTag), draft.ipCidrs) {
+        onDraftChange(draft.copy(ipCidrs = it))
+    }
+    RoutingListField(routingEditorText("ports", languageTag), draft.ports) {
+        onDraftChange(draft.copy(ports = it))
+    }
+    Text(routingEditorText("network", languageTag))
+    RoutingConditionChips(RoutingNetwork.entries, draft.networks, { it.singboxName.uppercase() }) {
+        onDraftChange(draft.copy(networks = it))
+    }
+    Text(routingEditorText("protocols", languageTag))
+    RoutingConditionChips(RoutingModelRules.PROTOCOLS, draft.protocols, { it.uppercase() }) {
+        onDraftChange(draft.copy(protocols = it))
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> RoutingConditionChips(
+    options: Iterable<T>,
+    selected: Set<T>,
+    label: (T) -> String,
+    onSelectionChange: (Set<T>) -> Unit,
+) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { option ->
+            val checked = option in selected
+            FilterChip(
+                selected = checked,
+                onClick = { onSelectionChange(if (checked) selected - option else selected + option) },
+                label = { Text(label(option)) },
+            )
         }
     }
 }
@@ -568,6 +585,7 @@ fun RoutingGroupRow(
     switchModifier: Modifier = Modifier,
     editLabel: String = "Редактировать",
     removeLabel: String = "Удалить",
+    languageTag: String = "ru",
 ) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -593,12 +611,12 @@ fun RoutingGroupRow(
             TextButton(
                 onClick = { onMove(-1) },
                 enabled = editable && canMoveUp,
-                modifier = Modifier.semantics { contentDescription = "Повысить приоритет" },
+                modifier = Modifier.semantics { contentDescription = routingEditorText("move_up", languageTag) },
             ) { Text("↑") }
             TextButton(
                 onClick = { onMove(1) },
                 enabled = editable && canMoveDown,
-                modifier = Modifier.semantics { contentDescription = "Понизить приоритет" },
+                modifier = Modifier.semantics { contentDescription = routingEditorText("move_down", languageTag) },
             ) { Text("↓") }
             TextButton(onClick = onEdit, enabled = editable) { Text(editLabel) }
             TextButton(onClick = onRemove, enabled = editable) { Text(removeLabel) }

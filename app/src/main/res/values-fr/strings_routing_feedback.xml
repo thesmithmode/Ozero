@@ -1,0 +1,16 @@
+<resources>
+    <string name="routing_feedback_load">Impossible de charger les règles de routage.</string>
+    <string name="routing_feedback_change">La modification des règles de routage a été refusée.</string>
+    <string name="routing_feedback_empty">Ajoutez au moins une liste, un domaine, une adresse ou un processus pour activer le groupe.</string>
+    <string name="routing_feedback_json">JSON incorrect. Vérifiez la syntaxe et réimportez-le.</string>
+    <string name="routing_feedback_version">La version JSON est incompatible.</string>
+    <string name="routing_feedback_domains">Les domaines doivent être au format canonique.</string>
+    <string name="routing_feedback_suffix">Vérifiez les suffixes de domaine.</string>
+    <string name="routing_feedback_domain">Vérifiez le nom de domaine.</string>
+    <string name="routing_feedback_cidr">Vérifiez les adresses IP et les sous-réseaux.</string>
+    <string name="routing_feedback_keyword">Les mots-clés ne doivent pas contenir d’espaces.</string>
+    <string name="routing_feedback_regex">Vérifiez l’expression régulière du domaine.</string>
+    <string name="routing_feedback_process">Indiquez le nom du fichier du processus.</string>
+    <string name="routing_feedback_path">Indiquez le chemin absolu du processus.</string>
+    <string name="routing_direct_unavailable">Sous Windows, la route directe est indisponible : le coupe-circuit autorise uniquement le trafic via le VPN.</string>
+</resources>

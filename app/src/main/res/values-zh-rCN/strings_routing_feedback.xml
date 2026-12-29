@@ -1,0 +1,16 @@
+<resources>
+    <string name="routing_feedback_load">无法加载路由规则。</string>
+    <string name="routing_feedback_change">路由规则更改被拒绝。</string>
+    <string name="routing_feedback_empty">请至少添加一个列表、域名、地址或进程以启用分组。</string>
+    <string name="routing_feedback_json">JSON 无效。请检查语法并重新导入。</string>
+    <string name="routing_feedback_version">不支持此 JSON 版本。</string>
+    <string name="routing_feedback_domains">域名必须采用规范格式。</string>
+    <string name="routing_feedback_suffix">请检查域名后缀。</string>
+    <string name="routing_feedback_domain">请检查域名。</string>
+    <string name="routing_feedback_cidr">请检查 IP 地址和子网。</string>
+    <string name="routing_feedback_keyword">关键词不能包含空格。</string>
+    <string name="routing_feedback_regex">请检查域名正则表达式。</string>
+    <string name="routing_feedback_process">请输入进程文件名。</string>
+    <string name="routing_feedback_path">请输入进程的绝对路径。</string>
+    <string name="routing_direct_unavailable">在 Windows 上无法使用直连路由：断网保护仅允许流量通过 VPN。</string>
+</resources>

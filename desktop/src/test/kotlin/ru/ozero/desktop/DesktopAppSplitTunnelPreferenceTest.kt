@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -59,7 +60,7 @@ class DesktopAppSplitTunnelPreferenceTest {
                 settle()
                 openSplitTunnel()
                 onNodeWithTag("split_tunnel_bypass_lan").assertIsOff()
-                onNodeWithTag("split_tunnel_bypass_lan").performClick()
+                onNodeWithTag("split_tunnel_bypass_lan").performScrollTo().performClick()
                 settle()
 
                 onNodeWithTag("split_tunnel_bypass_lan").assertIsOn()

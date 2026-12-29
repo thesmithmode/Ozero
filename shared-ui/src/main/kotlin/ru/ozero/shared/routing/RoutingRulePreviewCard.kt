@@ -24,15 +24,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroupSources
+import ru.ozero.shared.routingui.RoutingGroupAction
+import ru.ozero.shared.routingui.RoutingGroupActionKind
 import kotlin.coroutines.cancellation.CancellationException
 
 data class RoutingRulePreviewLabels(
-    val title: String = "Проверить правило",
-    val description: String = "Проверка условий и порядка групп для домена. Без DNS-запросов и подключения к сайту. " +
-        "Фактический маршрут зависит от движка и соединения.",
-    val input: String = "Домен, например example.org",
+    val title: String = routingEditorText("preview_title", "ru"),
+    val input: String = routingEditorText("preview_input", "ru"),
     val inputTag: String = "routing_rule_preview_domain",
     val resultTag: String = "routing_rule_preview_result",
+    val languageTag: String = "ru",
 )
 
 /** Local preview only. Rule-set matching, when available, uses already installed files. */
@@ -48,7 +49,6 @@ fun RoutingRulePreviewCard(
     Card(Modifier.fillMaxWidth().testTag("routing_rule_preview")) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(labels.title, style = MaterialTheme.typography.titleMedium)
-            Text(labels.description, style = MaterialTheme.typography.bodySmall)
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it },
@@ -56,7 +56,7 @@ fun RoutingRulePreviewCard(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag(labels.inputTag),
             )
-            key(config, input, previewKey) {
+            key(config, input, previewKey, labels.languageTag) {
                 val scope = rememberCoroutineScope()
                 var result by remember { mutableStateOf<String?>(null) }
                 var busy by remember { mutableStateOf(false) }
@@ -70,35 +70,69 @@ fun RoutingRulePreviewCard(
                                 result = withContext(Dispatchers.IO) {
                                     preview?.invoke(config, query) ?: routingRulePreviewMessage(
                                         RoutingRulePreview.check(config, query, matchRuleSets),
+                                        labels.languageTag,
                                     )
                                 }
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (_: Exception) {
-                                result = "Не удалось проверить правило. Повторите попытку."
+                                result = routingEditorText("preview_error", labels.languageTag)
                             } finally {
                                 busy = false
                             }
                         }
                     },
-                ) { Text("Проверить") }
+                ) { Text(routingEditorText("preview_check", labels.languageTag)) }
                 result?.let { Text(it, Modifier.testTag(labels.resultTag)) }
             }
         }
     }
 }
 
-internal fun routingRulePreviewMessage(result: RoutingRulePreviewResult): String = when (result) {
-    RoutingRulePreviewResult.InvalidDomain -> "Введите корректный домен без адреса страницы или IP."
-    is RoutingRulePreviewResult.Match ->
-        "Первое совпадение: " + result.priority + ". " + result.group.name + " → " +
-            defaultRoutingActionLabel(result.group.action)
-    is RoutingRulePreviewResult.Default ->
-        "Группы не совпали → " + defaultRoutingActionLabel(result.action)
+internal fun routingRulePreviewMessage(
+    result: RoutingRulePreviewResult,
+    languageTag: String = "ru",
+): String = when (result) {
+    RoutingRulePreviewResult.InvalidDomain -> routingEditorText("preview_invalid", languageTag)
+    is RoutingRulePreviewResult.Match -> routingEditorText("preview_match", languageTag)
+        .replace("{priority}", result.priority.toString()).replace("{group}", result.group.name)
+        .replace("{action}", previewActionLabel(result.group.action, languageTag))
+    is RoutingRulePreviewResult.Default -> routingEditorText("preview_default", languageTag)
+        .replace("{action}", previewActionLabel(result.action, languageTag))
     is RoutingRulePreviewResult.Uncertain -> {
-        val group = result.group?.let { "Группа " + result.priority + ": " + it.name + ". " }.orEmpty()
-        val fallback = result.fallback?.let { " Маршрут по умолчанию: " + defaultRoutingActionLabel(it) + "." }
-        group + "Результат не определён по одному домену. Нужны данные: " +
-            result.reasons.joinToString(", ") + "." + fallback.orEmpty()
+        val group = result.group?.let {
+            routingEditorText("preview_group", languageTag).replace("{priority}", result.priority.toString())
+                .replace("{group}", it.name) + " "
+        }.orEmpty()
+        val fallback = result.fallback?.let {
+            " " + routingEditorText("preview_fallback", languageTag)
+                .replace("{action}", previewActionLabel(it, languageTag))
+        }.orEmpty()
+        group + routingEditorText("preview_uncertain", languageTag)
+            .replace("{reasons}", result.reasons.joinToString(", ") { previewReason(it, languageTag) }) + fallback
     }
+}
+
+private fun previewActionLabel(action: RoutingGroupAction, languageTag: String): String = when (action.kind) {
+    RoutingGroupActionKind.AUTO -> routingEditorText("policy_auto", languageTag)
+    RoutingGroupActionKind.DIRECT -> routingEditorText("policy_direct", languageTag)
+    RoutingGroupActionKind.BLOCK -> routingEditorText("policy_block", languageTag)
+    RoutingGroupActionKind.ENGINE -> routingEditorText("preview_engine", languageTag)
+        .replace("{engine}", action.engineId.toString())
+}
+
+private fun previewReason(reason: String, languageTag: String): String {
+    val key = when (reason) {
+        "адрес назначения и доступ к локальной сети" -> "preview_reason_destination"
+        "списки GeoSite/GeoIP или SRS" -> "preview_reason_lists"
+        "регулярное выражение" -> "preview_reason_regex"
+        "IP-адрес" -> "preview_reason_ip"
+        "порт" -> "preview_reason_port"
+        "сеть TCP/UDP" -> "preview_reason_network"
+        "протокол" -> "preview_reason_protocol"
+        "приложение" -> "preview_reason_app"
+        "пользователь" -> "preview_reason_user"
+        else -> return reason
+    }
+    return routingEditorText(key, languageTag)
 }

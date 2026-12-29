@@ -30,18 +30,19 @@ internal fun desktopRoutingPreviewMessage(
     config: RoutingConfig,
     value: String,
     checker: DesktopRoutingChecker,
+    languageTag: String = "ru",
 ): String {
     if (DesktopRoutingValueChecker.isProcess(value)) {
-        return routingCheckMessage(checker.check(config, value), config)
+        return routingCheckMessage(checker.check(config, value), config, languageTag)
     }
     val result = RoutingRulePreview.check(config, value) { sources, domain ->
         previewRoutingRuleSets(checker, sources, domain)
     }
     return when (result) {
         is RoutingRulePreviewResult.Match ->
-            routingCheckMessage(RoutingCheckResult(result.group, result.group.action), config)
+            routingCheckMessage(RoutingCheckResult(result.group, result.group.action), config, languageTag)
         is RoutingRulePreviewResult.Default ->
-            routingCheckMessage(RoutingCheckResult(null, result.action), config)
-        else -> routingRulePreviewMessage(result)
+            routingCheckMessage(RoutingCheckResult(null, result.action), config, languageTag)
+        else -> routingRulePreviewMessage(result, languageTag)
     }
 }

@@ -1,0 +1,16 @@
+<resources>
+    <string name="routing_feedback_load">रूटिंग नियम लोड नहीं हो सके।</string>
+    <string name="routing_feedback_change">रूटिंग नियमों का बदलाव अस्वीकार कर दिया गया।</string>
+    <string name="routing_feedback_empty">समूह चालू करने के लिए कम से कम एक सूची, डोमेन, पता या प्रक्रिया जोड़ें।</string>
+    <string name="routing_feedback_json">अमान्य JSON। सिंटैक्स जाँचें और दोबारा आयात करें।</string>
+    <string name="routing_feedback_version">JSON का संस्करण समर्थित नहीं है।</string>
+    <string name="routing_feedback_domains">डोमेन मानक प्रारूप में होने चाहिए।</string>
+    <string name="routing_feedback_suffix">डोमेन प्रत्यय जाँचें।</string>
+    <string name="routing_feedback_domain">डोमेन नाम जाँचें।</string>
+    <string name="routing_feedback_cidr">IP पते और सबनेट जाँचें।</string>
+    <string name="routing_feedback_keyword">कीवर्ड में रिक्त स्थान नहीं होने चाहिए।</string>
+    <string name="routing_feedback_regex">डोमेन का रेगुलर एक्सप्रेशन जाँचें।</string>
+    <string name="routing_feedback_process">प्रक्रिया का फ़ाइल नाम दर्ज करें।</string>
+    <string name="routing_feedback_path">प्रक्रिया का पूरा पथ दर्ज करें।</string>
+    <string name="routing_direct_unavailable">Windows पर सीधा मार्ग उपलब्ध नहीं है: किल स्विच केवल VPN से ट्रैफ़िक जाने देता है।</string>
+</resources>

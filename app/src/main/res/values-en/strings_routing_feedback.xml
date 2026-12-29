@@ -1,0 +1,16 @@
+<resources>
+    <string name="routing_feedback_load">Could not load routing rules.</string>
+    <string name="routing_feedback_change">The routing rules change was rejected.</string>
+    <string name="routing_feedback_empty">Add at least one list, domain, address or process to enable the group.</string>
+    <string name="routing_feedback_json">Invalid JSON. Check the syntax and import again.</string>
+    <string name="routing_feedback_version">The JSON version is unsupported.</string>
+    <string name="routing_feedback_domains">Domains must be in canonical format.</string>
+    <string name="routing_feedback_suffix">Check domain suffixes.</string>
+    <string name="routing_feedback_domain">Check the domain name.</string>
+    <string name="routing_feedback_cidr">Check IP addresses and subnets.</string>
+    <string name="routing_feedback_keyword">Keywords must not contain spaces.</string>
+    <string name="routing_feedback_regex">Check the domain regular expression.</string>
+    <string name="routing_feedback_process">Enter the process file name.</string>
+    <string name="routing_feedback_path">Enter the absolute process path.</string>
+    <string name="routing_direct_unavailable">On Windows, a direct route is unavailable: the kill switch allows traffic only through VPN.</string>
+</resources>

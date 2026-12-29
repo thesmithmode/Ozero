@@ -1,0 +1,16 @@
+<resources>
+    <string name="routing_feedback_load">Não foi possível carregar as regras de roteamento.</string>
+    <string name="routing_feedback_change">A alteração das regras de roteamento foi rejeitada.</string>
+    <string name="routing_feedback_empty">Adicione ao menos uma lista, domínio, endereço ou processo para ativar o grupo.</string>
+    <string name="routing_feedback_json">JSON inválido. Verifique a sintaxe e importe novamente.</string>
+    <string name="routing_feedback_version">A versão do JSON não é compatível.</string>
+    <string name="routing_feedback_domains">Os domínios devem estar no formato canônico.</string>
+    <string name="routing_feedback_suffix">Verifique os sufixos de domínio.</string>
+    <string name="routing_feedback_domain">Verifique o nome de domínio.</string>
+    <string name="routing_feedback_cidr">Verifique os endereços IP e as sub-redes.</string>
+    <string name="routing_feedback_keyword">As palavras-chave não devem conter espaços.</string>
+    <string name="routing_feedback_regex">Verifique a expressão regular do domínio.</string>
+    <string name="routing_feedback_process">Informe o nome do arquivo do processo.</string>
+    <string name="routing_feedback_path">Informe o caminho absoluto do processo.</string>
+    <string name="routing_direct_unavailable">No Windows, a rota direta está indisponível: o bloqueio de conexão permite tráfego somente pela VPN.</string>
+</resources>

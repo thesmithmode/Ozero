@@ -104,6 +104,13 @@ class RoutingGroupDraftDesktopCasesTest {
     }
 
     @Test
+    fun `selected language identifies invalid fields without exposing input`() {
+        val draft = RoutingGroupDraft(empty).copy(domains = "bad domain")
+        val error = assertThrows(RoutingDraftFailure::class.java) { draft.toGroup(languageTag = "en") }
+        assertEquals("Check the domain.", error.message)
+    }
+
+    @Test
     fun `invalid input identifies the field without exposing values`() {
         val draft = RoutingGroupDraft(empty)
         fun message(change: RoutingGroupDraft) = assertThrows(IllegalArgumentException::class.java) {

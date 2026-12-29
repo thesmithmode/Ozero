@@ -34,7 +34,7 @@ import ru.ozero.shared.routingui.RoutingPolicyEditorTags
 import ru.ozero.shared.routingui.RoutingPolicyModel
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class, qualifiers = "w360dp-h800dp-mdpi")
+@Config(sdk = [34], application = Application::class, qualifiers = "ru-w360dp-h800dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class RoutingImportStateComposeTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()

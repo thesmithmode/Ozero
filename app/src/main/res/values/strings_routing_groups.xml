@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="routing_group_edit">Редактировать</string>
+    <string name="routing_groups_heading">Группы правил</string>
+    <string name="routing_groups_add">Добавить группу</string>
+    <string name="routing_groups_priority">Приоритет %1$d</string>
+    <string name="routing_groups_unsupported">Условия или движок недоступны на этом устройстве. Отредактируйте или удалите группу.</string>
+    <string name="routing_group_editor_title">Группа правил</string>
+    <string name="routing_group_name">Название группы</string>
+    <string name="routing_group_action">Действие</string>
+</resources>

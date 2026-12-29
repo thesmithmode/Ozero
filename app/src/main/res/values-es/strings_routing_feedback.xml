@@ -1,0 +1,16 @@
+<resources>
+    <string name="routing_feedback_load">No se pudieron cargar las reglas de enrutamiento.</string>
+    <string name="routing_feedback_change">Se rechazó el cambio de reglas de enrutamiento.</string>
+    <string name="routing_feedback_empty">Añade al menos una lista, dominio, dirección o proceso para activar el grupo.</string>
+    <string name="routing_feedback_json">JSON incorrecto. Comprueba la sintaxis y vuelve a importarlo.</string>
+    <string name="routing_feedback_version">La versión de JSON no es compatible.</string>
+    <string name="routing_feedback_domains">Los dominios deben tener formato canónico.</string>
+    <string name="routing_feedback_suffix">Comprueba los sufijos de dominio.</string>
+    <string name="routing_feedback_domain">Comprueba el nombre de dominio.</string>
+    <string name="routing_feedback_cidr">Comprueba las direcciones IP y subredes.</string>
+    <string name="routing_feedback_keyword">Las palabras clave no deben contener espacios.</string>
+    <string name="routing_feedback_regex">Comprueba la expresión regular del dominio.</string>
+    <string name="routing_feedback_process">Indica el nombre del archivo del proceso.</string>
+    <string name="routing_feedback_path">Indica la ruta absoluta del proceso.</string>
+    <string name="routing_direct_unavailable">En Windows no hay ruta directa: el interruptor de emergencia solo permite tráfico a través de la VPN.</string>
+</resources>

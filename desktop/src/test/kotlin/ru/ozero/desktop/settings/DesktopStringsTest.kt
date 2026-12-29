@@ -10,6 +10,47 @@ import ru.ozero.app.ui.components.TrafficTimeframe
 
 class DesktopStringsTest {
     @Test
+    fun `strict translation lookup rejects a missing locale instead of returning the default text`() {
+        val key = "desktop_warp_linux_dns_prerequisite"
+        assertTrue(DesktopStrings.has(key))
+        assertThrows<IllegalStateException> { DesktopStrings.getExact(key, "zz") }
+    }
+
+    @Test
+    fun `routing group labels exist in each language and format priority`() {
+        val keys = setOf(
+            "routing_groups_heading", "routing_groups_add", "routing_groups_priority", "routing_groups_unsupported",
+            "routing_group_editor_title", "routing_group_name", "routing_group_action", "routing_group_edit",
+        )
+        val qualifiers = mapOf(
+            "ru" to "values", "en" to "values-en", "zh-CN" to "values-zh-rCN", "es" to "values-es",
+            "ar" to "values-ar", "fr" to "values-fr", "hi" to "values-hi", "pt" to "values-pt",
+            "de" to "values-de", "ja" to "values-ja",
+        )
+        qualifiers.forEach { (language, qualifier) ->
+            val resource = requireNotNull(
+                javaClass.classLoader.getResourceAsStream("ozero-android-strings/$qualifier/strings_routing_groups.xml"),
+            )
+            val translations = resource.use { DesktopStrings.parse(it.readBytes().decodeToString()) }
+            assertEquals(keys, translations.keys, language)
+            translations.forEach { (key, value) ->
+                assertTrue(value.isNotBlank(), "$language: $key")
+                assertEquals(value, DesktopStrings.get(key, language), "$language: $key")
+            }
+            assertTrue(translations.getValue("routing_groups_priority").contains("%1\$d"), language)
+            assertEquals(
+                String.format(Locale.forLanguageTag(language), translations.getValue("routing_groups_priority"), 17),
+                DesktopStrings.get("routing_groups_priority", language, 17),
+                language,
+            )
+        }
+        assertEquals("Rule groups", DesktopStrings.get("routing_groups_heading", "en"))
+        assertEquals("Группы правил", DesktopStrings.get("routing_groups_heading", "ru"))
+        assertEquals("Редактировать", DesktopStrings.get("routing_group_edit", "ru"))
+        assertEquals("Edit", DesktopStrings.get("routing_group_edit", "en"))
+    }
+
+    @Test
     fun `bundled Android resources resolve per language with Russian default fallback`() {
         assertEquals("Подключение", DesktopStrings.get("settings_section_connection", "ru"))
         assertEquals("Connection", DesktopStrings.get("settings_section_connection", "en"))

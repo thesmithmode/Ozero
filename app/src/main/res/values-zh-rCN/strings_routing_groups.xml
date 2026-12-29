@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="routing_group_edit">编辑</string>
+    <string name="routing_groups_heading">规则组</string>
+    <string name="routing_groups_add">添加组</string>
+    <string name="routing_groups_priority">优先级 %1$d</string>
+    <string name="routing_groups_unsupported">此设备不支持这些条件或引擎。请编辑或删除该组。</string>
+    <string name="routing_group_editor_title">规则组</string>
+    <string name="routing_group_name">组名称</string>
+    <string name="routing_group_action">操作</string>
+</resources>

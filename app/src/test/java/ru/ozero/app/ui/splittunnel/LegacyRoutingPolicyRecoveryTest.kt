@@ -26,7 +26,7 @@ import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], application = Application::class, qualifiers = "w480dp-h900dp-mdpi")
+@Config(sdk = [28], application = Application::class, qualifiers = "ru-w480dp-h900dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LegacyRoutingPolicyRecoveryTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()

@@ -12,6 +12,7 @@ import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
 import ru.ozero.shared.routingui.RuleSetKind
+import ru.ozero.shared.routingui.RoutingModelRules
 
 class RemoteRuleSetDraftTest {
     private val first = RemoteRuleSet("first", "https://example.org/first.srs", RuleSetKind.DOMAIN)
@@ -25,6 +26,31 @@ class RemoteRuleSetDraftTest {
         ),
         matchAll = true,
     )
+
+    @Test
+    fun `remote validation errors use the selected language`() {
+        val draft = RoutingGroupDraft(group)
+        val full = draft.copy(remoteRuleSets = List(RoutingModelRules.MAX_VALUES) { first.copy(id = "id$it") })
+        for (language in listOf("ru", "en", "zh-CN", "es", "ar", "fr", "hi", "pt", "de", "ja")) {
+            val cases = listOf<Pair<String, () -> Unit>>(
+                "remote_error_id" to { draft.saveRemoteRuleSet(null, "?", first.url, RuleSetKind.DOMAIN, language) },
+                "remote_error_url" to {
+                    draft.saveRemoteRuleSet(null, "new", "http://example.org", RuleSetKind.DOMAIN, language)
+                },
+                "remote_error_missing" to {
+                    draft.saveRemoteRuleSet("missing", "new", first.url, RuleSetKind.DOMAIN, language)
+                },
+                "remote_error_duplicate" to {
+                    draft.saveRemoteRuleSet(null, first.id, first.url, RuleSetKind.DOMAIN, language)
+                },
+                "remote_error_limit" to { full.saveRemoteRuleSet(null, "new", first.url, RuleSetKind.DOMAIN, language) },
+            )
+            for ((key, operation) in cases) {
+                val failure = assertThrows(RoutingDraftFailure::class.java) { operation() }
+                assertEquals(routingEditorText(key, language), failure.message, "$key $language")
+            }
+        }
+    }
 
     @Test
     fun `edit preserves order selection and match mode without mutating original`() {

@@ -199,8 +199,16 @@ class SharedRoutingEditorComposeTest {
             assertEquals(setOf("tcp"), draft.value.networks.map { it.singboxName }.toSet())
             assertEquals(setOf("http"), draft.value.protocols)
         }
+        compose.onNodeWithText("UDP").performScrollTo().performClick()
+        compose.onNodeWithText("TLS").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(setOf("tcp", "udp"), draft.value.networks.map { it.singboxName }.toSet())
+            assertEquals(setOf("http", "tls"), draft.value.protocols)
+        }
         compose.onNodeWithText("TCP").performScrollTo().performClick()
         compose.onNodeWithText("HTTP").performScrollTo().performClick()
+        compose.onNodeWithText("UDP").performScrollTo().assertIsSelected().performClick()
+        compose.onNodeWithText("TLS").performScrollTo().assertIsSelected().performClick()
         compose.runOnIdle {
             assertEquals(emptySet<String>(), draft.value.networks.map { it.singboxName }.toSet())
             assertEquals(emptySet<String>(), draft.value.protocols)
