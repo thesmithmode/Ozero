@@ -79,15 +79,23 @@ internal class LinuxHelperBrokerRequestExchange(
             requestWriter?.interrupt()
             throw handleWriteFailure(writeFailure)
         }
-        return try {
-            val remainingNanos = remainingResponseTime(operation, timeoutMillis, requestStartedAtNanos)
-            awaitResponse(responseFuture, remainingNanos, "Linux helper $operation").result
-        } catch (requestFailure: Throwable) {
-            recordFailure("Linux helper $operation failed", requestFailure)
-            throw requestFailure
-        } finally {
-            pending.remove(requestId, responseFuture)
-        }
+        return awaitRequestResponse(operation, requestId, responseFuture, timeoutMillis, requestStartedAtNanos)
+    }
+
+    private fun awaitRequestResponse(
+        operation: String,
+        requestId: String,
+        responseFuture: CompletableFuture<LinuxHelperBrokerResponse>,
+        timeoutMillis: Long,
+        requestStartedAtNanos: Long,
+    ): JSONObject = try {
+        val remainingNanos = remainingResponseTime(operation, timeoutMillis, requestStartedAtNanos)
+        awaitResponse(responseFuture, remainingNanos, "Linux helper $operation").result
+    } catch (requestFailure: Throwable) {
+        recordFailure("Linux helper $operation failed", requestFailure)
+        throw requestFailure
+    } finally {
+        pending.remove(requestId, responseFuture)
     }
 
     private fun handleWriteFailure(writeFailure: Throwable): Throwable {
