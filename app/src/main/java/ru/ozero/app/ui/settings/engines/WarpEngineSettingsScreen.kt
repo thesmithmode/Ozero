@@ -83,6 +83,7 @@ internal fun androidWarpProfile(
             importFile = stringResource(R.string.warp_import_file),
             registering = stringResource(R.string.warp_registering),
             cancel = stringResource(R.string.warp_cancel_generation),
+            editLabel = stringResource(R.string.warp_edit_title),
             cooldown = if (cooldownRemainingMs > 0) {
                 stringResource(R.string.warp_next_generation_in_fmt, formatCooldown(cooldownRemainingMs))
             } else {

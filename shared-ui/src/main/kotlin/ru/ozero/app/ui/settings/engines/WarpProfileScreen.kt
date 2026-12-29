@@ -51,6 +51,7 @@ internal data class WarpProfileScreenLabels(
     val registering: String,
     val cancel: String,
     val cooldown: String?,
+    val editLabel: String,
 )
 
 internal data class WarpEditorState(
@@ -166,6 +167,7 @@ internal fun WarpProfileScreen(state: WarpProfileState, header: WarpTransportSta
                                 profiles = profiles,
                                 callbacks = callbacks,
                                 enabled = canManage,
+                                editLabel = labels.editLabel,
                                 error = error,
                                 lazy = true,
                                 modifier = scrollModifier,

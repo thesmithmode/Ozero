@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.Assert.assertEquals
@@ -59,7 +60,7 @@ class SharedLocationAndProfileListComposeTest {
         }
         rule.onNodeWithText("Primary").assertIsNotSelected().performClick().assertIsSelected()
         rule.onNodeWithText("Active details").assertIsDisplayed()
-        rule.onNodeWithText("Edit profile").performClick()
+        rule.onNodeWithContentDescription("Edit profile").performClick()
         rule.onNodeWithText("Delete profile").performClick()
         assertEquals(listOf("select:p1", "edit:p1", "delete:p1"), events)
     }
@@ -83,7 +84,7 @@ class SharedLocationAndProfileListComposeTest {
             }
         }
         rule.onNodeWithText("Unavailable").assertIsSelected().assertIsNotEnabled()
-        rule.onNodeWithText("Edit unavailable").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Edit unavailable").assertIsNotEnabled()
         rule.onNodeWithText("Delete unavailable").assertIsNotEnabled()
         assertEquals(emptyList<String>(), events)
     }

@@ -123,6 +123,7 @@ internal fun desktopWarpProfile(
             importFile = desktopString("warp_import_file"),
             registering = desktopString("warp_registering"),
             cancel = desktopString("warp_cancel_generation"),
+            editLabel = desktopString("warp_edit_title"),
             cooldown = if (cooldownRemainingMs > 0L) {
                 desktopString("warp_next_generation_in_fmt", formatWarpCooldown(cooldownRemainingMs))
             } else {

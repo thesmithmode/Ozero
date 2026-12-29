@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -155,7 +156,8 @@ class DesktopSettingsWriteRecoveryTest {
                 }
             }
         }
-        fun open() = onNodeWithText("Изменить").performScrollTo().performClick()
+        fun open() = onNodeWithContentDescription("Редактировать конфиг")
+            .performScrollTo().assertIsDisplayed().performClick()
         fun replace(tag: String, value: String) {
             onNodeWithTag("warp_edit_$tag").performScrollTo().performTextReplacement(value)
         }

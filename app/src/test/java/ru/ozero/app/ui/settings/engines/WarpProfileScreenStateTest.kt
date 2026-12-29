@@ -29,7 +29,7 @@ class WarpProfileScreenStateTest {
         val mode = mutableIntStateOf(0)
         val events = mutableListOf<String>()
         val labels = WarpProfileScreenLabels(
-            "WARP", "Back", "Info", "Empty", "Generate", "Import", "Registering", "Cancel", "Wait",
+            "WARP", "Back", "Info", "Empty", "Generate", "Import", "Registering", "Cancel", "Wait", "Edit config",
         )
         rule.setContent {
             OzeroTheme {
@@ -40,7 +40,7 @@ class WarpProfileScreenStateTest {
                     } else {
                         emptyList()
                     },
-                    callbacks = WarpProfileCallbacks({}, {}, {}),
+                    callbacks = WarpProfileCallbacks({}, { events += "edit:$it" }, {}),
                     error = if (mode.intValue == 0) "Error" else null,
                     registering = mode.intValue == 1 || mode.intValue == 4,
                     progressText = if (mode.intValue == 4) "Progress" else null,
@@ -79,11 +79,12 @@ class WarpProfileScreenStateTest {
         rule.onNodeWithTag("warp_import_button_empty").assertIsNotEnabled()
         rule.runOnIdle { mode.intValue = 3 }
         rule.onNodeWithText("Profile").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Edit config").assertIsDisplayed().performClick()
         rule.onNodeWithText("Wait").assertIsDisplayed()
         rule.onNodeWithTag("warp_import_button").performClick()
         rule.runOnIdle { mode.intValue = 4 }
         rule.onNodeWithText("Progress").assertIsDisplayed()
         rule.onNodeWithTag("warp_cancel_button").performClick()
-        assertEquals(listOf("back", "info", "generate", "import", "cancel", "import", "cancel"), events)
+        assertEquals(listOf("back", "info", "generate", "import", "cancel", "edit:id", "import", "cancel"), events)
     }
 }
