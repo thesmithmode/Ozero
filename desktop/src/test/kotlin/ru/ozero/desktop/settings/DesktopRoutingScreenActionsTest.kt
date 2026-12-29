@@ -2,7 +2,6 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
@@ -84,24 +83,22 @@ class DesktopRoutingScreenActionsTest {
         language: String = "ru",
     ) {
         setContent {
-            CompositionLocalProvider(LocalDesktopLanguageTag provides language) {
-                OzeroDesktopTheme {
-                    Box(Modifier.size(1000.dp, 700.dp)) {
-                        DesktopRoutingScreen(
-                            state = state,
-                            availableEngineIds = listOf("warp", "masque"),
-                            ruleSets = ruleSets,
-                            checker = checker,
-                            runningProcesses = {
-                                check(!javax.swing.SwingUtilities.isEventDispatchThread())
-                                processes
-                            },
-                            selectedMode = DesktopSplitTunnelMode.ALL,
-                            onModeChange = { modes += it },
-                            onExport = { exported += it },
-                            zone = ZoneOffset.ofHours(1),
-                        )
-                    }
+            OzeroDesktopTheme(languageTag = language) {
+                Box(Modifier.size(1000.dp, 700.dp)) {
+                    DesktopRoutingScreen(
+                        state = state,
+                        availableEngineIds = listOf("warp", "masque"),
+                        ruleSets = ruleSets,
+                        checker = checker,
+                        runningProcesses = {
+                            check(!javax.swing.SwingUtilities.isEventDispatchThread())
+                            processes
+                        },
+                        selectedMode = DesktopSplitTunnelMode.ALL,
+                        onModeChange = { modes += it },
+                        onExport = { exported += it },
+                        zone = ZoneOffset.ofHours(1),
+                    )
                 }
             }
         }
