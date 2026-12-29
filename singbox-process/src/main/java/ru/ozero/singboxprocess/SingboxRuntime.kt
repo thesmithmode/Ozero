@@ -196,22 +196,7 @@ internal object SingboxRuntime {
         }
         recordCheckpoint("post-start socket-ready")
 
-        val runtimeConfig = try {
-            val validated = validatedObservationConfig(singboxJsonConfig, runtimeRole != SingboxRuntimeRole.PROBE) {
-                server.checkConfig(it)
-            }
-            recordCheckpoint("checkConfig-passed")
-            validated
-        } catch (e: Exception) {
-            PersistentLoggers.error(
-                TAG,
-                "checkConfig failed exceptionClass=${e::class.java.simpleName} " +
-                    "reason=${redactSingboxMessage(e.message.orEmpty())} " +
-                    "fingerprint=${singboxJsonConfig.singboxConfigFingerprint()}",
-            )
-            cleanupFailedServerStart(server, ownerId, runtimeRole, e, closeService = false)
-            throw e
-        }
+        val runtimeConfig = validateRuntimeConfig(server, ownerId, runtimeRole, singboxJsonConfig)
 
         try {
             // Go код дёргает options.AutoRedirect без nil-check → SIGABRT при null
@@ -241,6 +226,28 @@ internal object SingboxRuntime {
         }
         persistCheckpoint("runtime-started role=$runtimeRole owner=$ownerId fd=$tunFd")
         PersistentLoggers.info(TAG, "runtime started role=$runtimeRole owner=$ownerId fd=$tunFd")
+    }
+
+    private fun validateRuntimeConfig(
+        server: CommandServer,
+        ownerId: Long,
+        runtimeRole: SingboxRuntimeRole,
+        singboxJsonConfig: String,
+    ): String = try {
+        val validated = validatedObservationConfig(singboxJsonConfig, runtimeRole != SingboxRuntimeRole.PROBE) {
+            server.checkConfig(it)
+        }
+        recordCheckpoint("checkConfig-passed")
+        validated
+    } catch (e: Exception) {
+        PersistentLoggers.error(
+            TAG,
+            "checkConfig failed exceptionClass=${e::class.java.simpleName} " +
+                "reason=${redactSingboxMessage(e.message.orEmpty())} " +
+                "fingerprint=${singboxJsonConfig.singboxConfigFingerprint()}",
+        )
+        cleanupFailedServerStart(server, ownerId, runtimeRole, e, closeService = false)
+        throw e
     }
 
     private fun cleanStaleCommandSocket() {
