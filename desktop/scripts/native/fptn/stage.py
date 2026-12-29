@@ -104,16 +104,7 @@ def download_conan_source(
     expected_sha256: str,
     cache_path: Path,
 ) -> None:
-    if not url.startswith("https://github.com/"):
-        raise RuntimeError("Pinned Conan source URL is not an allowed HTTPS release URL")
-    if len(expected_sha256) != 64 or any(
-        character not in "0123456789abcdef" for character in expected_sha256
-    ):
-        raise RuntimeError("Pinned Conan source SHA-256 is invalid")
-    if not isinstance(expected_size, int) or isinstance(expected_size, bool) or not (
-        1 <= expected_size <= MAX_CONAN_SOURCE_ARCHIVE_SIZE
-    ):
-        raise RuntimeError("Pinned Conan source size is invalid")
+    validate_conan_source_pin(url, expected_size, expected_sha256)
 
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     if cache_path.is_symlink():
@@ -136,28 +127,8 @@ def download_conan_source(
     temporary_path = cache_path.with_name(f"{cache_path.name}.{uuid.uuid4().hex}.part")
     try:
         for attempt in range(CONAN_SOURCE_DOWNLOAD_ATTEMPTS):
-            parts = urllib.parse.urlsplit(url)
-            query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
-            query.append(("ozero-cache-bust", uuid.uuid4().hex))
-            request_url = urllib.parse.urlunsplit(
-                parts._replace(query=urllib.parse.urlencode(query))
-            )
-            digest = hashlib.sha256()
-            byte_count = 0
             try:
-                with urllib.request.urlopen(request_url, timeout=60) as response:
-                    with temporary_path.open("wb") as archive:
-                        while True:
-                            chunk = response.read(1024 * 1024)
-                            if not chunk:
-                                break
-                            byte_count += len(chunk)
-                            if byte_count > MAX_CONAN_SOURCE_ARCHIVE_SIZE:
-                                raise RuntimeError(
-                                    "Pinned Conan source archive exceeds its size limit"
-                                )
-                            digest.update(chunk)
-                            archive.write(chunk)
+                byte_count, digest = fetch_conan_source(url, temporary_path)
             except urllib.error.HTTPError as error:
                 error.close()
                 temporary_path.unlink(missing_ok=True)
@@ -180,7 +151,7 @@ def download_conan_source(
                     ) from None
                 continue
 
-            if byte_count != expected_size or digest.hexdigest() != expected_sha256:
+            if byte_count != expected_size or digest != expected_sha256:
                 temporary_path.unlink(missing_ok=True)
                 if attempt + 1 == CONAN_SOURCE_DOWNLOAD_ATTEMPTS:
                     raise RuntimeError(
@@ -198,6 +169,39 @@ def download_conan_source(
         temporary_path.unlink(missing_ok=True)
 
     raise RuntimeError(f"Pinned Conan source archive download failed for {filename}")
+
+
+def validate_conan_source_pin(url: str, expected_size: int, expected_sha256: str) -> None:
+    if not url.startswith("https://github.com/"):
+        raise RuntimeError("Pinned Conan source URL is not an allowed HTTPS release URL")
+    if len(expected_sha256) != 64 or any(
+        character not in "0123456789abcdef" for character in expected_sha256
+    ):
+        raise RuntimeError("Pinned Conan source SHA-256 is invalid")
+    if not isinstance(expected_size, int) or isinstance(expected_size, bool) or not (
+        1 <= expected_size <= MAX_CONAN_SOURCE_ARCHIVE_SIZE
+    ):
+        raise RuntimeError("Pinned Conan source size is invalid")
+
+def fetch_conan_source(url: str, temporary_path: Path) -> tuple[int, str]:
+    parts = urllib.parse.urlsplit(url)
+    query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    query.append(("ozero-cache-bust", uuid.uuid4().hex))
+    request_url = urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
+    digest = hashlib.sha256()
+    byte_count = 0
+    with urllib.request.urlopen(request_url, timeout=60) as response:
+        with temporary_path.open("wb") as archive:
+            while True:
+                chunk = response.read(1024 * 1024)
+                if not chunk:
+                    break
+                byte_count += len(chunk)
+                if byte_count > MAX_CONAN_SOURCE_ARCHIVE_SIZE:
+                    raise RuntimeError("Pinned Conan source archive exceeds its size limit")
+                digest.update(chunk)
+                archive.write(chunk)
+    return byte_count, digest.hexdigest()
 
 
 def stage_conan_source_cache(cache_root: Path) -> None:
@@ -268,15 +272,18 @@ def conan_package_count(listing: str) -> int:
             revisions = recipe.get("revisions", {}) if isinstance(recipe, dict) else {}
             if not isinstance(revisions, dict):
                 continue
-            for recipe_revision in revisions.values():
-                packages = recipe_revision.get("packages", {}) if isinstance(recipe_revision, dict) else {}
-                if isinstance(packages, dict):
-                    package_count += sum(
-                        1
-                        for package in packages.values()
-                        if isinstance(package, dict) and package.get("revisions")
-                    )
+            package_count += sum(conan_revision_package_count(revision) for revision in revisions.values())
     return package_count
+
+
+def conan_revision_package_count(recipe_revision: object) -> int:
+    packages = recipe_revision.get("packages", {}) if isinstance(recipe_revision, dict) else {}
+    if not isinstance(packages, dict):
+        return 0
+    return sum(
+        1 for package in packages.values()
+        if isinstance(package, dict) and package.get("revisions")
+    )
 
 
 def verify_conan_cache_archive(archive_path: Path) -> bool:
@@ -460,6 +467,11 @@ def patch_vpn_manager(source: Path) -> None:
         "    }",
     )
 
+    text = patch_vpn_manager_lifecycle(text)
+    implementation.write_text(text, encoding="utf-8", newline="\n")
+
+
+def patch_vpn_manager_lifecycle(text: str) -> str:
     start = text.find("bool VpnManager::Stop() {")
     end = text.find("\nstd::size_t VpnManager::GetSendRate()", start)
     if start < 0 or end < 0:
@@ -537,7 +549,7 @@ def patch_vpn_manager(source: Path) -> None:
     if backoff_start < 0 or backoff_end < 0:
         raise RuntimeError("Pinned VpnManager backoff markers changed")
     text = text[:backoff_start] + text[backoff_end + len("}  // namespace\n"):]
-    implementation.write_text(text, encoding="utf-8", newline="\n")
+    return text
 
 
 def patch_connection_retry(source: Path) -> None:
@@ -824,6 +836,23 @@ def patch_external_build_files(source: Path, dependencies: dict[str, Path]) -> N
         raise RuntimeError("Pinned CamouflageTLS test/example markers changed")
     camouflage_cmake.write_text("\n".join(remaining) + "\n", encoding="utf-8", newline="\n")
 
+    patch_boringssl_recipe(source)
+    patch_yaff_recipe(source)
+
+    # Keep the runtime/compiler mismatch checks strict; only close an upstream
+    # diagnostic string which otherwise causes a warning in valid generated code.
+    yaff_generator = dependencies["yaff"] / "src/compilation/cpp_gen.cpp"
+    replace_once(
+        yaff_generator,
+        'Writer_ |= "#error \\"Regenerate this file with the matching YaFF compiler";',
+        'Writer_ |= "#error \\"Regenerate this file with the matching YaFF compiler\\"";',
+    )
+    generator_text = yaff_generator.read_text(encoding="utf-8")
+    if generator_text.count('Writer_ |= "#if YAFF_VERSION != " YAFF_STRINGIFY(YAFF_VERSION);') != 1:
+        raise RuntimeError("Pinned YaFF generated-code compatibility guard changed")
+
+
+def patch_boringssl_recipe(source: Path) -> None:
     boringssl_recipe = source / ".conan/recipes/boringssl/conanfile.py"
     boringssl_text = boringssl_recipe.read_text(encoding="utf-8")
     strict_install_rewrite = '''        replace_in_file(
@@ -866,6 +895,7 @@ def patch_external_build_files(source: Path, dependencies: dict[str, Path]) -> N
         )
     boringssl_recipe.write_text(boringssl_text, encoding="utf-8", newline="\n")
 
+def patch_yaff_recipe(source: Path) -> None:
     yaff_recipe = source / ".conan/recipes/yaff/conanfile.py"
     yaff_text = yaff_recipe.read_text(encoding="utf-8")
     yaff_old = """        get(
@@ -909,18 +939,6 @@ def patch_external_build_files(source: Path, dependencies: dict[str, Path]) -> N
         )
     yaff_recipe.write_text(yaff_text, encoding="utf-8", newline="\n")
 
-    # Keep the runtime/compiler mismatch checks strict; only close an upstream
-    # diagnostic string which otherwise causes a warning in valid generated code.
-    yaff_generator = dependencies["yaff"] / "src/compilation/cpp_gen.cpp"
-    replace_once(
-        yaff_generator,
-        'Writer_ |= "#error \\"Regenerate this file with the matching YaFF compiler";',
-        'Writer_ |= "#error \\"Regenerate this file with the matching YaFF compiler\\"";',
-    )
-    generator_text = yaff_generator.read_text(encoding="utf-8")
-    if generator_text.count('Writer_ |= "#if YAFF_VERSION != " YAFF_STRINGIFY(YAFF_VERSION);') != 1:
-        raise RuntimeError("Pinned YaFF generated-code compatibility guard changed")
-
 
 def copy_licenses(dependencies: dict[str, Path], wintun_root: Path, output: Path) -> None:
     license_dir = output / "licenses"
@@ -930,31 +948,33 @@ def copy_licenses(dependencies: dict[str, Path], wintun_root: Path, output: Path
         roots["wintun"] = wintun_root
 
     for name, root in roots.items():
-        candidates = sorted(
-            path
-            for path in root.iterdir()
-            if path.is_file()
-            and path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE"))
-        )
-        if not candidates:
-            candidates = sorted(
-                path
-                for path in root.rglob("*")
-                if path.is_file()
-                and path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE"))
-                and ".git" not in path.parts
-            )[:8]
-        if not candidates and name == "libtuntap":
-            readme = root / "README.md"
-            if not readme.is_file() or "All the code is licensed under the ISC License." not in readme.read_text(encoding="utf-8"):
-                raise RuntimeError("Pinned libtuntap README no longer declares the ISC License")
-            candidates = [readme]
-        if not candidates:
-            raise RuntimeError(f"License or notice was not found for {name}")
+        candidates = find_licenses(name, root)
         for index, path in enumerate(candidates):
             suffix = "" if index == 0 else f"-{index + 1}"
             output_name = "libtuntap-README.md" if name == "libtuntap" and path.name == "README.md" else f"{name}{suffix}-{path.name}"
             shutil.copy2(path, license_dir / output_name)
+
+
+def find_licenses(name: str, root: Path) -> list[Path]:
+    candidates = sorted(
+        path for path in root.iterdir()
+        if path.is_file() and path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE"))
+    )
+    if not candidates:
+        candidates = sorted(
+            path for path in root.rglob("*")
+            if path.is_file()
+            and path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE"))
+            and ".git" not in path.parts
+        )[:8]
+    if not candidates and name == "libtuntap":
+        readme = root / "README.md"
+        if not readme.is_file() or "All the code is licensed under the ISC License." not in readme.read_text(encoding="utf-8"):
+            raise RuntimeError("Pinned libtuntap README no longer declares the ISC License")
+        candidates = [readme]
+    if not candidates:
+        raise RuntimeError(f"License or notice was not found for {name}")
+    return candidates
 
 
 def sha256(path: Path) -> str:
