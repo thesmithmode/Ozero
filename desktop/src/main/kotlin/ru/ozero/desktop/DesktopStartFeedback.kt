@@ -13,6 +13,13 @@ internal tailrec fun isStartCancellation(failure: Throwable?): Boolean = when (f
     else -> failure is CancellationException
 }
 
+internal fun handoverErrorResource(message: String): String? = when (message) {
+    "Не удалось запустить выбранный движок." -> "dialog_handover_engine_failed"
+    "Не удалось повторить подключение." -> "dialog_handover_retry_failed"
+    "Подключение отменено." -> "dialog_handover_cancelled"
+    else -> null
+}
+
 internal fun engineStartError(
     result: DesktopEngineStartOutcome?,
     failure: Throwable?,

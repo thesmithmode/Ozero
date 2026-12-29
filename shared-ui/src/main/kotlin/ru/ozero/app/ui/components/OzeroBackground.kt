@@ -34,6 +34,18 @@ class LakeColors(
 enum class OzeroBackgroundState { Off, Connecting, Connected }
 
 @Composable
+fun LayeredContent(
+    modifier: Modifier = Modifier,
+    base: @Composable () -> Unit,
+    overlay: @Composable () -> Unit,
+) {
+    Box(modifier) {
+        base()
+        overlay()
+    }
+}
+
+@Composable
 fun OzeroBackground(
     state: OzeroBackgroundState,
     modifier: Modifier = Modifier,
@@ -51,32 +63,35 @@ fun OzeroBackground(
         radius = 1500f,
     )
     val animation = if (animate) rememberLakeDrift() else null
-    Box(modifier = modifier.fillMaxSize().background(baseBrush)) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val drift = animation?.value ?: 0f
-            val w = size.width
-            val h = size.height
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(auraA.copy(alpha = 0.85f), Color.Transparent),
-                    center = Offset(w * (0.25f + drift * 0.06f), h * (0.30f + drift * 0.04f)),
+    LayeredContent(
+        modifier = modifier.fillMaxSize().background(baseBrush),
+        base = {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val drift = animation?.value ?: 0f
+                val w = size.width
+                val h = size.height
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(auraA.copy(alpha = 0.85f), Color.Transparent),
+                        center = Offset(w * (0.25f + drift * 0.06f), h * (0.30f + drift * 0.04f)),
+                        radius = w * 0.6f,
+                    ),
                     radius = w * 0.6f,
-                ),
-                radius = w * 0.6f,
-                center = Offset(w * (0.25f + drift * 0.06f), h * (0.30f + drift * 0.04f)),
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(auraB.copy(alpha = 0.7f), Color.Transparent),
-                    center = Offset(w * (0.78f - drift * 0.05f), h * (0.78f - drift * 0.04f)),
+                    center = Offset(w * (0.25f + drift * 0.06f), h * (0.30f + drift * 0.04f)),
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(auraB.copy(alpha = 0.7f), Color.Transparent),
+                        center = Offset(w * (0.78f - drift * 0.05f), h * (0.78f - drift * 0.04f)),
+                        radius = w * 0.55f,
+                    ),
                     radius = w * 0.55f,
-                ),
-                radius = w * 0.55f,
-                center = Offset(w * (0.78f - drift * 0.05f), h * (0.78f - drift * 0.04f)),
-            )
-        }
-        content()
-    }
+                    center = Offset(w * (0.78f - drift * 0.05f), h * (0.78f - drift * 0.04f)),
+                )
+            }
+        },
+        overlay = content,
+    )
 }
 
 @Composable

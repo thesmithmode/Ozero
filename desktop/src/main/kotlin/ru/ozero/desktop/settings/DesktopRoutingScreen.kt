@@ -333,6 +333,8 @@ private fun DesktopRegionProbeOption(state: DesktopRoutingEditorState, languageT
     val status = DesktopRegionProbeRules.status(state.config)
     if (status == DesktopRegionProbeRules.Status.NO_REGION) return
     val title = routingEditorText("probe", languageTag)
+    val details = routingEditorText("probe_details", languageTag).replace("{hosts}", PROBE_HOSTS.joinToString(", "))
+    val conflict = routingEditorText("probe_conflict", languageTag)
     Card(Modifier.fillMaxWidth().padding(top = 8.dp).testTag("desktop_region_probe_option")) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
@@ -340,12 +342,12 @@ private fun DesktopRegionProbeOption(state: DesktopRoutingEditorState, languageT
                 style = MaterialTheme.typography.titleSmall,
             )
             Text(
-                routingEditorText("probe_details", languageTag).replace("{hosts}", PROBE_HOSTS.joinToString(", ")),
+                details,
                 style = MaterialTheme.typography.bodySmall,
             )
             if (status == DesktopRegionProbeRules.Status.CONFLICT || status == DesktopRegionProbeRules.Status.FULL) {
                 Text(
-                    routingEditorText("probe_conflict", languageTag),
+                    conflict,
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -414,18 +416,22 @@ private fun ImportExportCard(
     var pending by remember { mutableStateOf<Pair<RoutingConfig, RoutingConfig>?>(null) }
     val language = LocalDesktopLanguageTag.current
     fun text(key: String) = routingEditorText(key, language)
+    val importLabel = text("import")
+    val exportLabel = text("export")
+    val pasteLabel = text("paste")
+    val checkLabel = text("check")
     SectionCard(text("transfer")) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = {
                 expanded = !expanded
                 if (!expanded) onImportError(null)
             }, modifier = Modifier.testTag(RoutingPolicyEditorTags.IMPORT)) {
-                Text(text("import"))
+                Text(importLabel)
             }
             TextButton(onClick = {
                 onExport(state.exportJson())
             }, modifier = Modifier.testTag(RoutingPolicyEditorTags.EXPORT)) {
-                Text(text("export"))
+                Text(exportLabel)
             }
         }
         if (expanded) {
@@ -437,7 +443,7 @@ private fun ImportExportCard(
                 },
                 isError = importError != null,
                 supportingText = { importError?.let { Text(routingFeedbackText(it, language)) } },
-                label = { Text(text("paste")) },
+                label = { Text(pasteLabel) },
                 modifier = Modifier.fillMaxWidth().testTag(RoutingPolicyEditorTags.IMPORT_JSON),
                 minLines = 3,
             )
@@ -452,7 +458,7 @@ private fun ImportExportCard(
                     pending = state.config to next
                 },
                 modifier = Modifier.testTag(RoutingPolicyEditorTags.APPLY_IMPORT),
-            ) { Text(text("check")) }
+            ) { Text(checkLabel) }
         }
     }
     pending?.let { (previous, next) ->

@@ -35,6 +35,9 @@ internal fun DesktopAppState.HandoverPromptDialog() {
         val language = LocalDesktopLanguageTag.current
         val attempt = remember(prompt) { HandoverDialogAttempt() }
         val automatic = canAutomaticallyHandover(prompt)
+        val error = handoverRetryError?.let { message ->
+            handoverErrorResource(message)?.let { desktopString(it) } ?: message
+        }
         fun dismiss() {
             if (handoverPrompt === prompt && !handoverRetryInProgress) {
                 handoverPrompt = null
@@ -45,7 +48,10 @@ internal fun DesktopAppState.HandoverPromptDialog() {
             onDismissRequest = ::dismiss,
             title = { Text(desktopRouteConflictTitle(prompt, language)) },
             text = {
-                HandoverPromptDetails(prompt, automatic, handoverRetryError)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(desktopRouteConflictInstructions(prompt, automatic, language))
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
             },
             confirmButton = {
                 Button(
@@ -72,23 +78,6 @@ internal fun DesktopAppState.HandoverPromptDialog() {
                 }
             },
         )
-    }
-}
-
-@Composable
-internal fun HandoverPromptDetails(prompt: DesktopRouteConflictPrompt, automatic: Boolean, error: String?) {
-    val language = LocalDesktopLanguageTag.current
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(desktopRouteConflictInstructions(prompt, automatic, language))
-        error?.let {
-            val key = when (it) {
-                "Не удалось запустить выбранный движок." -> "dialog_handover_engine_failed"
-                "Не удалось повторить подключение." -> "dialog_handover_retry_failed"
-                "Подключение отменено." -> "dialog_handover_cancelled"
-                else -> null
-            }
-            Text(if (key == null) it else desktopString(key), color = MaterialTheme.colorScheme.error)
-        }
     }
 }
 

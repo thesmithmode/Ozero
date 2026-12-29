@@ -53,10 +53,14 @@ internal fun RuleSetsCard(
     }
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(false) }
+    val updateStatus = lastUpdate?.let { text("updated").replace("{date}", ruleSetDateFormat.format(it.atZone(zone))) }
+        ?: text("packaged")
+    val updateLabel = text(if (busy) "updating" else "update")
+    val detailsLabel = text(if (expanded) "hide" else "show")
     SectionCard(text("sets")) {
         Text(
-            lastUpdate?.let { text("updated").replace("{date}", ruleSetDateFormat.format(it.atZone(zone))) }
-                ?: text("packaged"),
+            updateStatus,
             modifier = Modifier.testTag(DesktopRoutingScreenTags.RULE_SETS),
         )
         Text(
@@ -64,20 +68,19 @@ internal fun RuleSetsCard(
             style = MaterialTheme.typography.bodySmall,
             color = OzeroDesktopPalette.Text2,
         )
-        RuleSetDetails(statuses, language)
+        TextButton(onClick = { expanded = !expanded }) { Text(detailsLabel) }
+        if (expanded) {
+            statuses.forEach { status ->
+                Text(ruleSetStatusLine(status, language), style = MaterialTheme.typography.bodySmall)
+            }
+        }
         Button(
             enabled = !busy,
             onClick = {
                 busy = true
                 revision++
                 scope.launch {
-                    val (outcome, loadedStatuses, loadedLastUpdate) = withContext(Dispatchers.IO) {
-                        Triple(
-                            runCatching { store.update(config) },
-                            runCatching { store.status(config) },
-                            runCatching { store.lastUpdate() },
-                        )
-                    }
+                    val (outcome, loadedStatuses, loadedLastUpdate) = updateRuleSets(store, config)
                     statuses = loadedStatuses.getOrDefault(statuses)
                     lastUpdate = loadedLastUpdate.getOrNull()
                     message = outcome.fold(
@@ -90,9 +93,17 @@ internal fun RuleSetsCard(
                     busy = false
                 }
             },
-        ) { Text(text(if (busy) "updating" else "update")) }
+        ) { Text(updateLabel) }
         message?.let { Text(it) }
     }
+}
+
+private suspend fun updateRuleSets(store: DesktopRuleSetStore, config: RoutingConfig) = withContext(Dispatchers.IO) {
+    Triple(
+        runCatching { store.update(config) },
+        runCatching { store.status(config) },
+        runCatching { store.lastUpdate() },
+    )
 }
 
 private fun ruleSetUpdateMessage(report: RuleSetUpdateReport, language: String): String {
@@ -105,19 +116,6 @@ private fun ruleSetUpdateMessage(report: RuleSetUpdateReport, language: String):
     return text("partial")
         .replace("{count}", report.updated.size.toString())
         .replace("{lists}", report.failed.keys.joinToString(", ")) + fullCache
-}
-
-@Composable
-private fun RuleSetDetails(statuses: List<RuleSetStatus>, language: String) {
-    var expanded by remember { mutableStateOf(false) }
-    TextButton(onClick = { expanded = !expanded }) {
-        Text(routingEditorText(if (expanded) "hide" else "show", language))
-    }
-    if (expanded) {
-        statuses.forEach { status ->
-            Text(ruleSetStatusLine(status, language), style = MaterialTheme.typography.bodySmall)
-        }
-    }
 }
 
 internal fun ruleSetSummary(statuses: List<RuleSetStatus>, language: String = "ru"): String {

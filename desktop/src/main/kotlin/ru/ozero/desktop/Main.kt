@@ -1,6 +1,5 @@
 package ru.ozero.desktop
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -41,6 +40,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ru.ozero.app.ui.components.LayeredContent
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.PolicyTime
@@ -535,14 +535,12 @@ private fun androidx.compose.ui.window.ApplicationScope.DesktopApplicationWindow
             LocalDesktopTray provides host,
             LocalLinuxAuthPrompt provides authRequest.value,
         ) {
-            Box(Modifier.fillMaxSize()) {
-                OzeroDesktopApp(
-                    connection, warpConnection, byeDpiRuntime, fptnConnection, trafficStatsStore,
-                    autoConnectCoordinator, urNetworkConnection, policyRuntime, routingPolicyStore,
-                    desktopLogStore, manualProxyOwner,
-                ) {
-                    DesktopShutdownDialog(shutdownState, shutdown::requestShutdown, shutdown::leaveWithLeaseWarning)
-                }
+            OzeroDesktopApp(
+                connection, warpConnection, byeDpiRuntime, fptnConnection, trafficStatsStore,
+                autoConnectCoordinator, urNetworkConnection, policyRuntime, routingPolicyStore,
+                desktopLogStore, manualProxyOwner,
+            ) {
+                DesktopShutdownDialog(shutdownState, shutdown::requestShutdown, shutdown::leaveWithLeaseWarning)
             }
         }
     }
@@ -635,20 +633,23 @@ internal fun OzeroDesktopApp(
             )
         }
     ConfigureDesktopAppState(state, ui)
-    // Keep navigation and scroll positions, but cancel work owned by the previous runtime.
-    key(state) {
-        WindowsNetworkServiceHelpHost(
-            support = state.warpRuntimeSupport,
-            languageTag = ru.ozero.desktop.settings.DesktopStrings.resolveTag(state.userPreferences.languageTag),
-            onRetry = { state.warpProbeGeneration++ },
-            autoNotify = ui.warpRuntimeSupport == null && LocalDesktopWarpProbe.current.isSystemProbe,
-        ) { state.DesktopSession() }
-    }
-    CompositionLocalProvider(
-        LocalDesktopLanguageTag provides DesktopStrings.resolveTag(state.userPreferences.languageTag),
-    ) {
-        shutdownDialog()
-    }
+    LayeredContent(modifier = Modifier.fillMaxSize(), base = {
+        // Keep navigation and scroll positions, but cancel work owned by the previous runtime.
+        key(state) {
+            WindowsNetworkServiceHelpHost(
+                support = state.warpRuntimeSupport,
+                languageTag = ru.ozero.desktop.settings.DesktopStrings.resolveTag(state.userPreferences.languageTag),
+                onRetry = { state.warpProbeGeneration++ },
+                autoNotify = ui.warpRuntimeSupport == null && LocalDesktopWarpProbe.current.isSystemProbe,
+            ) { state.DesktopSession() }
+        }
+    }, overlay = {
+        CompositionLocalProvider(
+            LocalDesktopLanguageTag provides DesktopStrings.resolveTag(state.userPreferences.languageTag),
+        ) {
+            shutdownDialog()
+        }
+    })
 }
 
 @Composable
@@ -727,7 +728,7 @@ private fun DesktopAppState.DesktopSession() {
 }
 
 @Composable
-private fun DesktopAppState.MonitorDesktopConnections() {
+internal fun DesktopAppState.MonitorDesktopConnections() {
     MonitorDesktopBackgroundTasks()
     LaunchedEffect(connectionMonitor) {
         val warpNetworkObserver = DesktopWarpNetworkObserver(
