@@ -24,6 +24,25 @@ import ru.ozero.singboxfmt.BuiltinSubscriptionPolicy
 @OptIn(ExperimentalTestApi::class)
 class DesktopSingboxPresetsTest {
     @Test
+    fun `catalog changes preserve old sources and cached profiles when adding a new preset`() {
+        val old = DesktopSubscriptionGroup(
+            id = "old", name = "Edited", url = "https://old.example/sub", autoUpdate = false,
+            userOrder = 0, serverCount = 1,
+            profiles = listOf(DesktopSubscriptionProfile("node", "Node", "{}")),
+        )
+        val custom = DesktopSubscriptionGroup(
+            id = "custom", name = "New", url = "https://custom.example/sub", userOrder = 1,
+        )
+        val preset = DesktopSingboxPresetGroup("New", "https://new.example/sub")
+
+        val seeded = DesktopSingboxPresets.seedMissing(listOf(old, custom), listOf(preset))
+
+        assertEquals(listOf(old, custom), seeded.take(2))
+        assertEquals(preset.url, seeded.last().url)
+        assertEquals(2, seeded.last().userOrder)
+    }
+
+    @Test
     fun `manual restore matches normalized URLs and does not duplicate presets`() {
         val presets = listOf(
             DesktopSingboxPresetGroup("a", " https://a.example/sub "),
