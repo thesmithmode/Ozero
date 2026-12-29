@@ -78,7 +78,6 @@ internal fun AndroidRoutingPolicyTransfer(
     languageTag: String = "ru",
     onImport: (RoutingConfig) -> Unit,
 ) {
-    fun text(key: String) = routingEditorText(key, languageTag)
     var importing by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<RoutingImportError?>(null) }
@@ -104,52 +103,24 @@ internal fun AndroidRoutingPolicyTransfer(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(text("transfer"), style = MaterialTheme.typography.titleMedium)
-        Text(
-            text("transfer_warning"),
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(
-                onClick = {
-                    importing = !importing
-                    input = ""
-                    error = null
-                    export = null
-                },
-                enabled = enabled,
-            ) { Text(text(if (importing) "close" else "import")) }
-            TextButton(onClick = { exportWarning = true }, enabled = enabled && config != null) {
-                Text(text("export"))
-            }
-        }
+        RoutingTransferActions(languageTag, enabled, config != null, importing, onImport = {
+            importing = !importing
+            input = ""
+            error = null
+            export = null
+        }, onExport = { exportWarning = true })
         if (importing) {
             RoutingTransferImportFields(
                 input = input,
                 languageTag = languageTag,
                 error = error,
                 enabled = enabled,
-                onInputChange = { value ->
-                    if (value.length > RoutingConfigCodec.MAX_JSON_BYTES) {
-                        error = RoutingImportError.TOO_LARGE
-                    } else {
-                        input = value
-                        error = null
-                    }
-                },
-                onCheck = {
-                    when (val result = parseAndroidRoutingImport(input, Build.VERSION.SDK_INT)) {
-                        is RoutingImportResult.Accepted -> pending = PendingRoutingImport(config, result.config)
-                        is RoutingImportResult.Rejected -> error = result.reason
-                    }
-                },
+                onInputChange = { input = it },
+                onError = { error = it },
+                onAccepted = { pending = PendingRoutingImport(config, it) },
             )
         }
-        export?.let { json ->
-            SelectionContainer { Text(json, style = MaterialTheme.typography.bodySmall) }
-            TextButton(onClick = { export = null }) { Text(text("export_hide")) }
-        }
-        if (exportFailed) Text(text("export_failed"), color = MaterialTheme.colorScheme.error)
+        RoutingTransferExportResult(export, exportFailed, languageTag) { export = null }
     }
 
     if (exportWarning) {
@@ -172,20 +143,59 @@ internal fun AndroidRoutingPolicyTransfer(
             },
         )
     }
+    RoutingTransferImportConfirmation(pending, config, enabled, languageTag, onDismiss = { pending = null }) {
+        onImport(it)
+        importing = false
+        input = ""
+        error = null
+        pending = null
+    }
+}
+
+@Composable
+private fun RoutingTransferImportConfirmation(
+    pending: PendingRoutingImport?,
+    config: RoutingConfig?,
+    enabled: Boolean,
+    languageTag: String,
+    onDismiss: () -> Unit,
+    onConfirm: (RoutingConfig) -> Unit,
+) {
     pending?.let { candidate ->
         RoutingImportConfirmation(
             languageTag = languageTag,
             enabled = canApplyRoutingImport(enabled, config, candidate.previous),
-            onDismiss = { pending = null },
-            onConfirm = {
-                onImport(candidate.next)
-                importing = false
-                input = ""
-                error = null
-                pending = null
-            },
+            onDismiss = onDismiss,
+            onConfirm = { onConfirm(candidate.next) },
         )
     }
+}
+
+@Composable
+private fun RoutingTransferActions(
+    languageTag: String,
+    enabled: Boolean,
+    hasConfig: Boolean,
+    importing: Boolean,
+    onImport: () -> Unit,
+    onExport: () -> Unit,
+) {
+    fun text(key: String) = routingEditorText(key, languageTag)
+    Text(text("transfer"), style = MaterialTheme.typography.titleMedium)
+    Text(text("transfer_warning"), style = MaterialTheme.typography.bodySmall)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = onImport, enabled = enabled) { Text(text(if (importing) "close" else "import")) }
+        TextButton(onClick = onExport, enabled = enabled && hasConfig) { Text(text("export")) }
+    }
+}
+
+@Composable
+private fun RoutingTransferExportResult(json: String?, failed: Boolean, languageTag: String, onHide: () -> Unit) {
+    json?.let {
+        SelectionContainer { Text(it, style = MaterialTheme.typography.bodySmall) }
+        TextButton(onClick = onHide) { Text(routingEditorText("export_hide", languageTag)) }
+    }
+    if (failed) Text(routingEditorText("export_failed", languageTag), color = MaterialTheme.colorScheme.error)
 }
 
 @Composable
@@ -213,11 +223,19 @@ private fun RoutingTransferImportFields(
     error: RoutingImportError?,
     enabled: Boolean,
     onInputChange: (String) -> Unit,
-    onCheck: () -> Unit,
+    onError: (RoutingImportError?) -> Unit,
+    onAccepted: (RoutingConfig) -> Unit,
 ) {
     OutlinedTextField(
         value = input,
-        onValueChange = onInputChange,
+        onValueChange = { value ->
+            if (value.length > RoutingConfigCodec.MAX_JSON_BYTES) {
+                onError(RoutingImportError.TOO_LARGE)
+            } else {
+                onInputChange(value)
+                onError(null)
+            }
+        },
         label = { Text(routingEditorText("paste", languageTag)) },
         modifier = Modifier.fillMaxWidth(),
         minLines = 4,
@@ -237,7 +255,12 @@ private fun RoutingTransferImportFields(
         )
     }
     Button(
-        onClick = onCheck,
+        onClick = {
+            when (val result = parseAndroidRoutingImport(input, Build.VERSION.SDK_INT)) {
+                is RoutingImportResult.Accepted -> onAccepted(result.config)
+                is RoutingImportResult.Rejected -> onError(result.reason)
+            }
+        },
         enabled = enabled && input.isNotBlank() && error != RoutingImportError.TOO_LARGE,
     ) { Text(routingEditorText("check", languageTag)) }
 }
