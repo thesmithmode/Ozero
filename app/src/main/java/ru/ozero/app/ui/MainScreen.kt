@@ -149,18 +149,11 @@ internal fun ExpertMainContent(
 ) {
     val tunnelState = state.tunnelState
     val switching = state.switching
-    val stats = state.stats
-    val speedHistory = state.speedHistory
-    val stagnant = state.stagnant
-    val healthStatus = state.healthStatus
     val powerState = state.powerState
     val isConnected = state.isConnected
     val manualEngine = state.manualEngine
     val engineAutoPriority = state.engineAutoPriority
     val urnetworkPeerCount = state.urnetworkPeerCount
-    val urnetworkPeerSearchSeconds = state.urnetworkPeerSearchSeconds
-    val ipInfo = state.ipInfo
-    val killswitchActive = state.killswitchActive
     val isReconnecting = state.isReconnecting
     val onConnectClick = callbacks.onConnectClick
     val onManualEngineSelect = callbacks.onManualEngineSelect
@@ -188,19 +181,8 @@ internal fun ExpertMainContent(
             logo = painterResource(R.drawable.ozero_logo_white),
         ),
         cards = expertStatusModel(
+            state = state,
             visualConnected = visualConnected,
-            killswitchActive = killswitchActive,
-            manualEngine = manualEngine,
-            tunnelState = tunnelState,
-            switching = switching,
-            trafficMode = state.trafficMode,
-            urnetworkPeerCount = urnetworkPeerCount,
-            urnetworkPeerSearchSeconds = urnetworkPeerSearchSeconds,
-            ipInfo = ipInfo,
-            stats = stats,
-            speedHistory = speedHistory,
-            stagnant = stagnant,
-            healthStatus = healthStatus,
             onRefreshIpInfo = onRefreshIpInfo,
         ),
         engineSelector = { _ ->
@@ -228,27 +210,19 @@ internal fun ExpertMainContent(
 }
 
 @Composable
-@Suppress("LongParameterList")
 private fun expertStatusModel(
+    state: ExpertMainState,
     visualConnected: Boolean,
-    killswitchActive: Boolean,
-    manualEngine: EngineId?,
-    tunnelState: TunnelState,
-    switching: SwitchingTransition?,
-    trafficMode: TrafficMode,
-    urnetworkPeerCount: Int,
-    urnetworkPeerSearchSeconds: Int,
-    ipInfo: IpInfoState,
-    stats: TunnelStats?,
-    speedHistory: List<SpeedSample>,
-    stagnant: Boolean,
-    healthStatus: HealthMonitor.Status,
     onRefreshIpInfo: () -> Unit,
 ): HomeCardsModel {
-    val urnetworkActive = isUrnetworkVisibleInMain(tunnelState, switching, manualEngine)
+    val urnetworkActive = isUrnetworkVisibleInMain(state.tunnelState, state.switching, state.manualEngine)
+    val stagnant = state.stagnant
+    val healthStatus = state.healthStatus
+    val stats = state.stats
+    val speedHistory = state.speedHistory
     val clipboard = LocalClipboardManager.current
     return HomeCardsModel(
-        killswitchText = if (killswitchActive) stringResource(R.string.killswitch_active_badge) else null,
+        killswitchText = if (state.killswitchActive) stringResource(R.string.killswitch_active_badge) else null,
         stagnationText = if (visualConnected && stagnant) stringResource(R.string.main_stagnation_warning) else null,
         degradedText = if (visualConnected && healthStatus == HealthMonitor.Status.DEGRADED) {
             stringResource(R.string.main_health_degraded)
@@ -262,14 +236,14 @@ private fun expertStatusModel(
         },
         ip = if (visualConnected) {
             ipInfoModel(
-                state = ipInfo, onRefresh = onRefreshIpInfo,
-                urnetworkPeerCount = if (urnetworkActive) urnetworkPeerCount else null,
-                urnetworkSearchSeconds = if (urnetworkActive) urnetworkPeerSearchSeconds else null,
+                state = state.ipInfo, onRefresh = onRefreshIpInfo,
+                urnetworkPeerCount = if (urnetworkActive) state.urnetworkPeerCount else null,
+                urnetworkSearchSeconds = if (urnetworkActive) state.urnetworkPeerSearchSeconds else null,
             )
         } else {
             null
         },
-        proxy = proxyEndpointModel(trafficMode, tunnelState, switching),
+        proxy = proxyEndpointModel(state.trafficMode, state.tunnelState, state.switching),
         onCopyProxy = { clipboard.setText(AnnotatedString(it)) },
         traffic = homeTrafficModel(stats, speedHistory),
     )
