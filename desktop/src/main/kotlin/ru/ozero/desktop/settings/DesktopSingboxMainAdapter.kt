@@ -74,23 +74,9 @@ internal fun DesktopSingboxMain(
         state = SingboxMainState(
             groups = uiGroups,
             autoSelected = selection.automaticSelected && selection.autoGroupId == null,
-            currentServer = when {
-                !selection.automaticSelected ->
-                    selection.selectedSubscriptionProfileId?.let { profiles[it] }?.name?.let {
-                        singboxCurrentServer(it, desktopString("singbox_current_server", "%s"))
-                    }
-                else -> null
-            },
+            currentServer = desktopSingboxCurrentServer(selection, profiles),
             chain = chain,
-            chainAddable = chainPresentation.addable.map {
-                SingboxMainChainEntry(
-                    it.id, it.name,
-                    enabled = canToggleChainProfile(
-                        it.id, selection.selectedSubscriptionProfileId, -1,
-                        selection.chainProfileIds.size >= MAX_SINGBOX_CHAIN_PROFILES, access.canEditChain,
-                    ),
-                )
-            },
+            chainAddable = desktopSingboxChainAddable(chainPresentation.addable, selection, access),
             showChain = profiles.isNotEmpty() || chain.isNotEmpty(),
             pinging = state.probe.running || state.probe.cleanupPending,
             refreshing = state.refreshingSubscriptionId != null &&
@@ -126,6 +112,32 @@ internal fun DesktopSingboxMain(
         ),
         extraDialogs = extraDialogs,
         snackbarHostState = snackbarHostState,
+    )
+}
+
+@Composable
+private fun desktopSingboxCurrentServer(
+    selection: SingboxSubscriptionSelection,
+    profiles: Map<String, DesktopSubscriptionProfile>,
+): String? = when {
+    !selection.automaticSelected ->
+        selection.selectedSubscriptionProfileId?.let { profiles[it] }?.name?.let {
+            singboxCurrentServer(it, desktopString("singbox_current_server", "%s"))
+        }
+    else -> null
+}
+
+private fun desktopSingboxChainAddable(
+    profiles: List<DesktopSubscriptionProfile>,
+    selection: SingboxSubscriptionSelection,
+    access: SingboxSettingsAccess,
+): List<SingboxMainChainEntry> = profiles.map {
+    SingboxMainChainEntry(
+        it.id, it.name,
+        enabled = canToggleChainProfile(
+            it.id, selection.selectedSubscriptionProfileId, -1,
+            selection.chainProfileIds.size >= MAX_SINGBOX_CHAIN_PROFILES, access.canEditChain,
+        ),
     )
 }
 
@@ -186,29 +198,17 @@ private fun desktopSingboxActions(
         toggleGroup = toggleGroup,
         refreshGroup = { id -> if (access.canEditSubscriptions) actions.subscriptions.onRefreshSubscription(id) },
         pingGroup = { id -> if (access.canProbe) actions.subscriptions.onProbe(id) },
-        deleteGroup = { id ->
-            if (access.canEditSubscriptions && groups.any { it.id == id }) {
-                actions.subscriptions.onRemoveSubscription(id)
-            }
-        },
+        deleteGroup = { id -> deleteDesktopSingboxGroup(id, groups, access, actions.subscriptions) },
         cancelRefresh = { actions.subscriptions.onCancelRefresh?.invoke() },
         cancelPing = actions.subscriptions.onStopProbe,
         refreshAll = { if (access.canEditSubscriptions) actions.subscriptions.onRefreshAllSubscriptions() },
         pingAll = { if (access.canProbe) actions.subscriptions.onProbe(null) },
         chainAdd = { id -> addDesktopSingboxChainProfile(id, access, selection) },
-        byeDpiChainChange = { enabled ->
-            if (access.sessionIdle && (!enabled || selection.byeDpiChainAvailable)) {
-                selection.onByeDpiChainChange(enabled)
-            }
-        },
+        byeDpiChainChange = { enabled -> changeDesktopByeDpiChain(enabled, access, selection) },
         chainRemove = { id ->
             removeDesktopSingboxChainProfile(id, profiles, access, selection)
         },
-        chainMove = { id, delta ->
-            if (canReorder && id in selection.chainProfileIds && delta in listOf(-1, 1)) {
-                selection.onMoveChainProfile(id, delta)
-            }
-        },
+        chainMove = { id, delta -> moveDesktopSingboxChain(id, delta, canReorder, selection) },
         showAddMenu = setAddMenu,
         showAddGroup = { show -> dialogs.editor.openEditor(access, null, show) },
         addGroupName = {},
@@ -237,6 +237,36 @@ private fun desktopSingboxActions(
             desktopSingboxGroupAction(id, action, groups, access, actions.subscriptions, dialogs)
         },
     )
+}
+
+private fun deleteDesktopSingboxGroup(
+    id: String,
+    groups: List<DesktopSubscriptionGroup>,
+    access: SingboxSettingsAccess,
+    actions: SingboxSubscriptionActions,
+) {
+    if (access.canEditSubscriptions && groups.any { it.id == id }) actions.onRemoveSubscription(id)
+}
+
+private fun changeDesktopByeDpiChain(
+    enabled: Boolean,
+    access: SingboxSettingsAccess,
+    selection: SingboxSubscriptionSelection,
+) {
+    if (access.sessionIdle && (!enabled || selection.byeDpiChainAvailable)) {
+        selection.onByeDpiChainChange(enabled)
+    }
+}
+
+private fun moveDesktopSingboxChain(
+    id: String,
+    delta: Int,
+    canReorder: Boolean,
+    selection: SingboxSubscriptionSelection,
+) {
+    if (canReorder && id in selection.chainProfileIds && delta in listOf(-1, 1)) {
+        selection.onMoveChainProfile(id, delta)
+    }
 }
 
 private fun removeDesktopSingboxChainProfile(
