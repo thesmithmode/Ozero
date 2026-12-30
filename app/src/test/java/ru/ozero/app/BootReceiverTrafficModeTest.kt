@@ -355,7 +355,9 @@ class BootReceiverTrafficModeTest {
     }
 
     private companion object {
-        fun scenarios(): List<Scenario> = listOf(
+        fun scenarios(): List<Scenario> = bootDispatchScenarios() + vpnPermissionScenarios() + legacyTrafficModeScenarios()
+
+        private fun bootDispatchScenarios(): List<Scenario> = listOf(
             Scenario(
                 name = "unrelated action skips all work",
                 action = "ru.ozero.app.TEST_OTHER_ACTION",
@@ -374,6 +376,9 @@ class BootReceiverTrafficModeTest {
                 expectedStarted = false,
                 expectedDataReads = 1,
             ),
+        )
+
+        private fun vpnPermissionScenarios(): List<Scenario> = listOf(
             Scenario(
                 name = "TUN without permission is skipped",
                 action = Intent.ACTION_BOOT_COMPLETED,
@@ -401,6 +406,9 @@ class BootReceiverTrafficModeTest {
                 expectedStarted = true,
                 expectedDataReads = 1,
             ),
+        )
+
+        private fun legacyTrafficModeScenarios(): List<Scenario> = listOf(
             Scenario(
                 name = "malformed mode falls back to default TUN",
                 action = Intent.ACTION_BOOT_COMPLETED,
