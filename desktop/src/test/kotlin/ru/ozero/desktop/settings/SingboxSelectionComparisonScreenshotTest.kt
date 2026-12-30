@@ -24,6 +24,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -111,7 +112,7 @@ class SingboxSelectionComparisonScreenshotTest {
     }
 
     @Test
-    fun actualDesktopScreenWithChainAt360Dp() = runComposeUiTest {
+    fun actualDesktopScreenWithChainAt360Dp() = runDesktopComposeUiTest(width = 360, height = 720) {
         val chainEnabled = mutableStateOf(false)
         val automaticGroup = mutableStateOf<String?>(null)
         val chainProfiles = mutableStateOf(listOf("berlin", "tokyo"))
@@ -176,6 +177,7 @@ class SingboxSelectionComparisonScreenshotTest {
                 }
             }
         }
+        assertSingboxViewport()
         val viewport = onNodeWithTag("singbox_desktop_screen").assertIsDisplayed()
         checkDesktopChainAndPins(group.id, chainProfiles, pinnedProfile, actions, viewport)
         checkDesktopDialogs(localProfile, diagnostic, importError)

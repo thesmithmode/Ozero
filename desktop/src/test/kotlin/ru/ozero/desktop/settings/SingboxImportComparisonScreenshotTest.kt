@@ -15,7 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.OzeroDesktopPalette
@@ -27,7 +27,7 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 @OptIn(ExperimentalTestApi::class)
 class SingboxImportComparisonScreenshotTest {
     @Test
-    fun emptyScreenAndImportDialogs() = runComposeUiTest {
+    fun emptyScreenAndImportDialogs() = runDesktopComposeUiTest(width = 360, height = 720) {
         setContent {
             OzeroDesktopTheme(languageTag = "en") {
                 Surface(
@@ -47,6 +47,7 @@ class SingboxImportComparisonScreenshotTest {
                 }
             }
         }
+        assertSingboxViewport()
         val viewport = onNodeWithTag("singbox_import_screen").assertIsDisplayed()
         onNodeWithTag("singbox_auto_mode_item").assertDoesNotExist()
         saveComparisonScreenshot(viewport, "singbox-empty-360.png")
@@ -72,7 +73,7 @@ class SingboxImportComparisonScreenshotTest {
     }
 
     @Test
-    fun failedSubscriptionAt360Dp() = runComposeUiTest {
+    fun failedSubscriptionAt360Dp() = runDesktopComposeUiTest(width = 360, height = 720) {
         val group = DesktopSubscriptionGroup(
             id = "fixture", name = "Fixture subscription", url = "https://example.org/sub",
             lastRefreshErrorCode = "network",
@@ -96,6 +97,7 @@ class SingboxImportComparisonScreenshotTest {
                 }
             }
         }
+        assertSingboxViewport()
         val viewport = onNodeWithTag("singbox_import_screen").assertIsDisplayed()
         onNodeWithTag("singbox_auto_mode_item").assertIsSelected()
         toggleSingboxGroup(group.id)
