@@ -93,31 +93,13 @@ fun SharedByeDpiSettingsScreen(
                 if (useUiMode) {
                     SharedByeDpiUiModeSection(uiSettings, uiLabels, enabled = enabled, onChange = onUiChange)
                 } else {
-                    Text(labels.argsDescription, style = MaterialTheme.typography.bodyMedium)
-                    OutlinedTextField(
-                        args, onArgsChange, Modifier.fillMaxWidth().testTag("byedpi_args_field"),
-                        enabled = enabled, label = { Text("ByeDPI args") }, minLines = 2,
-                    )
-                    Text(commandStatus, style = MaterialTheme.typography.bodySmall)
+                    ByeDpiCommandFields(labels.argsDescription, args, onArgsChange, enabled, commandStatus)
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = onSave, enabled = saveEnabled,
-                        modifier = Modifier.weight(1f).testTag("byedpi_save_btn"),
-                    ) { Text(labels.save) }
-                    OutlinedButton(
-                        onClick = onReset, enabled = resetEnabled,
-                        modifier = Modifier.weight(1f).testTag("byedpi_reset_btn"),
-                    ) { Text(labels.reset) }
-                }
+                ByeDpiSaveResetActions(labels, saveEnabled, resetEnabled, onSave, onReset)
                 ByeDpiDnsFields(dns, enabled)
                 onStrategy?.let {
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                    Button(
-                        onClick = it, modifier = Modifier.fillMaxWidth().testTag("byedpi_open_strategy_test_btn"),
-                    ) { Text(labels.strategy) }
-                    Text(labels.strategySummary, style = MaterialTheme.typography.bodySmall)
+                    ByeDpiStrategyAction(labels, it)
                 }
             }
         }
@@ -133,6 +115,51 @@ fun SharedByeDpiSettingsScreen(
     } else {
         Content(PaddingValues())
     }
+}
+
+@Composable
+private fun ByeDpiCommandFields(
+    description: String,
+    args: String,
+    onArgsChange: (String) -> Unit,
+    enabled: Boolean,
+    commandStatus: String,
+) {
+    Text(description, style = MaterialTheme.typography.bodyMedium)
+    OutlinedTextField(
+        args, onArgsChange, Modifier.fillMaxWidth().testTag("byedpi_args_field"),
+        enabled = enabled, label = { Text("ByeDPI args") }, minLines = 2,
+    )
+    Text(commandStatus, style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun ByeDpiSaveResetActions(
+    labels: ByeDpiScreenLabels,
+    saveEnabled: Boolean,
+    resetEnabled: Boolean,
+    onSave: () -> Unit,
+    onReset: () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+            onClick = onSave, enabled = saveEnabled,
+            modifier = Modifier.weight(1f).testTag("byedpi_save_btn"),
+        ) { Text(labels.save) }
+        OutlinedButton(
+            onClick = onReset, enabled = resetEnabled,
+            modifier = Modifier.weight(1f).testTag("byedpi_reset_btn"),
+        ) { Text(labels.reset) }
+    }
+}
+
+@Composable
+private fun ByeDpiStrategyAction(labels: ByeDpiScreenLabels, onStrategy: () -> Unit) {
+    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+    Button(
+        onClick = onStrategy, modifier = Modifier.fillMaxWidth().testTag("byedpi_open_strategy_test_btn"),
+    ) { Text(labels.strategy) }
+    Text(labels.strategySummary, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
