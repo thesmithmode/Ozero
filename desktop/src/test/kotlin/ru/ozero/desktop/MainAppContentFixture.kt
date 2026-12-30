@@ -9,6 +9,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.job
 
@@ -18,6 +20,7 @@ internal abstract class MainAppContentFixture : MainOrchestrationFixture() {
         destination: SettingsDestination? = null,
         width: Dp = 460.dp,
         configure: DesktopAppState.() -> Unit = {},
+        surfaceSize: IntSize? = null,
         scenario: ComposeUiTest.(DesktopAppState) -> Unit,
     ) {
         DesktopAppTestFixture(home).use { fixture ->
@@ -31,7 +34,7 @@ internal abstract class MainAppContentFixture : MainOrchestrationFixture() {
             var scopeReady = false
             try {
                 withLazyState(lazyState) {
-                    runComposeUiTest {
+                    val runScenario: ComposeUiTest.() -> Unit = {
                         mainClock.autoAdvance = false
                         setContent {
                             state.coroutineScope = rememberCoroutineScope()
@@ -42,6 +45,13 @@ internal abstract class MainAppContentFixture : MainOrchestrationFixture() {
                         }
                         settle()
                         scenario(state)
+                    }
+                    if (surfaceSize == null) {
+                        runComposeUiTest(block = runScenario)
+                    } else {
+                        runDesktopComposeUiTest(
+                            width = surfaceSize.width, height = surfaceSize.height, block = runScenario,
+                        )
                     }
                 }
             } finally {

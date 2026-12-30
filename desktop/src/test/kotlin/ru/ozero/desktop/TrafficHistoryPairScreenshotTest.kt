@@ -12,7 +12,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import java.io.File
 import java.nio.file.Path
@@ -66,7 +67,7 @@ class TrafficHistoryPairScreenshotTest {
         assertEquals(setOf("WARP", "OPERA"), store.load().map { it.engineId }.toSet())
         DesktopAppTestFixture(home, trafficStatsStore = store).use { fixture ->
             fixture.navigationState.openHomeDestination(SettingsDestination.TrafficStats)
-            runComposeUiTest {
+            runDesktopComposeUiTest(width = 360, height = 800) {
                 mainClock.autoAdvance = false
                 setContent {
                     fixture.Content(viewport = Modifier.size(360.dp, 800.dp).testTag("pair_viewport"))
@@ -87,7 +88,11 @@ class TrafficHistoryPairScreenshotTest {
                 onNodeWithTag("traffic_chart").assertIsDisplayed()
                 onNodeWithTag(DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG)
                     .performScrollToNode(hasTestTag("tf_all"))
-                saveComparisonScreenshot(onNodeWithTag("pair_viewport"), "traffic-route-history-all-360.png")
+                saveComparisonScreenshot(
+                    onNodeWithTag("pair_viewport"),
+                    "traffic-route-history-all-360.png",
+                    expectedSize = IntSize(360, 800),
+                )
                 onNodeWithTag("traffic_stats_back").assertIsDisplayed().performClick()
                 mainClock.advanceTimeBy(600)
                 waitForIdle()
