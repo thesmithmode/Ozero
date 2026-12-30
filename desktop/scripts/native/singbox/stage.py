@@ -49,6 +49,20 @@ def _is_timeout_failure(error):
     return False
 
 
+def _download_archive_once(request, archive_path, target_name, expected_size):
+    digest = hashlib.sha256()
+    byte_count = 0
+    with urllib.request.urlopen(request, timeout=90) as response:
+        with archive_path.open("wb") as destination:
+            while block := response.read(1024 * 1024):
+                byte_count += len(block)
+                if byte_count > expected_size:
+                    fail(f"{target_name} archive exceeds its manifest size.")
+                destination.write(block)
+                digest.update(block)
+    return byte_count, digest
+
+
 def download_archive(target_name, specification, temporary_directory):
     archive_path = temporary_directory / specification["archive_name"]
     request = urllib.request.Request(
@@ -57,20 +71,8 @@ def download_archive(target_name, specification, temporary_directory):
     )
     expected_size = specification["archive_size"]
     for attempt in range(3):
-        digest = hashlib.sha256()
-        byte_count = 0
         try:
-            with urllib.request.urlopen(request, timeout=90) as response:
-                with archive_path.open("wb") as destination:
-                    while True:
-                        block = response.read(1024 * 1024)
-                        if not block:
-                            break
-                        byte_count += len(block)
-                        if byte_count > expected_size:
-                            fail(f"{target_name} archive exceeds its manifest size.")
-                        destination.write(block)
-                        digest.update(block)
+            byte_count, digest = _download_archive_once(request, archive_path, target_name, expected_size)
         except (TimeoutError, urllib.error.URLError) as error:
             if not _is_timeout_failure(error) or attempt == 2:
                 raise

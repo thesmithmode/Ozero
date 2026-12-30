@@ -44,6 +44,19 @@ SOFTWARE.
 """
 
 
+def _download_digest(request: urllib.request.Request, destination: Path) -> str:
+    hasher = hashlib.sha256()
+    total = 0
+    with urllib.request.urlopen(request, timeout=90) as response, destination.open("wb") as output:
+        while block := response.read(1024 * 1024):
+            total += len(block)
+            if total > 500 * 1024 * 1024:
+                raise RuntimeError("HEV download exceeded the size limit.")
+            hasher.update(block)
+            output.write(block)
+    return hasher.hexdigest()
+
+
 def download(url: str, expected_hash: str, destination: Path) -> None:
     destination.unlink(missing_ok=True)
     for attempt in range(2):
@@ -54,16 +67,8 @@ def download(url: str, expected_hash: str, destination: Path) -> None:
             query.append(("ozero_retry", str(time.time_ns())))
             request_url = urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
         request = urllib.request.Request(request_url, headers={"User-Agent": "Ozero-Desktop-HEV-Stager/1"})
-        hasher = hashlib.sha256()
-        total = 0
         try:
-            with urllib.request.urlopen(request, timeout=90) as response, destination.open("wb") as output:
-                while block := response.read(1024 * 1024):
-                    total += len(block)
-                    if total > 500 * 1024 * 1024:
-                        raise RuntimeError("HEV download exceeded the size limit.")
-                    hasher.update(block)
-                    output.write(block)
+            digest = _download_digest(request, destination)
         except urllib.error.HTTPError as error:
             error.close()
             destination.unlink(missing_ok=True)
@@ -79,7 +84,7 @@ def download(url: str, expected_hash: str, destination: Path) -> None:
         except Exception:
             destination.unlink(missing_ok=True)
             raise
-        if hasher.hexdigest() != expected_hash:
+        if digest != expected_hash:
             destination.unlink(missing_ok=True)
             raise RuntimeError("HEV archive SHA-256 mismatch.")
         return

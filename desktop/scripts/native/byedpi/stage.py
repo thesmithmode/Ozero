@@ -94,7 +94,7 @@ def download(url, destination, expected_size=None):
     return byte_count, digest.hexdigest()
 
 
-def download_archive(target_name, specification, temporary_directory):
+def _archive_pins(target_name, specification):
     archive_name = specification.get("archive_name")
     if (
         not isinstance(archive_name, str)
@@ -120,7 +120,11 @@ def download_archive(target_name, specification, temporary_directory):
         or any(character not in "0123456789abcdef" for character in expected_digest)
     ):
         fail(f"{target_name} archive SHA-256 is invalid.")
+    return archive_name, expected_size, expected_digest
 
+
+def download_archive(target_name, specification, temporary_directory):
+    archive_name, expected_size, expected_digest = _archive_pins(target_name, specification)
     archive_path = temporary_directory / archive_name
     archive_url = specification["archive_url"]
     try:

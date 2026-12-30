@@ -41,6 +41,18 @@ def selected_targets(manifest):
     return arguments.target or list(manifest["targets"])
 
 
+def _download_asset_once(request, asset_path):
+    digest = hashlib.sha256()
+    byte_count = 0
+    with urllib.request.urlopen(request, timeout=60) as response:
+        with asset_path.open("wb") as destination:
+            while block := response.read(1024 * 1024):
+                destination.write(block)
+                digest.update(block)
+                byte_count += len(block)
+    return byte_count, digest
+
+
 def download_asset(target_name, specification, temporary_directory):
     asset_path = temporary_directory / specification["asset_name"]
     request = urllib.request.Request(
@@ -48,18 +60,8 @@ def download_asset(target_name, specification, temporary_directory):
         headers={"User-Agent": USER_AGENT},
     )
     for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
-        digest = hashlib.sha256()
-        byte_count = 0
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                with asset_path.open("wb") as destination:
-                    while True:
-                        block = response.read(1024 * 1024)
-                        if not block:
-                            break
-                        destination.write(block)
-                        digest.update(block)
-                        byte_count += len(block)
+            byte_count, digest = _download_asset_once(request, asset_path)
         except (urllib.error.URLError, TimeoutError, http.client.HTTPException) as error:
             asset_path.unlink(missing_ok=True)
             if attempt == DOWNLOAD_ATTEMPTS:

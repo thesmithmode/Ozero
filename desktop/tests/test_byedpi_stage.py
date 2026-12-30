@@ -105,6 +105,24 @@ class ByeDpiStageDownloadTest(unittest.TestCase):
                 self.assertEqual(attempts, opened.call_count)
                 self.assertEqual(attempts - 1, pause.call_count)
 
+    def test_rejects_invalid_archive_pins_before_opening_url(self):
+        specification = {
+            "archive_name": "archive.zip",
+            "archive_url": "https://example.invalid/archive.zip",
+            "archive_size": 1,
+            "archive_sha256": "0" * 64,
+        }
+        cases = (
+            ("archive_name", "../archive.zip", "archive name is unsafe"),
+            ("archive_size", True, "archive size is invalid"),
+            ("archive_sha256", "A" * 64, "archive SHA-256 is invalid"),
+        )
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(stager, "open_asset") as opened:
+            for key, value, message in cases:
+                with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, message):
+                    stager.download_archive("windows-x86_64", {**specification, key: value}, Path(directory))
+        opened.assert_not_called()
+
     def test_expired_release_redirect_is_retried_with_a_fresh_query(self):
         contents = b"verified pinned ByeDPI archive"
         first_url = "https://github.com/hufrea/byedpi/releases/download/v1/archive.zip?source=ci"
