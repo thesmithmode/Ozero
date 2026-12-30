@@ -79,12 +79,20 @@ internal class MainFptnPolicyHandoffTest : MainOrchestrationFixture() {
     }
 
     @Test
-    fun `missing rule target closes the bridge before classifier startup`() {
+    fun `missing default target closes the bridge before classifier startup`() {
         savePolicy("masque")
         verifyFailure(
             "Routing policy references unavailable live targets: masque. " +
                 "Configure the referenced engine before connecting.",
-            nativeStartExpected = !isLinuxNativePolicyEngine("fptn"),
+        )
+    }
+
+    @Test
+    fun `missing domain rule target closes the bridge before classifier startup`() {
+        savePolicy("fptn", "masque")
+        verifyFailure(
+            "Routing policy references unavailable live targets: masque. " +
+                "Configure the referenced engine before connecting.",
         )
     }
 
