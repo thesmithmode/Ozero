@@ -9,7 +9,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -141,23 +143,11 @@ class UrnetworkSettingsScreen360Test {
                 }
             }
         }
-        val viewport = onNodeWithTag("ur_screen_360").assertIsDisplayed()
-        val bounds = viewport.getUnclippedBoundsInRoot()
-        assertEquals(360.dp, bounds.right - bounds.left)
-        assertEquals(720.dp, bounds.bottom - bounds.top)
-        onNodeWithText("URnetwork").assertIsDisplayed()
-        saveComparisonScreenshot(viewport, "urnetwork-loading-360.png")
+        val viewport = assertLoadingViewport()
         runOnIdle { loading = false }
         waitForIdle()
         val scroll = onNodeWithTag("urnetwork_desktop_settings")
         val title = onNodeWithText(DesktopStrings.get("urnetwork_balance_title", "en"))
-        fun showFirstCard() {
-            scroll.performScrollToIndex(0)
-            waitForIdle()
-            mainClock.advanceTimeByFrame()
-            waitForIdle()
-            title.assertIsDisplayed()
-        }
         title.assertIsDisplayed()
         onNodeWithText(DesktopStrings.get("urnetwork_balance_empty", "en")).assertIsDisplayed()
         val connectFirst = onNodeWithText(DesktopStrings.get("urnetwork_location_connect_first", "en"))
@@ -168,22 +158,49 @@ class UrnetworkSettingsScreen360Test {
             performance = UrnetworkDesktopPerformanceSettings()
             connected = true
         }
-        showFirstCard()
+        showFirstCard(scroll, title)
         onNodeWithText(DesktopStrings.get("urnetwork_balance_empty", "en")).assertIsDisplayed()
         connectFirst.assertDoesNotExist()
         saveComparisonScreenshot(viewport, "urnetwork-ready-360.png")
+        checkLocationSelection(scroll, location, { query }, { selection })
+        onNodeWithTag("urnetwork_back").performClick()
+        runOnIdle { assertEquals(1, backs) }
+    }
+
+    private fun ComposeUiTest.assertLoadingViewport(): SemanticsNodeInteraction {
+        val viewport = onNodeWithTag("ur_screen_360").assertIsDisplayed()
+        val bounds = viewport.getUnclippedBoundsInRoot()
+        assertEquals(360.dp, bounds.right - bounds.left)
+        assertEquals(720.dp, bounds.bottom - bounds.top)
+        onNodeWithText("URnetwork").assertIsDisplayed()
+        saveComparisonScreenshot(viewport, "urnetwork-loading-360.png")
+        return viewport
+    }
+
+    private fun ComposeUiTest.showFirstCard(scroll: SemanticsNodeInteraction, title: SemanticsNodeInteraction) {
+        scroll.performScrollToIndex(0)
+        waitForIdle()
+        mainClock.advanceTimeByFrame()
+        waitForIdle()
+        title.assertIsDisplayed()
+    }
+
+    private fun ComposeUiTest.checkLocationSelection(
+        scroll: SemanticsNodeInteraction,
+        location: UrnetworkDesktopLocationChoice,
+        query: () -> String,
+        selection: () -> UrnetworkDesktopLocationChoice?,
+    ) {
         scroll.performScrollToNode(hasTestTag("urnetwork-location-search"))
         onNodeWithTag("urnetwork-location-search").assertIsDisplayed().performTextInput("Germany")
-        runOnIdle { assertEquals("Germany", query) }
+        runOnIdle { assertEquals("Germany", query()) }
         val locationTag = "urnetwork-location-${location.id}"
         scroll.performScrollToNode(hasTestTag(locationTag))
         onNodeWithTag(locationTag).assertIsDisplayed().performClick().assertIsSelected()
-        runOnIdle { assertEquals(location, selection) }
+        runOnIdle { assertEquals(location, selection()) }
         onNodeWithTag("urnetwork-location-search").performTextClearance()
         scroll.performScrollToNode(hasTestTag("urnetwork-location-auto"))
         onNodeWithTag("urnetwork-location-auto").assertIsDisplayed().performClick().assertIsSelected()
-        runOnIdle { assertEquals(null, selection) }
-        onNodeWithTag("urnetwork_back").performClick()
-        runOnIdle { assertEquals(1, backs) }
+        runOnIdle { assertEquals(null, selection()) }
     }
 }
