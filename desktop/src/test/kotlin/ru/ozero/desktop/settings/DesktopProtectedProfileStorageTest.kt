@@ -3,6 +3,7 @@ package ru.ozero.desktop.settings
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -145,19 +146,43 @@ class DesktopProtectedProfileStorageTest {
     fun `explicit recovery can replace an oversized legacy file`() {
         val localPath = directory.resolve("oversized-local.json")
         Files.write(localPath, ByteArray(2 * 1024 * 1024 + 1))
+        DesktopPrivateFiles.secureOwnedFile(localPath)
         val local = DesktopSingboxProfileStore(localPath, DesktopProtectedStoreCodec(null))
+        assertEquals(
+            "Stored sing-box profile exceeds the size limit",
+            assertThrows(IOException::class.java) { local.load() }.message,
+        )
         local.save(SingboxDesktopProfile.parse(profile))
         assertEquals(profile, local.load()?.sourceJson)
 
         val subscriptionPath = directory.resolve("oversized-subscriptions.json")
         val oversized = ByteArray(DesktopSubscriptionStore.MAX_STORE_BYTES.toInt() + 1)
         Files.write(subscriptionPath, oversized)
+        DesktopPrivateFiles.secureOwnedFile(subscriptionPath)
         val subscriptions = DesktopSubscriptionStore(subscriptionPath, DesktopProtectedStoreCodec(null))
         val group = DesktopSubscriptionGroup("sub", "Source", "https://example.org/")
-        assertThrows(IOException::class.java) { subscriptions.save(listOf(group)) }
+        assertEquals(
+            "Desktop subscription store exceeds the size limit",
+            assertThrows(IOException::class.java) { subscriptions.save(listOf(group)) }.message,
+        )
         assertArrayEquals(oversized, Files.readAllBytes(subscriptionPath))
         subscriptions.saveForRestore(listOf(group))
         assertEquals(listOf(group), subscriptions.load())
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `profile recovery rejects files with broad permissions`() {
+        val path = directory.resolve("unsafe-local.json")
+        val original = ByteArray(2 * 1024 * 1024 + 1)
+        Files.write(path, original)
+        Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-r--r--"))
+        val store = DesktopSingboxProfileStore(path, DesktopProtectedStoreCodec(null))
+        assertEquals(
+            "Private file permissions are too broad",
+            assertThrows(IOException::class.java) { store.save(SingboxDesktopProfile.parse(profile)) }.message,
+        )
+        assertArrayEquals(original, Files.readAllBytes(path))
     }
 
     @Test
