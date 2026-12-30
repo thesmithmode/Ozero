@@ -683,8 +683,8 @@ internal fun corruptedStableIdentityKeysForTest(blob: ByteArray, groupId: Long =
     return profile.stableBaseIdentityKey() to profile.stableFullIdentityKey()
 }
 
-private fun StandardV2RayBean.standardV2RayRuntimeKey(): String =
-    listOf(
+private fun StandardV2RayBean.standardV2RayRuntimeKey(): String {
+    val fields = listOf(
         "type=${type.trim()}",
         "security=${security.trim()}",
         "sni=${sni.trim()}",
@@ -703,7 +703,13 @@ private fun StandardV2RayBean.standardV2RayRuntimeKey(): String =
         "utlsFingerprint=${utlsFingerprint.trim()}",
         "realityPublicKey=${realityPublicKey.trim()}",
         "realityShortId=${realityShortId.trim()}",
-    ).joinToString("|")
+    )
+    return if (type.trim().lowercase() in setOf("xhttp", "splithttp")) {
+        (fields + "splithttpExtra=$splithttpExtra").joinToString("") { "${it.length}:$it" }
+    } else {
+        fields.joinToString("|")
+    }
+}
 
 internal fun subscriptionTransportDiagnosticLabel(raw: String): String = when (val label = raw.trim().lowercase()) {
     "" -> "none"

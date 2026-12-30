@@ -3,10 +3,51 @@ package ru.ozero.singboxsubscription
 import org.junit.jupiter.api.Test
 import ru.ozero.singboxfmt.StandardV2RayBean
 import ru.ozero.singboxfmt.VLESSBean
+import ru.ozero.singboxfmt.V2RayFmt
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class RawUpdaterStableIdentityTest {
+
+    @Test
+    fun `xhttp identity distinguishes transport variants without changing ordinary identities`() {
+        fun bean(transport: String, mode: String, path: String, extra: String): VLESSBean =
+            V2RayFmt.parseVLESS("vless://id@example.invalid:443?type=$transport#Same").apply {
+                splithttpMode = mode
+                this.path = path
+                splithttpExtra = extra
+            }
+
+        val variants = listOf(
+            bean("xhttp", "auto", "/a", "one"),
+            bean("splithttp", "stream-one", "/a", "one"),
+            bean("xhttp", "auto", "/b", "one"),
+            bean("splithttp", "auto", "/a", "two"),
+            bean("xhttp", "auto", "/a|grpcServiceName=x", "one|flow=z"),
+            bean("xhttp", "auto", "/a", "one|flow=z").apply {
+                grpcServiceName = "x|grpcServiceName="
+            },
+            bean("splithttp", "auto", "/a", "one|flow=z|splithttpExtra=two"),
+        ).map { stableIdentityKeysForTest(it) }
+        assertEquals(1, variants.map { it.first }.distinct().size)
+        assertEquals(variants.size, variants.map { it.second }.distinct().size)
+        assertEquals(
+            variants.first(),
+            stableIdentityKeysForTest(bean("splithttp", "auto", "/a", "one")),
+        )
+
+        for (transport in listOf("http", "tcp")) {
+            val ordinary = bean(transport, "auto", "/a", "ignored")
+            val key = stableBeanKeysForTest(ordinary).second
+            assertEquals(
+                "type=$transport|security=none|sni=|host=|path=/a|grpcServiceName=|" +
+                    "maxEarlyData=0|earlyDataHeaderName=|splithttpMode=auto|headerType=none|" +
+                    "mKcpSeed=|quicSecurity=none|quicKey=|alpn=|allowInsecure=false|" +
+                    "utlsFingerprint=|realityPublicKey=|realityShortId=|flow=",
+                key,
+            )
+        }
+    }
 
     @Test
     fun `stable identity keys cover standard unknown and corrupted beans`() {
