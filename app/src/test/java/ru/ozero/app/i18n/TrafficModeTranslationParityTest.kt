@@ -29,6 +29,28 @@ class TrafficModeTranslationParityTest {
     }
 
     @Test
+    fun `every bundled string file has complete translations with compatible arguments`() {
+        val directory = File(root, "app/src/main/res/values")
+        val files = directory.listFiles { file -> file.name.startsWith("strings") && file.extension == "xml" }!!
+        assertTrue(files.isNotEmpty(), "No default string resources found")
+        val defaults = files.associate { it.name to strings("values", it.name) }
+        val baseline = defaults.values.flatMap { it.entries }.associate { it.toPair() }
+        assertTrue(baseline.size >= 100, "Default string resources are unexpectedly empty")
+        assertTrue(baseline.values.all { it.isNotBlank() }, "Empty default translation")
+        qualifiers.forEach { (tag, qualifier) ->
+            val nativeDefaults = defaults.filterKeys { (it == "strings_gfvpn.xml") == (tag == "en") }
+                .takeIf { tag == "ru" || tag == "en" }.orEmpty()
+                .values.flatMap { it.entries }.associate { it.toPair() }
+            val localizedFiles = File(root, "app/src/main/res/$qualifier")
+                .listFiles { file -> file.name.startsWith("strings") && file.extension == "xml" }!!
+            val actual = nativeDefaults + localizedFiles.flatMap { strings(qualifier, it.name).entries }
+                .associate { it.toPair() }
+            assertEquals(baseline.keys, actual.keys, "$tag has different string keys")
+            assertTranslations(tag, baseline, actual)
+        }
+    }
+
+    @Test
     fun `main strings exist with compatible format arguments in every selectable language`() {
         val baseline = strings("values", "strings.xml")
         assertTrue(baseline.size >= 100)
@@ -116,13 +138,20 @@ class TrafficModeTranslationParityTest {
 
     private fun arguments(value: String): List<String> {
         var next = 1
-        return Regex("%(?:(\\d+)\\$)?[-#+ 0,(<]*\\d*(?:\\.\\d+)?([a-zA-Z%])")
+        var previous = 0
+        return Regex("%(?:(\\d+)\\$)?([-#+ 0,(<]*)\\d*(?:\\.\\d+)?([tT]?[a-zA-Z%])")
             .findAll(value).mapNotNull { match ->
-                val conversion = match.groupValues[2]
+                val conversion = match.groupValues[3]
                 if (conversion == "%" || conversion == "n") {
                     null
                 } else {
-                    val index = match.groupValues[1].ifEmpty { (next++).toString() }
+                    val index = when {
+                        '<' in match.groupValues[2] -> previous
+                        match.groupValues[1].isNotEmpty() -> match.groupValues[1].toInt()
+                        else -> next++
+                    }
+                    check(index > 0) { "Format argument has no previous index: $value" }
+                    previous = index
                     "$index:$conversion"
                 }
             }.sorted().toList()

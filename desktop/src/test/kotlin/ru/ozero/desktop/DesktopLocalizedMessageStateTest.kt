@@ -2,9 +2,53 @@ package ru.ozero.desktop
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.settings.DesktopStrings
 
 class DesktopLocalizedMessageStateTest {
+    @Test
+    fun `desktop action messages use each language resource and preserve format arguments`() {
+        val qualifiers = mapOf(
+            "ru" to "values", "en" to "values-en", "zh-CN" to "values-zh-rCN",
+            "es" to "values-es", "ar" to "values-ar", "fr" to "values-fr",
+            "hi" to "values-hi", "pt" to "values-pt", "de" to "values-de", "ja" to "values-ja",
+        )
+        fun resources(qualifier: String): Map<String, String> {
+            val path = "ozero-android-strings/$qualifier/strings_desktop_actions.xml"
+            val xml = requireNotNull(javaClass.classLoader.getResourceAsStream(path)) { path }
+                .use { it.readBytes().decodeToString() }
+            return DesktopStrings.parse(xml).also {
+                assertEquals(Regex("<string\\s+name=").findAll(xml).count(), it.size, qualifier)
+            }
+        }
+        val original = resources("values")
+        val arguments = Regex("%[0-9]+\\\$[a-zA-Z]")
+        var language = "ru"
+        val message = DesktopLocalizedMessageState { language }
+        assertEquals(DesktopStrings.SUPPORTED_TAGS.filter(String::isNotEmpty).toSet(), qualifiers.keys)
+        qualifiers.forEach { (tag, qualifier) ->
+            language = tag
+            val translated = resources(qualifier)
+            assertEquals(original.keys, translated.keys, tag)
+            original.forEach { (key, source) ->
+                val value = translated.getValue(key)
+                assertTrue(value.isNotBlank(), "$tag: $key")
+                assertEquals(
+                    arguments.findAll(source).map { it.value }.toSet(),
+                    arguments.findAll(value).map { it.value }.toSet(),
+                    "$tag: $key",
+                )
+                message.setResource(key, 17, 29)
+                assertEquals(
+                    String.format(java.util.Locale.forLanguageTag(tag), value, 17, 29),
+                    message.value,
+                    "$tag: $key",
+                )
+            }
+        }
+    }
+
     @Test
     fun `warp registration reports only the known limit and never an arbitrary exception message`() {
         assertEquals("desktop_operation_warp_limit", warpRegistrationErrorKey(WarpProfileLimitException(), false))
