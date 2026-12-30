@@ -15,6 +15,7 @@ import pwd
 import re
 import secrets
 import select
+import signal
 import socket
 import stat
 import shutil
@@ -821,7 +822,37 @@ def retire_fixture_account(user, home, expected_gid, account):
         time.sleep(.25)
 
 
-def cleanup_account(user, service_unit, login_unit, home, expected_gid):
+def terminate_fixture_namespace_processes(user, home, expected_gid, account, namespace, namespace_path):
+    if (not re.fullmatch(r"ozero-polkit-[0-9a-f]{10}", namespace)
+            or user != "ozeroauth" + namespace.removeprefix("ozero-polkit-")
+            or namespace_path != "/run/netns/" + namespace):
+        raise FixtureAccountCleanupError("NAMESPACE_IDENTITY_CHANGED")
+    namespace_stat = os.stat(namespace_path)
+    result = run(["ip", "netns", "pids", namespace], capture_output=True, text=True)
+    for pid in result.stdout.split():
+        if not pid.isdecimal() or int(pid) <= 1:
+            raise FixtureAccountCleanupError("NAMESPACE_PID_INVALID")
+        try:
+            fd = os.pidfd_open(int(pid))
+        except ProcessLookupError:
+            continue
+        try:
+            current = synthetic_account(user, home, expected_gid)
+            if current is None or current.pw_uid != account.pw_uid:
+                raise FixtureAccountCleanupError("ACCOUNT_IDENTITY_CHANGED")
+            process_ns = os.stat(f"/proc/{pid}/ns/net")
+            _, _, uids = process_identity(int(pid))
+            if ((process_ns.st_dev, process_ns.st_ino) == (namespace_stat.st_dev, namespace_stat.st_ino)
+                    and uids == (account.pw_uid,) * 4):
+                signal.pidfd_send_signal(fd, signal.SIGKILL)
+        except (ProcessLookupError, FileNotFoundError):
+            pass
+        finally:
+            os.close(fd)
+
+
+def cleanup_account(user, service_unit, login_unit, home, expected_gid, namespace=None, namespace_path=None,
+                    fixture_uid=None):
     failures = []
     account = synthetic_account(user, home, expected_gid)
     if account is None:
@@ -842,6 +873,11 @@ def cleanup_account(user, service_unit, login_unit, home, expected_gid):
         revoke_fixture_authorization(user, home, expected_gid, account)
     except FixtureAccountCleanupError as failure:
         failures.append(str(failure))
+    if namespace and fixture_uid == account.pw_uid:
+        try:
+            terminate_fixture_namespace_processes(user, home, expected_gid, account, namespace, namespace_path)
+        except (FixtureAccountCleanupError, OSError, subprocess.SubprocessError, RuntimeError):
+            failures.append("NAMESPACE_PROCESS_CLEANUP_FAILED")
     try:
         retire_fixture_account(user, home, expected_gid, account)
     except FixtureAccountCleanupError as failure:
@@ -1130,7 +1166,7 @@ def run_fixture_login(user, namespace, namespace_path, target_sysfs, root, vt, s
 def cleanup_installed_fixture(user, service_unit, login_unit, home, expected_gid, target_sysfs,
                               namespace, namespace_path, state, fixture_uid):
     try:
-        cleanup_account(user, service_unit, login_unit, home, expected_gid)
+        cleanup_account(user, service_unit, login_unit, home, expected_gid, namespace, namespace_path, fixture_uid)
     finally:
         try:
             # Retire only our temporary mount, after the units with

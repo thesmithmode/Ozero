@@ -82,7 +82,8 @@ object DesktopByeDpiSection {
         val fields = setOf("args", "hostsMode", "hosts") + (if (saved) setOf("savedStrategies") else emptySet()) +
             (if (ui) setOf("useUiMode", "uiSettings") else emptySet()) +
             (if (dns) setOf("dnsServers") else emptySet())
-        val validTypes = value.opt("args") is String && value.opt("hostsMode") is String && value.opt("hosts") is JSONArray
+        val validTypes = value.opt("args") is String &&
+            value.opt("hostsMode") is String && value.opt("hosts") is JSONArray
         if (value.keys().asSequence().toSet() != fields || !validTypes) invalid()
     }
 
@@ -128,8 +129,13 @@ object DesktopByeDpiSection {
     }
 
     fun validateUiSettings(settings: ByeDpiUiSettings) {
-        require(settings.maxConnections >= 0 && settings.bufferSize >= 0 && settings.defaultTtl >= 0 &&
-            settings.fakeTtl >= 0 && settings.udpFakeCount >= 0) { "Параметры ByeDPI должны быть неотрицательными." }
+        require(
+            settings.maxConnections >= 0 &&
+                settings.bufferSize >= 0 &&
+                settings.defaultTtl >= 0 &&
+                settings.fakeTtl >= 0 &&
+                settings.udpFakeCount >= 0,
+        ) { "Параметры ByeDPI должны быть неотрицательными." }
         require(ByeDpiUiSettings.fromJson(settings.toJson()) == settings) { "Параметры интерфейса ByeDPI некорректны." }
         if (settings.desyncMethod == ByeDpiUiSettings.DesyncMethod.FAKE && settings.fakeSni.isNotEmpty()) {
             val sni = settings.fakeSni.trim()

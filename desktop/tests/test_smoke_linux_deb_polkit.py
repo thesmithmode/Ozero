@@ -409,6 +409,24 @@ class PolkitFixtureLifecycleTest(unittest.TestCase):
                          [["userdel", "--remove", "synthetic"]] * 2)
         sleep.assert_called_once_with(.25)
 
+    def test_namespace_cleanup_signals_only_verified_fixture_processes(self):
+        account = SimpleNamespace(pw_uid=1234)
+        namespace = "ozero-polkit-0123456789"
+        identity = SimpleNamespace(st_dev=1, st_ino=2)
+        other = SimpleNamespace(st_dev=1, st_ino=3)
+        with patch.object(lab, "synthetic_account", return_value=account), \
+             patch.object(lab, "run", return_value=SimpleNamespace(stdout="101 102 103 104")), \
+             patch.object(lab.os, "pidfd_open", side_effect=[11, 12, 13, 14]), \
+             patch.object(lab.os, "stat", side_effect=[identity, identity, identity, other, identity]), \
+             patch.object(lab, "process_identity", side_effect=[
+                 ("private", 1, (1234,) * 4), ("private", 1, (1234, 0, 1234, 1234)),
+                 ("private", 1, (1234,) * 4), ("private", 1, (999,) * 4)]), \
+             patch.object(lab.signal, "pidfd_send_signal") as send, patch.object(lab.os, "close") as close:
+            lab.terminate_fixture_namespace_processes("ozeroauth0123456789", lab.Path("/fixture/home"), 1234,
+                                                      account, namespace, "/run/netns/" + namespace)
+        send.assert_called_once_with(11, lab.signal.SIGKILL)
+        self.assertEqual(close.call_count, 4)
+
     def test_userdel_rejects_replaced_identity_and_unconfirmed_removal(self):
         account = SimpleNamespace(pw_uid=1234)
         replacement = SimpleNamespace(pw_uid=4321)
@@ -422,6 +440,22 @@ class PolkitFixtureLifecycleTest(unittest.TestCase):
                  patch.object(lab, "stage"), self.assertRaises(lab.FixtureAccountCleanupError):
                 lab.retire_fixture_account("synthetic", lab.Path("/fixture/home"), 1234, account)
             self.assertLessEqual(command.call_count, 1)
+
+    def test_namespace_cleanup_precedes_account_retirement_only_for_created_uid(self):
+        account = SimpleNamespace(pw_uid=1234)
+        home = lab.Path("/fixture/home")
+        for fixture_uid in (1234, None, 4321):
+            calls = []
+            with self.subTest(fixture_uid=fixture_uid), \
+                 patch.object(lab, "synthetic_account", return_value=account), \
+                 patch.object(lab.subprocess, "run", return_value=SimpleNamespace(returncode=0)), \
+                 patch.object(lab, "revoke_fixture_authorization"), \
+                 patch.object(lab, "terminate_fixture_namespace_processes", side_effect=lambda *args: calls.append("namespace")), \
+                 patch.object(lab, "retire_fixture_account", side_effect=lambda *args: calls.append("account")), \
+                 patch.object(lab, "stage"):
+                lab.cleanup_account("synthetic", "service", "login", home, 1234,
+                                    "namespace", "path", fixture_uid)
+            self.assertEqual(calls, ["namespace", "account"] if fixture_uid == 1234 else ["account"])
 
     def test_persistent_busy_account_does_not_succeed_or_spin(self):
         account = SimpleNamespace(pw_uid=1234)
