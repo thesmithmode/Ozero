@@ -124,6 +124,7 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
             "../common-vpn/src/main/java/ru/ozero/commonvpn/BytesFormatter.kt",
             "../core-backup/src/main/java/ru/ozero/corebackup/BackupCipher.kt",
             "../core-backup/src/main/java/ru/ozero/corebackup/DesktopBackupEnvelope.kt",
+            "../core-backup/src/main/java/ru/ozero/corebackup/DesktopBackupFormat.kt",
             "../core-backup/src/main/java/ru/ozero/corebackup/AppBackupData.kt",
             "../core-backup/src/main/java/ru/ozero/corebackup/SingboxBackupProvider.kt",
             "../core-backup/src/main/java/ru/ozero/corebackup/BackupWarpSerializer.kt",

@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import ru.ozero.corebackup.DesktopBackupEnvelope
+import ru.ozero.corebackup.DesktopBackupFormat
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
 import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
@@ -130,7 +131,9 @@ internal object DesktopBackupArchive {
         password: CharArray,
         requested: Set<BackupCategory>,
     ): DesktopBackupData {
-        val opened = DesktopBackupEnvelope.decrypt(archive, password) { it in FORMAT_SCHEMAS }
+        val opened = DesktopBackupEnvelope.decrypt(
+            archive, password, supportsVersion = DesktopBackupFormat::supportsVersion,
+        )
         val plaintext = opened.plaintext
         return try {
             decode(plaintext, opened.version).also { decoded ->
@@ -375,25 +378,9 @@ internal object DesktopBackupArchive {
         } catch (_: JSONException) {
             throw IOException("Backup data is invalid")
         }
-        val version = (root.opt("version") as? Number)?.toString()?.toIntOrNull() ?: -1
-        validateBackupRootFormat(root, version, archiveVersion)
+        val version = DesktopBackupFormat.validateRoot(root, archiveVersion)
         return root to version
     }
-
-    private fun validateBackupRootFormat(root: JSONObject, version: Int, archiveVersion: Int) {
-        val rootFields = root.keys().asSequence().toSet()
-        val schema = FORMAT_SCHEMAS[version] ?: throw IOException("Backup data format is not supported")
-        val invalidSchema = rootFields !in schema || version != archiveVersion
-        if (invalidSchema ||
-            root.opt("version") !is Number ||
-            invalidLegacyAppMode(root, version)
-        ) {
-            throw IOException("Backup data format is not supported")
-        }
-    }
-
-    private fun invalidLegacyAppMode(root: JSONObject, version: Int): Boolean =
-        version < FORMAT_VERSION && (root.optString("appMode") !in APP_MODES || root.opt("appMode") !is String)
 
     private fun validateBackupPreferences(preferencesJson: JSONObject, version: Int) {
         val fields = preferencesJson.keys().asSequence().toSet()
@@ -472,12 +459,8 @@ internal object DesktopBackupArchive {
     private fun isProfileName(value: String): Boolean =
         isSafeDesktopWarpProfileName(value)
 
-    private const val LEGACY_FORMAT_VERSION = 1
     private const val MASQUE_FORMAT_VERSION = 2
-    private const val EXTENDED_FORMAT_VERSION = 3
-    private const val PREVIOUS_FORMAT_VERSION = 4
     private const val SUBSCRIPTION_FORMAT_VERSION = 5
-    private const val FORMAT_VERSION = 7
     private const val PARTIAL_VERSION = 8
     private const val LOCAL_PROFILE_VERSION = 9
     private const val LOCAL_PROFILE_PARTIAL_VERSION = 10
@@ -490,51 +473,7 @@ internal object DesktopBackupArchive {
     private const val MAX_SINGBOX_PROFILE_BYTES = 2 * 1024 * 1024
     private const val MAX_FPTN_TOKEN_BYTES = 2 * 1024 * 1024
     private const val MAX_ARCHIVE_BYTES = 6_300_128
-    private val LEGACY_ROOT_FIELDS = setOf("version", "appMode", "preferences", "warpProfiles", "singboxProfile")
-    private val MASQUE_ROOT_FIELDS = LEGACY_ROOT_FIELDS + "masqueProfile"
-    private val FPTN_ROOT_FIELDS = MASQUE_ROOT_FIELDS + "fptnToken"
-    private val MASTER_DNS_ROOT_FIELDS = MASQUE_ROOT_FIELDS + "masterDns"
-    private val ROOT_FIELDS = MASQUE_ROOT_FIELDS + setOf("fptnToken", "masterDns")
-    private val SUBSCRIPTION_ROOT_FIELDS = ROOT_FIELDS + "subscriptionGroups"
-    private val BYEDPI_ROOT_FIELDS = SUBSCRIPTION_ROOT_FIELDS + "byeDpiSettings"
-
-    // Each historical migration declares only its section changes. Variants for v3
-    // are intentional; unknown versions and unknown/missing sections remain errors.
-    private val FORMAT_SCHEMAS: Map<Int, Set<Set<String>>> = run {
-        val current = BYEDPI_ROOT_FIELDS - "appMode"
-        val partial = current + "categories"
-        val local = current + "localSingboxProfile"
-        val partialLocal = partial + "localSingboxProfile"
-        val transport = partialLocal + "masqueTransport"
-        val routing = transport + "routingPolicy"
-        val gfVpn = routing + "gfVpn"
-        mapOf(
-            LEGACY_FORMAT_VERSION to setOf(LEGACY_ROOT_FIELDS),
-            MASQUE_FORMAT_VERSION to setOf(MASQUE_ROOT_FIELDS),
-            EXTENDED_FORMAT_VERSION to setOf(FPTN_ROOT_FIELDS, MASTER_DNS_ROOT_FIELDS),
-            PREVIOUS_FORMAT_VERSION to setOf(ROOT_FIELDS),
-            SUBSCRIPTION_FORMAT_VERSION to setOf(SUBSCRIPTION_ROOT_FIELDS),
-            BYEDPI_FORMAT_VERSION to setOf(BYEDPI_ROOT_FIELDS),
-            FORMAT_VERSION to setOf(current),
-            PARTIAL_VERSION to setOf(partial),
-            LOCAL_PROFILE_VERSION to setOf(local),
-            LOCAL_PROFILE_PARTIAL_VERSION to setOf(partialLocal),
-            STANDALONE_TRANSPORT_VERSION to setOf(transport),
-            ROUTING_VERSION to setOf(routing),
-            GFVPN_VERSION to setOf(gfVpn),
-            AUTOMATIC_SELECTION_VERSION to setOf(gfVpn),
-            SAVED_BYEDPI_VERSION to setOf(gfVpn),
-            WARP_METADATA_VERSION to setOf(gfVpn),
-            BYEDPI_UI_VERSION to setOf(gfVpn),
-            WARP_TRANSPORT_CHOICE_VERSION to setOf(gfVpn),
-            URNETWORK_PROVIDE_NETWORK_VERSION to setOf(gfVpn),
-            FPTN_SETTINGS_VERSION to setOf(gfVpn),
-            BYEDPI_DNS_VERSION to setOf(gfVpn),
-            SINGBOX_POLICY_VERSION to setOf(gfVpn),
-        )
-    }
     private val MASTER_DNS_FIELDS = setOf("configToml", "resolvers")
-    private val APP_MODES = setOf("SIMPLE", "EXPERT")
     private val FPTN_SETTINGS_FIELDS = setOf(
         "fptnBypassMethod", "fptnReconnectOnNetworkChange", "fptnReconnectOnIpChange",
         "fptnMaxReconnectAttempts", "fptnReconnectPauseSeconds", "fptnResetServerOnDisconnect",

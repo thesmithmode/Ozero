@@ -1,7 +1,7 @@
 package ru.ozero.desktop.settings
 
-import java.io.IOException
 import org.json.JSONObject
+import ru.ozero.corebackup.DesktopBackupFormat
 import ru.ozero.desktop.engines.masque.MasqueTransport
 
 internal fun selectBackupData(data: DesktopBackupData): DesktopBackupData {
@@ -24,24 +24,5 @@ internal fun selectBackupData(data: DesktopBackupData): DesktopBackupData {
 }
 
 internal fun decodeBackupCategories(root: JSONObject, partial: Boolean, supportsGfVpn: Boolean): Set<BackupCategory> {
-    if (!partial) {
-        return buildSet {
-            add(BackupCategory.CORE)
-            if (root.has("masqueProfile")) add(BackupCategory.MASQUE)
-            if (root.has("byeDpiSettings")) add(BackupCategory.BYEDPI)
-        }
-    }
-    val names = root.optJSONArray("categories") ?: throw IOException("Backup categories are invalid")
-    val categoryNames = (0 until names.length()).map { names.opt(it) }
-    val invalidCount = categoryNames.size !in 1..BackupCategory.entries.size + 1
-    val invalidTypes = categoryNames.any { it !is String }
-    val duplicateNames = categoryNames.distinct().size != categoryNames.size
-    val unknownNames = categoryNames.any { name ->
-        (name == BackupCategory.GFVPN.name && !supportsGfVpn) ||
-            (name != "MASTER_DNS" && BackupCategory.entries.none { it.name == name })
-    }
-    val invalidShape = invalidCount || invalidTypes || duplicateNames
-    if (invalidShape || unknownNames) throw IOException("Backup categories are invalid")
-    return categoryNames.mapNotNull { name -> BackupCategory.entries.firstOrNull { it.name == name } }.toSet()
-        .also { if (it.isEmpty()) throw IOException("Backup categories are invalid") }
+    return DesktopBackupFormat.categories(root, partial, supportsGfVpn).mapTo(mutableSetOf(), BackupCategory::valueOf)
 }
