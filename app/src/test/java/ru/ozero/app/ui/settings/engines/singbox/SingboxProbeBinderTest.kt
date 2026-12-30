@@ -263,6 +263,19 @@ class SingboxProbeBinderTest {
     }
 
     @Test
+    fun successfulProbeFailsWhenServiceCannotBeUnbound() {
+        every { process.runtimeRunning() } returns true
+        every { context.unbindService(any()) } throws IllegalArgumentException()
+        mockkConstructor(SingboxHttp204RoutedProbe::class) {
+            every { anyConstructed<SingboxHttp204RoutedProbe>().probeUntil(any(), any(), any()) } returns
+                RoutedProbeResult.Success(37)
+            val latency = runBlocking { runtimeProbe.probeLatencyMs(candidate(1), settings) }
+            assertEquals(SingboxProbeService.LATENCY_FAILED, latency)
+        }
+        assertCleanup(true)
+    }
+
+    @Test
     fun oversizedConfigurationIsIsolatedBeforeBindingForItsHealthyNeighbour() = runBlocking {
         val oversized = candidate(1).apply {
             type = "ws"
