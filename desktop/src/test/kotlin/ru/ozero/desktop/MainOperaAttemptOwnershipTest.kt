@@ -67,7 +67,9 @@ internal class MainOperaAttemptOwnershipTest : MainDesktopActionFixture() {
                 release.countDown()
                 assertEquals(
                     DesktopEngineStartOutcome.Failed(
-                        true, OPERA_ATTEMPT_CHANGED, reason = DesktopEngineStartOutcome.FailureReason.INPUT_CHANGED,
+                        true,
+                        OPERA_ATTEMPT_CHANGED,
+                        reason = DesktopEngineStartOutcome.FailureReason.INPUT_CHANGED,
                     ), attempt.get(5, TimeUnit.SECONDS),
                 )
                 assertNull(policyRuntime.currentPolicySession)
@@ -121,7 +123,9 @@ internal class MainOperaAttemptOwnershipTest : MainDesktopActionFixture() {
                 release.countDown()
                 assertEquals(
                     DesktopEngineStartOutcome.Failed(
-                        true, OPERA_ATTEMPT_CHANGED, reason = DesktopEngineStartOutcome.FailureReason.INPUT_CHANGED,
+                        true,
+                        OPERA_ATTEMPT_CHANGED,
+                        reason = DesktopEngineStartOutcome.FailureReason.INPUT_CHANGED,
                     ), attempt.get(5, TimeUnit.SECONDS),
                 )
                 assertNull(policyRuntime.currentPolicySession)

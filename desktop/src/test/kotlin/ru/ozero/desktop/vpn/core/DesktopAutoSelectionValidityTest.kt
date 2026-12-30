@@ -24,23 +24,33 @@ class DesktopAutoSelectionValidityTest {
                     priority = listOf("OPERA", "WARP"), eligible = { true },
                     allowFallback = scenario == "auto", selectionCurrent = current::get,
                     retainStaleFailure = { _, failure ->
-                        scenario != "auto" && sameOwner.get() &&
+                        scenario != "auto" &&
+                            sameOwner.get() &&
                             failure.reason == DesktopEngineStartOutcome.FailureReason.INPUT_CHANGED
                     },
                     onOutcome = { engine, _ -> recorded += engine },
-                    start = { engine -> attempted += engine; entered.countDown(); outcome },
+                    start = { engine ->
+                        attempted += engine
+                        entered.countDown()
+                        outcome
+                    },
                     cancelEngine = { true },
                 )
                 assertTrue(entered.await(2, TimeUnit.SECONDS))
                 current.set(false)
                 if (scenario == "engine") sameOwner.set(false)
                 if (scenario == "cancel") assertTrue(coordinator.cancel(result))
-                outcome.complete(DesktopEngineStartOutcome.Failed(
-                    true, "changed", reason = DesktopEngineStartOutcome.FailureReason.INPUT_CHANGED,
-                ))
+                outcome.complete(
+                    DesktopEngineStartOutcome.Failed(
+                        true, "changed", reason = DesktopEngineStartOutcome.FailureReason.INPUT_CHANGED,
+                    ),
+                )
                 assertEquals(
-                    if (scenario == "manual") DesktopAutoConnectCoordinator.Result.Exhausted("changed", true)
-                    else DesktopAutoConnectCoordinator.Result.Cancelled,
+                    if (scenario == "manual") {
+                        DesktopAutoConnectCoordinator.Result.Exhausted("changed", true)
+                    } else {
+                        DesktopAutoConnectCoordinator.Result.Cancelled
+                    },
                     result.get(2, TimeUnit.SECONDS),
                 )
                 assertEquals(listOf("OPERA"), attempted)

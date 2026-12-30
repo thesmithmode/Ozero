@@ -277,5 +277,4 @@ class LinuxHelperSessionBrokerTerminationTest {
             runCatching { client.close() }
         }
     }
-
 }

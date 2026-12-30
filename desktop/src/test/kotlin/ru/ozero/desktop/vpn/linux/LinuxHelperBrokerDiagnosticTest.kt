@@ -342,5 +342,4 @@ class LinuxHelperBrokerDiagnosticTest {
         assertTrue(savedLog.contains(" WARN [sing-box] outbound failed token=<redacted>"))
         assertFalse(savedLog.contains("engine-secret"))
     }
-
 }

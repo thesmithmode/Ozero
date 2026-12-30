@@ -300,9 +300,11 @@ internal class DesktopAutoConnectCoordinator(
             )
         }
         if (outcome is DesktopEngineStartOutcome.Failed && !outcome.cleanupComplete) return null
-        if (!allowFallback && !isCancellationRequested(attempt) && outcome is DesktopEngineStartOutcome.Failed &&
-            retainStaleFailure(engineId, outcome)
-        ) return null
+        if (!allowFallback && !isCancellationRequested(attempt)) {
+            if (outcome is DesktopEngineStartOutcome.Failed && retainStaleFailure(engineId, outcome)) {
+                return null
+            }
+        }
         return EngineDecision.Finished(Result.Cancelled)
     }
 

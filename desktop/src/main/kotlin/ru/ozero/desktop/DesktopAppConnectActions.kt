@@ -280,7 +280,8 @@ private fun DesktopAppState.retainManualOperaInputFailure(
     manualEngineId: String?,
     engine: String,
     failure: DesktopEngineStartOutcome.Failed,
-): Boolean = manualEngineId == "OPERA" && engine == manualEngineId &&
+): Boolean = manualEngineId == "OPERA" &&
+    engine == manualEngineId &&
     userPreferences.effectiveManualEngineId() == manualEngineId &&
     failure.reason == DesktopEngineStartOutcome.FailureReason.INPUT_CHANGED
 

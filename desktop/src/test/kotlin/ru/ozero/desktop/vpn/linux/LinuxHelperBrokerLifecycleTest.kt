@@ -372,5 +372,4 @@ class LinuxHelperBrokerLifecycleTest {
             runCatching { client.close() }
         }
     }
-
 }
