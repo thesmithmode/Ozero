@@ -11,6 +11,7 @@ import java.nio.file.Files
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -153,7 +154,18 @@ internal class MainFptnPolicyHandoffTest : MainOrchestrationFixture() {
         val fixture = DesktopAppTestFixture(home, policy, policyRuntime = runtime, fptnConnection = fptn)
         app(fixture = fixture) {
             click(onNodeWithContentDescription("Подключить VPN"))
-            awaitState { fixture.logStore.readRecent().any { message in it } }
+            try {
+                awaitState { fixture.logStore.readRecent().any { message in it } }
+            } catch (failure: TimeoutException) {
+                val snapshot = fptn.snapshot()
+                throw AssertionError(
+                    "FPTN handoff timed out: state=${snapshot.state}, pending=${snapshot.operationPending}, " +
+                        "prepare=${events.count { it == "prepare" }}, " +
+                        "classifier=${events.count { it == "classifier" }}, " +
+                        "routes=${events.count { it == "routes" }}, tun=${events.count { it == "tun" }}",
+                    failure,
+                )
+            }
             awaitMessage("Ошибка")
             onNodeWithText("Ошибка").assertIsDisplayed()
             onNodeWithText(message).assertDoesNotExist()

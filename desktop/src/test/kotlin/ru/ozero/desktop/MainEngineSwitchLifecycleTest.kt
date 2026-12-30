@@ -9,6 +9,7 @@ import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -47,10 +48,25 @@ internal class MainEngineSwitchLifecycleTest : MainOrchestrationFixture() {
             )
             awaitState { fixture.logStore.readRecent().any { "WARP" in it && "ACTIVE_UNVERIFIED" in it } }
             click(onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}FPTN"))
-            awaitState {
-                fptn.snapshot().state == DesktopVpnController.State.FAILED &&
-                    !fptn.snapshot().operationPending &&
-                    onAllNodesWithContentDescription("Подключить VPN").fetchSemanticsNodes().size == 1
+            var connectButtonCount = -1
+            try {
+                awaitState {
+                    fptn.snapshot().state == DesktopVpnController.State.FAILED &&
+                        !fptn.snapshot().operationPending &&
+                        onAllNodesWithContentDescription("Подключить VPN").fetchSemanticsNodes().size
+                            .also { connectButtonCount = it } == 1
+                }
+            } catch (failure: TimeoutException) {
+                val fptnSnapshot = fptn.snapshot()
+                val warpSnapshot = warp.snapshot()
+                throw AssertionError(
+                    "Engine switch timed out: fptnState=${fptnSnapshot.state}, " +
+                        "fptnPending=${fptnSnapshot.operationPending}, warpState=${warpSnapshot.state}, " +
+                        "warpSessionPresent=${warpSnapshot.sessionPresent}, " +
+                        "warpClosed=${events.count { it == "warp closed" }}, events=${events.size}, " +
+                        "connectButtons=$connectButtonCount",
+                    failure,
+                )
             }
             assertEquals(listOf("warp closed", "node.example:EGRESS_ONLY"), events.toList())
             assertFalse(warp.snapshot().sessionPresent)
