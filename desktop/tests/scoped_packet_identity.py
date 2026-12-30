@@ -78,16 +78,20 @@ def require_owned_scope(receipt, process_pid, unit, expected_network_inode=None)
     if proc_scope != expected:
         raise RuntimeError("Scoped worker identity changed before native startup")
     directory = Path("/sys/fs/cgroup") / expected.lstrip("/")
+    require_exclusive_root_cgroup(directory, pid)
+    metadata = scope_metadata(unit)
+    if metadata.get("ControlGroup") != expected or not uuid.UUID(metadata["InvocationID"]).int:
+        raise RuntimeError("systemd has not confirmed the exact disposable scope")
+    return pid, expected.lstrip("/"), metadata["InvocationID"], directory.stat().st_ino
+
+
+def require_exclusive_root_cgroup(directory, pid):
     for path in (directory, directory / "cgroup.procs"):
         if path.is_symlink() or path.stat().st_uid != 0 or path.stat().st_mode & 0o022:
             raise RuntimeError("The scoped worker cgroup is not exclusively root-owned")
     members = {int(value) for value in (directory / "cgroup.procs").read_text().splitlines()}
     if members != {pid}:
         raise RuntimeError("Unexpected member in the disposable bootstrap scope")
-    metadata = scope_metadata(unit)
-    if metadata.get("ControlGroup") != expected or not uuid.UUID(metadata["InvocationID"]).int:
-        raise RuntimeError("systemd has not confirmed the exact disposable scope")
-    return pid, expected.lstrip("/"), metadata["InvocationID"], directory.stat().st_ino
 
 
 def scope_metadata(unit):

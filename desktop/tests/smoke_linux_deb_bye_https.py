@@ -297,6 +297,50 @@ def wait_ready(path, process):
         time.sleep(.1)
 
 
+def verify_https_traffic(stack, client, peer, user, relay, gate, helper, mark):
+    global stage
+    stage = 'owner'
+    identity = lease_identity(user.pw_uid, client)
+    route = json.loads(lab.deb.run_ip(client, '-j', 'route', 'get', DESTINATION, 'uid', str(user.pw_uid)))
+    require(len(route) == 1 and route[0]['dev'] == policy.TUN, 'HTTPS route bypasses policy TUN')
+    stage = 'marked-route'
+    require_mark_rule(client, helper, mark)
+    marked = json.loads(lab.deb.run_ip(client, '-N', '-j', '-4', 'route', 'get', DESTINATION,
+                                       'mark', str(mark), 'uid', str(user.pw_uid)))
+    require(len(marked) == 1 and marked[0].get('dev') == 'lab0' and
+            marked[0].get('type', 'unicast') == 'unicast', 'Marked route does not reach the isolated peer')
+    before = counters(client)
+    diagnostic_context.update(counters=before, peer_packets=peer_packets(peer))
+    tunnel_before = proxy_https.tunnel_counters(lab, client, policy.TUN)
+    stage = 'relay-accept'
+    progress = stack.enter_context((policy.LAB / 'byedpi-https-progress').open('w', encoding='ascii'))
+    probe = subprocess.Popen(client_command(client, user.pw_name, 'client_https'),
+                             stdout=progress, stderr=subprocess.DEVNULL)
+    stack.callback(lab.stop_process, probe)
+    require(select.select([relay.stdout], [], [], 10)[0] and relay.stdout.readline() == 'accepted\n',
+            'HTTPS relay did not observe a connection')
+    stage = 'peer-owner'
+    require_owned_peer_socket(identity)
+    stage = 'owner-recheck'
+    require(lease_identity(user.pw_uid, client) == identity, 'The ByeDPI policy owner changed')
+    stage = 'egress-start'
+    gate.sendall(b'G')
+    gate.close()
+    stage = 'client-tls-http'
+    require(probe.wait(timeout=30) == 0, 'HTTPS probe failed')
+    stage = 'relay-completion'
+    require(relay.wait(timeout=10) == 0 and relay.stdout.readline() == 'relayed\n',
+            'HTTPS relay did not complete')
+    stage = 'traffic-counters'
+    after = counters(client)
+    tunnel_after = proxy_https.tunnel_counters(lab, client, policy.TUN)
+    require(all(end > start for start, end in zip(tunnel_before, tunnel_after)),
+            'HTTPS did not transfer bytes in both directions through the policy TUN')
+    require(after['marked'] > before['marked'] and after['unmarked'] == before['unmarked'],
+            'HTTPS did not use marked egress exclusively')
+    require(lease_identity(user.pw_uid, client) == identity, 'The ByeDPI policy owner changed')
+
+
 def exercise(uid, launcher, channel, gate, handover_fixture=False):
     global stage
     user = pwd.getpwuid(uid)
@@ -349,46 +393,7 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
             app = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
             stack.callback(lab.stop_process, app)
             wait_ready(control / 'ready', app)
-            stage = 'owner'
-            identity = lease_identity(uid, client)
-            route = json.loads(lab.deb.run_ip(client, '-j', 'route', 'get', DESTINATION, 'uid', str(uid)))
-            require(len(route) == 1 and route[0]['dev'] == policy.TUN, 'HTTPS route bypasses policy TUN')
-            stage = 'marked-route'
-            require_mark_rule(client, helper, mark)
-            marked = json.loads(lab.deb.run_ip(client, '-N', '-j', '-4', 'route', 'get', DESTINATION,
-                                               'mark', str(mark), 'uid', str(uid)))
-            require(len(marked) == 1 and marked[0].get('dev') == 'lab0' and
-                    marked[0].get('type', 'unicast') == 'unicast', 'Marked route does not reach the isolated peer')
-            before = counters(client)
-            diagnostic_context.update(counters=before, peer_packets=peer_packets(peer))
-            tunnel_before = proxy_https.tunnel_counters(lab, client, policy.TUN)
-            stage = 'relay-accept'
-            progress = stack.enter_context((policy.LAB / 'byedpi-https-progress').open('w', encoding='ascii'))
-            probe = subprocess.Popen(client_command(client, user.pw_name, 'client_https'),
-                                     stdout=progress, stderr=subprocess.DEVNULL)
-            stack.callback(lab.stop_process, probe)
-            require(select.select([relay.stdout], [], [], 10)[0] and relay.stdout.readline() == 'accepted\n',
-                    'HTTPS relay did not observe a connection')
-            stage = 'peer-owner'
-            require_owned_peer_socket(identity)
-            stage = 'owner-recheck'
-            require(lease_identity(uid, client) == identity, 'The ByeDPI policy owner changed')
-            stage = 'egress-start'
-            gate.sendall(b'G')
-            gate.close()
-            stage = 'client-tls-http'
-            require(probe.wait(timeout=30) == 0, 'HTTPS probe failed')
-            stage = 'relay-completion'
-            require(relay.wait(timeout=10) == 0 and relay.stdout.readline() == 'relayed\n',
-                    'HTTPS relay did not complete')
-            stage = 'traffic-counters'
-            after = counters(client)
-            tunnel_after = proxy_https.tunnel_counters(lab, client, policy.TUN)
-            require(all(end > start for start, end in zip(tunnel_before, tunnel_after)),
-                    'HTTPS did not transfer bytes in both directions through the policy TUN')
-            require(after['marked'] > before['marked'] and after['unmarked'] == before['unmarked'],
-                    'HTTPS did not use marked egress exclusively')
-            require(lease_identity(uid, client) == identity, 'The ByeDPI policy owner changed')
+            verify_https_traffic(stack, client, peer, user, relay, gate, helper, mark)
             pending = control / 'result.pending'
             pending.write_text('ok', encoding='ascii')
             pending.replace(control / 'result')

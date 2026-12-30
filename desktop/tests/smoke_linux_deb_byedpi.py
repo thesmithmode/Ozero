@@ -66,6 +66,31 @@ def assert_port_released(port):
             raise RuntimeError("A native proxy listener remained open after cleanup")
 
 
+def cleanup(processes, server, server_thread, ports):
+    failures = []
+    for process in processes:
+        if process is not None:
+            try:
+                traffic["stop_process"](process)
+                if process.poll() is None:
+                    raise RuntimeError("A native proxy was not reaped")
+            except Exception as failure:
+                failures.append(failure)
+    server.shutdown()
+    server.server_close()
+    server_thread.join(timeout=5)
+    if server_thread.is_alive():
+        failures.append(RuntimeError("The local HTTP server did not stop"))
+    for port in ports:
+        if port is not None:
+            try:
+                assert_port_released(port)
+            except Exception as failure:
+                failures.append(failure)
+    if failures:
+        raise RuntimeError("Installed ByeDPI smoke cleanup failed") from failures[0]
+
+
 def run(config_path):
     config = json.loads(Path(config_path).read_text(encoding="utf-8"))
     if config.get("socksPort") != 0 or config.get("hostsMode") != "DISABLED" or config.get("hosts") != []:
@@ -113,28 +138,7 @@ def run(config_path):
             sustained_requests([byedpi, singbox], singbox_port, server.server_address[1])
             print("OZERO_INSTALLED_BYEDPI_CHAIN_SUSTAINED_OK", flush=True)
         finally:
-            failures = []
-            for process in (singbox, byedpi):
-                if process is not None:
-                    try:
-                        traffic["stop_process"](process)
-                        if process.poll() is None:
-                            raise RuntimeError("A native proxy was not reaped")
-                    except Exception as failure:
-                        failures.append(failure)
-            server.shutdown()
-            server.server_close()
-            server_thread.join(timeout=5)
-            if server_thread.is_alive():
-                failures.append(RuntimeError("The local HTTP server did not stop"))
-            for port in (byedpi_port, singbox_port):
-                if port is not None:
-                    try:
-                        assert_port_released(port)
-                    except Exception as failure:
-                        failures.append(failure)
-            if failures:
-                raise RuntimeError("Installed ByeDPI smoke cleanup failed") from failures[0]
+            cleanup((singbox, byedpi), server, server_thread, (byedpi_port, singbox_port))
         print("OZERO_INSTALLED_BYEDPI_CLEANUP_OK", flush=True)
 
 

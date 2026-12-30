@@ -162,6 +162,77 @@ def verify_plain_peer():
                 raise RuntimeError("The decoy ordinary route is not observable")
 
 
+def prepare_peers(names, peers):
+    for item in INTERFACES:
+        name = "ozero-relay-peer-" + item[-1] + "-" + uuid.uuid4().hex[:6]
+        names.append(name)
+        peers.append(create_peer(name, item))
+    for family, destination in DESTINATIONS:
+        run(["-4" if family == socket.AF_INET else "-6", "route", "add",
+             destination + ("/32" if family == socket.AF_INET else "/128"), "dev", INTERFACES[1][0]])
+    deadline = time.monotonic() + 8
+    while True:
+        try:
+            verify_plain_peer()
+            return
+        except OSError:
+            if time.monotonic() >= deadline or any(peer.poll() is not None for peer in peers):
+                raise
+            time.sleep(0.1)
+
+
+def verify_route_admission(parent, native, lease_id):
+    run(["tuntap", "add", "dev", "ozero-sbox", "mode", "tun"])
+    run(["link", "set", "ozero-sbox", "up"])
+    # The runner host resolver is outside this private network namespace.
+    # Route/rule admission is real; unrelated host DBus DNS observation is
+    # isolated here just as in the existing RPDB namespace smoke.
+    actual_read = helper.read_state
+    actual_files = helper.lease_files
+    parents = {item["uuid"]: item for item in (parent, native)}
+    # Only the native parent journal fixtures are synthetic. The
+    # child relay journal, link identity and kernel routes are real.
+    with mock.patch.object(helper, "read_state", side_effect=lambda key: parents.get(key) or actual_read(key)), \
+            mock.patch.object(helper, "lease_files", side_effect=lambda: list(parents) + actual_files()), \
+            mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
+        parent_ids = list(parents)
+        if helper.validate_singbox_parent_group(parent_ids, 1000) != parent_ids:
+            raise RuntimeError("Grouped WARP relay admission did not retain both native parents")
+        owned = helper.find_owned_full_warp_relay({"mode": "singbox-tun", "parentUuids": parent_ids}, 1000)
+        if owned is None or owned["uuid"] != lease_id:
+            raise RuntimeError("Group policy route guard did not identify its exact WARP relay")
+        helper.validate_route_network_state("ozero-sbox", owned_warp_relay=owned)
+    print("OZERO_GROUPED_WARP_RELAY_KERNEL_GUARD_OK")
+
+
+def verify_relay_traffic(session):
+    for family, host in DESTINATIONS:
+        if relay_tcp(session, family, host) != b"warp:tcp":
+            raise RuntimeError(f"TCP for {host} did not traverse the actual WARP-bound interface")
+        if relay_udp(session, family, host) != b"warp:udp":
+            raise RuntimeError(f"UDP for {host} did not traverse the actual WARP-bound interface")
+    # Both address-family guards are removed unexpectedly. The
+    # physical decoy remains reachable; scoped sockets must never use it.
+    for family, _ in DESTINATIONS:
+        run(["-4" if family == socket.AF_INET else "-6", "rule", "del",
+             "priority", str(helper.TGWSS_MARK_PRIORITY)])
+    for family, host in DESTINATIONS:
+        if relay_tcp(session, family, host) == b"plain:tcp":
+            raise RuntimeError("A marked WARP TCP socket leaked onto the physical interface")
+        if relay_udp(session, family, host) == b"plain:udp":
+            raise RuntimeError("A marked WARP UDP socket leaked onto the physical interface")
+    verify_plain_peer()
+
+
+def verify_relay_cleanup(lease_id):
+    for family in ("-4", "-6"):
+        if helper.query_ip_json([family, "route", "show", "table", str(helper.TGWSS_ROUTE_TABLE)],
+                                allow_missing=True):
+            raise RuntimeError("A full WARP relay route remained after cleanup")
+    if os.path.exists(helper.state_path(lease_id)):
+        raise RuntimeError("A full WARP relay lease remained after cleanup")
+
+
 def inside():
     run(["link", "set", "lo", "up"])
     names = []
@@ -170,22 +241,7 @@ def inside():
     session = None
     state = None
     try:
-        for item in INTERFACES:
-            name = "ozero-relay-peer-" + item[-1] + "-" + uuid.uuid4().hex[:6]
-            names.append(name)
-            peers.append(create_peer(name, item))
-        for family, destination in DESTINATIONS:
-            run(["-4" if family == socket.AF_INET else "-6", "route", "add",
-                 destination + ("/32" if family == socket.AF_INET else "/128"), "dev", INTERFACES[1][0]])
-        deadline = time.monotonic() + 8
-        while True:
-            try:
-                verify_plain_peer()
-                break
-            except OSError:
-                if time.monotonic() >= deadline or any(peer.poll() is not None for peer in peers):
-                    raise
-                time.sleep(0.1)
+        prepare_peers(names, peers)
         warp_if = INTERFACES[0][0]
         group = str(uuid.uuid4())
         parent = {
@@ -212,57 +268,17 @@ def inside():
             lease_id = str(uuid.uuid4())
             state = helper.start_warp_relay_routes(lease_id, 1000, parent["uuid"], warp_if, ipv6_enabled=True)
             try:
-                run(["tuntap", "add", "dev", "ozero-sbox", "mode", "tun"])
-                run(["link", "set", "ozero-sbox", "up"])
-                # The runner host resolver is outside this private network namespace.
-                # Route/rule admission is real; unrelated host DBus DNS observation is
-                # isolated here just as in the existing RPDB namespace smoke.
-                actual_read = helper.read_state
-                actual_files = helper.lease_files
-                parents = {item["uuid"]: item for item in (parent, native)}
-                # Only the native parent journal fixtures are synthetic. The
-                # child relay journal, link identity and kernel routes are real.
-                with mock.patch.object(helper, "read_state", side_effect=lambda key: parents.get(key) or actual_read(key)), \
-                        mock.patch.object(helper, "lease_files", side_effect=lambda: list(parents) + actual_files()), \
-                        mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None):
-                    parent_ids = list(parents)
-                    if helper.validate_singbox_parent_group(parent_ids, 1000) != parent_ids:
-                        raise RuntimeError("Grouped WARP relay admission did not retain both native parents")
-                    owned = helper.find_owned_full_warp_relay({"mode": "singbox-tun", "parentUuids": parent_ids}, 1000)
-                    if owned is None or owned["uuid"] != lease_id:
-                        raise RuntimeError("Group policy route guard did not identify its exact WARP relay")
-                    helper.validate_route_network_state("ozero-sbox", owned_warp_relay=owned)
-                print("OZERO_GROUPED_WARP_RELAY_KERNEL_GUARD_OK")
+                verify_route_admission(parent, native, lease_id)
                 scope = helper.WarpRelayScope(warp_if, state["linkIndex"], True)
                 session = helper.WarpRelaySession(helper.TGWSS_FWMARK, scope)
                 session.monitor(lambda code: None, stop)
-                for family, host in DESTINATIONS:
-                    if relay_tcp(session, family, host) != b"warp:tcp":
-                        raise RuntimeError(f"TCP for {host} did not traverse the actual WARP-bound interface")
-                    if relay_udp(session, family, host) != b"warp:udp":
-                        raise RuntimeError(f"UDP for {host} did not traverse the actual WARP-bound interface")
-                # Both address-family guards are removed unexpectedly. The
-                # physical decoy remains reachable; scoped sockets must never use it.
-                for family, _ in DESTINATIONS:
-                    run(["-4" if family == socket.AF_INET else "-6", "rule", "del",
-                         "priority", str(helper.TGWSS_MARK_PRIORITY)])
-                for family, host in DESTINATIONS:
-                    if relay_tcp(session, family, host) == b"plain:tcp":
-                        raise RuntimeError("A marked WARP TCP socket leaked onto the physical interface")
-                    if relay_udp(session, family, host) == b"plain:udp":
-                        raise RuntimeError("A marked WARP UDP socket leaked onto the physical interface")
-                verify_plain_peer()
+                verify_relay_traffic(session)
             finally:
                 stop.set()
                 if session is not None:
                     session.close()
                 helper.rollback_tgwss_underlay_routes(state)
-                for family in ("-4", "-6"):
-                    if helper.query_ip_json([family, "route", "show", "table", str(helper.TGWSS_ROUTE_TABLE)],
-                                            allow_missing=True):
-                        raise RuntimeError("A full WARP relay route remained after cleanup")
-                if os.path.exists(helper.state_path(lease_id)):
-                    raise RuntimeError("A full WARP relay lease remained after cleanup")
+                verify_relay_cleanup(lease_id)
         print("OZERO_SCOPED_WARP_FULL_TCP_UDP_IPV4_IPV6_NO_PHYSICAL_LEAK_OK")
     finally:
         stop.set()

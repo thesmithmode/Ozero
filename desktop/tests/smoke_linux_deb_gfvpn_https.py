@@ -19,6 +19,7 @@ import subprocess
 import sys
 import time
 from types import SimpleNamespace
+from typing import NamedTuple
 
 policy = SimpleNamespace(**runpy.run_path(
     str(Path(__file__).with_name('smoke_linux_deb_policy.py'))))
@@ -142,23 +143,23 @@ def prepare_vmess_tls(user):
     return directory
 
 
-def exercise(uid, launcher, channel, vmess_fixture=False, handover_fixture=False, single_vmess=False,
-             single_trojan=False, single_hysteria=False):
-    global stage
-    user = pwd.getpwuid(uid)
-    stage = 'topology'
-    client, peer = lab.create_pair()
-    policy.LAB.mkdir()
-    namespace = lab.command(*lab.netns(client), '/usr/bin/readlink', '/proc/self/ns/net')
-    (policy.LAB / 'client-netns').write_text(namespace)
-    single = single_vmess or single_trojan or single_hysteria
-    tls_fixture = vmess_fixture or single_trojan or single_hysteria
-    scenario = None if tls_fixture else 'gfvpn-handover' if handover_fixture else 'gfvpn-fixture'
-    runtime_environment = policy.isolated_native_workspace_environment(user, scenario)
-    calls, state = policy.install_private_resolver()
-    policy.configure_direct_peer(client, peer)
-    lab.deb.run_ip(peer, 'address', 'add', policy.GF_DEST + '/32', 'dev', 'lo')
-    lab.deb.run_ip(peer, 'address', 'add', policy.GF_PEER + '/32', 'dev', 'lab1')
+class FixtureMode(NamedTuple):
+    vmess: bool
+    handover: bool
+    single_vmess: bool
+    single_trojan: bool
+    single_hysteria: bool
+
+    @property
+    def single(self):
+        return self.single_vmess or self.single_trojan or self.single_hysteria
+
+    @property
+    def tls(self):
+        return self.vmess or self.single_trojan or self.single_hysteria
+
+
+def install_https_peer_rules(peer, mode):
     # The only physical path from the client to the peer cannot reach HTTPS.
     # The VLESS peer's loopback outbound remains allowed.
     rules = ('add table inet ozero_https_lab\n'
@@ -166,132 +167,184 @@ def exercise(uid, launcher, channel, vmess_fixture=False, handover_fixture=False
              f'add rule inet ozero_https_lab input iifname "lab1" ip daddr {policy.GF_DEST} tcp dport 443 counter drop\n')
     subprocess.run([*lab.netns(peer), '/usr/sbin/nft', '-f', '-'], input=rules, text=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=10)
-    if tls_fixture:
-        fixture_port = 1086 if single_hysteria else 1085 if single_trojan else 1084
-        fixture_protocol = "udp" if single_hysteria else "tcp"
+    if mode.tls:
+        fixture_port = 1086 if mode.single_hysteria else 1085 if mode.single_trojan else 1084
+        fixture_protocol = "udp" if mode.single_hysteria else "tcp"
         fixture_rules = ('add table inet ozero_vmess_fixture\n'
                          'add chain inet ozero_vmess_fixture input { type filter hook input priority 1; }\n'
                          f'add rule inet ozero_vmess_fixture input iifname "lab1" '
                          f'ip daddr {policy.GF_PEER} {fixture_protocol} dport {fixture_port} counter\n')
         subprocess.run([*lab.netns(peer), '/usr/sbin/nft', '-f', '-'], input=fixture_rules, text=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=10)
+
+
+def start_policy_peers(stack, client, peer, uid, user, mode):
+    upstream = None if mode.single else policy.start_service(stack, peer, user.pw_name, 'gf_primary_peer', uid)
+    marker_action = 'gf_single_marker_peer' if mode.single else 'gf_marker_peer'
+    marker = policy.start_service(stack, peer, user.pw_name, marker_action, uid)
+    handover = None
+    if mode.handover:
+        fixture = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name('smoke_linux_fixture_handover.py'))))
+        handover = fixture.Fixture(stack, client, peer, uid, 'gfvpn')
+    tls_dir = prepare_vmess_tls(user) if mode.tls else None
+    if mode.single_hysteria:
+        engine_peer = policy.start_gf_hysteria_peer(stack, peer, user, tls_dir)
+    else:
+        engine_peer = policy.start_gf_xray_peer(
+            stack, peer, user, allow_https=True,
+            vmess_tls=tls_dir if mode.vmess else None, trojan_tls=tls_dir if mode.single_trojan else None,
+        )
+    policy.start_service(stack, client, user.pw_name, 'stub', uid)
+    policy.wait_ipv6_ready(client)
+    return upstream, marker, engine_peer, handover
+
+
+def start_https_relay(stack, peer, uid, channel):
+    # The first four bytes carry the public address to the WARP lab. Here
+    # the namespace uses a fixed virtual destination, but the runner still
+    # connects only to this checked github.com address.
+    channel.settimeout(15)
+    data = b''
+    while len(data) < 4:
+        part = channel.recv(4 - len(data))
+        require(part, 'Missing runner egress address')
+        data += part
+    https.public_ipv4(socket.inet_ntoa(data))
+    relay = subprocess.Popen([*lab.netns(peer), *worker('serve', channel.fileno(), uid)],
+                             pass_fds=(channel.fileno(),), stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    stack.callback(relay.stdout.close)
+    stack.callback(lab.stop_process, relay)
+    channel.close()
+    require(select.select([relay.stdout], [], [], 10)[0] and relay.stdout.readline() == 'ready\n',
+            'HTTPS relay not ready')
+    return relay
+
+
+def request_https(client, user, relay):
+    global stage
+    result = subprocess.run(client_command(client, user, 'client_https'), check=False,
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=30)
+    progress = result.stdout.splitlines()
+    if progress and progress[-1] in ('connect', 'tls', 'http'):
+        stage = 'https-' + progress[-1]
+    if result.returncode != 0:
+        relay_state = 'accepted' if select.select([relay.stdout], [], [], 0)[0] and (
+            relay.stdout.readline() == 'accepted\n') else 'not-accepted'
+        print('OZERO_GFVPN_HTTPS_RELAY=' + relay_state, flush=True)
+    require(result.returncode == 0, 'HTTPS client failed')
+
+
+def verify_https_transfer(client, peer, uid, user, relay, tls_fixture):
+    global stage
+    stage = 'route'
+    route = json.loads(lab.deb.run_ip(client, '-j', 'route', 'get', policy.GF_DEST, 'uid', str(uid)))
+    require(len(route) == 1 and route[0]['dev'] == policy.TUN, 'HTTPS route bypassed policy TUN')
+    stage = 'https-connect'
+    counters_before = proxy_https.tunnel_counters(lab, client, policy.TUN)
+    fixture_before = fixture_peer_packets(peer) if tls_fixture else None
+    request_https(client, user, relay)
+    stage = 'https-tun-counters'
+    counters_after = proxy_https.tunnel_counters(lab, client, policy.TUN)
+    require(all(after > before for before, after in zip(counters_before, counters_after)),
+            'HTTPS did not transfer both ways through the policy TUN')
+    if tls_fixture:
+        require(fixture_peer_packets(peer) > fixture_before, 'Fixture transport did not carry HTTPS traffic')
+    stage = 'https-relay'
+    require(relay.wait(timeout=10) == 0 and relay.stdout.read().splitlines() == ['accepted', 'relayed'],
+            'HTTPS relay did not complete')
+
+
+def verify_policy_log(lines, mode, handover):
+    if handover:
+        handover.verify('\n'.join(lines))
+    if mode.single:
+        transport = 'HYSTERIA2' if mode.single_hysteria else 'TROJAN' if mode.single_trojan else 'VMESS'
+        expected = ('OZERO_INSTALLED_LINUX_POLICY_TUN_OK',
+                    'OZERO_GFVPN_SINGLE_' + transport + '_FIXTURE_TRAFFIC_OK',
+                    'OZERO_GFVPN_SINGLE_' + transport + '_FIXTURE_CLEANUP_OK')
+    else:
+        if mode.vmess:
+            require('OZERO_GFVPN_VMESS_WS_TLS_FIXTURE_OK' in lines, 'Missing VMess fixture assertion')
+        expected = ('OZERO_INSTALLED_LINUX_POLICY_TUN_OK', 'OZERO_GFVPN_SECONDARY_TRAFFIC_OK',
+                    'OZERO_GFVPN_SECONDARY_CLEANUP_OK', 'OZERO_SINGBOX_AUTOMATIC_EGRESS_OK',
+                    'OZERO_POLICY_PROCESS_ENGINE_PRECEDENCE_OK')
+    for item in expected:
+        require(item in lines, 'Missing installed policy assertion')
+
+
+def verify_policy_application(stack, client, peer, uid, user, relay, launcher, mode, handover, runtime_environment):
+    global stage
+    stage = 'start'
     control = policy.LAB / 'https-control'
-    home = policy.LAB / 'home'
-    for directory in (control, home):
+    output = policy.LAB / 'application.log'
+    with output.open('w+', encoding='utf-8') as log:
+        command = [*lab.netns(client), '/usr/sbin/runuser', '-u', user, '--', '/usr/bin/env',
+                   'HOME=' + str(policy.LAB / 'home'), *runtime_environment, 'OZERO_INSTALLED_POLICY_LAB=1',
+                   'OZERO_INSTALLED_POLICY_GFVPN_SECONDARY=1', 'OZERO_INSTALLED_GFVPN_HTTPS_LAB=1',
+                   'OZERO_INSTALLED_GFVPN_VMESS_FIXTURE=' + ('1' if mode.vmess else '0'),
+                   'OZERO_INSTALLED_GFVPN_SINGLE=' + ('1' if mode.single else '0'),
+                   'OZERO_INSTALLED_GFVPN_TROJAN_FIXTURE=' + ('1' if mode.single_trojan else '0'),
+                   'OZERO_INSTALLED_GFVPN_HYSTERIA_FIXTURE=' + ('1' if mode.single_hysteria else '0'),
+                   *(handover.environment if handover else []),
+                   '/usr/bin/xvfb-run', '-a', launcher, '--linux-installed-vpn-smoke']
+        app = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
+        stack.callback(lab.stop_process, app)
+        wait_ready(control / 'ready', app)
+        verify_https_transfer(client, peer, uid, user, relay, mode.tls)
+        pending = control / 'result.pending'
+        pending.write_text('ok', encoding='ascii')
+        pending.replace(control / 'result')
+        stage = 'app-cleanup'
+        require(app.wait(timeout=120) == 0, 'Installed policy smoke failed')
+        log.seek(0)
+        verify_policy_log(log.read().splitlines(), mode, handover)
+
+
+def verify_policy_peers(upstream, marker, engine_peer, single):
+    require(marker.wait(timeout=5) == 0, 'gfVPN marker peer did not complete')
+    if upstream is not None:
+        require(upstream.wait(timeout=5) == 0, 'Primary policy peer did not complete')
+    markers = marker.stdout.read().splitlines()
+    if single:
+        require(markers == ['marker', 'marker'], 'The single transport peer missed readiness or policy traffic')
+    else:
+        require(markers[:2] == ['marker', 'marker'] and markers.count('marker') == 2
+                and 'auto-probe' in markers and 'auto-data' in markers,
+                'The VLESS peer did not observe the existing policy and Auto probes')
+    require(engine_peer.poll() is None, 'Fixture transport peer exited unexpectedly')
+
+
+def exercise(uid, launcher, channel, vmess_fixture=False, handover_fixture=False, single_vmess=False,
+             single_trojan=False, single_hysteria=False):
+    global stage
+    user = pwd.getpwuid(uid)
+    mode = FixtureMode(vmess_fixture, handover_fixture, single_vmess, single_trojan, single_hysteria)
+    stage = 'topology'
+    client, peer = lab.create_pair()
+    policy.LAB.mkdir()
+    namespace = lab.command(*lab.netns(client), '/usr/bin/readlink', '/proc/self/ns/net')
+    (policy.LAB / 'client-netns').write_text(namespace)
+    scenario = None if mode.tls else 'gfvpn-handover' if mode.handover else 'gfvpn-fixture'
+    runtime_environment = policy.isolated_native_workspace_environment(user, scenario)
+    calls, state = policy.install_private_resolver()
+    policy.configure_direct_peer(client, peer)
+    lab.deb.run_ip(peer, 'address', 'add', policy.GF_DEST + '/32', 'dev', 'lo')
+    lab.deb.run_ip(peer, 'address', 'add', policy.GF_PEER + '/32', 'dev', 'lab1')
+    install_https_peer_rules(peer, mode)
+    for directory in (policy.LAB / 'https-control', policy.LAB / 'home'):
         directory.mkdir(mode=0o700)
         os.chown(directory, user.pw_uid, user.pw_gid)
     with ExitStack() as stack:
         stage = 'peer'
-        upstream = None if single else policy.start_service(stack, peer, user.pw_name, 'gf_primary_peer', uid)
-        marker_action = 'gf_single_marker_peer' if single else 'gf_marker_peer'
-        marker = policy.start_service(stack, peer, user.pw_name, marker_action, uid)
-        handover = None
-        if handover_fixture:
-            fixture = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name('smoke_linux_fixture_handover.py'))))
-            handover = fixture.Fixture(stack, client, peer, uid, 'gfvpn')
-        tls_dir = prepare_vmess_tls(user) if tls_fixture else None
-        if single_hysteria:
-            engine_peer = policy.start_gf_hysteria_peer(stack, peer, user, tls_dir)
-        else:
-            engine_peer = policy.start_gf_xray_peer(
-                stack, peer, user, allow_https=True,
-                vmess_tls=tls_dir if vmess_fixture else None, trojan_tls=tls_dir if single_trojan else None,
-            )
-        policy.start_service(stack, client, user.pw_name, 'stub', uid)
-        policy.wait_ipv6_ready(client)
-        # The first four bytes carry the public address to the WARP lab. Here
-        # the namespace uses a fixed virtual destination, but the runner still
-        # connects only to this checked github.com address.
-        channel.settimeout(15)
-        data = b''
-        while len(data) < 4:
-            part = channel.recv(4 - len(data))
-            require(part, 'Missing runner egress address')
-            data += part
-        https.public_ipv4(socket.inet_ntoa(data))
-        relay = subprocess.Popen([*lab.netns(peer), *worker('serve', channel.fileno(), uid)],
-                                 pass_fds=(channel.fileno(),), stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-        stack.callback(relay.stdout.close)
-        stack.callback(lab.stop_process, relay)
-        channel.close()
-        require(select.select([relay.stdout], [], [], 10)[0] and relay.stdout.readline() == 'ready\n',
-                'HTTPS relay not ready')
+        upstream, marker, engine_peer, handover = start_policy_peers(stack, client, peer, uid, user, mode)
+        relay = start_https_relay(stack, peer, uid, channel)
         stage = 'direct-before'
         assert_direct_blocked(client, peer, user.pw_name)
-        stage = 'start'
-        output = policy.LAB / 'application.log'
-        with output.open('w+', encoding='utf-8') as log:
-            command = [*lab.netns(client), '/usr/sbin/runuser', '-u', user.pw_name, '--', '/usr/bin/env',
-                       'HOME=' + str(home), *runtime_environment, 'OZERO_INSTALLED_POLICY_LAB=1',
-                       'OZERO_INSTALLED_POLICY_GFVPN_SECONDARY=1', 'OZERO_INSTALLED_GFVPN_HTTPS_LAB=1',
-                       'OZERO_INSTALLED_GFVPN_VMESS_FIXTURE=' + ('1' if vmess_fixture else '0'),
-                       'OZERO_INSTALLED_GFVPN_SINGLE=' + ('1' if single else '0'),
-                       'OZERO_INSTALLED_GFVPN_TROJAN_FIXTURE=' + ('1' if single_trojan else '0'),
-                       'OZERO_INSTALLED_GFVPN_HYSTERIA_FIXTURE=' + ('1' if single_hysteria else '0'),
-                       *(handover.environment if handover else []),
-                       '/usr/bin/xvfb-run', '-a', launcher, '--linux-installed-vpn-smoke']
-            app = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
-            stack.callback(lab.stop_process, app)
-            wait_ready(control / 'ready', app)
-            stage = 'route'
-            route = json.loads(lab.deb.run_ip(client, '-j', 'route', 'get', policy.GF_DEST, 'uid', str(uid)))
-            require(len(route) == 1 and route[0]['dev'] == policy.TUN, 'HTTPS route bypassed policy TUN')
-            stage = 'https-connect'
-            counters_before = proxy_https.tunnel_counters(lab, client, policy.TUN)
-            fixture_before = fixture_peer_packets(peer) if tls_fixture else None
-            result = subprocess.run(client_command(client, user.pw_name, 'client_https'), check=False,
-                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=30)
-            progress = result.stdout.splitlines()
-            if progress and progress[-1] in ('connect', 'tls', 'http'):
-                stage = 'https-' + progress[-1]
-            if result.returncode != 0:
-                relay_state = 'accepted' if select.select([relay.stdout], [], [], 0)[0] and (
-                    relay.stdout.readline() == 'accepted\n') else 'not-accepted'
-                print('OZERO_GFVPN_HTTPS_RELAY=' + relay_state, flush=True)
-            require(result.returncode == 0, 'HTTPS client failed')
-            stage = 'https-tun-counters'
-            counters_after = proxy_https.tunnel_counters(lab, client, policy.TUN)
-            require(all(after > before for before, after in zip(counters_before, counters_after)),
-                    'HTTPS did not transfer both ways through the policy TUN')
-            if tls_fixture:
-                require(fixture_peer_packets(peer) > fixture_before, 'Fixture transport did not carry HTTPS traffic')
-            stage = 'https-relay'
-            require(relay.wait(timeout=10) == 0 and relay.stdout.read().splitlines() == ['accepted', 'relayed'],
-                    'HTTPS relay did not complete')
-            pending = control / 'result.pending'
-            pending.write_text('ok', encoding='ascii')
-            pending.replace(control / 'result')
-            stage = 'app-cleanup'
-            require(app.wait(timeout=120) == 0, 'Installed policy smoke failed')
-            log.seek(0)
-            lines = log.read().splitlines()
-            if handover:
-                handover.verify('\n'.join(lines))
-            if single:
-                transport = 'HYSTERIA2' if single_hysteria else 'TROJAN' if single_trojan else 'VMESS'
-                expected = ('OZERO_INSTALLED_LINUX_POLICY_TUN_OK',
-                            'OZERO_GFVPN_SINGLE_' + transport + '_FIXTURE_TRAFFIC_OK',
-                            'OZERO_GFVPN_SINGLE_' + transport + '_FIXTURE_CLEANUP_OK')
-            else:
-                if vmess_fixture:
-                    require('OZERO_GFVPN_VMESS_WS_TLS_FIXTURE_OK' in lines, 'Missing VMess fixture assertion')
-                expected = ('OZERO_INSTALLED_LINUX_POLICY_TUN_OK', 'OZERO_GFVPN_SECONDARY_TRAFFIC_OK',
-                            'OZERO_GFVPN_SECONDARY_CLEANUP_OK', 'OZERO_SINGBOX_AUTOMATIC_EGRESS_OK',
-                            'OZERO_POLICY_PROCESS_ENGINE_PRECEDENCE_OK')
-            for item in expected:
-                require(item in lines, 'Missing installed policy assertion')
-        require(marker.wait(timeout=5) == 0, 'gfVPN marker peer did not complete')
-        if upstream is not None:
-            require(upstream.wait(timeout=5) == 0, 'Primary policy peer did not complete')
-        markers = marker.stdout.read().splitlines()
-        if single:
-            require(markers == ['marker', 'marker'], 'The single transport peer missed readiness or policy traffic')
-        else:
-            require(markers[:2] == ['marker', 'marker'] and markers.count('marker') == 2
-                    and 'auto-probe' in markers and 'auto-data' in markers,
-                    'The VLESS peer did not observe the existing policy and Auto probes')
-        require(engine_peer.poll() is None, 'Fixture transport peer exited unexpectedly')
+        verify_policy_application(
+            stack, client, peer, uid, user.pw_name, relay, launcher, mode, handover, runtime_environment,
+        )
+        verify_policy_peers(upstream, marker, engine_peer, mode.single)
         stage = 'cleanup'
         policy.verify_cleanup(client, calls, state)
         policy.verify_native_workspaces_retired()

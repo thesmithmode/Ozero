@@ -58,18 +58,21 @@ CLEANUP_CODES = ("fixture-idle", "dns-journal", "dns-state", "tun", "foreign-tun
 
 def report_diagnostics(output):
     # Forward only known identifiers across both process boundaries.
+    allowed = {
+        "OZERO_HANDOVER_ERROR": (PHASES, ERROR_CODES),
+        "OZERO_HANDOVER_APP_ERROR": (APP_ERRORS,),
+        "OZERO_HANDOVER_DETAIL": (APP_DETAILS,),
+        "OZERO_HANDOVER_CODE": (HELPER_CODES,),
+        "OZERO_HANDOVER_CLEANUP": (CLEANUP_CODES,),
+    }
     for line in output.splitlines():
         fields = line.split()
-        if (len(fields) == 3 and fields[0] == "OZERO_HANDOVER_ERROR"
-                and fields[1] in PHASES and fields[2] in ERROR_CODES):
-            print(" ".join(fields), flush=True)
-        elif len(fields) == 2 and fields[0] == "OZERO_HANDOVER_APP_ERROR" and fields[1] in APP_ERRORS:
-            print(" ".join(fields), flush=True)
-        elif len(fields) == 2 and fields[0] == "OZERO_HANDOVER_DETAIL" and fields[1] in APP_DETAILS:
-            print(" ".join(fields), flush=True)
-        elif len(fields) == 2 and fields[0] == "OZERO_HANDOVER_CODE" and fields[1] in HELPER_CODES:
-            print(" ".join(fields), flush=True)
-        elif len(fields) == 2 and fields[0] == "OZERO_HANDOVER_CLEANUP" and fields[1] in CLEANUP_CODES:
+        if not fields or fields[0] not in allowed:
+            continue
+        categories = allowed[fields[0]]
+        if len(fields) == len(categories) + 1 and all(
+            field in category for field, category in zip(fields[1:], categories)
+        ):
             print(" ".join(fields), flush=True)
 
 
@@ -237,23 +240,14 @@ def require_routes_restored(family, baseline, current):
     require(not missing and not extra, "Routes were not restored")
 
 
-def exercise(uid):
-    user = pwd.getpwuid(uid)
-    with phase("topology"):
-        client, peer = lab.create_pair()
-        ROOT.mkdir(mode=0o755)
-        ROOT.chmod(0o755)
-    with phase("bundle"):
-        executable = extract_fixture()
-    with phase("handler"):
-        handler = install_handler()
+def configure_handover_network(client, peer, uid, gid):
     with phase("resolver-setup"):
         policy.LAB.mkdir()
         namespace = lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net")
         (policy.LAB / "client-netns").write_text(namespace)
         calls, state = policy.install_private_resolver()
     for path in (ROOT / "home", ROOT / "session"):
-        os.chown(path, uid, user.pw_gid)
+        os.chown(path, uid, gid)
         path.chmod(0o700)
     with phase("addresses"):
         for address in ("203.0.113.7", "203.0.113.8"):
@@ -268,20 +262,133 @@ def exercise(uid):
         # Distinguish the fixture's tunnel egress from Ozero's direct split traffic.
         lab.deb.run_ip(client, "address", "add", "192.0.2.10/32", "dev", "lab0")
         lab.deb.run_ip(peer, "route", "add", "192.0.2.10/32", "dev", "lab1")
+    return calls, state
+
+
+def start_handover_fixture(stack, client, peer, uid, gid, executable, handler):
     script = str(Path(__file__).with_name("smoke_linux_handover_fixture.py").resolve())
+    with phase("peer"):
+        start(stack, [*lab.netns(peer), *RUN, script, "peer", str(uid)], "peer")
+    with phase("supervisor"):
+        start(stack, [*lab.netns(client), *RUN, script, "supervisor", str(executable)], "supervisor")
+        ui = start(stack, [*lab.netns(client), "/usr/bin/setpriv", "--reuid", str(uid),
+                           "--regid", str(gid), "--clear-groups", str(handler)], "handler")
+        require(Path(f"/proc/{ui.pid}/exe").resolve() == handler.resolve(), "Unexpected fixture executable")
+        require(Path(f"/proc/{ui.pid}").stat().st_uid == uid, "Unexpected fixture owner")
+    with phase("resolver"):
+        return start(stack, [*lab.netns(client), *RUN, script, "resolver", str(uid)], "resolver")
+
+
+def start_competitor(stack, client, uid):
+    with phase("competitor-start"):
+        control("connect")
+    stack.callback(cleanup_check, "teardown-disconnect", lambda: control("disconnect"))
+    with phase("competitor-preflight"):
+        verified = lab.command(
+            *lab.netns(client), *RUN, "-c",
+            'import json,runpy,sys; print(json.dumps(runpy.run_path(sys.argv[1])'
+            '["karing_preflight_route"](int(sys.argv[2]))))',
+            lab.deb.HELPER, str(uid),
+        )
+        link = json.loads(lab.deb.run_ip(client, "-j", "link", "show", "dev", "foreign0"))[0]
+        require(json.loads(verified) == {"interface": "foreign0", "interfaceIndex": link["ifindex"],
+                                         "owner": "karing"},
+                "Fixture is not the verified tunnel owner")
+
+
+def signal_handover_application(process, signum):
+    try:
+        os.killpg(process.pid, signum)
+    except ProcessLookupError:
+        pass
+
+
+def run_handover_application(client, user):
+    environment = {
+        "PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8",
+        "HOME": str(ROOT / "home"), "XDG_DATA_HOME": str(ROOT / "data"),
+        "XDG_CONFIG_HOME": str(ROOT / "config"), "XDG_RUNTIME_DIR": str(ROOT / "session"),
+        "OZERO_INSTALLED_POLICY_LAB": "1",
+    }
+    with phase("application"):
+        process = subprocess.Popen(
+            [*lab.netns(client), "/usr/sbin/runuser", "-u", user, "--",
+             "/usr/bin/env", "-i", *[f"{key}={value}" for key, value in environment.items()],
+             "/usr/bin/xvfb-run", "-a", LAUNCHER, "--linux-installed-vpn-handover-smoke"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True,
+        )
+        timed_out = False
+        try:
+            output, _ = process.communicate(timeout=360)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            signal_handover_application(process, signal.SIGTERM)
+            try:
+                output, _ = process.communicate(timeout=70)
+            except subprocess.TimeoutExpired:
+                signal_handover_application(process, signal.SIGKILL)
+                output, _ = process.communicate(timeout=10)
+    return process, output, timed_out
+
+
+def verify_handover_cleanup(client, user, calls, state, baseline, routes, resolver):
+    failures = []
+
+    def record_cleanup(code, check):
+        try:
+            cleanup_check(code, check)
+        except Exception:
+            failures.append(code)
+
+    def check_journal():
+        expected = [["dns", policy.TUN, policy.DNS], ["domain", policy.TUN, "~."],
+                    ["default-route", policy.TUN, "yes"], ["revert", policy.TUN]]
+        operations = [op for op in lab.deb.read_dns_calls(calls) if len(op) >= 2 and op[1] == policy.TUN]
+        require(operations == expected * 2, "DNS journal did not match")
+
+    def check_routes(family, baseline_routes):
+        current = json.loads(lab.deb.run_ip(client, "-j", family, "route", "show", "table", "all"))
+        require_routes_restored("v4" if family == "-4" else "v6", baseline_routes, current)
+
+    def check_restored_dns():
+        answer = lab.command(
+            *lab.netns(client), "/usr/sbin/runuser", "-u", user, "--", *RUN, "-c",
+            'import socket; print(socket.getaddrinfo("restore.ozero.test", 0, '
+            'socket.AF_INET, socket.SOCK_STREAM)[0][4][0])',
+        )
+        require(answer == "192.0.2.2", "System DNS did not recover")
+
+    record_cleanup("fixture-idle", wait_fixture_idle)
+    record_cleanup("dns-journal", check_journal)
+    record_cleanup("dns-state", lambda: require(not state.exists(), "DNS state survived"))
+    record_cleanup("tun", lambda: lab.deb.assert_interface_absent(client, policy.TUN))
+    record_cleanup("foreign-tun", lambda: lab.deb.assert_interface_absent(client, "foreign0"))
+    record_cleanup("reserved-policy", lambda: lab.deb.assert_network_state(client, clean=True))
+    record_cleanup("policy-baseline", lambda: require(
+        lab.deb.network_policy_state(client) == baseline, "Routing policy was not restored"))
+    for family, baseline_routes in routes.items():
+        record_cleanup("routes-v4" if family == "-4" else "routes-v6",
+                       lambda: check_routes(family, baseline_routes))
+    record_cleanup("leases", lambda: require(not list(lab.deb.STATE_DIRECTORY.glob("*.json")),
+                                            "A helper lease survived"))
+    record_cleanup("resolver-alive", lambda: require(resolver.poll() is None, "Resolver stopped"))
+    record_cleanup("resolver-forwarded", check_restored_dns)
+    require(not failures, "Cleanup verification failed")
+
+
+def exercise(uid):
+    user = pwd.getpwuid(uid)
+    with phase("topology"):
+        client, peer = lab.create_pair()
+        ROOT.mkdir(mode=0o755)
+        ROOT.chmod(0o755)
+    with phase("bundle"):
+        executable = extract_fixture()
+    with phase("handler"):
+        handler = install_handler()
+    calls, state = configure_handover_network(client, peer, uid, user.pw_gid)
     with fixture_stack() as stack:
-        with phase("peer"):
-            start(stack, [*lab.netns(peer), *RUN, script, "peer", str(uid)], "peer")
-        with phase("supervisor"):
-            start(stack, [*lab.netns(client), *RUN, script, "supervisor", str(executable)], "supervisor")
-            ui = start(stack, [*lab.netns(client), "/usr/bin/setpriv", "--reuid", str(uid),
-                               "--regid", str(user.pw_gid), "--clear-groups", str(handler)], "handler")
-            require(Path(f"/proc/{ui.pid}/exe").resolve() == handler.resolve(), "Unexpected fixture executable")
-            require(Path(f"/proc/{ui.pid}").stat().st_uid == uid, "Unexpected fixture owner")
-        with phase("resolver"):
-            resolver = start(stack, [
-                *lab.netns(client), *RUN, script, "resolver", str(uid),
-            ], "resolver")
+        resolver = start_handover_fixture(stack, client, peer, uid, user.pw_gid, executable, handler)
         policy.wait_ipv6_ready(client)
         policy.wait_ipv6_ready(peer)
         baseline = lab.deb.network_policy_state(client)
@@ -289,92 +396,15 @@ def exercise(uid):
             family: json.loads(lab.deb.run_ip(client, "-j", family, "route", "show", "table", "all"))
             for family in ("-4", "-6")
         }
-        with phase("competitor-start"):
-            control("connect")
-        stack.callback(cleanup_check, "teardown-disconnect", lambda: control("disconnect"))
-        with phase("competitor-preflight"):
-            verified = lab.command(
-                *lab.netns(client), *RUN, "-c",
-                'import json,runpy,sys; print(json.dumps(runpy.run_path(sys.argv[1])'
-                '["karing_preflight_route"](int(sys.argv[2]))))',
-                lab.deb.HELPER, str(uid),
-            )
-            link = json.loads(lab.deb.run_ip(client, "-j", "link", "show", "dev", "foreign0"))[0]
-            require(json.loads(verified) == {"interface": "foreign0", "interfaceIndex": link["ifindex"],
-                                             "owner": "karing"},
-                    "Fixture is not the verified tunnel owner")
-        environment = {
-            "PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8",
-            "HOME": str(ROOT / "home"), "XDG_DATA_HOME": str(ROOT / "data"),
-            "XDG_CONFIG_HOME": str(ROOT / "config"), "XDG_RUNTIME_DIR": str(ROOT / "session"),
-            "OZERO_INSTALLED_POLICY_LAB": "1",
-        }
-        with phase("application"):
-            process = subprocess.Popen(
-                [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--",
-                 "/usr/bin/env", "-i", *[f"{key}={value}" for key, value in environment.items()],
-                 "/usr/bin/xvfb-run", "-a", LAUNCHER, "--linux-installed-vpn-handover-smoke"],
-                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True,
-            )
-            timed_out = False
-            try:
-                output, _ = process.communicate(timeout=360)
-            except subprocess.TimeoutExpired:
-                timed_out = True
-                try:
-                    os.killpg(process.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-                try:
-                    output, _ = process.communicate(timeout=70)
-                except subprocess.TimeoutExpired:
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    output, _ = process.communicate(timeout=10)
+        start_competitor(stack, client, uid)
+        process, output, timed_out = run_handover_application(client, user.pw_name)
         lines = output.splitlines()
         report_diagnostics(output)
         if timed_out or (process.returncode != 0 and not any(line.startswith("OZERO_HANDOVER_APP_ERROR ") for line in lines)):
             print("OZERO_HANDOVER_ERROR application process", flush=True)
         observed = report_stages(output)
         with phase("cleanup"):
-            failures = []
-            def record_cleanup(code, check):
-                try:
-                    cleanup_check(code, check)
-                except Exception:
-                    failures.append(code)
-            record_cleanup("fixture-idle", wait_fixture_idle)
-            expected = [["dns", policy.TUN, policy.DNS], ["domain", policy.TUN, "~."],
-                        ["default-route", policy.TUN, "yes"], ["revert", policy.TUN]]
-            def check_journal():
-                operations = [op for op in lab.deb.read_dns_calls(calls) if len(op) >= 2 and op[1] == policy.TUN]
-                require(operations == expected * 2, "DNS journal did not match")
-            record_cleanup("dns-journal", check_journal)
-            record_cleanup("dns-state", lambda: require(not state.exists(), "DNS state survived"))
-            record_cleanup("tun", lambda: lab.deb.assert_interface_absent(client, policy.TUN))
-            record_cleanup("foreign-tun", lambda: lab.deb.assert_interface_absent(client, "foreign0"))
-            record_cleanup("reserved-policy", lambda: lab.deb.assert_network_state(client, clean=True))
-            record_cleanup("policy-baseline", lambda: require(
-                lab.deb.network_policy_state(client) == baseline, "Routing policy was not restored"))
-            for family, baseline_routes in routes.items():
-                def check_routes():
-                    current = json.loads(lab.deb.run_ip(client, "-j", family, "route", "show", "table", "all"))
-                    require_routes_restored("v4" if family == "-4" else "v6", baseline_routes, current)
-                record_cleanup("routes-v4" if family == "-4" else "routes-v6", check_routes)
-            record_cleanup("leases", lambda: require(not list(lab.deb.STATE_DIRECTORY.glob("*.json")),
-                                                    "A helper lease survived"))
-            record_cleanup("resolver-alive", lambda: require(resolver.poll() is None, "Resolver stopped"))
-            def check_restored_dns():
-                answer = lab.command(
-                    *lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--", *RUN, "-c",
-                    'import socket; print(socket.getaddrinfo("restore.ozero.test", 0, '
-                    'socket.AF_INET, socket.SOCK_STREAM)[0][4][0])',
-                )
-                require(answer == "192.0.2.2", "System DNS did not recover")
-            record_cleanup("resolver-forwarded", check_restored_dns)
-            require(not failures, "Cleanup verification failed")
+            verify_handover_cleanup(client, user.pw_name, calls, state, baseline, routes, resolver)
         with phase("application"):
             require(not timed_out and process.returncode == 0 and observed == list(STAGES[:-1]),
                     "Installed handover smoke failed")

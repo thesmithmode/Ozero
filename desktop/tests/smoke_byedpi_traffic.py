@@ -94,6 +94,27 @@ def stop_process(process):
             process.wait(timeout=3)
 
 
+def singbox_chain_config(byedpi_port, singbox_port):
+    return {
+        "inbounds": [{
+            "type": "socks",
+            "tag": "socks-in",
+            "listen": "127.0.0.1",
+            "listen_port": singbox_port,
+        }],
+        "outbounds": [
+            {
+                "type": "socks",
+                "tag": "proxy",
+                "server": "127.0.0.1",
+                "server_port": byedpi_port,
+            },
+            {"type": "direct", "tag": "direct"},
+        ],
+        "route": {"final": "proxy"},
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--byedpi", required=True)
@@ -132,24 +153,7 @@ def main():
         processes.append(byedpi_process)
         await_traffic(byedpi_process, byedpi_port, http_server.server_address[1], "ByeDPI")
 
-        singbox_config = {
-            "inbounds": [{
-                "type": "socks",
-                "tag": "socks-in",
-                "listen": "127.0.0.1",
-                "listen_port": singbox_port,
-            }],
-            "outbounds": [
-                {
-                    "type": "socks",
-                    "tag": "proxy",
-                    "server": "127.0.0.1",
-                    "server_port": byedpi_port,
-                },
-                {"type": "direct", "tag": "direct"},
-            ],
-            "route": {"final": "proxy"},
-        }
+        singbox_config = singbox_chain_config(byedpi_port, singbox_port)
         with tempfile.TemporaryDirectory(prefix="ozero-byedpi-chain-smoke-") as directory:
             config_path = os.path.join(directory, "sing-box.json")
             with open(config_path, "w", encoding="utf-8") as config_file:

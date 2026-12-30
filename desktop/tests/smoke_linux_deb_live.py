@@ -319,48 +319,54 @@ def stop_singbox(helper, process, ticks, port, require_running=True):
     require(not running or process.returncode == 0)
 
 
+def stop_singbox_after_cycle(helper, process, ticks, port, verified, traffic_failed):
+    try:
+        with stage("native-stop"):
+            stop_singbox(helper, process, ticks, port, require_running=verified)
+    except SmokeFailure as cleanup_failure:
+        if not traffic_failed:
+            raise
+        print("Installed sing-box cleanup: failed stage=" + cleanup_failure.stage)
+
+
+def verify_singbox_cycle(helper, uid, gid, directory, profile, port):
+    process = None
+    ticks = None
+    verified = False
+    try:
+        with stage("native-start"):
+            process = subprocess.Popen(
+                [SINGBOX, "run", "--disable-color", "-c", str(profile)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, cwd=directory, start_new_session=True,
+                user=uid, group=gid, extra_groups=[],
+                env={"PATH": "/usr/bin:/bin", "HOME": directory, "LC_ALL": "C"},
+            )
+            ticks = helper["proc_start_ticks"](process.pid)
+            require(ticks is not None)
+        with stage("native-listener"):
+            wait_for_singbox(helper, process, ticks, port)
+        with stage("native-https"):
+            check_https(port)
+            require(process.poll() is None)
+            require(helper["bydpi_listener_state"](process.pid, ticks, port) == "owned")
+            require(os.path.realpath(f"/proc/{process.pid}/exe") == SINGBOX)
+            verified = True
+    finally:
+        if process is not None:
+            stop_singbox_after_cycle(helper, process, ticks, port, verified, sys.exc_info()[0] is not None)
+
+
 def singbox_cycle(helper, uid, gid):
     port = reserve_port()
-    with stage("native-cleanup"):
-        with tempfile.TemporaryDirectory(prefix="ozero-live-") as directory:
-            with stage("native-profile"):
-                profile = Path(directory) / "config.json"
-                profile.write_text(json.dumps(singbox_profile(port)), encoding="utf-8")
-                profile.chmod(0o600)
-                os.chown(profile, uid, gid)
-                os.chown(directory, uid, gid)
-            process = None
-            ticks = None
-            verified = False
-            try:
-                with stage("native-start"):
-                    process = subprocess.Popen(
-                        [SINGBOX, "run", "--disable-color", "-c", str(profile)],
-                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL, cwd=directory, start_new_session=True,
-                        user=uid, group=gid, extra_groups=[],
-                        env={"PATH": "/usr/bin:/bin", "HOME": directory, "LC_ALL": "C"},
-                    )
-                    ticks = helper["proc_start_ticks"](process.pid)
-                    require(ticks is not None)
-                with stage("native-listener"):
-                    wait_for_singbox(helper, process, ticks, port)
-                with stage("native-https"):
-                    check_https(port)
-                    require(process.poll() is None)
-                    require(helper["bydpi_listener_state"](process.pid, ticks, port) == "owned")
-                    require(os.path.realpath(f"/proc/{process.pid}/exe") == SINGBOX)
-                    verified = True
-            finally:
-                if process is not None:
-                    traffic_failed = sys.exc_info()[0] is not None
-                    try:
-                        with stage("native-stop"):
-                            stop_singbox(helper, process, ticks, port, require_running=verified)
-                    except SmokeFailure as cleanup_failure:
-                        if not traffic_failed:
-                            raise
-                        print("Installed sing-box cleanup: failed stage=" + cleanup_failure.stage)
+    with stage("native-cleanup"), tempfile.TemporaryDirectory(prefix="ozero-live-") as directory:
+        with stage("native-profile"):
+            profile = Path(directory) / "config.json"
+            profile.write_text(json.dumps(singbox_profile(port)), encoding="utf-8")
+            profile.chmod(0o600)
+            os.chown(profile, uid, gid)
+            os.chown(directory, uid, gid)
+        verify_singbox_cycle(helper, uid, gid, directory, profile, port)
 
 
 def exercise_singbox(uid, progress):
@@ -373,6 +379,34 @@ def exercise_singbox(uid, progress):
         progress["cycles"] += 1
 
 
+def wait_for_gfvpn(process):
+    try:
+        return process.wait(timeout=180)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGTERM)
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait(timeout=5)
+        raise SmokeFailure("gfvpn-timeout") from None
+
+
+def verify_gfvpn_output(result, output):
+    output.seek(0)
+    lines = output.read(8193)
+    require(len(lines) <= 8192)
+    if result != 0:
+        for line in lines.splitlines():
+            match = re.fullmatch(rb"OZERO_INSTALLED_GFVPN_FAILED stage=([a-z-]+)", line)
+            if match:
+                name = "gfvpn-" + match.group(1).decode("ascii")
+                if name in FAILURE_STAGES:
+                    raise SmokeFailure(name)
+        raise SmokeFailure("gfvpn-smoke")
+    require(b"OZERO_INSTALLED_GFVPN_VLESS_OK" in lines.splitlines())
+
+
 def exercise_gfvpn(uid, launcher, progress):
     with stage("gfvpn-package"):
         _, package = installed_runtime_helper()
@@ -383,39 +417,17 @@ def exercise_gfvpn(uid, launcher, progress):
                 and os.access(launcher, os.X_OK) and package_owner(launcher) == package)
         account = pwd.getpwuid(uid)
         require(account.pw_uid == uid and account.pw_gid > 0)
-    with stage("gfvpn-smoke"):
-        with tempfile.TemporaryDirectory(prefix="ozero-gfvpn-live-") as directory:
-            os.chown(directory, uid, account.pw_gid)
-            # Keep child output private. Only the exact success marker is accepted.
-            with tempfile.TemporaryFile() as output:
-                process = subprocess.Popen(
-                    [launcher, "--linux-installed-gfvpn-smoke"], cwd=directory,
-                    stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.DEVNULL,
-                    start_new_session=True, user=uid, group=account.pw_gid, extra_groups=[],
-                    env={"PATH": "/usr/bin:/bin", "HOME": directory, "LC_ALL": "C"},
-                )
-                try:
-                    result = process.wait(timeout=180)
-                except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGTERM)
-                    try:
-                        process.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(process.pid, signal.SIGKILL)
-                        process.wait(timeout=5)
-                    raise SmokeFailure("gfvpn-timeout") from None
-                output.seek(0)
-                lines = output.read(8193)
-                require(len(lines) <= 8192)
-                if result != 0:
-                    for line in lines.splitlines():
-                        match = re.fullmatch(rb"OZERO_INSTALLED_GFVPN_FAILED stage=([a-z-]+)", line)
-                        if match:
-                            name = "gfvpn-" + match.group(1).decode("ascii")
-                            if name in FAILURE_STAGES:
-                                raise SmokeFailure(name)
-                    raise SmokeFailure("gfvpn-smoke")
-                require(b"OZERO_INSTALLED_GFVPN_VLESS_OK" in lines.splitlines())
+    with stage("gfvpn-smoke"), tempfile.TemporaryDirectory(prefix="ozero-gfvpn-live-") as directory:
+        os.chown(directory, uid, account.pw_gid)
+        # Keep child output private. Only the exact success marker is accepted.
+        with tempfile.TemporaryFile() as output:
+            process = subprocess.Popen(
+                [launcher, "--linux-installed-gfvpn-smoke"], cwd=directory,
+                stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.DEVNULL,
+                start_new_session=True, user=uid, group=account.pw_gid, extra_groups=[],
+                env={"PATH": "/usr/bin:/bin", "HOME": directory, "LC_ALL": "C"},
+            )
+            verify_gfvpn_output(wait_for_gfvpn(process), output)
     progress["cycles"] = 2
 
 

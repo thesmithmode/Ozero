@@ -40,19 +40,23 @@ def ip_json(*arguments):
     return json.loads(result.stdout or "[]")
 
 
+def route_leftovers(helper):
+    reserved = {helper.BYPASS_PRIORITY, helper.MARK_PRIORITY, helper.TUNNEL_PRIORITY}
+    for family in ("-4", "-6"):
+        for rule in ip_json(family, "rule", "show"):
+            if rule.get("priority") in reserved or str(rule.get("table")) == str(helper.ROUTE_TABLE):
+                yield f"policy rule {rule} remains"
+        if ip_json(family, "route", "show", "table", str(helper.ROUTE_TABLE)):
+            yield f"route table {helper.ROUTE_TABLE} ({family}) is not empty"
+
+
 def find_leftovers(helper, removed):
     problems = []
     for link in ip_json("link", "show"):
         name = link.get("ifname", "")
         if name.startswith("ozero"):
             problems.append(f"interface {name} remains")
-    reserved = {helper.BYPASS_PRIORITY, helper.MARK_PRIORITY, helper.TUNNEL_PRIORITY}
-    for family in ("-4", "-6"):
-        for rule in ip_json(family, "rule", "show"):
-            if rule.get("priority") in reserved or str(rule.get("table")) == str(helper.ROUTE_TABLE):
-                problems.append(f"policy rule {rule} remains")
-        if ip_json(family, "route", "show", "table", str(helper.ROUTE_TABLE)):
-            problems.append(f"route table {helper.ROUTE_TABLE} ({family}) is not empty")
+    problems.extend(route_leftovers(helper))
     nft = getattr(helper, "NFT_PATH", "/usr/sbin/nft")
     if os.path.exists(nft):
         table = getattr(helper, "NFT_DNS_TABLE", "ozero_dns")

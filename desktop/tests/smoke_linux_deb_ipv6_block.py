@@ -51,6 +51,23 @@ def serve_socks(client):
         send_marker(client, b"policy-ipv4")
 
 
+def serve_witness(listener, ipv6, socks, accepted):
+    client, source = listener.accept()
+    with client:
+        client.settimeout(8)
+        if listener is socks:
+            serve_socks(client)
+            return accepted
+        if listener is ipv6:
+            accepted += 1
+            require(source[0] == CLIENT6, "IPv6 arrived over an unexpected path")
+        with client.makefile("rb") as stream:
+            read_http(stream)
+            body = b"physical-ipv6" if listener is ipv6 else str(accepted).encode("ascii")
+            send_marker(client, body)
+    return accepted
+
+
 def peer():
     require(os.geteuid() != 0, "The witness must run unprivileged")
     with ExitStack() as stack:
@@ -78,19 +95,7 @@ def peer():
                     accepted += 1
                     udp.sendto(data, source)
                     continue
-                client, source = listener.accept()
-                with client:
-                    client.settimeout(8)
-                    if listener is socks:
-                        serve_socks(client)
-                        continue
-                    if listener is ipv6:
-                        accepted += 1
-                        require(source[0] == CLIENT6, "IPv6 arrived over an unexpected path")
-                    with client.makefile("rb") as stream:
-                        read_http(stream)
-                        body = b"physical-ipv6" if listener is ipv6 else str(accepted).encode("ascii")
-                        send_marker(client, body)
+                accepted = serve_witness(listener, ipv6, socks, accepted)
 
 
 def start_peer(stack, namespace, user):
