@@ -578,6 +578,50 @@ def report_polkit_backend_and_rule():
     stage("OZERO_POLKIT_VENDOR_RULE_" + rule)
 
 
+def report_polkit_backend_packages():
+    packages = (("polkitd-pkla", "PKLA_PACKAGE"), ("libpolkit-backend-1-0", "BACKEND_LIBRARY"))
+    try:
+        sections = Path("/var/lib/dpkg/status").read_text(encoding="utf-8").split("\n\n")
+    except (OSError, UnicodeError):
+        sections = None
+    for package, marker in packages:
+        category = "UNKNOWN"
+        if sections is not None:
+            matches = [section for section in sections
+                       if re.search(r"(?m)^Package: " + re.escape(package) + r"$", section)]
+            if not matches:
+                category = "ABSENT"
+            elif len(matches) == 1:
+                if re.search(r"(?m)^Status: install ok installed$", matches[0]):
+                    category = "INSTALLED"
+                elif re.search(r"(?m)^Status: \S+ \S+ (?!installed$)\S+$", matches[0]):
+                    category = "ABSENT"
+        stage("OZERO_POLKIT_" + marker + "_" + category)
+
+
+def report_current_grant():
+    file_state, verifier_state = "UNKNOWN", "UNKNOWN"
+    try:
+        uid = os.getuid()
+        account = pwd.getpwuid(uid)
+        if uid > 0:
+            try:
+                info = os.lstat("/var/lib/ozero/authorizations/49-ozero-vpn-" + str(uid) + ".rules")
+                file_state = ("SAFE" if stat.S_ISREG(info.st_mode) and info.st_uid == 0
+                              and not info.st_mode & 0o022 and info.st_nlink == 1 else "UNSAFE")
+            except FileNotFoundError:
+                file_state = "MISSING"
+            except OSError:
+                pass
+            result = subprocess.run(["/usr/libexec/ozero/ozero-auth-verify", account.pw_name],
+                                    capture_output=True, timeout=5, check=False)
+            verifier_state = "VALID" if result.returncode == 0 else "REJECTED"
+    except (KeyError, OSError, subprocess.TimeoutExpired):
+        pass
+    stage("OZERO_POLKIT_GRANT_FILE_" + file_state)
+    stage("OZERO_POLKIT_GRANT_CALLER_" + verifier_state)
+
+
 def reject_unexpected_prompt(window, application):
     # Let the agent cancel its pkexec child before retiring the launcher.
     focus_window(window)
@@ -586,6 +630,8 @@ def reject_unexpected_prompt(window, application):
         application.wait(timeout=10)
     report_polkit_package_version()
     report_polkit_backend_and_rule()
+    report_polkit_backend_packages()
+    report_current_grant()
     raise RuntimeError("Stored authorization unexpectedly prompted again")
 
 

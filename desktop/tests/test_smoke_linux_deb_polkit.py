@@ -5,6 +5,7 @@ from contextlib import nullcontext
 import io
 import os
 import stat
+import subprocess
 import unittest
 from types import SimpleNamespace
 from unittest.mock import call, patch
@@ -364,7 +365,9 @@ class PolkitFixtureLifecycleTest(unittest.TestCase):
         application = unittest.mock.Mock()
         with patch.object(lab, "focus_window") as focus, patch.object(lab, "run") as command, \
              patch.object(lab, "report_polkit_package_version") as diagnostic, \
-             patch.object(lab, "report_polkit_backend_and_rule") as backend:
+             patch.object(lab, "report_polkit_backend_and_rule") as backend, \
+             patch.object(lab, "report_polkit_backend_packages") as packages, \
+             patch.object(lab, "report_current_grant") as grant:
             with self.assertRaisesRegex(RuntimeError, "Stored authorization unexpectedly prompted again"):
                 lab.reject_unexpected_prompt("123", application)
         focus.assert_called_once_with("123")
@@ -372,6 +375,32 @@ class PolkitFixtureLifecycleTest(unittest.TestCase):
         application.wait.assert_called_once_with(timeout=10)
         diagnostic.assert_called_once_with()
         backend.assert_called_once_with()
+        packages.assert_called_once_with()
+        grant.assert_called_once_with()
+
+    def test_current_grant_diagnostic_reports_fixed_file_and_verifier_states(self):
+        for metadata, result, expected in (
+            (SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_uid=0, st_nlink=1), 0, ("SAFE", "VALID")),
+            (SimpleNamespace(st_mode=stat.S_IFREG | 0o666, st_uid=0, st_nlink=1), 1, ("UNSAFE", "REJECTED")),
+            (FileNotFoundError(), subprocess.TimeoutExpired("verifier", 5), ("MISSING", "UNKNOWN")),
+        ):
+            with self.subTest(expected=expected), patch.object(lab.os, "getuid", return_value=1234), \
+                 patch.object(lab.pwd, "getpwuid", return_value=SimpleNamespace(pw_name="synthetic")), \
+                 patch.object(lab.os, "lstat", side_effect=metadata if isinstance(metadata, Exception) else None,
+                              return_value=metadata), \
+                 patch.object(lab.subprocess, "run", side_effect=result if isinstance(result, Exception) else None,
+                              return_value=SimpleNamespace(returncode=result)), patch.object(lab, "stage") as stage:
+                lab.report_current_grant()
+            self.assertEqual(stage.call_args_list, [call("OZERO_POLKIT_GRANT_FILE_" + expected[0]),
+                                                    call("OZERO_POLKIT_GRANT_CALLER_" + expected[1])])
+
+    def test_backend_package_markers_report_only_installed_state(self):
+        status = ("Package: polkitd-pkla\nStatus: install ok installed\n\n"
+                  "Package: libpolkit-backend-1-0\nStatus: deinstall ok config-files\n")
+        with patch.object(lab.Path, "read_text", return_value=status), patch.object(lab, "stage") as stage:
+            lab.report_polkit_backend_packages()
+        self.assertEqual(stage.call_args_list, [call("OZERO_POLKIT_PKLA_PACKAGE_INSTALLED"),
+                                                call("OZERO_POLKIT_BACKEND_LIBRARY_ABSENT")])
 
     def test_polkit_package_diagnostic_only_emits_fixed_version_categories(self):
         for result, expected in (
