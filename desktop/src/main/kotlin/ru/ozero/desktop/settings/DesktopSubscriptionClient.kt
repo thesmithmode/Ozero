@@ -21,6 +21,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.singboxfmt.AbstractBean
 import ru.ozero.singboxfmt.ManualProfileBean
+import ru.ozero.singboxfmt.collectSubscriptionCandidates
 import ru.ozero.singboxconfig.ConfigBuilder
 import ru.ozero.singboxsubscription.parser.Base64BundleParser
 import ru.ozero.singboxsubscription.parser.RawShareLinksParser
@@ -238,24 +239,13 @@ class DesktopSubscriptionClient(
         beans: List<AbstractBean>,
         retainCached: Boolean,
     ): CandidatePool {
-        val remainingCached = if (retainCached) group.profiles.mapTo(mutableSetOf()) { it.id } else mutableSetOf()
-        val candidates = linkedMapOf<String, DesktopSubscriptionProfile>()
-        var truncated = false
-        for (bean in beans) {
-            val canonical = ConfigBuilder.supportedCanonicalBean(bean) ?: continue
-            val profile = toProfileOrNull(group, bean, canonical) ?: continue
-            val wasCached = remainingCached.remove(profile.id)
-            if (profile.id in candidates) continue
-            if (candidates.size < MAX_PROFILES_PER_GROUP) {
-                candidates[profile.id] = profile
-            } else {
-                truncated = true
-                // Keep the provider's new representation, not old credentials cached on disk.
-                if (wasCached) candidates[profile.id] = profile
-                if (remainingCached.isEmpty()) break
-            }
+        val cached = if (retainCached) group.profiles.mapTo(mutableSetOf()) { it.id } else emptySet()
+        val pool = collectSubscriptionCandidates(beans, MAX_PROFILES_PER_GROUP, cached) { bean ->
+            val canonical = ConfigBuilder.supportedCanonicalBean(bean) ?: return@collectSubscriptionCandidates null
+            val profile = toProfileOrNull(group, bean, canonical) ?: return@collectSubscriptionCandidates null
+            profile.id to profile
         }
-        return CandidatePool(candidates.values.toList(), truncated)
+        return CandidatePool(pool.candidates, pool.truncated)
     }
 
     private fun toProfileOrNull(

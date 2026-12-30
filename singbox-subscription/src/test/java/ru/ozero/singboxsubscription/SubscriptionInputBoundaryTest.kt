@@ -9,6 +9,8 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.jupiter.api.Test
+import ru.ozero.singboxconfig.BeanSupportDecision
+import ru.ozero.singboxconfig.ConfigBuilder
 import ru.ozero.singboxfmt.ShadowsocksBean
 import ru.ozero.singboxfmt.VLESSBean
 import ru.ozero.singboxroom.entity.SubscriptionGroup
@@ -20,6 +22,31 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class SubscriptionInputBoundaryTest {
+    @Test
+    fun `refresh preserves supported profiles beyond unsupported entries`() = runBlocking {
+        val unsupported = (0..2_000).map { index ->
+            "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node$index.example:443?encryption=custom"
+        }
+        val valid = "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node.example:443?encryption=none#Valid"
+        val parsed = RawShareLinksParser.parseSubscription(unsupported.joinToString("\n"))
+        assertEquals(2_001, parsed.size)
+        assertTrue(parsed.all { ConfigBuilder.supportDecision(it) !is BeanSupportDecision.Supported })
+        var body = unsupported.plus(valid).joinToString("\n")
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(body.toResponseBody()).build()
+        }.build()
+        val group = SubscriptionGroup(id = 1, name = "Test", subscriptionUrl = "https://edge.example/list")
+        val groups = FakeSubscriptionGroupDao().apply { insert(group) }
+        val profiles = FakeProxyProfileDao()
+        val updater = RawUpdater(client, groups, profiles)
+        assertEquals(1, updater.refresh(group).getOrThrow())
+        assertEquals("Valid", profiles.profiles.single().name)
+        body = "invalid subscription"
+        assertTrue(updater.refresh(group).isFailure)
+        assertEquals("Valid", profiles.profiles.single().name)
+    }
+
     @Test
     fun `only complete http and https URLs with a host are accepted`() {
         assertTrue(isSupportedSubscriptionUrl("  HTTPS://edge.example/list  "))

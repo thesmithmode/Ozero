@@ -10,6 +10,24 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 
 class DesktopSubscriptionClientTest {
     @Test
+    fun `refresh finds a supported profile after unsupported entries`() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val unsupported = (0..50).map { index ->
+                "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node$index.example:443?encryption=custom"
+            }
+            val valid = "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node.example:443?encryption=none#Valid"
+            server.enqueue(MockResponse().setBody(unsupported.plus(valid).joinToString("\n")))
+            val group = DesktopSubscriptionGroup(id = "sub-a", name = "Test", url = server.url("/sub").toString())
+            val updated = DesktopSubscriptionClient().refresh(group)
+            assertEquals(listOf("Valid"), updated.profiles.map { it.name })
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
     fun `refresh parses a supported VLESS server and subscription quota`() {
         val server = MockWebServer()
         server.start()

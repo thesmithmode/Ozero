@@ -38,6 +38,7 @@ import ru.ozero.singboxfmt.StandardV2RayBean
 import ru.ozero.singboxfmt.TrojanBean
 import ru.ozero.singboxfmt.VLESSBean
 import ru.ozero.singboxfmt.VMessBean
+import ru.ozero.singboxfmt.collectSubscriptionCandidates
 import ru.ozero.singboxfmt.normalizeSingboxTransport
 import ru.ozero.singboxfmt.protocolLabel
 import ru.ozero.singboxroom.SingboxDatabase
@@ -160,20 +161,24 @@ class RawUpdater(
             Log.w(TAG, "subscription rejected unsupported modern profiles count=$rejectedModern")
         }
         if (parsedBeans.isEmpty()) throw SubscriptionNoProfilesException()
-        val parsedWindow = parsedBeans.take(MAX_PROFILES_PER_GROUP)
-        logSupportDiagnostics(groupId, parsedWindow)
-        val beans = parsedWindow.filter { ConfigBuilder.supportDecision(it) is BeanSupportDecision.Supported }
-        if (beans.isEmpty()) throw SubscriptionNoProfilesException()
-
-        return beans.mapIndexed { idx, bean ->
-            ProxyProfile(
+        logSupportDiagnostics(groupId, parsedBeans.take(MAX_PROFILES_PER_GROUP))
+        var index = 0
+        val profiles = collectSubscriptionCandidates(parsedBeans, MAX_PROFILES_PER_GROUP) { bean ->
+            if (ConfigBuilder.supportDecision(bean) !is BeanSupportDecision.Supported) {
+                return@collectSubscriptionCandidates null
+            }
+            val idx = index++
+            val profile = ProxyProfile(
                 groupId = groupId,
                 name = bean.name.ifBlank { "Server ${idx + 1}" },
                 beanBlob = KryoSerializer.serialize(bean),
                 protocolType = protocolTypeOf(bean),
                 userOrder = idx,
             )
-        }.distinctBy { it.stableFullIdentityKey() }
+            profile.stableFullIdentityKey() to profile
+        }.candidates
+        if (profiles.isEmpty()) throw SubscriptionNoProfilesException()
+        return profiles
     }
 
     private suspend fun retainStableIds(groupId: Long, profiles: List<ProxyProfile>): List<ProxyProfile> {
