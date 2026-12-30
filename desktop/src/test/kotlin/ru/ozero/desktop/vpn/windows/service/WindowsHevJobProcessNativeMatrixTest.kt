@@ -416,34 +416,8 @@ class WindowsHevJobProcessNativeMatrixTest {
             "SetInformationJobObject", "SetHandleInformation", "AssignProcessToJobObject" -> {
                 if (failAt == name) 0 else 1
             }
-            "CreatePipe" -> {
-                if (failAt == name) {
-                    0
-                } else {
-                    (arguments[0] as Memory).setPointer(
-                        0,
-                        if (invalidPipeHandle == "read") Pointer.NULL else READ_HANDLE.pointer,
-                    )
-                    (arguments[1] as Memory).setPointer(
-                        0,
-                        if (invalidPipeHandle == "write") Pointer.NULL else WRITE_HANDLE.pointer,
-                    )
-                    1
-                }
-            }
-            "CreateProcessW" -> {
-                if (failAt == name) {
-                    0
-                } else {
-                    val info = arguments[9] as Memory
-                    info.setPointer(0, if (invalidProcessHandle) Pointer.NULL else PROCESS_HANDLE.pointer)
-                    info.setPointer(
-                        Native.POINTER_SIZE.toLong(),
-                        if (invalidThreadHandle) Pointer.NULL else THREAD_HANDLE.pointer,
-                    )
-                    1
-                }
-            }
+            "CreatePipe" -> createPipe(name, arguments)
+            "CreateProcessW" -> createProcess(name, arguments)
             "ResumeThread" -> if (failAt == name) -1 else 1
             "TerminateJobObject" -> {
                 terminateJobCalls++
@@ -471,6 +445,36 @@ class WindowsHevJobProcessNativeMatrixTest {
                 1
             }
             else -> error("Unexpected function call $name")
+        }
+
+        private fun createPipe(name: String, arguments: Array<out Any?>): Int {
+            return if (failAt == name) {
+                0
+            } else {
+                (arguments[0] as Memory).setPointer(
+                    0,
+                    if (invalidPipeHandle == "read") Pointer.NULL else READ_HANDLE.pointer,
+                )
+                (arguments[1] as Memory).setPointer(
+                    0,
+                    if (invalidPipeHandle == "write") Pointer.NULL else WRITE_HANDLE.pointer,
+                )
+                1
+            }
+        }
+
+        private fun createProcess(name: String, arguments: Array<out Any?>): Int {
+            return if (failAt == name) {
+                0
+            } else {
+                val info = arguments[9] as Memory
+                info.setPointer(0, if (invalidProcessHandle) Pointer.NULL else PROCESS_HANDLE.pointer)
+                info.setPointer(
+                    Native.POINTER_SIZE.toLong(),
+                    if (invalidThreadHandle) Pointer.NULL else THREAD_HANDLE.pointer,
+                )
+                1
+            }
         }
 
         fun closeCount(handle: Handle) = closedHandles.count { it == handle.value }

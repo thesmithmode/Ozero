@@ -111,27 +111,7 @@ class WindowsNetworkServiceHostAuthenticationFailureMatrixTest {
                     1
                 }
             }
-            "GetTokenInformation" -> when (arguments[1] as Int) {
-                1 -> {
-                    events += "token-user"
-                    if (case.name == "token-user") {
-                        0
-                    } else {
-                        (arguments[2] as Memory).setPointer(0, sid)
-                        1
-                    }
-                }
-                12 -> {
-                    events += "token-session"
-                    if (case.name == "token-session") {
-                        0
-                    } else {
-                        (arguments[2] as Memory).setInt(0, case.tokenSessionId)
-                        1
-                    }
-                }
-                else -> error("Unexpected token information class ${arguments[1]}")
-            }
+            "GetTokenInformation" -> tokenInformation(arguments)
             "ConvertSidToStringSidW" -> {
                 events += "sid-to-text"
                 if (case.name == "sid-to-text") {
@@ -156,6 +136,28 @@ class WindowsNetworkServiceHostAuthenticationFailureMatrixTest {
                 1
             }
             else -> error("Unexpected advapi32 call $name")
+        }
+
+        private fun tokenInformation(arguments: Array<out Any?>): Int = when (arguments[1] as Int) {
+            1 -> {
+                events += "token-user"
+                if (case.name == "token-user") {
+                    0
+                } else {
+                    (arguments[2] as Memory).setPointer(0, sid)
+                    1
+                }
+            }
+            12 -> {
+                events += "token-session"
+                if (case.name == "token-session") {
+                    0
+                } else {
+                    (arguments[2] as Memory).setInt(0, case.tokenSessionId)
+                    1
+                }
+            }
+            else -> error("Unexpected token information class ${arguments[1]}")
         }
 
         override fun kernelPointer(name: String, arguments: Array<out Any?>): Pointer? = when (name) {

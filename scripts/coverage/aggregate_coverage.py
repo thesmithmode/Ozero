@@ -1108,8 +1108,7 @@ def merge_python_statement(source: str, number: int, attrs: dict, hit: bool, out
     seen[source].add(key)
 
 
-def add_python_lines(report: Path, lines: dict, branches: dict) -> set[str]:
-    mapping = helper_mapping(Path.cwd())
+def python_report_files(report: Path) -> dict:
     payload = json.loads(report.with_suffix(".json").read_text(), object_pairs_hook=unique_fields)
     if payload["meta"]["branch_coverage"] is not True:
         raise ValueError("Python branch coverage disabled")
@@ -1119,7 +1118,10 @@ def add_python_lines(report: Path, lines: dict, branches: dict) -> set[str]:
         if source in files:
             raise ValueError(f"duplicate JSON source {source}")
         files[source] = details
+    return files
 
+
+def collect_python_statements(report: Path, files: dict, mapping: dict):
     canonical = {}
     seen = defaultdict(set)
     for node in ET.parse(report).findall(".//class"):
@@ -1128,7 +1130,10 @@ def add_python_lines(report: Path, lines: dict, branches: dict) -> set[str]:
         statements, executed, arcs = python_statements(node, source, details)
         for number, attrs in statements.items():
             merge_python_statement(source, number, attrs, number in executed, arcs[number], mapping, canonical, seen)
+    return canonical, seen
 
+
+def verify_python_statements(files: dict, canonical: dict, seen: dict) -> None:
     if files or set(seen) != {HELPER, *PYTHON_MODULES, POLICY_PROBE}:
         raise ValueError("incomplete Python coverage files")
     for key in canonical:
@@ -1136,6 +1141,13 @@ def add_python_lines(report: Path, lines: dict, branches: dict) -> set[str]:
             continue
         if key not in seen[HELPER] or (key[0] not in CORE_SOURCES and key not in seen[key[0]]):
             raise ValueError(f"generated and direct Python statements disagree at {key}")
+
+
+def add_python_lines(report: Path, lines: dict, branches: dict) -> set[str]:
+    mapping = helper_mapping(Path.cwd())
+    files = python_report_files(report)
+    canonical, seen = collect_python_statements(report, files, mapping)
+    verify_python_statements(files, canonical, seen)
     for key, (hit, outcomes) in canonical.items():
         lines[key].append(hit)
         if outcomes:

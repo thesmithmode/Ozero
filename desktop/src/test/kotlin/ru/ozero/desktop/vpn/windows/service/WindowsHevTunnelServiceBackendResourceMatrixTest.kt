@@ -171,20 +171,24 @@ class WindowsHevTunnelServiceBackendResourceMatrixTest {
             assertTrue(retryHandle.closed)
             assertFalse(Files.exists(retryDirectory))
 
-            // Resource identity failure happens before process creation and removes the partial tree.
-            val badDigestBackend = WindowsHevTunnelServiceBackend(
-                isWindowsHost = { true }, runtimeProvider = { runtime }, runtimeRootProvider = { root },
-                securePath = {}, restrictAcl = {}, resourceReader = { _, _ -> byteArrayOf(1) },
-                processStarter = { _, _, _ -> error("process must not start") },
-            )
-            val badRequest = startRequest()
-            val badDirectory = root.resolve(badRequest.leaseId.toString())
-            assertThrows(IOException::class.java) { badDigestBackend.start(badRequest) }
-            assertFalse(Files.exists(badDirectory))
+            verifyResourceIdentityFailure(runtime, root)
         } finally {
             Files.newDirectoryStream(root).use { entries -> entries.forEach { Files.deleteIfExists(it) } }
             Files.deleteIfExists(root)
         }
+    }
+
+    private fun verifyResourceIdentityFailure(runtime: HevRuntimeIdentity, root: Path) {
+        // Resource identity failure happens before process creation and removes the partial tree.
+        val badDigestBackend = WindowsHevTunnelServiceBackend(
+            isWindowsHost = { true }, runtimeProvider = { runtime }, runtimeRootProvider = { root },
+            securePath = {}, restrictAcl = {}, resourceReader = { _, _ -> byteArrayOf(1) },
+            processStarter = { _, _, _ -> error("process must not start") },
+        )
+        val badRequest = startRequest()
+        val badDirectory = root.resolve(badRequest.leaseId.toString())
+        assertThrows(IOException::class.java) { badDigestBackend.start(badRequest) }
+        assertFalse(Files.exists(badDirectory))
     }
 
     @Test

@@ -285,6 +285,29 @@ def read_gf_marker_request(stream):
     return request
 
 
+def respond_gf_marker(connection, request, mixed_count, auto_probe, auto_data):
+    if request in (b"HEAD /ozero-auto-probe HTTP/1.1\r\n", b"GET /ozero-auto-probe HTTP/1.1\r\n"):
+        connection.sendall(b"HTTP/1.1 204 No Content\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+        if not auto_probe:
+            print("auto-probe", flush=True)
+        auto_probe = True
+        return mixed_count, auto_probe, auto_data
+    if request == b"GET /ozero-auto-data HTTP/1.1\r\n":
+        marker = b"policy-auto"
+        auto_data = True
+        print("auto-data", flush=True)
+    else:
+        require(request == b"GET /ozero-vpn-smoke HTTP/1.1\r\n", "Missing gfVPN marker request")
+        marker = GF_MARKER
+        mixed_count += 1
+        print("marker", flush=True)
+    connection.sendall(
+        b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s"
+        % (len(marker), marker)
+    )
+    return mixed_count, auto_probe, auto_data
+
+
 def gf_marker_peer(single=False):
     require(os.geteuid() != 0, "The gfVPN marker peer must be unprivileged")
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
@@ -302,25 +325,8 @@ def gf_marker_peer(single=False):
             with connection, connection.makefile("rb") as stream:
                 connection.settimeout(8)
                 request = read_gf_marker_request(stream)
-                if request in (b"HEAD /ozero-auto-probe HTTP/1.1\r\n", b"GET /ozero-auto-probe HTTP/1.1\r\n"):
-                    connection.sendall(b"HTTP/1.1 204 No Content\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
-                    if not auto_probe:
-                        print("auto-probe", flush=True)
-                    auto_probe = True
-                    continue
-                if request == b"GET /ozero-auto-data HTTP/1.1\r\n":
-                    marker = b"policy-auto"
-                    auto_data = True
-                    print("auto-data", flush=True)
-                else:
-                    require(request == b"GET /ozero-vpn-smoke HTTP/1.1\r\n", "Missing gfVPN marker request")
-                    marker = GF_MARKER
-                    mixed_count += 1
-                    print("marker", flush=True)
-                connection.sendall(
-                    b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s"
-                    % (len(marker), marker)
-                )
+                mixed_count, auto_probe, auto_data = respond_gf_marker(
+                    connection, request, mixed_count, auto_probe, auto_data)
 
 
 def gf_single_marker_peer():
@@ -631,6 +637,68 @@ def require_policy_markers(lines, groups, gfvpn):
             require(marker in lines, "Missing policy assertion marker: " + marker)
 
 
+def verify_policy_peers(groups, gfvpn, direct_peer, gf_marker, gf_xray, resolver):
+    if groups:
+        require(direct_peer.poll() is None, "Direct peer failed")
+        lab.stop_process(direct_peer)
+        require(direct_peer.stdout.read().splitlines() == ["dns", "http"] * 2,
+                "Direct DNS and HTTP did not use the controlled peer exactly once per cycle")
+    elif gfvpn:
+        require(gf_marker.wait(timeout=5) == 0, "The controlled VLESS peer did not finish")
+        markers = gf_marker.stdout.read().splitlines()
+        require(markers[:2] == ["marker", "marker"] and markers.count("marker") == 2
+                and "auto-probe" in markers and "auto-data" in markers,
+                "The peer did not observe readiness, policy traffic, and native Auto probe and data")
+        require(gf_xray.poll() is None, "The isolated Xray peer exited unexpectedly")
+    else:
+        require(resolver.poll() is None and select.select([resolver.stdout], [], [], 5)[0]
+                and resolver.stdout.readline() == "forwarded\n", "System DNS did not use the test stub")
+
+
+def verify_policy_guards(client, helper, static, groups, gfvpn):
+    if static:
+        table = subprocess.run([*lab.netns(client), "/usr/sbin/nft", "list", "table", "inet",
+                                helper.NFT_DNS_TABLE], capture_output=True, text=True, timeout=10)
+        require(table.returncode == 1 and not table.stdout.strip() and "No such file or directory" in table.stderr,
+                "The nft DNS guard survived cleanup")
+    if not groups and not gfvpn:
+        guard = subprocess.run([*lab.netns(client), "/usr/sbin/nft", "-j", "list", "table", "inet",
+                                "ozero_startup_guard"], capture_output=True, text=True, timeout=10)
+        require(guard.returncode == 1 and not guard.stdout.strip() and "No such file or directory" in guard.stderr,
+                "The JVM startup packet guard survived completed controller Stop")
+
+
+def start_policy_peers(stack, uid, client, server, user, groups, gfvpn, prepare_https):
+    require(prepare_https is None or not (groups or gfvpn), "HTTPS fixture requires the ordinary policy scenario")
+    https_fixture = prepare_https(uid, client, server, stack) if prepare_https is not None else None
+    peer_action = "gf_primary_peer" if gfvpn else "group_peer" if groups else "peer"
+    upstream = https_fixture.start_peer() if https_fixture is not None else \
+        start_service(stack, server, user.pw_name, peer_action, uid)
+    direct_peer = start_service(stack, server, user.pw_name, "direct", uid) if groups else None
+    gf_marker = start_service(stack, server, user.pw_name, "gf_marker_peer", uid) if gfvpn else None
+    gf_xray = start_gf_xray_peer(stack, server, user) if gfvpn else None
+    resolver = start_service(stack, client, user.pw_name, "stub", uid)
+    wait_ipv6_ready(client)
+    return https_fixture, upstream, direct_peer, gf_marker, gf_xray, resolver
+
+
+def run_policy_application(client, user, runtime_environment, static, groups, gfvpn, https_fixture, launcher):
+    command = [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
+               "HOME=" + user.pw_dir, *runtime_environment, "OZERO_INSTALLED_POLICY_LAB=1",
+               "OZERO_INSTALLED_POLICY_DIRECT_NFT=" + ("1" if static else "0"),
+               "OZERO_INSTALLED_POLICY_GROUPS=" + ("1" if groups else "0"),
+               "OZERO_INSTALLED_POLICY_GFVPN_SECONDARY=" + ("1" if gfvpn else "0")]
+    if https_fixture is not None:
+        command.append("OZERO_INSTALLED_SINGBOX_HTTPS_LAB=1")
+    command.extend(["/usr/bin/xvfb-run", "-a", launcher, "--linux-installed-vpn-smoke"])
+    if https_fixture is None:
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, timeout=280 if groups else 220)
+    else:
+        result = https_fixture.run_app(command)
+    return result
+
+
 def exercise(uid, launcher, groups=False, gfvpn=False, prepare_https=None, coverage_scenario=None, static=False):
     user = pwd.getpwuid(uid)
     client, server = lab.create_pair()
@@ -649,59 +717,17 @@ def exercise(uid, launcher, groups=False, gfvpn=False, prepare_https=None, cover
         lab.deb.run_ip(server, "address", "add", GF_DEST + "/32", "dev", "lab1")
         lab.deb.run_ip(server, "address", "add", GF_PEER + "/32", "dev", "lab1")
     with ExitStack() as stack:
-        require(prepare_https is None or not (groups or gfvpn), "HTTPS fixture requires the ordinary policy scenario")
-        https_fixture = prepare_https(uid, client, server, stack) if prepare_https is not None else None
-        peer_action = "gf_primary_peer" if gfvpn else "group_peer" if groups else "peer"
-        upstream = https_fixture.start_peer() if https_fixture is not None else \
-            start_service(stack, server, user.pw_name, peer_action, uid)
-        direct_peer = start_service(stack, server, user.pw_name, "direct", uid) if groups else None
-        gf_marker = start_service(stack, server, user.pw_name, "gf_marker_peer", uid) if gfvpn else None
-        gf_xray = start_gf_xray_peer(stack, server, user) if gfvpn else None
-        resolver = start_service(stack, client, user.pw_name, "stub", uid)
-        wait_ipv6_ready(client)
-        command = [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--", "/usr/bin/env",
-                   "HOME=" + user.pw_dir, *runtime_environment, "OZERO_INSTALLED_POLICY_LAB=1",
-                   "OZERO_INSTALLED_POLICY_DIRECT_NFT=" + ("1" if static else "0"),
-                   "OZERO_INSTALLED_POLICY_GROUPS=" + ("1" if groups else "0"),
-                   "OZERO_INSTALLED_POLICY_GFVPN_SECONDARY=" + ("1" if gfvpn else "0")]
-        if https_fixture is not None:
-            command.append("OZERO_INSTALLED_SINGBOX_HTTPS_LAB=1")
-        command.extend(["/usr/bin/xvfb-run", "-a", launcher, "--linux-installed-vpn-smoke"])
-        if https_fixture is None:
-            result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    text=True, timeout=280 if groups else 220)
-        else:
-            result = https_fixture.run_app(command)
+        https_fixture, upstream, direct_peer, gf_marker, gf_xray, resolver = start_policy_peers(
+            stack, uid, client, server, user, groups, gfvpn, prepare_https)
+        result = run_policy_application(client, user, runtime_environment, static, groups, gfvpn,
+                                        https_fixture, launcher)
         print(result.stdout, flush=True)
         result.check_returncode()
         require_policy_markers(result.stdout.splitlines(), groups, gfvpn)
         require(upstream.wait(timeout=5) == 0, "The policy peer did not serve all markers")
-        if groups:
-            require(direct_peer.poll() is None, "Direct peer failed")
-            lab.stop_process(direct_peer)
-            require(direct_peer.stdout.read().splitlines() == ["dns", "http"] * 2,
-                    "Direct DNS and HTTP did not use the controlled peer exactly once per cycle")
-        elif gfvpn:
-            require(gf_marker.wait(timeout=5) == 0, "The controlled VLESS peer did not finish")
-            markers = gf_marker.stdout.read().splitlines()
-            require(markers[:2] == ["marker", "marker"] and markers.count("marker") == 2
-                    and "auto-probe" in markers and "auto-data" in markers,
-                    "The peer did not observe readiness, policy traffic, and native Auto probe and data")
-            require(gf_xray.poll() is None, "The isolated Xray peer exited unexpectedly")
-        else:
-            require(resolver.poll() is None and select.select([resolver.stdout], [], [], 5)[0]
-                    and resolver.stdout.readline() == "forwarded\n", "System DNS did not use the test stub")
+        verify_policy_peers(groups, gfvpn, direct_peer, gf_marker, gf_xray, resolver)
         verify_cleanup(client, calls, state, cycles=2 if groups else 1, guarded=not groups and not gfvpn, static=static)
-        if static:
-            table = subprocess.run([*lab.netns(client), "/usr/sbin/nft", "list", "table", "inet",
-                                    helper.NFT_DNS_TABLE], capture_output=True, text=True, timeout=10)
-            require(table.returncode == 1 and not table.stdout.strip() and "No such file or directory" in table.stderr,
-                    "The nft DNS guard survived cleanup")
-        if not groups and not gfvpn:
-            guard = subprocess.run([*lab.netns(client), "/usr/sbin/nft", "-j", "list", "table", "inet",
-                                    "ozero_startup_guard"], capture_output=True, text=True, timeout=10)
-            require(guard.returncode == 1 and not guard.stdout.strip() and "No such file or directory" in guard.stderr,
-                    "The JVM startup packet guard survived completed controller Stop")
+        verify_policy_guards(client, helper, static, groups, gfvpn)
         if gfvpn:
             verify_native_workspaces_retired()
         if https_fixture is not None:

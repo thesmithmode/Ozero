@@ -53,7 +53,7 @@ class WindowsThreadDumpTest(unittest.TestCase):
         self.assertEqual(self.report.read_text().strip(), "Thread dump unavailable: OSError")
 
 
-class AggregateTest(unittest.TestCase):
+class AggregateFixtures:
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -62,24 +62,6 @@ class AggregateTest(unittest.TestCase):
         self.files = {}
         self.lines = defaultdict(list)
         self.branches = defaultdict(list)
-
-    def test_jacoco_owners_only_parse_jacoco_reports_in_mixed_artifacts(self):
-        jacoco = self.root / "jacocoTestReport.xml"
-        jacoco.write_text('<report><package><class name="pkg/Foo" sourcefilename="Foo.kt"/></package></report>')
-        go = self.root / "go.json"
-        go.write_text('{"complete": true, "files": [{"path": "main.go", "lines": {"11": true}}]}')
-        native = self.root / "native.gcov.json.gz"
-        native.write_bytes(gzip.compress(b'{"files": []}'))
-        python = self.root / "coverage.xml"
-        python.write_text('<coverage><class name="not-a-jacoco-class"/></coverage>')
-        source = self.root / "Foo.kt"
-        missing = []
-        reports = [("android", jacoco), ("python", python), ("go", go), ("native", native), ("fptn", native)]
-        self.assertEqual(coverage.jacoco_source_owners(reports, {"pkg/Foo.kt": source}, missing), {"pkg/Foo": source})
-        self.assertEqual([], missing)
-        jacoco.write_text('{"not": "xml"}')
-        with self.assertRaises(ET.ParseError):
-            coverage.jacoco_source_owners(reports, {"pkg/Foo.kt": source}, missing)
 
     def add_source(self, path, numbers, arcs):
         container = ET.SubElement(ET.SubElement(self.xml, "class", filename=path), "lines")
@@ -123,6 +105,8 @@ class AggregateTest(unittest.TestCase):
         report.with_suffix(".json").write_text(json.dumps(payload))
         return coverage.add_python_lines(report, self.lines, self.branches)
 
+
+class AggregatePythonTest(AggregateFixtures, unittest.TestCase):
     def test_complementary_arcs_and_lines_count_once(self):
         self.make_reports()
         self.assertEqual(self.aggregate(), set(coverage.PYTHON_TARGETS))
@@ -183,6 +167,7 @@ class AggregateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "disagree"):
             self.aggregate()
 
+class AggregatePlatformsTest(AggregateFixtures, unittest.TestCase):
     def test_incomplete_platforms(self):
         windows = self.root / "coverage-desktop/desktop/build/jacoco/windows"
         for shard in coverage.WINDOWS_SHARDS:
@@ -295,6 +280,7 @@ class AggregateTest(unittest.TestCase):
         matrix = re.search(r"^ +shard: \[(.+)\]$", job, re.MULTILINE).group(1).split(", ")
         self.assertCountEqual(matrix, list(coverage.WINDOWS_SHARDS))
 
+class AggregateNativeTest(AggregateFixtures, unittest.TestCase):
     def test_go_requires_each_source_and_complete_branch_pairs(self):
         self.assertEqual(coverage.GO_TARGETS, ("desktop/scripts/native/masque/ready-hook/main.go",))
         report = self.root / "go.json"
@@ -437,6 +423,25 @@ class AggregateTest(unittest.TestCase):
         self.assertEqual(coverage.check_totals(lines, {}), 1)
         lines[0] = [False]
         self.assertEqual(coverage.check_totals(lines, branches), 1)
+
+class AggregateJacocoTest(AggregateFixtures, unittest.TestCase):
+    def test_jacoco_owners_only_parse_jacoco_reports_in_mixed_artifacts(self):
+        jacoco = self.root / "jacocoTestReport.xml"
+        jacoco.write_text('<report><package><class name="pkg/Foo" sourcefilename="Foo.kt"/></package></report>')
+        go = self.root / "go.json"
+        go.write_text('{"complete": true, "files": [{"path": "main.go", "lines": {"11": true}}]}')
+        native = self.root / "native.gcov.json.gz"
+        native.write_bytes(gzip.compress(b'{"files": []}'))
+        python = self.root / "coverage.xml"
+        python.write_text('<coverage><class name="not-a-jacoco-class"/></coverage>')
+        source = self.root / "Foo.kt"
+        missing = []
+        reports = [("android", jacoco), ("python", python), ("go", go), ("native", native), ("fptn", native)]
+        self.assertEqual(coverage.jacoco_source_owners(reports, {"pkg/Foo.kt": source}, missing), {"pkg/Foo": source})
+        self.assertEqual([], missing)
+        jacoco.write_text('{"not": "xml"}')
+        with self.assertRaises(ET.ParseError):
+            coverage.jacoco_source_owners(reports, {"pkg/Foo.kt": source}, missing)
 
     def test_jacoco_source_inventory_uses_packages_and_detects_missing_executable_bodies(self):
         src = self.root / "example/src/main/kotlin/moved"
@@ -735,60 +740,66 @@ class AggregateTest(unittest.TestCase):
     def test_jacoco_verifies_shadow_origin_and_keeps_unexecuted_original(self, inspect):
         for name in ("hev/htproxy/TProxyService", "hev/TProxyService"):
             with self.subTest(name=name):
-                _, shadow_id, suffix, directory = coverage.GFVPN_SHADOWS[name]
-                test = "ru/ozero/enginegfvpn/GfVpnTunNativeBoundaryTest"
-                shadow = f"{test}${suffix}"
-                test_dir = self.root / ("coverage-gfvpn/engine-gfvpn/build/intermediates/javac/"
-                                        "debugUnitTest/compileDebugUnitTestJavaWithJavac/classes")
+                self.check_shadow_origin(name, inspect)
 
-                def fixture(base, cls):
-                    path = base / (cls + ".class")
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(cls.encode())
-                    return coverage.jacoco_id(path)
+    def check_shadow_origin(self, name, inspect):
+        _, shadow_id, suffix, directory = coverage.GFVPN_SHADOWS[name]
+        test = "ru/ozero/enginegfvpn/GfVpnTunNativeBoundaryTest"
+        shadow = f"{test}${suffix}"
+        test_dir = self.root / ("coverage-gfvpn/engine-gfvpn/build/intermediates/javac/"
+                                "debugUnitTest/compileDebugUnitTestJavaWithJavac/classes")
 
-                original = fixture(self.root / directory, name)
-                other = "pkg/Other"
-                records = {test: {fixture(test_dir, test)}, shadow: {fixture(test_dir, shadow)},
-                           name: {shadow_id}, other: {fixture(self.root / directory, other)}}
-                with patch.dict(coverage.GFVPN_SHADOWS, {name: (original, shadow_id, suffix, directory)}):
-                    for case in ("shadow", "both", "foreign", "unknown", "wrong_test", "wrong_shadow",
-                                 "wrong_original", "no_real_hits"):
-                        with self.subTest(case=case):
-                            ids = {key: value.copy() for key, value in records.items()}
-                            if case == "both":
-                                ids[name].add(original)
-                            if case == "unknown":
-                                ids[name].add("0000000000000001")
-                            if case == "wrong_test":
-                                ids.pop(test)
-                            if case == "wrong_shadow":
-                                ids[shadow] = {"0000000000000002"}
-                            if case == "no_real_hits":
-                                ids.pop(other)
-                            if case == "wrong_original":
-                                (self.root / directory / (name + ".class")).write_bytes(b"rebuilt")
-                            else:
-                                fixture(self.root / directory, name)
-                            inspect.return_value = ids
-                            label = "Android" if case == "foreign" else "GFVPN"
-                            missing, raw = [], {}
-                            hits = coverage.production_hits(
-                                Path("cli"), [(label, Path("input"), {name, other})], missing,
-                                root=self.root, raw=raw, measured={name, other},
-                            )
-                            self.assertIn(shadow_id, raw[name])
-                            out = self.root / case
-                            incompatible = coverage.stage_production_classes(self.root, {name}, hits, out, missing)
-                            if case in ("shadow", "both", "no_real_hits"):
-                                self.assertEqual(hits.get(name, set()), {original} if case == "both" else set())
-                                self.assertEqual(coverage.jacoco_id(out / (name + ".class")), original)
-                                self.assertFalse(incompatible)
-                                self.assertEqual(missing, ["JaCoCo GFVPN: no production hits"]
-                                                 if case == "no_real_hits" else [])
-                            else:
-                                self.assertEqual(incompatible, {name})
-                                self.assertIn("incompatible", missing[0])
+        def fixture(base, cls):
+            path = base / (cls + ".class")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(cls.encode())
+            return coverage.jacoco_id(path)
+
+        original = fixture(self.root / directory, name)
+        other = "pkg/Other"
+        records = {test: {fixture(test_dir, test)}, shadow: {fixture(test_dir, shadow)},
+                   name: {shadow_id}, other: {fixture(self.root / directory, other)}}
+        with patch.dict(coverage.GFVPN_SHADOWS, {name: (original, shadow_id, suffix, directory)}):
+            for case in ("shadow", "both", "foreign", "unknown", "wrong_test", "wrong_shadow",
+                         "wrong_original", "no_real_hits"):
+                with self.subTest(case=case):
+                    ids = {key: value.copy() for key, value in records.items()}
+                    if case == "both":
+                        ids[name].add(original)
+                    if case == "unknown":
+                        ids[name].add("0000000000000001")
+                    if case == "wrong_test":
+                        ids.pop(test)
+                    if case == "wrong_shadow":
+                        ids[shadow] = {"0000000000000002"}
+                    if case == "no_real_hits":
+                        ids.pop(other)
+                    if case == "wrong_original":
+                        (self.root / directory / (name + ".class")).write_bytes(b"rebuilt")
+                    else:
+                        fixture(self.root / directory, name)
+                    inspect.return_value = ids
+                    label = "Android" if case == "foreign" else "GFVPN"
+                    missing, raw = [], {}
+                    hits = coverage.production_hits(
+                        Path("cli"), [(label, Path("input"), {name, other})], missing,
+                        root=self.root, raw=raw, measured={name, other},
+                    )
+                    self.assertIn(shadow_id, raw[name])
+                    out = self.root / case
+                    incompatible = coverage.stage_production_classes(self.root, {name}, hits, out, missing)
+                    self.check_shadow_result(case, name, original, hits, out, incompatible, missing)
+
+    def check_shadow_result(self, case, name, original, hits, out, incompatible, missing):
+        if case in ("shadow", "both", "no_real_hits"):
+            self.assertEqual(hits.get(name, set()), {original} if case == "both" else set())
+            self.assertEqual(coverage.jacoco_id(out / (name + ".class")), original)
+            self.assertFalse(incompatible)
+            self.assertEqual(missing, ["JaCoCo GFVPN: no production hits"]
+                             if case == "no_real_hits" else [])
+        else:
+            self.assertEqual(incompatible, {name})
+            self.assertIn("incompatible", missing[0])
 
     def test_jacoco_rejects_missing_lines_and_lost_branches_with_same_class_names(self):
         source = self.root / "source.xml"
@@ -848,6 +859,7 @@ class AggregateTest(unittest.TestCase):
         self.assertRegex(info, r"2 of\s+2\s+Equivalent")
         self.assertNotRegex(info, r"2 of\s+2\s+(Changed|Reordered|NonFinal)")
 
+class AggregateArtifactsTest(AggregateFixtures, unittest.TestCase):
     def test_artifacts_require_matching_run_and_sha_including_original_desktop_inputs(self):
         missing = []
         self.assertIsNone(coverage.verify_origins(self.root, missing))

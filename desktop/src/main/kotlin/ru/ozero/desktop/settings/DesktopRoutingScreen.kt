@@ -124,34 +124,47 @@ internal fun DesktopRoutingScreen(
         nameFieldModifier = Modifier.bringIntoViewRequester(editorNameField),
         defaults = desktopRoutingDefaults(state, availableEngineIds, regionLanguageTag),
         presets = desktopRoutingPresets(state, editor, regionLanguageTag),
-        groups = desktopRoutingGroupOptions(state, availableEngineIds, regionLanguageTag) { item ->
-            desktopRoutingGroupSummary(item, state, editing?.original?.id, editingError, regionLanguageTag)
-        },
+        groups = RoutingPolicyGroupOptions(
+            engines = availableEngineIds.filterNot(::removedDesktopEngine),
+            directAllowed = state.directAllowed,
+            languageTag = regionLanguageTag,
+            labels = RoutingPolicyGroupLabels(
+                heading = desktopString("routing_groups_heading"),
+                add = desktopString("routing_groups_add"),
+                priority = { DesktopStrings.get("routing_groups_priority", regionLanguageTag, it) },
+                summary = { item ->
+                    desktopRoutingGroupSummary(item, state, editing?.original?.id, editingError, regionLanguageTag)
+                },
+                action = { routingActionLabel(it, regionLanguageTag) },
+                editorTitle = desktopString("routing_group_editor_title"),
+                name = desktopString("routing_group_name"),
+                actionTitle = desktopString("routing_group_action"),
+                edit = desktopString("routing_group_edit"),
+                remove = desktopString("domain_list_delete"),
+            ),
+            canEnable = {
+                !it.sources.isEmpty() && (state.directAllowed || it.action.kind != RoutingGroupActionKind.DIRECT)
+            },
+            groupTag = { DesktopRoutingScreenTags.GROUP + it },
+            switchTag = { DesktopRoutingScreenTags.GROUP_SWITCH + it },
+            addTag = DesktopRoutingScreenTags.ADD_GROUP,
+            editorTags = RoutingGroupEditorTags(
+                DesktopRoutingScreenTags.EDITOR,
+                DesktopRoutingScreenTags.CATALOG_SEARCH, DesktopRoutingScreenTags.CATALOG_ENTRY,
+            ),
+            transports = warpTransports,
+            errorText = { routingFeedbackText(it, regionLanguageTag) },
+        ),
         actions = desktopRoutingGroupActions(state, editor, regionLanguageTag),
         slots = RoutingPolicyScreenSlots(
-            header = {
-                RoutingScreenHeader(state, error, editingError, importError, selectedMode)
-            },
-            preview = {
-                RoutingPreviewCard(
-                    state.config, checker, ruleSetRevision,
-                )
-            },
+            header = { RoutingScreenHeader(state, error, editingError, importError, selectedMode) },
+            preview = { RoutingPreviewCard(state.config, checker, ruleSetRevision) },
             platformFields = { draft, change -> DesktopProcessFields(draft, runningProcesses, change) },
             footer = {
-                DesktopSplitTunnelModeSelector(selectedMode, onModeChange)
-                if (state.config.dnsProvider == ru.ozero.shared.routingui.DnsProvider.ENGINE &&
-                    dnsPresetId != null &&
-                    onOpenDns != null
-                ) {
-                    ru.ozero.desktop.DesktopDnsSettingsEntry(dnsPresetId, onOpenDns)
-                }
-                RoutingRegionSection(state, regionLanguageTag)
-                RoutingFooter(
-                    state, ruleSets, zone, onExport, importError, { importError = it }, { ruleSetRevision++ },
-                ) {
-                    editor.cancel()
-                }
+                DesktopRoutingScreenFooter(
+                    state, selectedMode, onModeChange, dnsPresetId, onOpenDns, regionLanguageTag,
+                    ruleSets, zone, onExport, importError, { importError = it }, { ruleSetRevision++ }, editor,
+                )
             },
         ),
     )
@@ -516,37 +529,30 @@ private fun saveDraft(
 }
 
 @Composable
-private fun desktopRoutingGroupOptions(
+private fun DesktopRoutingScreenFooter(
     state: DesktopRoutingEditorState,
-    availableEngineIds: List<String>,
+    selectedMode: DesktopSplitTunnelMode,
+    onModeChange: (DesktopSplitTunnelMode) -> Unit,
+    dnsPresetId: String?,
+    onOpenDns: (() -> Unit)?,
     regionLanguageTag: String,
-    summary: (RoutingGroupListItem) -> String,
-): RoutingPolicyGroupOptions = RoutingPolicyGroupOptions(
-    engines = availableEngineIds.filterNot(::removedDesktopEngine),
-    directAllowed = state.directAllowed,
-    languageTag = regionLanguageTag,
-    labels = RoutingPolicyGroupLabels(
-        heading = desktopString("routing_groups_heading"),
-        add = desktopString("routing_groups_add"),
-        priority = { DesktopStrings.get("routing_groups_priority", regionLanguageTag, it) },
-        summary = summary,
-        action = { routingActionLabel(it, regionLanguageTag) },
-        editorTitle = desktopString("routing_group_editor_title"),
-        name = desktopString("routing_group_name"),
-        actionTitle = desktopString("routing_group_action"),
-        edit = desktopString("routing_group_edit"),
-        remove = desktopString("domain_list_delete"),
-    ),
-    canEnable = {
-        !it.sources.isEmpty() && (state.directAllowed || it.action.kind != RoutingGroupActionKind.DIRECT)
-    },
-    groupTag = { DesktopRoutingScreenTags.GROUP + it },
-    switchTag = { DesktopRoutingScreenTags.GROUP_SWITCH + it },
-    addTag = DesktopRoutingScreenTags.ADD_GROUP,
-    editorTags = RoutingGroupEditorTags(
-        DesktopRoutingScreenTags.EDITOR,
-        DesktopRoutingScreenTags.CATALOG_SEARCH, DesktopRoutingScreenTags.CATALOG_ENTRY,
-    ),
-    transports = warpTransports,
-    errorText = { routingFeedbackText(it, regionLanguageTag) },
-)
+    ruleSets: DesktopRuleSetStore,
+    zone: ZoneId,
+    onExport: (String) -> Unit,
+    importError: String?,
+    onImportError: (String?) -> Unit,
+    onRuleSetRevision: () -> Unit,
+    editor: RoutingPolicyDraftState,
+) {
+    DesktopSplitTunnelModeSelector(selectedMode, onModeChange)
+    if (state.config.dnsProvider == ru.ozero.shared.routingui.DnsProvider.ENGINE &&
+        dnsPresetId != null &&
+        onOpenDns != null
+    ) {
+        ru.ozero.desktop.DesktopDnsSettingsEntry(dnsPresetId, onOpenDns)
+    }
+    RoutingRegionSection(state, regionLanguageTag)
+    RoutingFooter(state, ruleSets, zone, onExport, importError, onImportError, onRuleSetRevision) {
+        editor.cancel()
+    }
+}

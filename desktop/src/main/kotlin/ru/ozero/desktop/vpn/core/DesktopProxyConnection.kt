@@ -164,28 +164,7 @@ class DesktopProxyConnection internal constructor(
                 if (cancelConnectRequested) currentThread.interrupt()
                 var startOutcome: StartOutcome? = null
                 try {
-                    val activeTunnelConfig = if (ipv6Enabled) {
-                        tunnelConfig
-                    } else {
-                        tunnelConfig.copy(ipv6Address = null)
-                    }
-                    val routePlan = DesktopRoutePlanFactory.create(
-                        activeTunnelConfig,
-                        upstreamHosts,
-                        bypassLan,
-                        ipv6Enabled,
-                    )
-                    val state = controller.connect(
-                        engine = engine,
-                        configJson = configJson,
-                        tunnelConfig = activeTunnelConfig,
-                        routePlan = routePlan,
-                        privilegedProvider = privilegedProvider,
-                    )
-                    check(
-                        state == DesktopVpnController.State.ACTIVE_UNVERIFIED &&
-                            controller.currentState == DesktopVpnController.State.ACTIVE_UNVERIFIED
-                    ) { "Desktop proxy controller did not reach an active startup state" }
+                    connectController(engine, configJson, upstreamHosts, bypassLan, ipv6Enabled)
                     startOutcome = StartOutcome.Started
                 } catch (failure: Throwable) {
                     diagnosticFailure = failure
@@ -200,52 +179,69 @@ class DesktopProxyConnection internal constructor(
                     startOutcome = StartOutcome.Failed(errorMessage.orEmpty(), cleanupComplete, failure)
                 } finally {
                     startupThread = null
-                    while (true) {
-                        val cancelActiveStart = synchronized(lock) {
-                            if (cancelConnectRequested) {
-                                when (val completed = startOutcome) {
-                                    StartOutcome.Started -> true
-                                    is StartOutcome.Failed -> {
-                                        if (completed.cleanupComplete) {
-                                            errorMessage = null
-                                            diagnosticFailure = null
-                                            startOutcome = StartOutcome.Cancelled
-                                        }
-                                        operation = null
-                                        cancelConnectRequested = false
-                                        false
-                                    }
-                                    else -> {
-                                        operation = null
-                                        cancelConnectRequested = false
-                                        false
-                                    }
-                                }
-                            } else {
-                                operation = null
-                                false
-                            }
-                        }
-                        if (!cancelActiveStart) break
-                        val stopped = runCatching { controller.stop() }
-                            .getOrDefault(DesktopVpnController.State.FAILED) == DesktopVpnController.State.STOPPED
-                        val cleanupComplete = stopped && closeEngineIfIdle()
-                        if (cleanupComplete) {
-                            errorMessage = null
-                            diagnosticFailure = null
-                            startOutcome = StartOutcome.Cancelled
-                        } else {
-                            val failure = IllegalStateException("Connect cancellation cleanup is incomplete")
-                            diagnosticFailure = failure
-                            errorMessage = "$CLEANUP_RETRY"
-                            startOutcome = StartOutcome.Failed(errorMessage.orEmpty(), false, failure)
-                        }
-                    }
-                    startOutcome?.let { outcome?.complete(it) }
+                    finishStartup(startOutcome)?.let { outcome?.complete(it) }
                 }
             }
             true
         }
+
+    private fun connectController(
+        engine: DesktopProxyEngine,
+        configJson: String,
+        upstreamHosts: List<String>,
+        bypassLan: Boolean,
+        ipv6Enabled: Boolean,
+    ) {
+        val activeTunnelConfig = if (ipv6Enabled) tunnelConfig else tunnelConfig.copy(ipv6Address = null)
+        val routePlan = DesktopRoutePlanFactory.create(activeTunnelConfig, upstreamHosts, bypassLan, ipv6Enabled)
+        val state = controller.connect(
+            engine = engine,
+            configJson = configJson,
+            tunnelConfig = activeTunnelConfig,
+            routePlan = routePlan,
+            privilegedProvider = privilegedProvider,
+        )
+        check(
+            state == DesktopVpnController.State.ACTIVE_UNVERIFIED &&
+                controller.currentState == DesktopVpnController.State.ACTIVE_UNVERIFIED
+        ) { "Desktop proxy controller did not reach an active startup state" }
+    }
+
+    private fun finishStartup(initialOutcome: StartOutcome?): StartOutcome? {
+        var startOutcome = initialOutcome
+        while (true) {
+            val (cancelActiveStart, completed) = finishStart(startOutcome)
+            startOutcome = completed
+            if (!cancelActiveStart) return startOutcome
+            val stopped = runCatching { controller.stop() }
+                .getOrDefault(DesktopVpnController.State.FAILED) == DesktopVpnController.State.STOPPED
+            val cleanupComplete = stopped && closeEngineIfIdle()
+            startOutcome = if (cleanupComplete) {
+                errorMessage = null
+                diagnosticFailure = null
+                StartOutcome.Cancelled
+            } else {
+                val failure = IllegalStateException("Connect cancellation cleanup is incomplete")
+                diagnosticFailure = failure
+                errorMessage = "$CLEANUP_RETRY"
+                StartOutcome.Failed(errorMessage.orEmpty(), false, failure)
+            }
+        }
+    }
+
+    private fun finishStart(completed: StartOutcome?): Pair<Boolean, StartOutcome?> = synchronized(lock) {
+        if (cancelConnectRequested && completed == StartOutcome.Started) return@synchronized true to completed
+        val result = if (cancelConnectRequested && completed is StartOutcome.Failed && completed.cleanupComplete) {
+            errorMessage = null
+            diagnosticFailure = null
+            StartOutcome.Cancelled
+        } else {
+            completed
+        }
+        operation = null
+        if (cancelConnectRequested) cancelConnectRequested = false
+        false to result
+    }
 
     private fun canStart(): Boolean =
         !closed &&

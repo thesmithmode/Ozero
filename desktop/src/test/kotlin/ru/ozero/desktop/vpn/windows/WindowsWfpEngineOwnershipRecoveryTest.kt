@@ -14,6 +14,11 @@ class WindowsWfpEngineOwnershipRecoveryTest {
     private val retainedNativeMemory = mutableListOf<Any>()
 
     @Test
+    fun `marker identifier remains stable across updates`() {
+        assertEquals("c5099349-905b-49ce-a765-58b77f2b48a1", WindowsEgressGuard.MARKER_FILTER_KEY)
+    }
+
+    @Test
     fun `adds persistent provider and sublayer with expected flags and priority`() {
         val api = FakeApi()
         val engine = WindowsEgressGuard.WfpEngine(api = api)
@@ -319,17 +324,19 @@ class WindowsWfpEngineOwnershipRecoveryTest {
                     output(args.last(), result, FWP_FILTER_NOT_FOUND)
                 }
             }
-            return statuses[name] ?: when (name) {
-                "FwpmProviderGetByKey0" -> if (providerRecord == null) FWP_PROVIDER_NOT_FOUND else 0
-                "FwpmSubLayerGetByKey0" -> if (sublayerRecord == null) FWP_SUBLAYER_NOT_FOUND else 0
-                "FwpmFilterGetByKey0" -> {
-                    val key = WindowsEgressGuard.Guid(args[1] as Pointer).also { it.read() }.toString()
-                    val record = if (key == FILTER_KEY_MARKER) markerRecord else ownedFilter
-                    if (record != null) 0 else FWP_FILTER_NOT_FOUND
-                }
-                "FwpmFilterDeleteByKey0" -> FWP_FILTER_NOT_FOUND
-                else -> 0
+            return statuses[name] ?: defaultStatus(name, args)
+        }
+
+        private fun defaultStatus(name: String, args: Array<out Any?>): Int = when (name) {
+            "FwpmProviderGetByKey0" -> if (providerRecord == null) FWP_PROVIDER_NOT_FOUND else 0
+            "FwpmSubLayerGetByKey0" -> if (sublayerRecord == null) FWP_SUBLAYER_NOT_FOUND else 0
+            "FwpmFilterGetByKey0" -> {
+                val key = WindowsEgressGuard.Guid(args[1] as Pointer).also { it.read() }.toString()
+                val record = if (key == FILTER_KEY_MARKER) markerRecord else ownedFilter
+                if (record != null) 0 else FWP_FILTER_NOT_FOUND
             }
+            "FwpmFilterDeleteByKey0" -> FWP_FILTER_NOT_FOUND
+            else -> 0
         }
 
         override fun fwpmVoid(name: String, vararg args: Any?) {
@@ -342,8 +349,8 @@ class WindowsWfpEngineOwnershipRecoveryTest {
     }
 
     private companion object {
-        const val FILTER_KEY = "c5099349-905b-49ce-a765-58b77f2b48a2"
-        const val FILTER_KEY_MARKER = "c5099349-905b-49ce-a765-58b77f2b48a1"
+        val FILTER_KEY = UUID(0L, 2L).toString()
+        val FILTER_KEY_MARKER = WindowsEgressGuard.MARKER_FILTER_KEY
         const val OTHER_PROVIDER = "00000000-0000-0000-0000-000000000001"
         const val FWP_PROVIDER_NOT_FOUND = 0x80320005.toInt()
         const val FWP_SUBLAYER_NOT_FOUND = 0x80320007.toInt()

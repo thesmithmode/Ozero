@@ -101,6 +101,75 @@ def exec_masque(descriptor, uid, directory, executable, transport):
     })
 
 
+def start_native_fixture(stack, channel, peer, uid, fixture, engine, peer_path, transport, automatic, user):
+    global stage
+    stage = "fixture-start"
+    fd = channel.fileno()
+    events_path = fixture / "events.log"
+    events = stack.enter_context(events_path.open("w", encoding="ascii"))
+    if engine == "opera":
+        peer_command = [*lab.netns(peer), *worker("serve_peer", fd, uid, fixture, "1" if automatic else "0")]
+    else:
+        require(transport in ("h2", "h3") and peer_path, "Invalid MASQUE fixture arguments")
+        peer_command = [*lab.netns(peer), *worker("exec_masque", fd, uid, fixture, peer_path, transport)]
+    peer_process = subprocess.Popen(peer_command, pass_fds=(fd,), stdin=subprocess.PIPE,
+                                    stdout=events, stderr=subprocess.DEVNULL, text=True)
+    stack.callback(peer_process.stdin.close)
+    stack.callback(lab.stop_process, peer_process)
+    channel.close()
+    masque.wait_for(lambda: any(line == "ready" or line.startswith("READY ")
+                                for line in masque.contents(events_path).splitlines()),
+                    20, "fixture startup", [peer_process])
+    if engine == "masque":
+        lines = masque.contents(events_path).splitlines()
+        port = int(next(line.split()[1] for line in lines if line.startswith("READY ")))
+        require(0 < port < 65536, "Invalid MASQUE fixture port")
+        (fixture / "port").write_text(str(port), encoding="ascii")
+        (fixture / "transport").write_text(transport.upper(), encoding="ascii")
+        os.chown(fixture / "port", user.pw_uid, user.pw_gid)
+        os.chown(fixture / "transport", user.pw_uid, user.pw_gid)
+    return peer_process, events_path
+
+
+def run_native_application(stack, command, control, client, uid, gate, user, engine, transport, automatic,
+                           handover, events_path, peer_process):
+    global stage
+    with (policy.LAB / "application.log").open("w+", encoding="utf-8") as output:
+        app = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT)
+        stack.callback(lab.stop_process, app)
+        gfvpn.wait_ready(control / "ready", app)
+        stage = "route"
+        route = json.loads(lab.deb.run_ip(client, "-j", "route", "get", policy.GF_DEST, "uid", str(uid)))
+        require(len(route) == 1 and route[0]["dev"] == policy.TUN, "HTTPS bypassed native proxy policy TUN")
+        before = proxy.tunnel_counters(lab, client, policy.TUN)
+        gate.sendall(b"G")
+        gate.close()
+        stage = "https"
+        subprocess.run(gfvpn.client_command(client, user.pw_name, "client_https", policy.GF_DEST),
+                       check=True, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        relay_event = "https-relayed" if engine == "opera" else "HTTPS_RELAYED"
+        masque.wait_for(lambda: relay_event in masque.contents(events_path).splitlines(),
+                        10, "fixture HTTPS relay", [peer_process, app])
+        after = proxy.tunnel_counters(lab, client, policy.TUN)
+        require(all(right > left for left, right in zip(before, after)), "Policy TUN did not carry HTTPS")
+        pending = control / "result.pending"
+        pending.write_text("ok", encoding="ascii")
+        pending.replace(control / "result")
+        stage = "app-cleanup"
+        require(app.wait(timeout=120) == 0, "Installed native proxy policy smoke failed")
+        output.seek(0)
+        lines = output.read().splitlines()
+        if handover:
+            handover.verify("\n".join(lines))
+        label = ("OPERA_AUTO" if automatic else "OPERA") if engine == "opera" else "MASQUE_" + transport.upper()
+        if automatic:
+            require("OZERO_INSTALLED_OPERA_AUTO_RETRY_WINNER_OK" in lines,
+                    "Missing native Opera retry and selected endpoint evidence")
+        require("OZERO_INSTALLED_" + label + "_POLICY_TUN_CLEANUP_OK" in lines and
+                "OZERO_INSTALLED_LINUX_POLICY_TUN_OK" in lines, "Missing installed native cleanup markers")
+    return label
+
+
 def exercise(uid, launcher, channel, gate, engine, peer_path, transport, handover_fixture=False, automatic=False):
     global stage
     stage = "topology"
@@ -128,31 +197,8 @@ def exercise(uid, launcher, channel, gate, engine, peer_path, transport, handove
             fixture_module = SimpleNamespace(**runpy.run_path(
                 str(Path(__file__).with_name("smoke_linux_fixture_handover.py"))))
             handover = fixture_module.Fixture(stack, client, peer, uid, engine)
-        stage = "fixture-start"
-        fd = channel.fileno()
-        events_path = fixture / "events.log"
-        events = stack.enter_context(events_path.open("w", encoding="ascii"))
-        if engine == "opera":
-            peer_command = [*lab.netns(peer), *worker("serve_peer", fd, uid, fixture, "1" if automatic else "0")]
-        else:
-            require(transport in ("h2", "h3") and peer_path, "Invalid MASQUE fixture arguments")
-            peer_command = [*lab.netns(peer), *worker("exec_masque", fd, uid, fixture, peer_path, transport)]
-        peer_process = subprocess.Popen(peer_command, pass_fds=(fd,), stdin=subprocess.PIPE,
-                                        stdout=events, stderr=subprocess.DEVNULL, text=True)
-        stack.callback(peer_process.stdin.close)
-        stack.callback(lab.stop_process, peer_process)
-        channel.close()
-        masque.wait_for(lambda: any(line == "ready" or line.startswith("READY ")
-                                    for line in masque.contents(events_path).splitlines()),
-                        20, "fixture startup", [peer_process])
-        if engine == "masque":
-            lines = masque.contents(events_path).splitlines()
-            port = int(next(line.split()[1] for line in lines if line.startswith("READY ")))
-            require(0 < port < 65536, "Invalid MASQUE fixture port")
-            (fixture / "port").write_text(str(port), encoding="ascii")
-            (fixture / "transport").write_text(transport.upper(), encoding="ascii")
-            os.chown(fixture / "port", user.pw_uid, user.pw_gid)
-            os.chown(fixture / "transport", user.pw_uid, user.pw_gid)
+        peer_process, events_path = start_native_fixture(
+            stack, channel, peer, uid, fixture, engine, peer_path, transport, automatic, user)
         policy.start_service(stack, client, user.pw_name, "stub", uid)
         policy.wait_ipv6_ready(client)
         stage = "app-start"
@@ -163,39 +209,8 @@ def exercise(uid, launcher, channel, gate, engine, peer_path, transport, handove
                    *(handover.environment if handover else []),
                    "/usr/bin/xvfb-run", "-a", launcher,
                    "--linux-installed-vpn-smoke"]
-        with (policy.LAB / "application.log").open("w+", encoding="utf-8") as output:
-            app = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT)
-            stack.callback(lab.stop_process, app)
-            gfvpn.wait_ready(control / "ready", app)
-            stage = "route"
-            route = json.loads(lab.deb.run_ip(client, "-j", "route", "get", policy.GF_DEST, "uid", str(uid)))
-            require(len(route) == 1 and route[0]["dev"] == policy.TUN, "HTTPS bypassed native proxy policy TUN")
-            before = proxy.tunnel_counters(lab, client, policy.TUN)
-            gate.sendall(b"G")
-            gate.close()
-            stage = "https"
-            subprocess.run(gfvpn.client_command(client, user.pw_name, "client_https", policy.GF_DEST),
-                           check=True, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            relay_event = "https-relayed" if engine == "opera" else "HTTPS_RELAYED"
-            masque.wait_for(lambda: relay_event in masque.contents(events_path).splitlines(),
-                            10, "fixture HTTPS relay", [peer_process, app])
-            after = proxy.tunnel_counters(lab, client, policy.TUN)
-            require(all(right > left for left, right in zip(before, after)), "Policy TUN did not carry HTTPS")
-            pending = control / "result.pending"
-            pending.write_text("ok", encoding="ascii")
-            pending.replace(control / "result")
-            stage = "app-cleanup"
-            require(app.wait(timeout=120) == 0, "Installed native proxy policy smoke failed")
-            output.seek(0)
-            lines = output.read().splitlines()
-            if handover:
-                handover.verify("\n".join(lines))
-            label = ("OPERA_AUTO" if automatic else "OPERA") if engine == "opera" else "MASQUE_" + transport.upper()
-            if automatic:
-                require("OZERO_INSTALLED_OPERA_AUTO_RETRY_WINNER_OK" in lines,
-                        "Missing native Opera retry and selected endpoint evidence")
-            require("OZERO_INSTALLED_" + label + "_POLICY_TUN_CLEANUP_OK" in lines and
-                    "OZERO_INSTALLED_LINUX_POLICY_TUN_OK" in lines, "Missing installed native cleanup markers")
+        label = run_native_application(stack, command, control, client, uid, gate, user, engine, transport,
+                                       automatic, handover, events_path, peer_process)
         peer_process.stdin.write("stop\n" if engine == "opera" else "quit\n")
         peer_process.stdin.flush()
         require(peer_process.wait(timeout=15) == 0, "Fixture did not retire cleanly")

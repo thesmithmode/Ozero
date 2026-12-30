@@ -46,14 +46,16 @@ internal class DesktopLocalProxySession internal constructor(
                 (engine as? AutoCloseable)?.close()
                 engineClosed = true
             } catch (closeFailure: Throwable) {
-                if (failure == null) {
-                    failure = closeFailure
-                } else if (failure !== closeFailure) {
-                    failure?.addSuppressed(closeFailure)
-                }
+                failure = combineFailures(failure, closeFailure)
             }
         }
         failure?.let { throw it }
+    }
+
+    private fun combineFailures(failure: Throwable?, closeFailure: Throwable): Throwable {
+        if (failure == null) return closeFailure
+        if (failure !== closeFailure) failure.addSuppressed(closeFailure)
+        return failure
     }
 }
 
@@ -65,17 +67,17 @@ internal object DesktopLocalProxyRuntime {
             val endpoint = DesktopLocalSocksEndpoint.from(proxySession)
             return DesktopLocalProxySession(engine, proxySession, endpoint)
         } catch (failure: Throwable) {
-            try {
-                proxySession?.close()
-            } catch (closeFailure: Throwable) {
-                if (failure !== closeFailure) failure.addSuppressed(closeFailure)
-            }
-            try {
-                (engine as? AutoCloseable)?.close()
-            } catch (closeFailure: Throwable) {
-                if (failure !== closeFailure) failure.addSuppressed(closeFailure)
-            }
+            closeAfterFailure(failure) { proxySession?.close() }
+            closeAfterFailure(failure) { (engine as? AutoCloseable)?.close() }
             throw failure
+        }
+    }
+
+    private inline fun closeAfterFailure(failure: Throwable, close: () -> Unit) {
+        try {
+            close()
+        } catch (closeFailure: Throwable) {
+            if (failure !== closeFailure) failure.addSuppressed(closeFailure)
         }
     }
 }

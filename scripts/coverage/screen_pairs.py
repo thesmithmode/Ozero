@@ -110,57 +110,46 @@ def check_shard_reports(root, pairs, shard):
     return errors
 
 
-def png_size(path, expected_size):
-    data = path.read_bytes()
-    if data[:8] != b"\x89PNG\r\n\x1a\n":
-        raise ValueError("invalid PNG signature")
-    offset = 8
-    size = None
+def png_chunk(data, offset):
+    if offset + 12 > len(data):
+        raise ValueError("truncated PNG chunk")
+    length = struct.unpack_from(">I", data, offset)[0]
+    end = offset + 12 + length
+    if end > len(data):
+        raise ValueError("truncated PNG chunk")
+    kind = data[offset + 4:offset + 8]
+    payload = data[offset + 8:offset + 8 + length]
+    crc = struct.unpack_from(">I", data, offset + 8 + length)[0]
+    if zlib.crc32(kind + payload) != crc:
+        raise ValueError("invalid PNG chunk checksum")
+    return kind, payload, length, end
+
+
+def png_header(kind, payload, length, expected_size):
+    if kind != b"IHDR" or length != 13:
+        raise ValueError("invalid PNG header")
+    size = struct.unpack(">II", payload[:8])
+    if size != expected_size:
+        raise ValueError(f"incorrect dimensions {size}")
+    depth, colour, compression, filtering, interlace = payload[8:]
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(colour)
+    valid_depths = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16), 6: (8, 16)}
+    if channels is None or depth not in valid_depths[colour] or compression or filtering or interlace not in (0, 1):
+        raise ValueError("invalid PNG format")
+    passes = ((0, 0, 1, 1),) if not interlace else (
+        (0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4),
+        (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2),
+    )
     scanlines = []
-    compressed = bytearray()
-    ended = False
-    while offset < len(data):
-        if offset + 12 > len(data):
-            raise ValueError("truncated PNG chunk")
-        length = struct.unpack_from(">I", data, offset)[0]
-        end = offset + 12 + length
-        if end > len(data):
-            raise ValueError("truncated PNG chunk")
-        kind = data[offset + 4:offset + 8]
-        payload = data[offset + 8:offset + 8 + length]
-        crc = struct.unpack_from(">I", data, offset + 8 + length)[0]
-        if zlib.crc32(kind + payload) != crc:
-            raise ValueError("invalid PNG chunk checksum")
-        if offset == 8:
-            if kind != b"IHDR" or length != 13:
-                raise ValueError("invalid PNG header")
-            size = struct.unpack(">II", payload[:8])
-            if size != expected_size:
-                raise ValueError(f"incorrect dimensions {size}")
-            depth, colour, compression, filtering, interlace = payload[8:]
-            channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(colour)
-            valid_depths = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16), 6: (8, 16)}
-            if channels is None or depth not in valid_depths[colour] or compression or filtering or interlace not in (0, 1):
-                raise ValueError("invalid PNG format")
-            passes = ((0, 0, 1, 1),) if not interlace else (
-                (0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4),
-                (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2),
-            )
-            for x, y, dx, dy in passes:
-                width = max(0, (size[0] - x + dx - 1) // dx)
-                height = max(0, (size[1] - y + dy - 1) // dy)
-                if width and height:
-                    scanlines.extend([1 + (width * channels * depth + 7) // 8] * height)
-        elif kind == b"IDAT":
-            compressed.extend(payload)
-        elif kind == b"IEND":
-            if length or end != len(data):
-                raise ValueError("invalid PNG end")
-            ended = True
-            break
-        offset = end
-    if not ended or not compressed or size is None:
-        raise ValueError("incomplete PNG image")
+    for x, y, dx, dy in passes:
+        width = max(0, (size[0] - x + dx - 1) // dx)
+        height = max(0, (size[1] - y + dy - 1) // dy)
+        if width and height:
+            scanlines.extend([1 + (width * channels * depth + 7) // 8] * height)
+    return size, scanlines
+
+
+def verify_png_pixels(compressed, scanlines):
     try:
         decoder = zlib.decompressobj()
         expected_bytes = sum(scanlines)
@@ -174,6 +163,32 @@ def png_size(path, expected_size):
             pos += line_length
     except zlib.error as error:
         raise ValueError("invalid PNG image data") from error
+
+
+def png_size(path, expected_size):
+    data = path.read_bytes()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("invalid PNG signature")
+    offset = 8
+    size = None
+    scanlines = []
+    compressed = bytearray()
+    ended = False
+    while offset < len(data):
+        kind, payload, length, end = png_chunk(data, offset)
+        if offset == 8:
+            size, scanlines = png_header(kind, payload, length, expected_size)
+        elif kind == b"IDAT":
+            compressed.extend(payload)
+        elif kind == b"IEND":
+            if length or end != len(data):
+                raise ValueError("invalid PNG end")
+            ended = True
+            break
+        offset = end
+    if not ended or not compressed or size is None:
+        raise ValueError("incomplete PNG image")
+    verify_png_pixels(compressed, scanlines)
     return size
 
 

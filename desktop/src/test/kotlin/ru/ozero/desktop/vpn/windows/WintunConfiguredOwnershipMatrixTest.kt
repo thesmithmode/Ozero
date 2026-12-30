@@ -76,12 +76,7 @@ class WintunConfiguredOwnershipMatrixTest {
             error.pendingCleanup
         } else {
             val tunnel = configureWindowsTunnel(delegate, options, configurator)
-            assertEquals(delegate.name, tunnel.name)
-            val packet = byteArrayOf(0x45, 0, 0, 4)
-            assertNull(tunnel.readPacket())
-            tunnel.writePacket(packet)
-            assertArrayEquals(packet, tunnel.readPacket())
-            assertNull(tunnel.readPacket())
+            verifyPacketRoundTrip(tunnel, delegate.name)
             tunnel
         }
 
@@ -93,6 +88,15 @@ class WintunConfiguredOwnershipMatrixTest {
         assertEquals(if (startup == "absent") 0 else 1, configurations)
         assertEquals(if (startup == "absent") 0 else cleanupFailures + 1, cleanups)
         assertEquals(deviceFailures + 1, closes)
+    }
+
+    private fun verifyPacketRoundTrip(tunnel: PacketTunnelDevice, expectedName: String) {
+        assertEquals(expectedName, tunnel.name)
+        val packet = byteArrayOf(0x45, 0, 0, 4)
+        assertNull(tunnel.readPacket())
+        tunnel.writePacket(packet)
+        assertArrayEquals(packet, tunnel.readPacket())
+        assertNull(tunnel.readPacket())
     }
 
     companion object {

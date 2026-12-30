@@ -72,6 +72,12 @@ class WindowsAmneziaWarpServiceProcessInspectorNativeMatrixTest {
 
     @Test
     fun `process capture covers ownership status races process failures and all handle cleanup`() {
+        verifyInitialCaptureStates()
+        verifyProcessOpenFailures()
+        verifyCaptureRaces()
+    }
+
+    private fun verifyInitialCaptureStates() {
         val success = Calls().apply {
             binaryPaths += command
             binaryPaths += command
@@ -116,7 +122,9 @@ class WindowsAmneziaWarpServiceProcessInspectorNativeMatrixTest {
             WindowsAmneziaWarpServiceProcessInspector.captureOwnedServiceProcess(serviceName, executable, ambiguous)
         }
         assertEquals(listOf("service", "manager"), ambiguous.closedServiceHandles)
+    }
 
+    private fun verifyProcessOpenFailures() {
         val processOpenFailureStopped = Calls().apply {
             binaryPaths += command
             statuses += status(4, 654)
@@ -148,7 +156,9 @@ class WindowsAmneziaWarpServiceProcessInspectorNativeMatrixTest {
             )
         }
         assertEquals(listOf("service", "manager"), processOpenFailureStillRunning.closedServiceHandles)
+    }
 
+    private fun verifyCaptureRaces() {
         val changedBinary = Calls().apply {
             binaryPaths += command
             statuses += status(4, 777)

@@ -59,7 +59,20 @@ class WindowsExternalVpnPowerShellTest {
     }
 
     private fun runFixture(mode: String): Set<DesktopVpnRouteOwner> {
-        val fixture = """
+        val fixture = fixture(mode)
+        val encoded = Base64.getEncoder().encodeToString(fixture.toByteArray(Charsets.UTF_16LE))
+        val output = BoundedProcessOutput.run(
+            { ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded).start() },
+            timeoutMillis = 20_000,
+            maximumOutputBytes = 65_536,
+        ).trim()
+        if (output.startsWith("fixture-error:")) error(output.removePrefix("fixture-error:"))
+        return WindowsExternalVpnPreflight.parse(output)
+    }
+
+    private fun fixture(mode: String): String = fixtureHeader(mode) + "\n" + fixtureRoutes(mode)
+
+    private fun fixtureHeader(mode: String): String = """
             ${'$'}ProgressPreference = 'SilentlyContinue'
             function Get-Command { param(${'$'}Name, ${'$'}Module, ${'$'}ErrorAction) return 'fixture' }
             function Get-VpnConnection { param([switch]${'$'}AllUserConnection, ${'$'}ErrorAction)
@@ -89,6 +102,9 @@ class WindowsExternalVpnPowerShellTest {
                         InterfaceType=131; Status='Down'}
                 )
             }
+        """.trimIndent()
+
+    private fun fixtureRoutes(mode: String): String = """
             function Get-NetRoute { param(${'$'}PolicyStore, ${'$'}ErrorAction)
                 if ('$mode' -eq 'failure') { throw 'route lookup failed' }
                 if ('$mode' -eq 'many') {
@@ -148,16 +164,7 @@ class WindowsExternalVpnPowerShellTest {
                 )
             }
             try { & {
-                ${WindowsExternalVpnPreflight.script}
+                ${WindowsExternalVpnPreflight.script.prependIndent("            ").trimStart()}
             } } catch { [Console]::Out.Write('fixture-error:' + ${'$'}_.Exception.Message) }
         """.trimIndent()
-        val encoded = Base64.getEncoder().encodeToString(fixture.toByteArray(Charsets.UTF_16LE))
-        val output = BoundedProcessOutput.run(
-            { ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded).start() },
-            timeoutMillis = 20_000,
-            maximumOutputBytes = 65_536,
-        ).trim()
-        if (output.startsWith("fixture-error:")) error(output.removePrefix("fixture-error:"))
-        return WindowsExternalVpnPreflight.parse(output)
-    }
 }
