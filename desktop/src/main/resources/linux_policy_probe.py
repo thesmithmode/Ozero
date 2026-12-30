@@ -291,6 +291,28 @@ def finish_verified(info, address, host, owner, system_dns_verified, static_veri
     finish("egress")  # protected traffic proven; system resolver still unverified
 
 
+def probe_host(host, owner, context):
+    system_dns_verified = check_dns(owner[0], host)
+    try:
+        addresses, static_verified, servers = resolve_host(host, owner, system_dns_verified)
+    except PermissionError:
+        finish("unavailable", reason="checker")
+    except (OSError, ValueError):
+        return 0, False, "dns"
+    network = ipaddress.ip_network(fake_range)
+    if not addresses or any(ipaddress.ip_address(ip) not in network for ip in addresses):
+        return 0, False, "dns"
+    route(addresses[0])
+    if identity() != owner:
+        finish("route")
+    info, network_failed, reason = request_result(host, addresses[0], context)
+    if reason:
+        return 1, network_failed, reason
+    if info:
+        finish_verified(info, addresses[0], host, owner, system_dns_verified, static_verified, servers)
+    return 1, False, "http"
+
+
 def probe():
     # Reject the entire request before any DNS or HTTPS if Kotlin and this
     # independently maintained endpoint allowlist ever disagree.
@@ -307,30 +329,10 @@ def probe():
     network_failures = 0
     reasons = set()
     for host in probe_hosts:
-        system_dns_verified = check_dns(owner[0], host)
-        try:
-            addresses, static_verified, servers = resolve_host(host, owner, system_dns_verified)
-        except PermissionError:
-            finish("unavailable", reason="checker")
-        except (OSError, ValueError):
-            reasons.add("dns")
-            continue
-        network = ipaddress.ip_network(fake_range)
-        if not addresses or any(ipaddress.ip_address(ip) not in network for ip in addresses):
-            reasons.add("dns")
-            continue
-        route(addresses[0])
-        if identity() != owner:
-            finish("route")
-        request_attempts += 1
-        info, network_failed, reason = request_result(host, addresses[0], context)
-        if reason:
-            network_failures += network_failed
-            reasons.add(reason)
-            continue
-        if info:
-            finish_verified(info, addresses[0], host, owner, system_dns_verified, static_verified, servers)
-        reasons.add("http")
+        attempts, network_failed, reason = probe_host(host, owner, context)
+        request_attempts += attempts
+        network_failures += network_failed
+        reasons.add(reason)
     # DNS skips, TLS/HTTP errors, and duplicate names are inconclusive: do not
     # turn them into evidence that every independent HTTPS endpoint is unreachable.
     if (network_failures >= 2 and request_attempts == network_failures == len(probe_hosts)

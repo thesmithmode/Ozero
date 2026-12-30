@@ -755,6 +755,52 @@ def prepare_linux_tun():
     run(["ip", "link", "set", "dev", INTERFACE, "up"])
 
 
+def run_routing_smoke(singbox, wintun, curl, markers, auth_outbound):
+    process = None
+    with tempfile.TemporaryDirectory(prefix="ozero-singbox-route-smoke-") as directory:
+        log_path = os.path.join(directory, "sing-box.log")
+        log_file = open(log_path, "w+b")
+        config_path = os.path.join(directory, "config.json")
+        path_curl_name = "ozero-path-curl.exe" if os.name == "nt" else "ozero-path-curl"
+        path_curl = os.path.realpath(os.path.join(directory, path_curl_name))
+        shutil.copy2(curl, path_curl)
+        config = build_routing_config(curl, path_curl, auth_outbound, markers)
+        validate_routing_config(config)
+        with open(config_path, "w", encoding="utf-8") as output:
+            json.dump(config, output)
+        owned_routes = []
+        owned_addresses = []
+        wintun_owner = None
+        interface_may_exist = False
+        try:
+            assert_interface_unused()
+            assert_route_unused()
+            run([singbox, "check", "-c", config_path])
+            interface_may_exist = True
+            if os.name != "nt":
+                prepare_linux_tun()
+            # Keep the diagnostic reader independent of the process output cursor.
+            with open(log_path, "ab") as writer:
+                process = subprocess.Popen(
+                    [singbox, "run", "-c", config_path],
+                    stdin=subprocess.DEVNULL,
+                    stdout=writer,
+                    stderr=subprocess.STDOUT,
+                    cwd=os.path.dirname(singbox) if os.name == "nt" else None,
+                )
+            interface_ready(process, log_file)
+            if os.name == "nt":
+                wintun_owner = open_windows_tun_adapter(wintun)
+            install_route(owned_routes, owned_addresses, wintun_owner[2] if wintun_owner else None)
+
+            verify_routing_traffic(process, curl, path_curl, markers)
+        except Exception as failure:
+            report_routing_failure(failure, log_file)
+            raise
+        finally:
+            cleanup_routing_smoke(process, owned_routes, owned_addresses, wintun_owner, interface_may_exist, log_file)
+
+
 def main():
     global INTERFACE
     parser = argparse.ArgumentParser()
@@ -779,50 +825,8 @@ def main():
     curl = os.path.realpath(curl)
     markers, auth_outbound = start_marker_servers()
 
-    process = None
     try:
-        with tempfile.TemporaryDirectory(prefix="ozero-singbox-route-smoke-") as directory:
-            log_path = os.path.join(directory, "sing-box.log")
-            log_file = open(log_path, "w+b")
-            config_path = os.path.join(directory, "config.json")
-            path_curl_name = "ozero-path-curl.exe" if os.name == "nt" else "ozero-path-curl"
-            path_curl = os.path.realpath(os.path.join(directory, path_curl_name))
-            shutil.copy2(curl, path_curl)
-            config = build_routing_config(curl, path_curl, auth_outbound, markers)
-            validate_routing_config(config)
-            with open(config_path, "w", encoding="utf-8") as output:
-                json.dump(config, output)
-            owned_routes = []
-            owned_addresses = []
-            wintun_owner = None
-            interface_may_exist = False
-            try:
-                assert_interface_unused()
-                assert_route_unused()
-                run([singbox, "check", "-c", config_path])
-                interface_may_exist = True
-                if os.name != "nt":
-                    prepare_linux_tun()
-                # Keep the diagnostic reader independent of the process output cursor.
-                with open(log_path, "ab") as writer:
-                    process = subprocess.Popen(
-                        [singbox, "run", "-c", config_path],
-                        stdin=subprocess.DEVNULL,
-                        stdout=writer,
-                        stderr=subprocess.STDOUT,
-                        cwd=os.path.dirname(singbox) if os.name == "nt" else None,
-                    )
-                interface_ready(process, log_file)
-                if os.name == "nt":
-                    wintun_owner = open_windows_tun_adapter(args.wintun)
-                install_route(owned_routes, owned_addresses, wintun_owner[2] if wintun_owner else None)
-
-                verify_routing_traffic(process, curl, path_curl, markers)
-            except Exception as failure:
-                report_routing_failure(failure, log_file)
-                raise
-            finally:
-                cleanup_routing_smoke(process, owned_routes, owned_addresses, wintun_owner, interface_may_exist, log_file)
+        run_routing_smoke(singbox, args.wintun, curl, markers, auth_outbound)
     finally:
         for server in markers.values():
             server.shutdown()
