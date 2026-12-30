@@ -63,6 +63,16 @@ class PackageFixture:
     environment: dict[str, str]
 
 
+def tar_member_size_kib(member):
+    if member.isfile():
+        return (member.size + 1023) // 1024
+    if member.issym():
+        return (len(os.fsencode(member.linkname)) + 1023) // 1024
+    if member.islnk():
+        return 0
+    return 1
+
+
 def stage_fptn_fixture(native, package_root):
     # This metadata-only package contains matching fixture bytes in both
     # sources. Authentic native runtime bytes are verified by the build lane.
@@ -359,12 +369,7 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
         # Read the final Debian data archive, not the build directory. Hardlinks there have no payload.
         data = subprocess.check_output(["dpkg-deb", "--fsys-tarfile", str(package)])
         with tarfile.open(fileobj=io.BytesIO(data)) as tar:
-            estimated_kib = sum(
-                (m.size + 1023) // 1024 if m.isfile()
-                else (len(os.fsencode(m.linkname)) + 1023) // 1024 if m.issym()
-                else 0 if m.islnk() else 1
-                for m in tar
-            )
+            estimated_kib = sum(tar_member_size_kib(member) for member in tar)
         self.assertEqual([str(estimated_kib)], self.package_entries(package, "Installed-Size"))
         depends = self.package_entries(package, "Depends")
         recommends = self.package_entries(package, "Recommends")

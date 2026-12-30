@@ -183,36 +183,39 @@ internal class WarpRoutedSocksServer(
                     if (!closed.get()) closeResources()
                     return
                 }
-                if (!client.inetAddress.isLoopbackAddress || !isRouteActive()) {
-                    runCatching { client.close() }
-                    if (!isRouteActive()) {
-                        closeResources()
-                        return
-                    }
-                    continue
-                }
-                clients += client
-                if (closed.get()) {
-                    release(client)
-                    return
-                }
-                try {
-                    workers.execute { serveAndRelease(client) }
-                } catch (_: RuntimeException) {
-                    release(client)
-                }
+                if (!handleAccepted(client)) return
             }
         } finally {
             if (!closed.get() && !isRouteActive()) closeResources()
         }
     }
 
-    private fun serveAndRelease(client: Socket) {
+    private fun handleAccepted(client: Socket): Boolean {
+        if (!client.inetAddress.isLoopbackAddress || !isRouteActive()) {
+            runCatching { client.close() }
+            if (!isRouteActive()) {
+                closeResources()
+                return false
+            }
+            return true
+        }
+        clients += client
+        if (closed.get()) {
+            release(client)
+            return false
+        }
         try {
-            serve(client)
-        } finally {
+            workers.execute {
+                try {
+                    serve(client)
+                } finally {
+                    release(client)
+                }
+            }
+        } catch (_: RuntimeException) {
             release(client)
         }
+        return true
     }
 
     private fun serve(client: Socket) {
