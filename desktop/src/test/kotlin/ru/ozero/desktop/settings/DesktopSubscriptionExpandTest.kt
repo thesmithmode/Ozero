@@ -5,6 +5,57 @@ import org.junit.jupiter.api.Test
 
 internal class DesktopSubscriptionExpandTest {
     @Test
+    fun `opening a group already refreshing does not queue a retry after cancellation`() {
+        val remote = DesktopSubscriptionGroup("remote", "Remote", "https://example.test/sub")
+        val pending = DesktopPendingGroupRefresh()
+        pending.onToggle(null, remote, refreshingId = "remote")
+        assertEquals(null, pending.take("remote", listOf(remote), false, refreshingId = "remote"))
+        assertEquals(null, pending.take("remote", listOf(remote), true, refreshingId = null))
+    }
+
+    @Test
+    fun `starting refresh for a queued group removes its deferred request`() {
+        val remote = DesktopSubscriptionGroup("remote", "Remote", "https://example.test/sub")
+        val pending = DesktopPendingGroupRefresh()
+        pending.onToggle(null, remote, refreshingId = "other")
+        assertEquals(null, pending.take("remote", listOf(remote), false, refreshingId = "other"))
+        assertEquals(null, pending.take("remote", listOf(remote), false, refreshingId = "remote"))
+        assertEquals(null, pending.take("remote", listOf(remote), true, refreshingId = null))
+    }
+
+    @Test
+    fun `cancelling a started refresh clears its queue even before the next effect`() {
+        val remote = DesktopSubscriptionGroup("remote", "Remote", "https://example.test/sub")
+        val pending = DesktopPendingGroupRefresh()
+        pending.onToggle(null, remote, refreshingId = "other")
+        pending.discardIfRefreshing("remote")
+        assertEquals(null, pending.take("remote", listOf(remote), true, refreshingId = null))
+    }
+
+    @Test
+    fun `refreshing another group preserves the deferred request`() {
+        val remote = DesktopSubscriptionGroup("remote", "Remote", "https://example.test/sub")
+        val pending = DesktopPendingGroupRefresh()
+        pending.onToggle(null, remote, refreshingId = "other")
+        assertEquals(null, pending.take("remote", listOf(remote), false, refreshingId = "other"))
+        assertEquals("remote", pending.take("remote", listOf(remote), true, refreshingId = null))
+    }
+
+    @Test
+    fun `manual refresh all consumes deferred request but automatic refresh preserves it`() {
+        val remote = DesktopSubscriptionGroup("remote", "Remote", "https://example.test/sub")
+        val pending = DesktopPendingGroupRefresh()
+        pending.onToggle(null, remote, refreshingId = ALL_SUBSCRIPTIONS_REFRESH_ID)
+        assertEquals(null, pending.take("remote", listOf(remote), true, refreshingId = null))
+        pending.onToggle(null, remote, refreshingId = AUTO_SUBSCRIPTIONS_REFRESH_ID)
+        assertEquals(null, pending.take("remote", listOf(remote), false, refreshingId = AUTO_SUBSCRIPTIONS_REFRESH_ID))
+        assertEquals(null, pending.take("remote", listOf(remote), false, refreshingId = ALL_SUBSCRIPTIONS_REFRESH_ID))
+        assertEquals(null, pending.take("remote", listOf(remote), true, refreshingId = null))
+        pending.onToggle(null, remote, refreshingId = AUTO_SUBSCRIPTIONS_REFRESH_ID)
+        assertEquals("remote", pending.take("remote", listOf(remote), true, refreshingId = null))
+    }
+
+    @Test
     fun `opening an empty remote group requests refresh while collapse and local groups do not`() {
         val remote = DesktopSubscriptionGroup("remote", "Remote", "https://example.test/sub")
         val local = DesktopSubscriptionGroup("local", "Local", "")

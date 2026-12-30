@@ -58,9 +58,9 @@ internal fun DesktopSingboxMain(
     val profiles = groups.flatMap { it.profiles }.associateBy { it.id }
     var expandedGroupId by remember { mutableStateOf<String?>(null) }
     val pendingRefresh = remember { DesktopPendingGroupRefresh() }
-    LaunchedEffect(expandedGroupId, groups, access.canEditSubscriptions) {
+    LaunchedEffect(expandedGroupId, groups, access.canEditSubscriptions, state.refreshingSubscriptionId) {
         if (expandedGroupId != null && groups.none { it.id == expandedGroupId }) expandedGroupId = null
-        pendingRefresh.take(expandedGroupId, groups, access.canEditSubscriptions)
+        pendingRefresh.take(expandedGroupId, groups, access.canEditSubscriptions, state.refreshingSubscriptionId)
             ?.let(actions.subscriptions.onRefreshSubscription)
     }
     var addMenu by remember { mutableStateOf(false) }
@@ -108,10 +108,10 @@ internal fun DesktopSingboxMain(
         actions = desktopSingboxActions(
             inputs, actions, dialogs, groups, profiles, { id ->
                 groups.firstOrNull { it.id == id }?.let { group ->
-                    pendingRefresh.onToggle(expandedGroupId, group)
+                    pendingRefresh.onToggle(expandedGroupId, group, state.refreshingSubscriptionId)
                 }
                 expandedGroupId = if (expandedGroupId == id) null else id
-            }, canReorder,
+            }, pendingRefresh, canReorder,
             onBack, onOpenAdvanced, { addMenu = it },
         ),
         extraDialogs = extraDialogs,
@@ -128,11 +128,22 @@ internal fun emptyRemoteGroupToRefresh(
 internal class DesktopPendingGroupRefresh {
     private var pendingId: String? = null
 
-    fun onToggle(expandedGroupId: String?, group: DesktopSubscriptionGroup) {
+    fun onToggle(expandedGroupId: String?, group: DesktopSubscriptionGroup, refreshingId: String? = null) {
         pendingId = emptyRemoteGroupToRefresh(expandedGroupId, group, true)
+        discardIfRefreshing(refreshingId)
     }
 
-    fun take(expandedGroupId: String?, groups: List<DesktopSubscriptionGroup>, canRefresh: Boolean): String? {
+    fun discardIfRefreshing(refreshingId: String?) {
+        if (refreshingId != null && (refreshingId == pendingId || refreshingId == ALL_SUBSCRIPTIONS_REFRESH_ID)) {
+            pendingId = null
+        }
+    }
+
+    fun take(
+        expandedGroupId: String?, groups: List<DesktopSubscriptionGroup>, canRefresh: Boolean,
+        refreshingId: String? = null,
+    ): String? {
+        discardIfRefreshing(refreshingId)
         val id = pendingId ?: return null
         val group = groups.firstOrNull { it.id == id }
         val invalidGroup = group == null || group.local || group.profiles.isNotEmpty()
@@ -209,6 +220,7 @@ private fun desktopSingboxActions(
     groups: List<DesktopSubscriptionGroup>,
     profiles: Map<String, DesktopSubscriptionProfile>,
     toggleGroup: (String) -> Unit,
+    pendingRefresh: DesktopPendingGroupRefresh,
     canReorder: Boolean,
     onBack: () -> Unit,
     onOpenAdvanced: () -> Unit,
@@ -230,7 +242,10 @@ private fun desktopSingboxActions(
         refreshGroup = { id -> if (access.canEditSubscriptions) actions.subscriptions.onRefreshSubscription(id) },
         pingGroup = { id -> if (access.canProbe) actions.subscriptions.onProbe(id) },
         deleteGroup = { id -> deleteDesktopSingboxGroup(id, groups, access, actions.subscriptions) },
-        cancelRefresh = { actions.subscriptions.onCancelRefresh?.invoke() },
+        cancelRefresh = {
+            pendingRefresh.discardIfRefreshing(inputs.subscriptions.refreshingSubscriptionId)
+            actions.subscriptions.onCancelRefresh?.invoke()
+        },
         cancelPing = actions.subscriptions.onStopProbe,
         refreshAll = { if (access.canEditSubscriptions) actions.subscriptions.onRefreshAllSubscriptions() },
         pingAll = { if (access.canProbe) actions.subscriptions.onProbe(null) },
