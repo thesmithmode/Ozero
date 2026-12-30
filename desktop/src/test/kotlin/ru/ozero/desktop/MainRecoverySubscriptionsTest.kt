@@ -118,12 +118,16 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
 
     @Test
     fun `batch preference failure reports the stale selection without discarding the new cache`() {
-        val group = cachedSource("Previous").copy(url = "$base/fresh")
+        val group = cachedSource("Previous").copy(url = "$base/wait")
         store.save(listOf(group))
         val before = select(group)
         app(SettingsDestination.Singbox) {
             blockWrites(DesktopPaths.current.preferences()) {
                 click(onNodeWithTag("singbox_refresh_all_button"))
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                assertEquals(group, store.load().single())
+                release.countDown()
+                awaitState { renderedState.profileSaveError == "Обновите выбор sing-box: сервер из подписки изменился." }
                 openSingboxMore("Локальный профиль")
                 awaitMessage("Обновите выбор sing-box: сервер из подписки изменился.")
                 closeSingboxDialog()
