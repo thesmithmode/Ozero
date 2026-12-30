@@ -44,7 +44,7 @@ private fun ProxyProfile.matchesChainStep(incoming: ProxyProfile): Boolean {
 private fun ProxyProfile.reassign(newId: Long) =
     copy(id = newId, latencyMs = -1, probeError = null, lastProbeAt = 0)
 
-private fun ProxyProfile.chainIdentity(): ByteArray? {
+internal fun ProxyProfile.chainIdentity(): ByteArray? {
     if (protocolType == UNAVAILABLE_CHAIN_PROTOCOL) return beanBlob.takeIf { it.isNotEmpty() }
     return PersistedProfileRecovery.recoverIdentity(beanBlob, protocolType)?.chainIdentity(protocolType)
 }
@@ -74,7 +74,7 @@ private fun AbstractBean.safeLabel(label: String): String {
     return label
 }
 
-private fun AbstractBean.chainIdentity(protocolType: Int): ByteArray {
+internal fun AbstractBean.chainIdentity(protocolType: Int): ByteArray {
     name = ""
     serverAddress = serverAddress.trim().lowercase()
     val digest = MessageDigest.getInstance("SHA-256")

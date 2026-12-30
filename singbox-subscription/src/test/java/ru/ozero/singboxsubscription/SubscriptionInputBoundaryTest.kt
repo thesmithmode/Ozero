@@ -16,6 +16,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.jupiter.api.Test
 import ru.ozero.singboxconfig.BeanSupportDecision
 import ru.ozero.singboxconfig.ConfigBuilder
+import ru.ozero.singboxconfig.PersistedProfileRecovery
 import ru.ozero.singboxfmt.ShadowsocksBean
 import ru.ozero.singboxfmt.VLESSBean
 import ru.ozero.singboxroom.entity.SubscriptionGroup
@@ -28,6 +29,116 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class SubscriptionInputBoundaryTest {
+    @Test
+    fun `refresh retains references changed after the initial snapshot`() = runBlocking {
+        fun link(n: Int) =
+            "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node$n.example:443?encryption=none"
+        val original = (0..2).map(::link)
+        val expanded = (3..2002).map(::link) + original
+        val responses = ArrayDeque(listOf(original, expanded, expanded))
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(responses.removeFirst().joinToString("\n").toResponseBody()).build()
+        }.build()
+        val group = SubscriptionGroup(id = 1, name = "Test", subscriptionUrl = "https://edge.example/list")
+        val groups = FakeSubscriptionGroupDao().apply { insert(group) }
+        val profiles = FakeProxyProfileDao()
+        var pin: Long? = null
+        var changeReferences = false
+        val updater = RawUpdater(
+            client, groups, profiles,
+            pinnedProfileId = { pin },
+            withPinnedProfile = { block ->
+                if (changeReferences) {
+                    changeReferences = false
+                    pin = profiles.profiles[1].id
+                    profiles.chainIds.add(profiles.profiles[2].id)
+                }
+                block(pin)
+            },
+        )
+        updater.refresh(group).getOrThrow()
+        val ids = profiles.profiles.map { it.id }
+        pin = ids[0]
+        changeReferences = true
+        updater.refresh(group).getOrThrow()
+        assertEquals(2_000, profiles.profiles.size)
+        assertTrue(profiles.profiles.any { it.id == ids[1] && it.protocolType == RawUpdater.PROTOCOL_VLESS })
+        assertTrue(profiles.profiles.any { it.id == ids[2] && it.protocolType == RawUpdater.PROTOCOL_VLESS })
+    }
+
+    @Test
+    fun `refresh finds rotated pin and returning chain member beyond the limit`() = runBlocking {
+        fun link(n: Int) =
+            "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node$n.example:443?encryption=none"
+        val pin = link(0)
+        val member = link(1)
+        val prefix = (2..2001).map(::link)
+        val rotated = "$pin&type=ws"
+        val responses = ArrayDeque(listOf(listOf(pin, member), prefix + rotated, prefix + rotated + member))
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(responses.removeFirst().joinToString("\n").toResponseBody()).build()
+        }.build()
+        val group = SubscriptionGroup(id = 1, name = "Test", subscriptionUrl = "https://edge.example/list")
+        val groups = FakeSubscriptionGroupDao().apply { insert(group) }
+        val profiles = FakeProxyProfileDao()
+        var pinId = 0L
+        val updater = RawUpdater(client, groups, profiles, pinnedProfileId = { pinId })
+        updater.refresh(group).getOrThrow()
+        pinId = profiles.profiles[0].id
+        val memberId = profiles.profiles[1].id
+        profiles.chainIds.add(memberId)
+        updater.refresh(group).getOrThrow()
+        assertTrue(profiles.profiles.any { it.id == pinId })
+        assertEquals(-1, profiles.profiles.single { it.id == memberId }.protocolType)
+        updater.refresh(group).getOrThrow()
+        assertEquals(RawUpdater.PROTOCOL_VLESS, profiles.profiles.single { it.id == memberId }.protocolType)
+        assertTrue(profiles.profiles.any { it.id == pinId })
+        assertEquals(2_000, profiles.profiles.size)
+    }
+
+    @Test
+    fun `refresh retains referenced servers beyond the working limit without restoring removed servers`() = runBlocking {
+        fun link(n: Int) =
+            "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node$n.example:443?encryption=none"
+        val original = (0..2).map(::link)
+        val expanded = (3..2002).map(::link) + original
+        val responses = ArrayDeque(listOf(original, expanded, expanded, expanded.dropLast(3)))
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(responses.removeFirst().joinToString("\n").toResponseBody()).build()
+        }.build()
+        val group = SubscriptionGroup(id = 1, name = "Test", subscriptionUrl = "https://edge.example/list")
+        val groups = FakeSubscriptionGroupDao().apply { insert(group) }
+        val profiles = FakeProxyProfileDao()
+        var pin = 0L
+        val updater = RawUpdater(client, groups, profiles, pinnedProfileId = { pin })
+        updater.refresh(group).getOrThrow()
+        val ids = profiles.profiles.map { it.id }
+        pin = ids[0]
+        profiles.chainIds.add(ids[1])
+        updater.refresh(group).getOrThrow()
+        fun hosts() = profiles.profiles.sortedBy { it.userOrder }.mapNotNull {
+            PersistedProfileRecovery.recoverIdentity(it.beanBlob, it.protocolType)?.serverAddress
+        }
+        assertTrue(ids[0] in profiles.profiles.map { it.id })
+        assertTrue(ids[1] in profiles.profiles.map { it.id })
+        assertFalse(ids[2] in profiles.profiles.map { it.id })
+        val expected = (3..2000).map { "node$it.example" } + listOf("node0.example", "node1.example")
+        assertEquals(2_000, profiles.profiles.size)
+        assertEquals(expected, hosts())
+        updater.refresh(group).getOrThrow()
+        assertTrue(ids[0] in profiles.profiles.map { it.id })
+        assertTrue(ids[1] in profiles.profiles.map { it.id })
+        assertEquals(expected, hosts())
+        updater.refresh(group).getOrThrow()
+        assertFalse(ids[0] in profiles.profiles.map { it.id })
+        assertFalse("node0.example" in hosts())
+        assertFalse("node1.example" in hosts())
+        assertEquals(-1, profiles.profiles.single { it.id == ids[1] }.protocolType)
+    }
+
     @Test
     fun `cancellation during confirmation preserves the working profiles`() = runBlocking {
         val links = ('a'..'c').map { node ->

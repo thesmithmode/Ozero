@@ -7,6 +7,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 import ru.ozero.singboxroom.entity.ProxyChainStep
+import ru.ozero.singboxroom.entity.ProxyProfile
 
 data class ChainEditorStep(val profileId: Long, val unavailableName: String?)
 
@@ -61,5 +62,15 @@ interface ProxyChainDao {
         deleteSteps()
         insertAll(profileIds.mapIndexed { index, id -> ProxyChainStep(profileId = id, userOrder = index) })
         deleteUnusedReferences()
+    }
+
+    @Transaction
+    suspend fun addIfCurrent(profile: ProxyProfile, profileDao: ProxyProfileDao) {
+        val current = profileDao.getById(profile.id) ?: return
+        if (current.groupId != profile.groupId || current.protocolType != profile.protocolType ||
+            !current.beanBlob.contentEquals(profile.beanBlob)
+        ) return
+        val profileIds = getAll().map { it.profileId }
+        if (profile.id !in profileIds) replace(profileIds + profile.id)
     }
 }

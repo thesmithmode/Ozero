@@ -7,6 +7,7 @@ import ru.ozero.singboxroom.entity.ProxyProfile
 
 class FakeProxyProfileDao : ProxyProfileDao {
     val profiles = mutableListOf<ProxyProfile>()
+    val chainIds = mutableSetOf<Long>()
     private var nextId = 1L
 
     override suspend fun insert(profile: ProxyProfile): Long {
@@ -29,7 +30,8 @@ class FakeProxyProfileDao : ProxyProfileDao {
             }
         }
 
-    override suspend fun getChainMembersForRefresh(groupId: Long) = emptyList<ProxyProfile>()
+    override suspend fun getChainMembersForRefresh(groupId: Long) =
+        profiles.filter { it.groupId == groupId && it.id in chainIds }
     override suspend fun getById(id: Long): ProxyProfile? =
         profiles.firstOrNull { it.id == id }
 

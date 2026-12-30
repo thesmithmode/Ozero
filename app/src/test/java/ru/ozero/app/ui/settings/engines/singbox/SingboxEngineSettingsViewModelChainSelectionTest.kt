@@ -19,6 +19,26 @@ import kotlin.test.assertTrue
 class SingboxEngineSettingsViewModelChainSelectionTest : SingboxSettingsViewModelTestFixture() {
 
     @Test
+    fun `adding a profile removed or replaced since selection leaves chain unchanged`() = runTest {
+        val selected = profile(9L, 1L, "selected", 0)
+        val harness = Harness(initialProfiles = listOf(selected))
+        harness.profilesFlow.value = emptyList()
+        harness.viewModel.onChainProfileAdd(selected)
+        advanceUntilIdle()
+        assertTrue(harness.chainDao.replaceCalls.isEmpty())
+
+        harness.profilesFlow.value = listOf(selected.copy(groupId = 2L))
+        harness.viewModel.onChainProfileAdd(selected)
+        advanceUntilIdle()
+        assertTrue(harness.chainDao.replaceCalls.isEmpty())
+
+        harness.profilesFlow.value = listOf(selected.copy(beanBlob = byteArrayOf(1, 2, 3)))
+        harness.viewModel.onChainProfileAdd(selected)
+        advanceUntilIdle()
+        assertTrue(harness.chainDao.replaceCalls.isEmpty())
+    }
+
+    @Test
     fun `manual profiles cannot be added to chain`() = runTest {
         val manual = profile(9L, 1L, "manual", 0).copy(
             protocolType = PersistedProtocol.LOCAL_PROXY.id,

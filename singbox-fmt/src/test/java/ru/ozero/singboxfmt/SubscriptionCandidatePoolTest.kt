@@ -8,6 +8,15 @@ import org.junit.jupiter.api.Test
 
 class SubscriptionCandidatePoolTest {
     @Test
+    fun `cap reserves priority keys while preserving provider order`() {
+        val profiles = listOf("a", "b", "c", "d", "saved1", "saved2")
+        assertEquals(
+            listOf("a", "b", "saved1", "saved2"),
+            capSubscriptionCandidates(profiles, 4, setOf("saved1", "saved2", "missing")) { it },
+        )
+    }
+
+    @Test
     fun `confirmation accepts the same complete snapshot or an explicit expiration`() {
         val first = listOf("a", "b")
         assertTrue(isSubscriptionConfirmationAccepted(first, listOf("a", "b"), false, false))

@@ -125,6 +125,12 @@ class SingboxBackupStore @Inject constructor(
         val snapshot = withContext(Dispatchers.Default) { SingboxBackupSnapshot.parse(data.json) }
         val trustedBuiltins = withContext(Dispatchers.IO) { bundledSingboxGroups(context).map { it.url }.toSet() }
         prefs.data.first()
+        withSingboxStorageCoordination {
+            restoreCommitted(snapshot, trustedBuiltins)
+        }
+    }
+
+    private suspend fun restoreCommitted(snapshot: SingboxBackupSnapshot, trustedBuiltins: Set<String>) {
         val token = UUID.randomUUID().toString()
         var staged = false
         try {

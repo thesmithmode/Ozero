@@ -8,7 +8,6 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.security.cert.CertPathValidatorException
 import java.security.cert.CertificateException
-import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
@@ -17,8 +16,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
@@ -27,30 +24,17 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody
-import ru.ozero.singboxconfig.BeanSupportDecision
-import ru.ozero.singboxconfig.BeanSupportError
-import ru.ozero.singboxconfig.ConfigBuilder
-import ru.ozero.singboxconfig.PersistedProfileRecovery
-import ru.ozero.singboxfmt.AbstractBean
-import ru.ozero.singboxfmt.KryoSerializer
 import ru.ozero.singboxfmt.ShadowsocksBean
-import ru.ozero.singboxfmt.StandardV2RayBean
 import ru.ozero.singboxfmt.TrojanBean
-import ru.ozero.singboxfmt.VLESSBean
 import ru.ozero.singboxfmt.VMessBean
-import ru.ozero.singboxfmt.collectSubscriptionCandidates
 import ru.ozero.singboxfmt.isSubscriptionConfirmationAccepted
 import ru.ozero.singboxfmt.isSubscriptionExpired
-import ru.ozero.singboxfmt.normalizeSingboxTransport
-import ru.ozero.singboxfmt.protocolLabel
 import ru.ozero.singboxfmt.requiresSubscriptionConfirmation
 import ru.ozero.singboxroom.SingboxDatabase
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
 import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.SubscriptionGroup
-import ru.ozero.singboxsubscription.parser.Base64BundleParser
-import ru.ozero.singboxsubscription.parser.RawShareLinksParser
 import ru.ozero.singboxsubscription.parser.SubscriptionInfoParser
 
 class RawUpdater(
@@ -62,8 +46,13 @@ class RawUpdater(
     private val database: SingboxDatabase? = null,
     private val reconcileCommittedSelections: suspend () -> Unit = {},
     private val fallbackClient: (OkHttpClient) -> OkHttpClient? = { null },
+    private val pinnedProfileId: suspend () -> Long? = { null },
+    private val withPinnedProfile: suspend (suspend (Long?) -> Unit) -> Unit = { block ->
+        block(pinnedProfileId())
+    },
 ) {
-    private val refreshLocks = ConcurrentHashMap<Long, Mutex>()
+    private val refreshLocks = SubscriptionRefreshCoordinator()
+    private val profilePreparation = SubscriptionProfilePreparation(profileDao)
 
     suspend fun refresh(group: SubscriptionGroup, allowInsecureRetry: Boolean = false): Result<Int> =
         refreshLocked(group, allowInsecureRetry, scheduled = false)
@@ -75,14 +64,22 @@ class RawUpdater(
         requested: SubscriptionGroup,
         allowInsecureRetry: Boolean,
         scheduled: Boolean,
-    ): Result<Int> = refreshLocks.computeIfAbsent(requested.id) { Mutex() }.withLock {
+    ): Result<Int> = refreshLocks.refresh(
+        requested, scheduled, allowInsecureRetry,
+        current = { groupDao.getById(requested.id) },
+    ) { effective, waited ->
         withContext(Dispatchers.IO) {
-            reconcileSelections().exceptionOrNull()?.let { return@withContext Result.failure(it) }
-            val group = beginRefresh(requested, scheduled)
-            when {
-                group != null -> downloadAndCommit(group, allowInsecureRetry)
-                scheduled -> Result.success(0)
-                else -> Result.failure(SubscriptionRefreshStaleException())
+            val error = reconcileSelections().exceptionOrNull()
+            if (error != null) {
+                SubscriptionRefreshCoordinator.Outcome(Result.failure(error), null)
+            } else {
+                val group = beginRefresh(effective, scheduled, waited, allowInsecureRetry)
+                val result = when {
+                    group != null -> downloadAndCommit(group, allowInsecureRetry)
+                    scheduled -> Result.success(0)
+                    else -> Result.failure(SubscriptionRefreshStaleException())
+                }
+                SubscriptionRefreshCoordinator.Outcome(result, group)
             }
         }
     }
@@ -111,26 +108,10 @@ class RawUpdater(
                 "refresh response groupId=${group.id} generation=$refreshGeneration " +
                     "http=${first.code} bodyChars=${first.body.length}",
             )
-            val (response, profiles) = confirmSnapshot(group, request, allowInsecureRetry, first)
-            val subInfo = SubscriptionInfoParser.parse(response.userInfo)
-            val profilesWithStableIds = profiles
-            val currentGroup = groupDao.getById(group.id)
-                ?: group.copy(lastAttemptAt = lastAttemptAt, refreshGeneration = refreshGeneration)
-            val usedBytes = subInfo?.let { it.uploadBytes + it.downloadBytes } ?: currentGroup.bytesUsed
-            val remainingBytes = subInfo?.let {
-                maxOf(0L, it.totalBytes - it.uploadBytes - it.downloadBytes)
-            } ?: currentGroup.bytesRemaining
-            val updatedGroup = currentGroup.copy(
-                lastUpdated = System.currentTimeMillis(),
-                lastAttemptAt = lastAttemptAt,
-                lastRefreshErrorCode = null,
-                lastServerCount = profilesWithStableIds.size,
-                bytesUsed = usedBytes,
-                bytesRemaining = remainingBytes,
-                expiryDate = subInfo?.expiryTimestamp ?: currentGroup.expiryDate,
-            )
-            val committed = commitProfiles(group.id, refreshGeneration, profilesWithStableIds, updatedGroup)
-            if (!committed) {
+            val snapshot = confirmSnapshot(group, request, allowInsecureRetry, first)
+            val updatedGroup = updatedGroup(group, snapshot.response)
+            val count = commitSnapshot(group.id, refreshGeneration, snapshot, updatedGroup)
+            if (count == null) {
                 Log.i(TAG, "refresh superseded groupId=${group.id} generation=$refreshGeneration")
                 return@runCatching 0
             }
@@ -138,9 +119,9 @@ class RawUpdater(
             Log.i(
                 TAG,
                 "refresh committed groupId=${group.id} generation=$refreshGeneration " +
-                    "servers=${profilesWithStableIds.size}",
+                    "servers=$count",
             )
-            profilesWithStableIds.size
+            count
         }.recoverCatching { e ->
             throw normalizeError(e)
         }
@@ -156,18 +137,75 @@ class RawUpdater(
         return result
     }
 
+    private suspend fun updatedGroup(group: SubscriptionGroup, response: SubscriptionResponse): SubscriptionGroup {
+        val info = SubscriptionInfoParser.parse(response.userInfo)
+        val current = groupDao.getById(group.id) ?: group
+        return current.copy(
+            lastUpdated = System.currentTimeMillis(),
+            lastAttemptAt = group.lastAttemptAt,
+            lastRefreshErrorCode = null,
+            bytesUsed = info?.let { it.uploadBytes + it.downloadBytes } ?: current.bytesUsed,
+            bytesRemaining = info?.let {
+                maxOf(0L, it.totalBytes - it.uploadBytes - it.downloadBytes)
+            } ?: current.bytesRemaining,
+            expiryDate = info?.expiryTimestamp ?: current.expiryDate,
+        )
+    }
+
+    private suspend fun commitSnapshot(
+        groupId: Long,
+        generation: Long,
+        snapshot: ConfirmedSnapshot,
+        updatedGroup: SubscriptionGroup,
+    ): Int? {
+        for (attempt in 0 until 3) {
+            val referenced = if (attempt == 0) snapshot.references else referencedProfiles(groupId, pinnedProfileId())
+            val expiry = SubscriptionInfoParser.parse(snapshot.response.userInfo)?.expiryTimestamp ?: 0L
+            val profiles = if (isSubscriptionExpired(expiry, System.currentTimeMillis())) {
+                emptyList()
+            } else if (attempt == 0) {
+                snapshot.profiles
+            } else {
+                profilePreparation.retainStableIds(
+                    groupId,
+                    profilePreparation.parseProfiles(groupId, snapshot.response.body, referenced),
+                    referenced,
+                )
+            }
+            when (commitProfiles(groupId, generation, profiles, updatedGroup, referenced.map { it.id }.toSet())) {
+                CommitResult.COMMITTED -> return profiles.size
+                CommitResult.SUPERSEDED -> return null
+                CommitResult.RETRY -> Unit
+            }
+        }
+        throw IOException("Subscription references changed during refresh")
+    }
+
+    private data class ConfirmedSnapshot(
+        val response: SubscriptionResponse,
+        val profiles: List<ProxyProfile>,
+        val references: List<ProxyProfile>,
+    )
+
     private suspend fun confirmSnapshot(
         group: SubscriptionGroup,
         request: Request,
         allowInsecureRetry: Boolean,
         first: SubscriptionResponse,
-    ): Pair<SubscriptionResponse, List<ProxyProfile>> {
+    ): ConfirmedSnapshot {
+        val referenced = referencedProfiles(group.id, pinnedProfileId())
         val firstExpiry = SubscriptionInfoParser.parse(first.userInfo)?.expiryTimestamp ?: 0L
-        if (isSubscriptionExpired(firstExpiry, System.currentTimeMillis())) return first to emptyList()
-        val profiles = retainStableIds(group.id, parseProfiles(group.id, first.body))
+        if (isSubscriptionExpired(firstExpiry, System.currentTimeMillis())) {
+            return ConfirmedSnapshot(first, emptyList(), referenced)
+        }
+        val profiles = profilePreparation.retainStableIds(
+            group.id,
+            profilePreparation.parseProfiles(group.id, first.body, referenced),
+            referenced,
+        )
         val history = groupDao.getById(group.id)
         if (history == null || history.lastUpdated <= 0 || history.subscriptionUrl != group.subscriptionUrl) {
-            return first to profiles
+            return ConfirmedSnapshot(first, profiles, referenced)
         }
         val previous = profileDao.getByGroupIdLimited(group.id, MAX_PROFILES_PER_GROUP)
         val suspicious = requiresSubscriptionConfirmation(
@@ -176,12 +214,14 @@ class RawUpdater(
             false,
             false,
         )
-        if (!suspicious) return first to profiles
+        if (!suspicious) return ConfirmedSnapshot(first, profiles, referenced)
         val requestAgain = request.newBuilder().header("Cache-Control", "no-cache").build()
         val second = executeRequest(group, requestAgain, allowInsecureRetry)
         val confirmedExpiry = SubscriptionInfoParser.parse(second.userInfo)?.expiryTimestamp ?: 0L
-        if (isSubscriptionExpired(confirmedExpiry, System.currentTimeMillis())) return second to emptyList()
-        val confirmed = parseProfiles(group.id, second.body)
+        if (isSubscriptionExpired(confirmedExpiry, System.currentTimeMillis())) {
+            return ConfirmedSnapshot(second, emptyList(), referenced)
+        }
+        val confirmed = profilePreparation.parseProfiles(group.id, second.body, referenced)
         if (!isSubscriptionConfirmationAccepted(
                 profiles.map { it.confirmationConfig() },
                 confirmed.map { it.confirmationConfig() },
@@ -191,120 +231,51 @@ class RawUpdater(
         ) {
             throw IOException("Subscription confirmation did not match")
         }
-        return second to retainStableIds(group.id, confirmed)
+        return ConfirmedSnapshot(
+            second,
+            profilePreparation.retainStableIds(group.id, confirmed, referenced),
+            referenced,
+        )
     }
 
-    private fun parseProfiles(groupId: Long, body: String): List<ProxyProfile> {
-        var rejectedModern = 0
-        val parsedBeans = Base64BundleParser.parse(body) { rejectedModern++ }
-            .ifEmpty { RawShareLinksParser.parseSubscription(body) { rejectedModern++ } }
-        if (rejectedModern > 0) {
-            Log.w(TAG, "subscription rejected unsupported modern profiles count=$rejectedModern")
-        }
-        if (parsedBeans.isEmpty()) throw SubscriptionNoProfilesException()
-        logSupportDiagnostics(groupId, parsedBeans.take(MAX_PROFILES_PER_GROUP))
-        var index = 0
-        val profiles = collectSubscriptionCandidates(parsedBeans, MAX_PROFILES_PER_GROUP) { bean ->
-            if (ConfigBuilder.supportDecision(bean) !is BeanSupportDecision.Supported) {
-                return@collectSubscriptionCandidates null
-            }
-            val idx = index++
-            val profile = ProxyProfile(
-                groupId = groupId,
-                name = bean.name.ifBlank { "Server ${idx + 1}" },
-                beanBlob = KryoSerializer.serialize(bean),
-                protocolType = protocolTypeOf(bean),
-                userOrder = idx,
-            )
-            ConfigBuilder.buildSingboxConfig(bean) to profile
-        }.candidates
-        if (profiles.isEmpty()) throw SubscriptionNoProfilesException()
-        return profiles
-    }
+    private suspend fun referencedProfiles(groupId: Long, pin: Long?): List<ProxyProfile> =
+        (profileDao.getChainMembersForRefresh(groupId) +
+            listOfNotNull(pin?.let { profileDao.getById(it) }?.takeIf { it.groupId == groupId }))
+            .distinctBy { it.id }
 
-    private suspend fun retainStableIds(groupId: Long, profiles: List<ProxyProfile>): List<ProxyProfile> {
-        val existingProfiles = profileDao.getAutoCandidatesByGroupId(groupId, MAX_PROFILES_PER_GROUP)
-        val incomingBaseKeyCounts = profiles
-            .groupingBy { it.stableBaseIdentityKey() }
-            .eachCount()
-        val existingByBaseIdentity = existingProfiles
-            .groupBy { it.stableBaseIdentityKey() }
-            .mapValues { (_, matches) -> matches.toMutableList() }
-        val existingByFullIdentity = existingProfiles
-            .groupBy { it.confirmationConfigOrNull() }
-            .mapValues { (_, matches) -> matches.toMutableList() }
-        return profiles.map { profile ->
-            val baseKey = profile.stableBaseIdentityKey()
-            val useFullKey = (incomingBaseKeyCounts[baseKey] ?: 0) > 1 ||
-                ((existingByBaseIdentity[baseKey]?.size ?: 0) > 1)
-            val matched = if (useFullKey) {
-                existingByFullIdentity[profile.confirmationConfig()]?.removeFirstOrNull()
-            } else {
-                existingByBaseIdentity[baseKey]?.removeFirstOrNull()
-            }
-            if (matched != null) {
-                profile.copy(
-                    id = matched.id,
-                    latencyMs = matched.latencyMs,
-                    probeError = matched.probeError,
-                    lastProbeAt = matched.lastProbeAt,
-                )
-            } else {
-                profile
-            }
-        }
-    }
+    private enum class CommitResult { COMMITTED, SUPERSEDED, RETRY }
 
     private suspend fun commitProfiles(
         groupId: Long,
         refreshGeneration: Long,
         profilesWithStableIds: List<ProxyProfile>,
         updatedGroup: SubscriptionGroup,
-    ): Boolean {
-        return if (database != null) {
-            var didCommit = false
-            database.withTransaction {
-                val current = groupDao.getById(groupId)
-                if (current?.refreshGeneration == refreshGeneration) {
-                    profileDao.replaceSubscriptionProfiles(
-                        groupId,
-                        profilesWithStableIds,
-                    )
-                    didCommit = groupDao.commitRefresh(
+        expectedReferences: Set<Long>,
+    ): CommitResult {
+        var result = CommitResult.SUPERSEDED
+        withPinnedProfile { pin ->
+            suspend fun commit() {
+                if (groupDao.getById(groupId)?.refreshGeneration != refreshGeneration) return
+                if (referencedProfiles(groupId, pin).map { it.id }.toSet() != expectedReferences) {
+                    result = CommitResult.RETRY
+                    return
+                }
+                profileDao.replaceSubscriptionProfiles(groupId, profilesWithStableIds)
+                result = if (groupDao.commitRefresh(
                         id = groupId,
                         refreshGeneration = refreshGeneration,
                         lastUpdated = updatedGroup.lastUpdated,
                         lastAttemptAt = updatedGroup.lastAttemptAt,
                         lastRefreshErrorCode = updatedGroup.lastRefreshErrorCode,
-                        lastServerCount = updatedGroup.lastServerCount,
+                        lastServerCount = profilesWithStableIds.size,
                         bytesUsed = updatedGroup.bytesUsed,
                         bytesRemaining = updatedGroup.bytesRemaining,
                         expiryDate = updatedGroup.expiryDate,
-                    ) == 1
-                }
+                    ) == 1) CommitResult.COMMITTED else CommitResult.SUPERSEDED
             }
-            didCommit
-        } else {
-            if (groupDao.getById(groupId)?.refreshGeneration != refreshGeneration) {
-                false
-            } else {
-                profileDao.replaceSubscriptionProfiles(
-                    groupId,
-                    profilesWithStableIds,
-                )
-                groupDao.commitRefresh(
-                    id = groupId,
-                    refreshGeneration = refreshGeneration,
-                    lastUpdated = updatedGroup.lastUpdated,
-                    lastAttemptAt = updatedGroup.lastAttemptAt,
-                    lastRefreshErrorCode = updatedGroup.lastRefreshErrorCode,
-                    lastServerCount = updatedGroup.lastServerCount,
-                    bytesUsed = updatedGroup.bytesUsed,
-                    bytesRemaining = updatedGroup.bytesRemaining,
-                    expiryDate = updatedGroup.expiryDate,
-                ) == 1
-            }
+            if (database != null) database.withTransaction { commit() } else commit()
         }
+        return result
     }
 
     private suspend fun reconcileSelections(): Result<Unit> = try {
@@ -320,18 +291,29 @@ class RawUpdater(
     private suspend fun beginRefresh(
         requested: SubscriptionGroup,
         scheduled: Boolean,
+        waited: Boolean,
+        allowInsecureRetry: Boolean,
     ): SubscriptionGroup? {
         repeat(MAX_BEGIN_ATTEMPTS) {
             val current = groupDao.getById(requested.id) ?: return null
+            if (waited && allowInsecureRetry && !current.sameRefreshSource(requested)) return null
             val attemptAt = System.currentTimeMillis()
             if (scheduled && !current.shouldRunSingboxSubscriptionUpdate(attemptAt)) return null
             if (groupDao.tryBeginRefresh(current.id, current.refreshGeneration, attemptAt) == 1) {
-                val source = if (scheduled) current else requested
+                val checked = if (waited) groupDao.getById(current.id) ?: return null else current
+                if (waited &&
+                    (!checked.sameRefreshSource(current) || checked.refreshGeneration != current.refreshGeneration + 1)
+                ) return@repeat
+                val source = if (scheduled || waited) checked else requested
                 return source.copy(lastAttemptAt = attemptAt, refreshGeneration = current.refreshGeneration + 1)
             }
         }
         return null
     }
+
+    private fun SubscriptionGroup.sameRefreshSource(other: SubscriptionGroup): Boolean =
+        id == other.id && subscriptionUrl == other.subscriptionUrl &&
+            isBuiltin == other.isBuiltin && allowInsecureTls == other.allowInsecureTls
 
     private suspend fun recordRefreshFailure(
         groupId: Long,
@@ -438,57 +420,8 @@ class RawUpdater(
         const val PROTOCOL_LOCAL_PROXY = 8
 
         private const val USER_AGENT = "mihomo/1.19.23"
-        private const val MAX_PROFILES_PER_GROUP = 2_000
         private const val MAX_SUBSCRIPTION_BYTES = 16L * 1024 * 1024
         private const val MAX_BEGIN_ATTEMPTS = 8
-
-        private fun logSupportDiagnostics(groupId: Long, beans: List<AbstractBean>) {
-            val decisions = beans.map { bean ->
-                Triple(bean, 0L, ConfigBuilder.supportDecision(bean))
-            }
-            val supportedCount = decisions.count { it.third is BeanSupportDecision.Supported }
-            val rejected = decisions.mapNotNull { (bean, profileId, decision) ->
-                (decision as? BeanSupportDecision.Unsupported)?.let { RejectedBean(bean, profileId, it.error) }
-            }
-            Log.i(
-                TAG,
-                "subscription parsed groupId=$groupId parsed=${beans.size} supported=$supportedCount " +
-                    "rejected=${rejected.size} byProtocol=${rejected.groupByProtocol()} " +
-                    "byTransport=${rejected.groupByTransport()} byReason=${rejected.groupByReason()}",
-            )
-        }
-
-        private data class RejectedBean(
-            val bean: AbstractBean,
-            val profileId: Long,
-            val error: BeanSupportError,
-        )
-
-        private fun List<RejectedBean>.groupByProtocol(): String =
-            groupingBy { it.bean.protocolLabel() }.eachCount().stableDiagnosticString()
-
-        private fun List<RejectedBean>.groupByTransport(): String =
-            groupBy {
-                val standardBean = it.bean as? StandardV2RayBean
-                val raw = standardBean
-                    ?.rawTransportType
-                    ?.ifBlank { standardBean.type }
-                    .orEmpty()
-                    .let(::subscriptionTransportDiagnosticLabel)
-                val canonical = subscriptionTransportDiagnosticLabel(normalizeSingboxTransport(raw))
-                "protocol=${it.bean.protocolLabel()} raw=$raw canonical=$canonical reason=${it.error.name}"
-            }
-                .toSortedMap()
-                .entries
-                .joinToString(prefix = "{", postfix = "}") { (key, values) ->
-                    "$key count=${values.size} profileIds=${values.map { it.profileId }.filter { it != 0L }.take(3)}"
-                }
-
-        private fun List<RejectedBean>.groupByReason(): String =
-            groupingBy { it.error.name }.eachCount().stableDiagnosticString()
-
-        private fun Map<String, Int>.stableDiagnosticString(): String =
-            entries.sortedBy { it.key }.joinToString(prefix = "{", postfix = "}") { "${it.key}=${it.value}" }
 
         private fun normalizeError(e: Throwable): Throwable = when {
             e.isSubscriptionCertificateFailure() ->
@@ -623,7 +556,7 @@ private class SubscriptionHttpException(val statusCode: Int) : IOException("Subs
 
 private class SubscriptionRefreshStaleException : IOException("Subscription refresh superseded")
 
-private class SubscriptionNoProfilesException : IOException("Subscription contains no supported servers")
+internal class SubscriptionNoProfilesException : IOException("Subscription contains no supported servers")
 
 private class SubscriptionBodyTooLargeException : IOException("Subscription body too large")
 
@@ -653,125 +586,4 @@ private fun SubscriptionGroup.subscriptionTlsMode(allowInsecureRetry: Boolean): 
     isBuiltin -> "system"
     allowInsecureRetry -> "insecure-retry"
     else -> "user-ca"
-}
-
-private fun ProxyProfile.stableBaseIdentityKey(): String =
-    listOf(
-        groupId.toString(),
-        protocolType.toString(),
-        recoveredIdentityBean()
-            ?.let { "${it.serverAddress}|${it.serverPort}|${it.stableCredentialKey()}" }
-            ?: beanBlob.contentHashCode().toString(),
-    ).joinToString("|")
-
-private fun ProxyProfile.stableFullIdentityKey(): String =
-    listOf(
-        stableBaseIdentityKey(),
-        recoveredIdentityBean()
-            ?.stableRuntimeKey()
-            ?: "",
-    ).joinToString("|")
-
-private fun ProxyProfile.confirmationConfig(): String =
-    ConfigBuilder.buildSingboxConfig(requireNotNull(recoveredIdentityBean()))
-
-private fun ProxyProfile.confirmationConfigOrNull(): String? =
-    runCatching { confirmationConfig() }.getOrNull()
-
-private fun AbstractBean.stableCredentialKey(): String = when (this) {
-    is VLESSBean -> "uuid=${uuid.trim()}"
-    is VMessBean -> "uuid=${uuid.trim()}"
-    is TrojanBean -> "password=${password.trim()}"
-    is ShadowsocksBean -> "method=${method.trim()}|password=${password.trim()}"
-    is ru.ozero.singboxfmt.TuicBean -> "uuid=$uuid|password=$password"
-    is ru.ozero.singboxfmt.ModernTlsBean -> "password=$password"
-    is StandardV2RayBean -> "uuid=${uuid.trim()}"
-    else -> "blob=${listOf(serverAddress.trim(), serverPort, name.trim()).hashCode()}"
-}
-
-private fun ProxyProfile.recoveredIdentityBean(): AbstractBean? =
-    PersistedProfileRecovery.recoverIdentity(beanBlob, protocolType)
-
-private fun AbstractBean.stableRuntimeKey(): String = when (this) {
-    is ru.ozero.singboxfmt.ModernTlsBean -> ru.ozero.singboxfmt.PortableProfileJson.encode(this)
-        .getJSONObject("values").apply {
-            remove("name")
-            remove("serverAddress")
-            remove("serverPort")
-            remove("password")
-            remove("uuid")
-        }.toString()
-    is VLESSBean -> listOf(
-        standardV2RayRuntimeKey(),
-        "flow=${flow.trim()}",
-    ).joinToString("|")
-    is VMessBean -> listOf(
-        standardV2RayRuntimeKey(),
-        "alterId=$alterId",
-        "encryption=${encryption.trim()}",
-    ).joinToString("|")
-    is StandardV2RayBean -> standardV2RayRuntimeKey()
-    is ShadowsocksBean -> listOf(
-        "plugin=${plugin.trim()}",
-        "pluginOpts=${pluginOpts.trim()}",
-    ).joinToString("|")
-    else -> ""
-}
-
-internal fun stableIdentityKeysForTest(bean: AbstractBean, groupId: Long = 1L): Pair<String, String> {
-    val profile = ProxyProfile(
-        groupId = groupId,
-        name = bean.name,
-        beanBlob = KryoSerializer.serialize(bean),
-        protocolType = RawUpdater.protocolTypeOf(bean),
-    )
-    return profile.stableBaseIdentityKey() to profile.stableFullIdentityKey()
-}
-
-internal fun stableBeanKeysForTest(bean: AbstractBean): Pair<String, String> =
-    bean.stableCredentialKey() to bean.stableRuntimeKey()
-
-internal fun corruptedStableIdentityKeysForTest(blob: ByteArray, groupId: Long = 1L): Pair<String, String> {
-    val profile = ProxyProfile(
-        groupId = groupId,
-        name = "corrupted",
-        beanBlob = blob,
-        protocolType = RawUpdater.PROTOCOL_VLESS,
-    )
-    return profile.stableBaseIdentityKey() to profile.stableFullIdentityKey()
-}
-
-private fun StandardV2RayBean.standardV2RayRuntimeKey(): String {
-    val fields = listOf(
-        "type=${type.trim()}",
-        "security=${security.trim()}",
-        "sni=${sni.trim()}",
-        "host=${host.trim()}",
-        "path=${path.trim()}",
-        "grpcServiceName=${grpcServiceName.trim()}",
-        "maxEarlyData=$maxEarlyData",
-        "earlyDataHeaderName=${earlyDataHeaderName.trim()}",
-        "splithttpMode=${splithttpMode.trim()}",
-        "headerType=${headerType.trim()}",
-        "mKcpSeed=${mKcpSeed.trim()}",
-        "quicSecurity=${quicSecurity.trim()}",
-        "quicKey=${quicKey.trim()}",
-        "alpn=${alpn.trim()}",
-        "allowInsecure=$allowInsecure",
-        "utlsFingerprint=${utlsFingerprint.trim()}",
-        "realityPublicKey=${realityPublicKey.trim()}",
-        "realityShortId=${realityShortId.trim()}",
-    )
-    return if (type.trim().lowercase() in setOf("xhttp", "splithttp")) {
-        (fields + "splithttpExtra=$splithttpExtra").joinToString("") { "${it.length}:$it" }
-    } else {
-        fields.joinToString("|")
-    }
-}
-
-internal fun subscriptionTransportDiagnosticLabel(raw: String): String = when (val label = raw.trim().lowercase()) {
-    "" -> "none"
-    "tcp", "raw", "ws", "websocket", "http", "h2", "grpc", "httpupgrade",
-    "splithttp", "xhttp", "quic", "kcp", "mkcp" -> label
-    else -> "other"
 }

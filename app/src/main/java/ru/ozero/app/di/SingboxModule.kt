@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import ru.ozero.app.ui.settings.engines.singbox.SingboxProbeService
 import ru.ozero.app.vpn.singboxRuntimeFingerprint
 import ru.ozero.app.vpn.routing.AndroidSingboxRoutingAdapter
@@ -149,6 +150,12 @@ object SingboxModule {
             database = db,
             fallbackClient = { SubscriptionTrustClientFactory.forActiveProxy(it, tunnelController) },
             reconcileCommittedSelections = { reconcileSubscriptionSelection(dataStore, profileDao) },
+            pinnedProfileId = { dataStore.data.first()[SINGBOX_PINNED_PROFILE_KEY] },
+            withPinnedProfile = { block ->
+                withSingboxStorageCoordination {
+                    dataStore.edit { prefs -> block(prefs[SINGBOX_PINNED_PROFILE_KEY]) }
+                }
+            },
         )
 
     @Provides

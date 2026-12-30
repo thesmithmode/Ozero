@@ -35,6 +35,38 @@ class SingboxChainRefreshTest : SingboxBackupStoreTestFixture() {
     private val b = "vless://bbbbbbbb-2222-2222-2222-bbbbbbbbbbbb@b.example:443?security=none&type=tcp#B"
 
     @Test
+    fun addingRemovedProfileAfterRefreshKeepsExistingChain() = runBlocking {
+        val group = subscription()
+        refresh(group, a, b)
+        val (first, removed) = profiles.getByGroupId(group.id)
+        chain.addIfCurrent(first, profiles)
+        assertEquals(listOf(first.id), chain.getAll().map { it.profileId })
+
+        refresh(group, a)
+        assertNull(profiles.getById(removed.id))
+        chain.addIfCurrent(removed, profiles)
+        assertEquals(listOf(first.id), chain.getAll().map { it.profileId })
+    }
+
+    @Test
+    fun addingChangedProfileRequiresCurrentIdentityAndDoesNotDuplicate() = runBlocking {
+        val group = subscription()
+        refresh(group, a, b)
+        val (first, stale) = profiles.getByGroupId(group.id)
+        chain.addIfCurrent(first, profiles)
+
+        refresh(group, a, b.replace("type=tcp", "type=ws&path=/alternate"))
+        val current = requireNotNull(profiles.getById(stale.id))
+        assertFalse(stale.beanBlob.contentEquals(current.beanBlob))
+        chain.addIfCurrent(stale, profiles)
+        assertEquals(listOf(first.id), chain.getAll().map { it.profileId })
+
+        chain.addIfCurrent(current, profiles)
+        chain.addIfCurrent(current, profiles)
+        assertEquals(listOf(first.id, current.id), chain.getAll().map { it.profileId })
+    }
+
+    @Test
     fun missingStepBlocksTheOriginalRouteUntilItsExactServerReturns() = runBlocking {
         val group = subscription()
         refresh(group, a, b)

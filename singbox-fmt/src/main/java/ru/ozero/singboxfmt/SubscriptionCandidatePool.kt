@@ -2,6 +2,22 @@ package ru.ozero.singboxfmt
 
 data class SubscriptionCandidatePool<T>(val candidates: List<T>, val truncated: Boolean)
 
+fun <K, V> capSubscriptionCandidates(
+    candidates: List<V>,
+    limit: Int,
+    protectedKeys: Set<K>,
+    key: (V) -> K,
+): List<V> {
+    require(limit > 0)
+    if (candidates.size <= limit) return candidates
+    val keep = candidates.asSequence().map(key).filter { it in protectedKeys }.take(limit).toMutableSet()
+    for (candidate in candidates) {
+        if (keep.size >= limit) break
+        keep.add(key(candidate))
+    }
+    return candidates.filter { key(it) in keep }
+}
+
 fun isSubscriptionExpired(expirySeconds: Long, nowMillis: Long): Boolean =
     expirySeconds > 0 && expirySeconds <= nowMillis / 1_000
 

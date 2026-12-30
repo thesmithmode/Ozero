@@ -14,15 +14,17 @@ import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.entity.ProxyProfile
 
 internal suspend fun reconcileSubscriptionSelection(dataStore: DataStore<Preferences>, profileDao: ProxyProfileDao) {
-    dataStore.edit { prefs ->
-        val selected = prefs[SingboxProbeService.SELECTED_PROFILE_KEY] ?: return@edit
-        if (selected == SingboxEngine.SELECTED_AUTO) return@edit
-        val current = profileDao.getById(selected)
-        if (prefs[SINGBOX_PINNED_PROFILE_KEY] == selected) {
-            prefs.reconcilePin(profileDao, current)
-        } else if (current == null) {
-            prefs.remove(SingboxProbeService.SELECTED_PROFILE_KEY)
-            prefs.remove(SingboxProbeService.BEAN_KEY)
+    withSingboxStorageCoordination {
+        dataStore.edit { prefs ->
+            val selected = prefs[SingboxProbeService.SELECTED_PROFILE_KEY] ?: return@edit
+            if (selected == SingboxEngine.SELECTED_AUTO) return@edit
+            val current = profileDao.getById(selected)
+            if (prefs[SINGBOX_PINNED_PROFILE_KEY] == selected) {
+                prefs.reconcilePin(profileDao, current)
+            } else if (current == null) {
+                prefs.remove(SingboxProbeService.SELECTED_PROFILE_KEY)
+                prefs.remove(SingboxProbeService.BEAN_KEY)
+            }
         }
     }
 }

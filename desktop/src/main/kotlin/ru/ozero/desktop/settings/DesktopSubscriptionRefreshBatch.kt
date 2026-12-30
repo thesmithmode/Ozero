@@ -76,10 +76,13 @@ internal fun fitDesktopSubscriptionRefreshes(
     if (fits(candidates)) return candidates
     val byId = candidates.associateBy(DesktopSubscriptionGroup::id)
     val result = original.toMutableList()
-    val changes = original.indices.filter { index -> byId[original[index].id]?.let { it != original[index] } == true }
-        .sortedWith(compareBy<Int> { index ->
-            !isExpiredRefresh(original[index], byId.getValue(original[index].id))
-        }.thenBy { index -> profileBytes(byId.getValue(original[index].id)) - profileBytes(original[index]) })
+    val changes = original.indices
+        .filter { index -> byId[original[index].id]?.let { it != original[index] } == true }
+        .sortedWith(
+            compareBy<Int> { index ->
+                !isExpiredRefresh(original[index], byId.getValue(original[index].id))
+            }.thenBy { index -> profileBytes(byId.getValue(original[index].id)) - profileBytes(original[index]) },
+        )
     changes.forEach { index ->
         val old = original[index]
         val candidate = byId.getValue(old.id)
@@ -100,8 +103,10 @@ internal fun fitDesktopSubscriptionRefreshes(
 }
 
 private fun isExpiredRefresh(old: DesktopSubscriptionGroup, candidate: DesktopSubscriptionGroup): Boolean =
-    old.profiles.isNotEmpty() && candidate.profiles.isEmpty() &&
-        candidate.lastRefreshErrorCode == null && candidate.lastUpdated == candidate.lastAttemptAt &&
+    old.profiles.isNotEmpty() &&
+        candidate.profiles.isEmpty() &&
+        candidate.lastRefreshErrorCode == null &&
+        candidate.lastUpdated == candidate.lastAttemptAt &&
         isSubscriptionExpired(candidate.expiryDate, candidate.lastUpdated)
 
 private fun fitExpiredRefresh(
@@ -130,12 +135,7 @@ private fun profileBytes(group: DesktopSubscriptionGroup): Long =
 internal fun DesktopSubscriptionGroup.capSubscriptionProfiles(protectedIds: Set<String>): DesktopSubscriptionGroup {
     val limit = DesktopSubscriptionStore.MAX_PROFILES_PER_GROUP
     if (profiles.size <= limit) return this
-    val keep = profiles.asSequence().filter { it.id in protectedIds }.take(limit).map { it.id }.toMutableSet()
-    for (profile in profiles) {
-        if (keep.size >= limit) break
-        keep.add(profile.id)
-    }
-    return copy(profiles = profiles.filter { it.id in keep })
+    return copy(profiles = ru.ozero.singboxfmt.capSubscriptionCandidates(profiles, limit, protectedIds) { it.id })
 }
 
 /** Retain only labels for saved hops. A label never supplies a connection or a replacement ID. */

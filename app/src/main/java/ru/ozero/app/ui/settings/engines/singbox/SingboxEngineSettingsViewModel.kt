@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ru.ozero.app.di.AndroidCyberportalCatalog
 import ru.ozero.app.di.bundledSingboxGroups
+import ru.ozero.app.di.withSingboxStorageCoordination
 import ru.ozero.app.ui.settings.engines.singboxMoveChain
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.PersistentLoggers
@@ -262,27 +263,31 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     fun onPinProfile(profile: ProxyProfile) {
         viewModelScope.launch {
             val identity = profile.singboxPinIdentity() ?: return@launch
-            dataStore.edit { prefs ->
-                val current = profileDao.getById(profile.id) ?: return@edit
-                if (current.singboxPinIdentity() != identity) return@edit
-                prefs[SingboxProbeService.SELECTED_PROFILE_KEY] = profile.id
-                prefs[SINGBOX_PINNED_PROFILE_KEY] = profile.id
-                prefs[SINGBOX_PIN_IDENTITY_KEY] = identity
-                prefs[SingboxProbeService.BEAN_KEY] = current.beanBlob
+            withSingboxStorageCoordination {
+                dataStore.edit { prefs ->
+                    val current = profileDao.getById(profile.id) ?: return@edit
+                    if (current.singboxPinIdentity() != identity) return@edit
+                    prefs[SingboxProbeService.SELECTED_PROFILE_KEY] = profile.id
+                    prefs[SINGBOX_PINNED_PROFILE_KEY] = profile.id
+                    prefs[SINGBOX_PIN_IDENTITY_KEY] = identity
+                    prefs[SingboxProbeService.BEAN_KEY] = current.beanBlob
+                }
             }
         }
     }
 
     fun onUnpinProfile(profileId: Long) {
         viewModelScope.launch {
-            dataStore.edit { prefs ->
-                if (prefs[SINGBOX_PINNED_PROFILE_KEY] != profileId) return@edit
-                val selected = prefs[SingboxProbeService.SELECTED_PROFILE_KEY]
-                if (selected == profileId && !prefs.matchesSingboxPin(profileDao.getById(profileId))) {
-                    prefs.remove(SingboxProbeService.SELECTED_PROFILE_KEY)
-                    prefs.remove(SingboxProbeService.BEAN_KEY)
+            withSingboxStorageCoordination {
+                dataStore.edit { prefs ->
+                    if (prefs[SINGBOX_PINNED_PROFILE_KEY] != profileId) return@edit
+                    val selected = prefs[SingboxProbeService.SELECTED_PROFILE_KEY]
+                    if (selected == profileId && !prefs.matchesSingboxPin(profileDao.getById(profileId))) {
+                        prefs.remove(SingboxProbeService.SELECTED_PROFILE_KEY)
+                        prefs.remove(SingboxProbeService.BEAN_KEY)
+                    }
+                    prefs.clearPin()
                 }
-                prefs.clearPin()
             }
         }
     }
@@ -311,9 +316,8 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     fun onChainProfileAdd(profile: ProxyProfile) {
         if (!profile.isChainEligible()) return
         viewModelScope.launch {
-            val current = proxyChainDao.getAll().map { it.profileId }
-            if (profile.id !in current) {
-                proxyChainDao.replace(current + profile.id)
+            withSingboxStorageCoordination {
+                proxyChainDao.addIfCurrent(profile, profileDao)
             }
         }
     }
