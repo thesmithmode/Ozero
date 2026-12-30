@@ -6,9 +6,7 @@ import android.content.res.AssetManager;
 import android.os.Build;
 import java.io.File;
 import java.io.FileOutputStream;
-import java.io.FilterInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.util.HexFormat;
@@ -24,15 +22,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
-import org.robolectric.annotation.Implementation;
-import org.robolectric.annotation.Implements;
-import org.robolectric.annotation.RealObject;
-import org.robolectric.shadow.api.Shadow;
-import org.robolectric.shadows.ShadowArscAssetManager14;
 import org.robolectric.shadows.ShadowBuild;
-import org.robolectric.util.reflector.Direct;
-import org.robolectric.util.reflector.ForType;
-import static org.robolectric.util.reflector.Reflector.reflector;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
@@ -130,7 +120,7 @@ public class GfVpnBundledSdkArchiveTest {
         assertEquals(0, usable.list().length);
     }
 
-    @Test @Config(shadows = StreamingAssets.class)
+    @Test
     public void pinnedArchivePublishesReadOnlyFilesReusesCacheAndRejectsBlockedCodeCache() throws Exception {
         AssetManager assets = pinnedAssets();
         Context isolated = new ContextWrapper(RuntimeEnvironment.getApplication()) {
@@ -173,7 +163,7 @@ public class GfVpnBundledSdkArchiveTest {
         assertTrue(abandoned.isDirectory());
     }
 
-    @Test @Config(shadows = StreamingAssets.class)
+    @Test
     public void racingPublicationPreservesExistingTargetAndRemovesItsOwnStage() throws Exception {
         AssetManager assets = pinnedAssets();
         File target = new File(files, DIRECTORY);
@@ -213,47 +203,25 @@ public class GfVpnBundledSdkArchiveTest {
         }
         assertEquals("5ea19579e5eb0e4e0240f9977bff5e87ebf3c804c8cfc547109326cce04abd03",
             HexFormat.of().formatHex(digest.digest()));
-        try (ZipFile bundle = new ZipFile(source)) {
+        File apk = folder.newFile();
+        try (ZipFile bundle = new ZipFile(source);
+             ZipOutputStream output = new ZipOutputStream(new FileOutputStream(apk))) {
             for (String name : new String[]{"classes.dex", "libgojni.so"}) {
-                assertTrue("Missing pinned entry: " + name, bundle.getEntry(name) != null);
+                ZipEntry inputEntry = bundle.getEntry(name);
+                assertTrue("Missing pinned entry: " + name, inputEntry != null);
+                ZipEntry assetEntry = new ZipEntry("assets/gfvpn-sdk/" + name);
+                assetEntry.setMethod(ZipEntry.STORED);
+                assetEntry.setSize(inputEntry.getSize());
+                assetEntry.setCompressedSize(inputEntry.getSize());
+                assetEntry.setCrc(inputEntry.getCrc());
+                output.putNextEntry(assetEntry);
+                try (java.io.InputStream input = bundle.getInputStream(inputEntry)) {
+                    input.transferTo(output);
+                }
+                output.closeEntry();
             }
         }
-        AssetManager assets = AssetManager.class.getDeclaredConstructor().newInstance();
-        ((StreamingAssets) Shadow.extract(assets)).source = source;
-        return assets;
-    }
-
-    @Implements(AssetManager.class)
-    public static class StreamingAssets extends ShadowArscAssetManager14 {
-        @RealObject private AssetManager assets;
-        private File source;
-
-        @Implementation protected InputStream open(String name) throws IOException {
-            if (source == null || !name.startsWith("gfvpn-sdk/")) {
-                return reflector(AssetManagerDirect.class, assets).open(name);
-            }
-            ZipFile zip = new ZipFile(source);
-            ZipEntry entry = zip.getEntry(name.substring("gfvpn-sdk/".length()));
-            if (entry == null) {
-                zip.close();
-                throw new java.io.FileNotFoundException(name);
-            }
-            try {
-                return new FilterInputStream(zip.getInputStream(entry)) {
-                    @Override public void close() throws IOException {
-                        try { super.close(); } finally { zip.close(); }
-                    }
-                };
-            } catch (IOException | RuntimeException e) {
-                zip.close();
-                throw e;
-            }
-        }
-    }
-
-    @ForType(AssetManager.class)
-    interface AssetManagerDirect {
-        @Direct InputStream open(String name) throws IOException;
+        return mount(apk);
     }
 
     private static String failure(Context context) {

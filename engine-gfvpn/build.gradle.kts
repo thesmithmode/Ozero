@@ -33,6 +33,8 @@ val prepareRobolectricPlatforms by tasks.registering(Copy::class) {
 // A file collection tracks both archive content and absence without requiring a placeholder.
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
     dependsOn(prepareRobolectricPlatforms)
+    // Robolectric maps the real SDK assets into heap, including the 75 MiB library.
+    if (!unitTestsOnly || sdkArchive.isFile) maxHeapSize = "1536m"
     systemProperty("robolectric.offline", "true")
     systemProperty("robolectric.dependency.dir", layout.buildDirectory.dir("robolectric-runtime-deps").get().asFile)
     systemProperty("ozero.gfvpn.sdkArchive", sdkArchive.absolutePath)
