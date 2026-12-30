@@ -107,32 +107,36 @@ internal fun FptnTokenCard(
                 Text(labels.edit)
             }
         }
-        val botHint = labels.botHint
-        val linkSpan = SpanStyle(
-            color = MaterialTheme.colorScheme.primary,
-            textDecoration = TextDecoration.Underline,
-        )
-        Text(
-            text = buildAnnotatedString {
-                val linkText = "t.me/fptn_bot"
-                val idx = botHint.indexOf(linkText)
-                if (idx >= 0) {
-                    append(botHint.substring(0, idx))
-                    withStyle(linkSpan) { append(linkText) }
-                    if (idx + linkText.length < botHint.length) {
-                        append(botHint.substring(idx + linkText.length))
-                    }
-                } else {
-                    withStyle(linkSpan) { append(botHint) }
-                }
-            },
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier
-                .padding(top = 4.dp)
-                .clickable { uriHandler.openUri(FptnLinks.BOT) }
-                .testTag("fptn_bot_hint"),
-        )
+        FptnBotHint(labels.botHint) { uriHandler.openUri(FptnLinks.BOT) }
     }
+}
+
+@Composable
+private fun FptnBotHint(botHint: String, onClick: () -> Unit) {
+    val linkSpan = SpanStyle(
+        color = MaterialTheme.colorScheme.primary,
+        textDecoration = TextDecoration.Underline,
+    )
+    Text(
+        text = buildAnnotatedString {
+            val linkText = "t.me/fptn_bot"
+            val idx = botHint.indexOf(linkText)
+            if (idx >= 0) {
+                append(botHint.substring(0, idx))
+                withStyle(linkSpan) { append(linkText) }
+                if (idx + linkText.length < botHint.length) {
+                    append(botHint.substring(idx + linkText.length))
+                }
+            } else {
+                withStyle(linkSpan) { append(botHint) }
+            }
+        },
+        style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier
+            .padding(top = 4.dp)
+            .clickable { onClick() }
+            .testTag("fptn_bot_hint"),
+    )
 }
 
 @Composable

@@ -96,15 +96,7 @@ internal fun SingboxAdvancedScreen(
         SingboxAdvancedContent(
             modifier = Modifier.padding(padding),
             sort = {
-                Text(labels.sort, style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.height(4.dp))
-                listOf(false to labels.latency, true to labels.name).forEach { (byName, label) ->
-                    SingboxSortChoice(
-                        label, state.sortByName == byName, state.canEdit,
-                        Modifier.testTag("singbox-sort-" + if (byName) "name" else "latency")
-                            .clickable(enabled = state.canEdit) { onSort(byName) },
-                    )
-                }
+                SingboxAdvancedSort(state, labels, onSort)
             },
             dns = {
                 SingboxAdvancedDnsSection(
@@ -122,42 +114,71 @@ internal fun SingboxAdvancedScreen(
                 )
             },
             actions = {
-                Text(labels.actions, style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = onPing,
-                    enabled = state.canPing,
-                    modifier = Modifier.fillMaxWidth().testTag("singbox_adv_ping_all"),
-                ) { Text(labels.ping) }
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = onRefresh, enabled = state.canRefresh,
-                    modifier = Modifier.fillMaxWidth().testTag("singbox_adv_refresh_all"),
-                ) { Text(labels.refresh) }
+                SingboxAdvancedButtons(state, labels, onPing, onRefresh)
             },
             subscriptions = {
-                Text(labels.subscriptions, style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    labels.restoreHint, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = { showRestore = true }, enabled = state.canRestore && !state.restoring,
-                    modifier = Modifier.fillMaxWidth().testTag("singbox_restore_defaults_button"),
-                ) {
-                    if (state.restoring) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp), strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text(labels.restore)
-                }
+                SingboxAdvancedSubscriptions(state, labels) { showRestore = true }
             },
         )
+    }
+}
+
+@Composable
+private fun SingboxAdvancedSort(
+    state: SingboxAdvancedState, labels: SingboxAdvancedLabels, onSort: (Boolean) -> Unit,
+) {
+    Text(labels.sort, style = MaterialTheme.typography.labelLarge)
+    Spacer(Modifier.height(4.dp))
+    listOf(false to labels.latency, true to labels.name).forEach { (byName, label) ->
+        SingboxSortChoice(
+            label, state.sortByName == byName, state.canEdit,
+            Modifier.testTag("singbox-sort-" + if (byName) "name" else "latency")
+                .clickable(enabled = state.canEdit) { onSort(byName) },
+        )
+    }
+}
+
+@Composable
+private fun SingboxAdvancedButtons(
+    state: SingboxAdvancedState, labels: SingboxAdvancedLabels, onPing: () -> Unit, onRefresh: () -> Unit,
+) {
+    Text(labels.actions, style = MaterialTheme.typography.labelLarge)
+    Spacer(Modifier.height(8.dp))
+    Button(
+        onClick = onPing,
+        enabled = state.canPing,
+        modifier = Modifier.fillMaxWidth().testTag("singbox_adv_ping_all"),
+    ) { Text(labels.ping) }
+    Spacer(Modifier.height(8.dp))
+    Button(
+        onClick = onRefresh, enabled = state.canRefresh,
+        modifier = Modifier.fillMaxWidth().testTag("singbox_adv_refresh_all"),
+    ) { Text(labels.refresh) }
+}
+
+@Composable
+private fun SingboxAdvancedSubscriptions(
+    state: SingboxAdvancedState, labels: SingboxAdvancedLabels, onShowRestore: () -> Unit,
+) {
+    Text(labels.subscriptions, style = MaterialTheme.typography.labelLarge)
+    Spacer(Modifier.height(4.dp))
+    Text(
+        labels.restoreHint, style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(Modifier.height(8.dp))
+    Button(
+        onClick = onShowRestore, enabled = state.canRestore && !state.restoring,
+        modifier = Modifier.fillMaxWidth().testTag("singbox_restore_defaults_button"),
+    ) {
+        if (state.restoring) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp), strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.onPrimary,
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(labels.restore)
     }
 }
 

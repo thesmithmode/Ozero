@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -50,6 +51,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.theme.OzeroPalette
 
@@ -139,24 +141,9 @@ fun <P : Enum<P>, S> SharedTrafficStatsScreen(
             state = listState,
         ) {
             item { StatsPeriods(periodLabels.keys.toList(), period, onPeriod) { periodLabels.getValue(it) } }
-            if (engines.size > 1 || selectedEngines.isNotEmpty()) {
-                item {
-                    StatsEngineFilterRow(
-                        engines + selectedEngines.filterNot { it in engines }, selectedEngines, onEngine,
-                        onClearEngines, labels.clearFilter, colorForEngine,
-                    )
-                }
-            }
+            trafficEngineFilterItems(engines, selectedEngines, onEngine, onClearEngines, labels.clearFilter, colorForEngine)
             item { StatsSummary(received, sent, sessionCountText) }
-            if (chart != null && chart.bucketCount >= 2) {
-                item { StatsTrafficChart(chart, Modifier.fillMaxWidth().height(chartHeight).testTag(chartTag)) }
-                item {
-                    StatsChartLegend(
-                        chart.lines.keys.filter { it != "__all__" }.sorted(), chart.lines.size > 2,
-                        labels.allEngines, OzeroPalette.Text, OzeroPalette.Text2, colorForEngine,
-                    )
-                }
-            }
+            trafficChartItems(chart, chartHeight, chartTag, labels.allEngines, colorForEngine)
             if (engineSummaries.size > 1) {
                 item { TrafficEngineBreakdown(engineSummaries, colorForEngine) }
             }
@@ -174,6 +161,35 @@ fun <P : Enum<P>, S> SharedTrafficStatsScreen(
                 }
             }
             item { Spacer(Modifier.height(16.dp)) }
+        }
+    }
+}
+
+private fun LazyListScope.trafficEngineFilterItems(
+    engines: List<String>, selectedEngines: Set<String>, onEngine: (String) -> Unit,
+    onClearEngines: () -> Unit, clearFilter: String, colorForEngine: (String) -> Color,
+) {
+    if (engines.size > 1 || selectedEngines.isNotEmpty()) {
+        item {
+            StatsEngineFilterRow(
+                engines + selectedEngines.filterNot { it in engines }, selectedEngines, onEngine,
+                onClearEngines, clearFilter, colorForEngine,
+            )
+        }
+    }
+}
+
+private fun LazyListScope.trafficChartItems(
+    chart: StatsChartData?, chartHeight: Dp, chartTag: String, allEngines: String,
+    colorForEngine: (String) -> Color,
+) {
+    if (chart != null && chart.bucketCount >= 2) {
+        item { StatsTrafficChart(chart, Modifier.fillMaxWidth().height(chartHeight).testTag(chartTag)) }
+        item {
+            StatsChartLegend(
+                chart.lines.keys.filter { it != "__all__" }.sorted(), chart.lines.size > 2,
+                allEngines, OzeroPalette.Text, OzeroPalette.Text2, colorForEngine,
+            )
         }
     }
 }

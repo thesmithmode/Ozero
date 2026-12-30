@@ -74,15 +74,7 @@ internal fun SingboxMainScreen(
     }
     extraDialogs()
     Scaffold(modifier = modifier, topBar = {
-        TopAppBar(title = {
-            Text(AnnotatedString(labels.title), modifier = Modifier.testTag("singbox_title"))
-        }, navigationIcon = {
-            IconButton(onClick = actions.back, modifier = Modifier.testTag("singbox_back_button")) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-            }
-        }, actions = {
-            SingboxMainTopActions(state, labels, actions) { confirmProbe = true }
-        })
+        SingboxMainTopBar(state, labels, actions) { confirmProbe = true }
     }, snackbarHost = { SnackbarHost(snackbarHostState) }) { padding ->
         SingboxSettingsContent(
             modifier = (state.listTag?.let { Modifier.testTag(it) } ?: Modifier)
@@ -128,6 +120,22 @@ internal fun SingboxMainScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SingboxMainTopBar(
+    state: SingboxMainState, labels: SingboxMainLabels, actions: SingboxMainActions, onProbe: () -> Unit,
+) {
+    TopAppBar(title = {
+        Text(AnnotatedString(labels.title), modifier = Modifier.testTag("singbox_title"))
+    }, navigationIcon = {
+        IconButton(onClick = actions.back, modifier = Modifier.testTag("singbox_back_button")) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+        }
+    }, actions = {
+        SingboxMainTopActions(state, labels, actions, onProbe)
+    })
+}
+
 @Suppress("CognitiveComplexMethod", "NestedBlockDepth")
 @Composable
 private fun SingboxMainGroupItem(
@@ -140,29 +148,7 @@ private fun SingboxMainGroupItem(
             modifier = (group.toggleTag?.let { Modifier.testTag(it) } ?: Modifier)
                 .clickable(enabled = group.toggleEnabled) { actions.toggleGroup(group.id) },
         ) {
-            if (group.refreshing || group.pinging) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                if (!group.refreshing || canCancelRefresh) {
-                    IconButton(
-                        onClick = if (group.refreshing) actions.cancelRefresh else actions.cancelPing,
-                        modifier = Modifier.size(36.dp).testTag("singbox-group-cancel-${group.id}"),
-                    ) {
-                        Icon(Icons.Default.Close, contentDescription = null)
-                    }
-                }
-            } else {
-                TextButton(onClick = { actions.pingGroup(group.id) }, enabled = group.pingEnabled) {
-                    Text(labels.ping, style = MaterialTheme.typography.labelSmall)
-                }
-                if (group.hasRefreshSource) {
-                    IconButton(
-                        onClick = { actions.refreshGroup(group.id) }, enabled = group.refreshEnabled,
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = labels.refresh)
-                    }
-                }
-            }
+            SingboxMainGroupRefresh(group, labels, actions, canCancelRefresh)
             IconButton(
                 onClick = onDelete, enabled = group.deleteEnabled,
                 modifier = Modifier.size(36.dp).testTag("singbox_delete_group_${group.id}"),
@@ -180,21 +166,57 @@ private fun SingboxMainGroupItem(
             RadioButton(selected = group.autoSelected, onClick = null, enabled = group.policyEnabled)
             Text(labels.groupAuto)
         }
-        if (group.expanded) {
-            group.error?.let { error ->
-                Text(
-                    error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(start = 28.dp, bottom = 8.dp),
-                )
+        SingboxMainGroupProfiles(group, labels, actions, renderProfiles)
+    }
+}
+
+@Composable
+private fun SingboxMainGroupRefresh(
+    group: SingboxMainGroup, labels: SingboxMainLabels, actions: SingboxMainActions, canCancelRefresh: Boolean,
+) {
+    if (group.refreshing || group.pinging) {
+        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+        if (!group.refreshing || canCancelRefresh) {
+            IconButton(
+                onClick = if (group.refreshing) actions.cancelRefresh else actions.cancelPing,
+                modifier = Modifier.size(36.dp).testTag("singbox-group-cancel-${group.id}"),
+            ) {
+                Icon(Icons.Default.Close, contentDescription = null)
             }
-            if (group.profiles.isEmpty() && !group.refreshing && group.error == null) {
-                Text(
-                    labels.noProfiles, style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(start = 28.dp, bottom = 8.dp),
-                )
-            } else if (renderProfiles) {
-                group.profiles.forEach { profile -> SingboxMainProfileItem(profile, labels, actions) }
+        }
+    } else {
+        TextButton(onClick = { actions.pingGroup(group.id) }, enabled = group.pingEnabled) {
+            Text(labels.ping, style = MaterialTheme.typography.labelSmall)
+        }
+        if (group.hasRefreshSource) {
+            IconButton(
+                onClick = { actions.refreshGroup(group.id) }, enabled = group.refreshEnabled,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = labels.refresh)
             }
+        }
+    }
+}
+
+@Composable
+private fun SingboxMainGroupProfiles(
+    group: SingboxMainGroup, labels: SingboxMainLabels, actions: SingboxMainActions, renderProfiles: Boolean,
+) {
+    if (group.expanded) {
+        group.error?.let { error ->
+            Text(
+                error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(start = 28.dp, bottom = 8.dp),
+            )
+        }
+        if (group.profiles.isEmpty() && !group.refreshing && group.error == null) {
+            Text(
+                labels.noProfiles, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(start = 28.dp, bottom = 8.dp),
+            )
+        } else if (renderProfiles) {
+            group.profiles.forEach { profile -> SingboxMainProfileItem(profile, labels, actions) }
         }
     }
 }

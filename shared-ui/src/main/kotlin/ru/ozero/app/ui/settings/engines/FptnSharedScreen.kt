@@ -114,27 +114,32 @@ internal fun FptnSharedScreen(
         }
         if (serversOpen && state.serverEnabled && state.hasToken) {
             ModalBottomSheet(onDismissRequest = { serversOpen = false }, sheetState = serverSheetState) {
-                FptnServerChoices(
-                    autoLabel = state.autoLabel, autoSelected = state.autoSelected,
-                    onAutoSelect = actions.onAutoSelect?.let { action ->
-                        {
-                            action()
-                            serversOpen = false
-                        }
-                    },
-                    servers = state.servers.map { server ->
-                        server.copy(
-                            onSelect = {
-                                server.onSelect()
-                                serversOpen = false
-                            },
-                        )
-                    },
-                )
+                FptnServerSheetChoices(state, actions) { serversOpen = false }
                 Spacer(Modifier.height(24.dp))
             }
         }
     }
+}
+
+@Composable
+private fun FptnServerSheetChoices(state: FptnScreenState, actions: FptnScreenActions, onClose: () -> Unit) {
+    FptnServerChoices(
+        autoLabel = state.autoLabel, autoSelected = state.autoSelected,
+        onAutoSelect = actions.onAutoSelect?.let { action ->
+            {
+                action()
+                onClose()
+            }
+        },
+        servers = state.servers.map { server ->
+            server.copy(
+                onSelect = {
+                    server.onSelect()
+                    onClose()
+                },
+            )
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

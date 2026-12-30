@@ -20,14 +20,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.ozero.app.ui.MainScreenTestTags
@@ -232,30 +235,7 @@ private fun LiveTrafficChart(
                     .fillMaxHeight()
                     .testTag(MainScreenTestTags.TRAFFIC_CHART_PLOT),
             ) {
-                val w = size.width
-                val h = size.height
-                val linePx = with(density) { 1.dp.toPx() }
-                val gridDivs = 4
-                for (i in 1 until gridDivs) {
-                    val y = h * i / gridDivs
-                    drawLine(gridColor, Offset(0f, y), Offset(w, y), linePx)
-                }
-                val timeDivs = 4
-                for (i in 1 until timeDivs) {
-                    val x = w * i / timeDivs
-                    drawLine(gridColor, Offset(x, 0f), Offset(x, h), linePx)
-                }
-                drawRect(borderColor, style = Stroke(width = linePx))
-                if (!dataAvailable || history.size < 2 || niceMax <= 0f) return@Canvas
-                val step = w / (history.size - 1)
-                val curvePx = with(density) { 2.dp.toPx() }
-                val stroke = Stroke(width = curvePx, cap = StrokeCap.Butt, join = StrokeJoin.Miter)
-                val pathRx = Path()
-                pathRx.addPolyline(history.map { it.first }, step, h, niceMax)
-                drawPath(pathRx, colorRx, style = stroke)
-                val pathTx = Path()
-                pathTx.addPolyline(history.map { it.second }, step, h, niceMax)
-                drawPath(pathTx, colorTx, style = stroke)
+                drawTrafficPlot(history, niceMax, dataAvailable, density, gridColor, borderColor, colorRx, colorTx)
             }
         }
         val timeLabels = if (compact || largeText) {
@@ -285,6 +265,36 @@ private fun LiveTrafficChart(
             }
         }
     }
+}
+
+private fun DrawScope.drawTrafficPlot(
+    history: List<Pair<Float, Float>>, niceMax: Float, dataAvailable: Boolean, density: Density,
+    gridColor: Color, borderColor: Color, colorRx: Color, colorTx: Color,
+) {
+    val w = size.width
+    val h = size.height
+    val linePx = with(density) { 1.dp.toPx() }
+    val gridDivs = 4
+    for (i in 1 until gridDivs) {
+        val y = h * i / gridDivs
+        drawLine(gridColor, Offset(0f, y), Offset(w, y), linePx)
+    }
+    val timeDivs = 4
+    for (i in 1 until timeDivs) {
+        val x = w * i / timeDivs
+        drawLine(gridColor, Offset(x, 0f), Offset(x, h), linePx)
+    }
+    drawRect(borderColor, style = Stroke(width = linePx))
+    if (!dataAvailable || history.size < 2 || niceMax <= 0f) return
+    val step = w / (history.size - 1)
+    val curvePx = with(density) { 2.dp.toPx() }
+    val stroke = Stroke(width = curvePx, cap = StrokeCap.Butt, join = StrokeJoin.Miter)
+    val pathRx = Path()
+    pathRx.addPolyline(history.map { it.first }, step, h, niceMax)
+    drawPath(pathRx, colorRx, style = stroke)
+    val pathTx = Path()
+    pathTx.addPolyline(history.map { it.second }, step, h, niceMax)
+    drawPath(pathTx, colorTx, style = stroke)
 }
 
 internal fun chartTimeAgo(seconds: Int): String = when {
