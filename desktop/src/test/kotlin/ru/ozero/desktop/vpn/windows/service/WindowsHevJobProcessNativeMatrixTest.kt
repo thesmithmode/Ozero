@@ -419,16 +419,7 @@ class WindowsHevJobProcessNativeMatrixTest {
             "CreatePipe" -> createPipe(name, arguments)
             "CreateProcessW" -> createProcess(name, arguments)
             "ResumeThread" -> if (failAt == name) -1 else 1
-            "TerminateJobObject" -> {
-                terminateJobCalls++
-                if (terminateJobResult != 0) exitCode = 0
-                terminateJobResult
-            }
-            "TerminateProcess" -> {
-                terminateProcessCalls++
-                exitCode = 0
-                1
-            }
+            "TerminateJobObject", "TerminateProcess" -> terminate(name)
             "WaitForSingleObject" -> {
                 lastWaitTimeout = arguments[1] as Int
                 waitResult
@@ -438,13 +429,26 @@ class WindowsHevJobProcessNativeMatrixTest {
                 exitQueryResult
             }
             "ReadFile" -> readFile(arguments)
-            "CloseHandle" -> {
-                val handle = Pointer.nativeValue(arguments[0] as Pointer)
-                closedHandles += handle
-                if (blockReadUntilOutputClosed && handle == READ_HANDLE.value) releaseRead.countDown()
-                1
-            }
+            "CloseHandle" -> closeHandle(arguments)
             else -> error("Unexpected function call $name")
+        }
+
+        private fun terminate(name: String): Int {
+            if (name == "TerminateJobObject") {
+                terminateJobCalls++
+                if (terminateJobResult != 0) exitCode = 0
+                return terminateJobResult
+            }
+            terminateProcessCalls++
+            exitCode = 0
+            return 1
+        }
+
+        private fun closeHandle(arguments: Array<out Any?>): Int {
+            val handle = Pointer.nativeValue(arguments[0] as Pointer)
+            closedHandles += handle
+            if (blockReadUntilOutputClosed && handle == READ_HANDLE.value) releaseRead.countDown()
+            return 1
         }
 
         private fun createPipe(name: String, arguments: Array<out Any?>): Int {

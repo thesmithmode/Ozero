@@ -127,18 +127,7 @@ class WindowsHevTunnelServiceBackendResourceMatrixTest {
         )
 
         try {
-            // A live process is returned and its owned runtime tree is removed on close.
-            queuedProcesses.add(FakeHevProcess())
-            val liveRequest = startRequest()
-            val live = backend.start(liveRequest)
-            val liveDirectory = root.resolve(liveRequest.leaseId.toString())
-            assertTrue(live.isAlive())
-            assertFalse(live.awaitExit(100L))
-            assertNull(live.exitCodeOrNull())
-            assertEquals("", live.diagnosticTail())
-            live.close()
-            assertTrue(handles[0].closed)
-            assertFalse(Files.exists(liveDirectory))
+            verifyLiveProcess(backend, root, queuedProcesses, handles)
 
             // An immediate native exit reports the exit code and diagnostic tail, then cleans up.
             val exitedRequest = startRequest()
@@ -176,6 +165,26 @@ class WindowsHevTunnelServiceBackendResourceMatrixTest {
             Files.newDirectoryStream(root).use { entries -> entries.forEach { Files.deleteIfExists(it) } }
             Files.deleteIfExists(root)
         }
+    }
+
+    private fun verifyLiveProcess(
+        backend: WindowsHevTunnelServiceBackend,
+        root: Path,
+        queuedProcesses: java.util.ArrayDeque<FakeHevProcess>,
+        handles: List<FakeHevProcess>,
+    ) {
+        // A live process is returned and its owned runtime tree is removed on close.
+        queuedProcesses.add(FakeHevProcess())
+        val liveRequest = startRequest()
+        val live = backend.start(liveRequest)
+        val liveDirectory = root.resolve(liveRequest.leaseId.toString())
+        assertTrue(live.isAlive())
+        assertFalse(live.awaitExit(100L))
+        assertNull(live.exitCodeOrNull())
+        assertEquals("", live.diagnosticTail())
+        live.close()
+        assertTrue(handles[0].closed)
+        assertFalse(Files.exists(liveDirectory))
     }
 
     private fun verifyResourceIdentityFailure(runtime: HevRuntimeIdentity, root: Path) {
