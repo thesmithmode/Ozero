@@ -115,6 +115,32 @@ class SingboxDatabaseMigrationMatrixTest {
     }
 
     @Test
+    fun `versions five and six preserve existing fields during migration`() = runBlocking {
+        val name = databaseNames.last()
+        for ((version, expectedGeneration) in listOf(5 to 0L, 6 to 17L)) {
+            context.deleteDatabase(name)
+            createLegacyDatabase(name, version)
+            context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use {
+                it.execSQL("UPDATE subscription_groups SET allowInsecureTls = 1")
+                if (version >= 6) it.execSQL("UPDATE subscription_groups SET refreshGeneration = 17")
+            }
+            val database = open(name)
+            try {
+                val group = database.subscriptionGroupDao().getById(1)!!
+                assertTrue(group.allowInsecureTls)
+                assertEquals(expectedGeneration, group.refreshGeneration)
+                assertEquals("preserved profile", database.proxyProfileDao().getById(41)?.name)
+                assertEquals(
+                    listOf(ProxyChainStep(id = 9, profileId = 41, userOrder = 2)),
+                    database.proxyChainDao().getAll(),
+                )
+            } finally {
+                database.close()
+            }
+        }
+    }
+
+    @Test
     fun `migration rejects unexpected columns in each persisted table`() {
         val name = databaseNames.last()
         for (table in listOf("subscription_groups", "proxy_profiles", "proxy_chain_steps", "restore_commit")) {
@@ -212,7 +238,6 @@ class SingboxDatabaseMigrationMatrixTest {
 
     private fun createLegacyDatabase(name: String, version: Int) {
         val oldSchemaHasRefreshStatus = version >= 4
-        val oldSchemaHasProbeFields = version >= 3
         val oldSchemaHasChainSteps = version >= 2
         context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { database ->
             val groupColumns = buildList {
@@ -266,32 +291,7 @@ class SingboxDatabaseMigrationMatrixTest {
                 )
             }
 
-            val profileColumns = buildList {
-                add("id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL")
-                add("groupId INTEGER NOT NULL")
-                add("name TEXT NOT NULL")
-                add("beanBlob BLOB NOT NULL")
-                add("protocolType INTEGER NOT NULL")
-                add("userOrder INTEGER NOT NULL")
-                add("latencyMs INTEGER NOT NULL")
-                if (oldSchemaHasProbeFields) {
-                    add("probeError TEXT")
-                    add("lastProbeAt INTEGER NOT NULL DEFAULT 0")
-                }
-                add("FOREIGN KEY(groupId) REFERENCES subscription_groups(id) ON UPDATE NO ACTION ON DELETE CASCADE")
-            }
-            database.execSQL("CREATE TABLE proxy_profiles (${profileColumns.joinToString()})")
-            database.execSQL("CREATE INDEX index_proxy_profiles_groupId ON proxy_profiles(groupId)")
-            database.execSQL(
-                """INSERT INTO proxy_profiles (
-                    id, groupId, name, beanBlob, protocolType, userOrder, latencyMs
-                    ${if (oldSchemaHasProbeFields) ", probeError, lastProbeAt" else ""}
-                ) VALUES (
-                    41, 1, 'preserved profile', X'020406', 7, 8, 9
-                    ${if (oldSchemaHasProbeFields) ", 'timeout', 1234" else ""}
-                )
-                """.trimIndent(),
-            )
+            createLegacyProfileTable(database, version >= 3)
 
             if (oldSchemaHasChainSteps) createChainStepsTable(database)
             database.setVersion(version)
@@ -312,4 +312,33 @@ class SingboxDatabaseMigrationMatrixTest {
         database.execSQL("CREATE INDEX index_proxy_chain_steps_userOrder ON proxy_chain_steps(userOrder)")
         database.execSQL("INSERT INTO proxy_chain_steps (id, profileId, userOrder) VALUES (9, 41, 2)")
     }
+}
+
+private fun createLegacyProfileTable(database: android.database.sqlite.SQLiteDatabase, hasProbeFields: Boolean) {
+    val profileColumns = buildList {
+        add("id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL")
+        add("groupId INTEGER NOT NULL")
+        add("name TEXT NOT NULL")
+        add("beanBlob BLOB NOT NULL")
+        add("protocolType INTEGER NOT NULL")
+        add("userOrder INTEGER NOT NULL")
+        add("latencyMs INTEGER NOT NULL")
+        if (hasProbeFields) {
+            add("probeError TEXT")
+            add("lastProbeAt INTEGER NOT NULL DEFAULT 0")
+        }
+        add("FOREIGN KEY(groupId) REFERENCES subscription_groups(id) ON UPDATE NO ACTION ON DELETE CASCADE")
+    }
+    database.execSQL("CREATE TABLE proxy_profiles (${profileColumns.joinToString()})")
+    database.execSQL("CREATE INDEX index_proxy_profiles_groupId ON proxy_profiles(groupId)")
+    database.execSQL(
+        """INSERT INTO proxy_profiles (
+            id, groupId, name, beanBlob, protocolType, userOrder, latencyMs
+            ${if (hasProbeFields) ", probeError, lastProbeAt" else ""}
+        ) VALUES (
+            41, 1, 'preserved profile', X'020406', 7, 8, 9
+            ${if (hasProbeFields) ", 'timeout', 1234" else ""}
+        )
+        """.trimIndent(),
+    )
 }
