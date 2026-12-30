@@ -3,6 +3,7 @@ package ru.ozero.singboxfmt
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertFailsWith
 
 class XhttpVlessImportTest {
     @Test
@@ -49,8 +50,49 @@ class XhttpVlessImportTest {
         val canonical = assertIs<CanonicalizationResult.Canonical>(
             BeanCanonicalizer.canonicalize(unknownFingerprint),
         ).bean as VLESSBean
-        assertEquals("", canonical.utlsFingerprint)
-        assertEquals("chrome", canonical.realityFingerprint)
+        assertEquals("future-fingerprint", canonical.utlsFingerprint)
+        assertEquals("future-fingerprint", canonical.realityFingerprint)
+    }
+
+    @Test
+    fun `ambiguous or unsupported xhttp query parameters are rejected`() {
+        for (query in listOf(
+            "type=xhttp&mode=auto&mode=packet-up",
+            "type=xhttp&extra=%7B%7D&extra=null",
+            "type=xhttp&xPaddingBytes=100",
+            "type=xhttp&futureSetting=value",
+            "type=xhttp&type=tcp",
+            "type=tcp&network=xhttp",
+            "type=xhttp&security=tls&security=none",
+            "type=xhttp&sni=first&serverName=second",
+        )) {
+            assertFailsWith<IllegalArgumentException>(query) {
+                V2RayFmt.parseVLESS("vless://id@example.invalid?$query")
+            }
+        }
+        assertEquals("tcp", V2RayFmt.parseVLESS("vless://id@example.invalid?type=tcp&custom=value").type)
+    }
+
+    @Test
+    fun `xhttp rejects conflicting reality and invalid certificate verification settings`() {
+        for (query in listOf(
+            "security=tls&pbk=key", "security=none&publicKey=key", "security=tls&sid=ab",
+            "security=none&shortId=ab", "security=reality&allowInsecure=maybe",
+            "security=tls&skip-cert-verify=unexpected", "security=tls&skip_cert_verify=",
+        )) {
+            assertFailsWith<IllegalArgumentException>(query) {
+                V2RayFmt.parseVLESS("vless://id@example.invalid?type=xhttp&$query")
+            }
+        }
+        for (value in listOf("true", "false", "1", "0", "yes", "no")) {
+            val bean = V2RayFmt.parseVLESS("vless://id@example.invalid?type=xhttp&allowInsecure=$value")
+            assertEquals(value in setOf("true", "1", "yes"), bean.allowInsecure)
+        }
+        val reality = V2RayFmt.parseVLESS("vless://id@example.invalid?type=xhttp&public_key=key&short_id=ab")
+        assertEquals("reality", reality.security)
+        assertEquals("ab", reality.realityShortId)
+        assertEquals("reality", V2RayFmt.parseVLESS("vless://id@example.invalid?type=tcp&security=tls&pbk=key").security)
+        assertEquals(false, V2RayFmt.parseVLESS("vless://id@example.invalid?type=tcp&allowInsecure=maybe").allowInsecure)
     }
 
     @Test

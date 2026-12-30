@@ -7,7 +7,8 @@ internal class UriCompat private constructor(private val raw: String) {
 
     private val uri: URI? = runCatching { URI(raw) }.getOrNull()
     private val authorityFallback: ParsedAuthority? = runCatching { parseAuthorityFallback() }.getOrNull()
-    private val queryParams: Map<String, String> by lazy { parseQuery(uri?.rawQuery ?: rawQueryFallback()) }
+    val queryEntries: List<Pair<String, String>> by lazy { parseQuery(uri?.rawQuery ?: rawQueryFallback()) }
+    private val queryParams: Map<String, String> by lazy { queryEntries.toMap() }
     private val parsedPort: Int get() = uri?.port ?: -1
     private val parsedHost: String? get() = uri?.host
     private val parsedUserInfo: String? get() = uri?.userInfo
@@ -85,16 +86,16 @@ internal class UriCompat private constructor(private val raw: String) {
             return raw.substring(fragmentStart + 1)
         }
 
-        private fun parseQuery(rawQuery: String?): Map<String, String> {
-            if (rawQuery.isNullOrEmpty()) return emptyMap()
-            val result = LinkedHashMap<String, String>()
+        private fun parseQuery(rawQuery: String?): List<Pair<String, String>> {
+            if (rawQuery.isNullOrEmpty()) return emptyList()
+            val result = mutableListOf<Pair<String, String>>()
             for (pair in rawQuery.split('&')) {
                 if (pair.isEmpty()) continue
                 val eqIdx = pair.indexOf('=')
                 if (eqIdx < 0) {
-                    result[decode(pair)] = ""
+                    result.add(decode(pair) to "")
                 } else {
-                    result[decode(pair.substring(0, eqIdx))] = decode(pair.substring(eqIdx + 1))
+                    result.add(decode(pair.substring(0, eqIdx)) to decode(pair.substring(eqIdx + 1)))
                 }
             }
             return result

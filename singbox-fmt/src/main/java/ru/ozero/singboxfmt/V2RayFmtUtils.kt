@@ -3,46 +3,30 @@ package ru.ozero.singboxfmt
 import java.util.Base64 as JBase64
 
 internal object V2RayFmtUtils {
+    val publicKeyAliases = setOf("pbk", "publicKey", "public-key", "public_key", "realityPublicKey", "reality_public_key")
+    val shortIdAliases = setOf("sid", "shortId", "short-id", "short_id", "realityShortId", "reality_short_id")
+    val fingerprintAliases = setOf("fp", "fingerprint", "client-fingerprint", "client_fingerprint")
+    val sniAliases = setOf("sni", "serverName", "servername", "server_name", "peer")
+    val insecureAliases = setOf(
+        "allowInsecure", "allow-insecure", "allow_insecure", "insecure", "skip-cert-verify", "skipCertVerify",
+        "skip_cert_verify",
+    )
 
     fun mapTransportType(raw: String): String = normalizeSingboxTransport(raw)
 
     fun parseSecurityParams(bean: StandardV2RayBean, parsed: UriCompat, defaultSecurity: String = "none") {
-        val publicKey = parsed.firstQueryParameter(
-            "pbk",
-            "publicKey",
-            "public-key",
-            "public_key",
-            "realityPublicKey",
-            "reality_public_key",
-        ) ?: ""
-        val shortId = parsed.firstQueryParameter(
-            "sid",
-            "shortId",
-            "short-id",
-            "short_id",
-            "realityShortId",
-            "reality_short_id",
-        ) ?: ""
-        val fingerprint =
-            parsed.firstQueryParameter("fp", "fingerprint", "client-fingerprint", "client_fingerprint") ?: ""
+        val publicKey = parsed.firstQueryParameter(*publicKeyAliases.toTypedArray()) ?: ""
+        val shortId = parsed.firstQueryParameter(*shortIdAliases.toTypedArray()) ?: ""
+        val fingerprint = parsed.firstQueryParameter(*fingerprintAliases.toTypedArray()) ?: ""
         val rawSecurity = parsed.getQueryParameter("security") ?: defaultSecurity
         bean.security = if (publicKey.isNotBlank()) "reality" else rawSecurity.trim().lowercase()
-        bean.sni = parsed.firstQueryParameter("sni", "serverName", "servername", "server_name", "peer") ?: ""
+        bean.sni = parsed.firstQueryParameter(*sniAliases.toTypedArray()) ?: ""
         bean.alpn = parsed.getQueryParameter("alpn") ?: ""
         bean.utlsFingerprint = fingerprint
         bean.realityPublicKey = publicKey
         bean.realityShortId = shortId
         bean.realityFingerprint = fingerprint.ifBlank { "chrome" }
-        bean.allowInsecure = listOf(
-            "allowInsecure",
-            "allow-insecure",
-            "allow_insecure",
-            "insecure",
-            "skip-cert-verify",
-            "skipCertVerify",
-            "skip_cert_verify",
-        )
-            .any { parsed.getQueryParameter(it).isTruthy() }
+        bean.allowInsecure = insecureAliases.any { parsed.getQueryParameter(it).isTruthy() }
     }
 
     fun parseTransportParams(bean: StandardV2RayBean, parsed: UriCompat) {

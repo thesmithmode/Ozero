@@ -9,6 +9,7 @@ object V2RayFmt {
     fun parseVLESS(uri: String): VLESSBean {
         require(uri.startsWith("vless://")) { "Not a vless:// URI" }
         val parsed = UriCompat.parse(uri)
+        validateXhttpQuery(parsed)
         val bean = VLESSBean()
         parseBasicParams(bean, parsed)
         V2RayFmtUtils.parseSecurityParams(bean, parsed)
@@ -21,6 +22,43 @@ object V2RayFmt {
     fun parseTrojan(uri: String): TrojanBean = TrojanFmt.parse(uri)
     fun parseShadowsocks(uri: String): ShadowsocksBean =
         ShadowsocksFmt.parse(uri)
+
+    private val xhttpQueryGroups = listOf(
+        setOf("type", "network", "net"), setOf("host"), setOf("path"), setOf("mode"), setOf("extra"),
+        setOf("flow"), setOf("encryption"), setOf("security"), setOf("alpn"),
+        V2RayFmtUtils.sniAliases, V2RayFmtUtils.fingerprintAliases,
+        V2RayFmtUtils.publicKeyAliases, V2RayFmtUtils.shortIdAliases, V2RayFmtUtils.insecureAliases,
+    )
+
+    private fun validateXhttpQuery(parsed: UriCompat) {
+        val entries = parsed.queryEntries
+        val types = xhttpQueryGroups.first()
+        if (entries.none { (key, value) ->
+                key in types && value.trim().lowercase() in setOf("xhttp", "splithttp")
+            }
+        ) return
+        require(entries.all { (key, _) -> xhttpQueryGroups.any { key in it } }) { "Unsupported XHTTP query parameter" }
+        require(xhttpQueryGroups.all { group -> entries.count { it.first in group } <= 1 }) {
+            "Ambiguous XHTTP query parameter"
+        }
+        validateXhttpSecurity(entries)
+    }
+
+    private fun validateXhttpSecurity(entries: List<Pair<String, String>>) {
+        val security = entries.firstOrNull { it.first == "security" }?.second?.trim()?.lowercase()
+        val publicKey = entries.firstOrNull { it.first in V2RayFmtUtils.publicKeyAliases }?.second.orEmpty()
+        val shortId = entries.firstOrNull { it.first in V2RayFmtUtils.shortIdAliases }?.second.orEmpty()
+        require(security == null || security == "reality" || (publicKey.isBlank() && shortId.isBlank())) {
+            "Conflicting XHTTP security parameters"
+        }
+        require(shortId.isBlank() || security == "reality" || publicKey.isNotBlank()) {
+            "Conflicting XHTTP security parameters"
+        }
+        val insecure = entries.firstOrNull { it.first in V2RayFmtUtils.insecureAliases }?.second
+        require(insecure == null || insecure.lowercase() in setOf("true", "false", "1", "0", "yes", "no")) {
+            "Invalid XHTTP certificate verification parameter"
+        }
+    }
 
     private fun parseBasicParams(bean: VLESSBean, parsed: UriCompat) {
         bean.uuid = parsed.userInfo ?: error("VLESS URI missing UUID")

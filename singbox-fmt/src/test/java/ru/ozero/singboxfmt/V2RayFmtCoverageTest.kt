@@ -66,8 +66,14 @@ class V2RayFmtCoverageTest {
 
     @Test
     fun `parse vless fallback parser keeps malformed query params and authority`() {
+        assertFailsWith<IllegalArgumentException> {
+            V2RayFmt.parseVLESS(
+                "vless://uuid@example.com:443?type=xhttp&extra={a,b}&host=front" +
+                    "&path=%2Fx&bad=%E0%A4%A#Name%20With%20Space",
+            )
+        }
         val parsed = V2RayFmt.parseVLESS(
-            "vless://uuid@example.com:443?type=xhttp&extra={a,b}&host=front&path=%2Fx&bad=%E0%A4%A#Name%20With%20Space",
+            "vless://uuid@example.com:443?type=xhttp&extra={a,b}%E0%A4%A&host=front&path=%2Fx#Name%20With%20Space",
         )
 
         assertEquals("uuid", parsed.uuid)

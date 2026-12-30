@@ -66,9 +66,16 @@ class FmtAdditionalBranchCoverageTest {
 
     @Test
     fun `vless and shadowsocks cover filled optional branch values`() {
+        assertFailsWith<IllegalArgumentException> {
+            V2RayFmt.parseVLESS(
+                "vless://id@vl.example.com:8443?type=xhttp&host=front&path=/split&mode=stream-up" +
+                    "&ed=512&eh=Header&flow=xtls-rprx-vision" +
+                    "&encryption=none&security=reality&pbk=pk&sid=sid&fp=firefox",
+            )
+        }
         val vlessUri = "vless://id@vl.example.com:8443" +
             "?type=xhttp&host=front&path=/split&mode=stream-up" +
-            "&ed=512&eh=Header&flow=xtls-rprx-vision" +
+            "&flow=xtls-rprx-vision" +
             "&encryption=none&security=reality&pbk=pk&sid=sid&fp=firefox"
         val vless = V2RayFmt.parseVLESS(vlessUri)
         assertEquals("splithttp", vless.type)
