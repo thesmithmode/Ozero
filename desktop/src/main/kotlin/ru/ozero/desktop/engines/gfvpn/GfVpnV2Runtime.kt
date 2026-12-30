@@ -91,11 +91,7 @@ class GfVpnV2Runtime internal constructor(
                 }
             }
         } catch (failure: Exception) {
-            try {
-                Files.deleteIfExists(target)
-            } catch (cleanup: Exception) {
-                failure.addSuppressed(cleanup)
-            }
+            rollbackStagedPath(target, failure)
             throw failure
         }
         return target
@@ -114,13 +110,7 @@ class GfVpnV2Runtime internal constructor(
                 Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rwx------"))
             }
         } catch (failure: Exception) {
-            if (created) {
-                try {
-                    Files.deleteIfExists(target)
-                } catch (cleanup: Exception) {
-                    failure.addSuppressed(cleanup)
-                }
-            }
+            if (created) rollbackStagedPath(target, failure)
             throw failure
         }
     }
@@ -252,10 +242,14 @@ internal fun secureNewGfVpnDirectory(directory: Path): Path = try {
     secureGfVpnDirectory(directory)
     directory
 } catch (failure: Exception) {
+    rollbackStagedPath(directory, failure)
+    throw failure
+}
+
+private fun rollbackStagedPath(target: Path, failure: Exception) {
     try {
-        Files.deleteIfExists(directory)
+        Files.deleteIfExists(target)
     } catch (cleanup: Exception) {
         failure.addSuppressed(cleanup)
     }
-    throw failure
 }

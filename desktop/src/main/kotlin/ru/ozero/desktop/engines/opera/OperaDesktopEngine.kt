@@ -106,22 +106,12 @@ class OperaDesktopEngine internal constructor(
             failure = Event.ENDPOINT_FAILED
             val selected = observation?.await(deadline - runtime.nanoTime())
             if (selected != null) diagnostics.emit(Event.ENDPOINT_CONFIRMED)
-            val exactOwner = owned
-            val session = ProxyEngineSession(
-                "127.0.0.1",
-                port,
-                onExit = launched.onExit().thenApply { it.exitValue() },
-                operaSelectedUpstreamHost = selected,
-            ) {
-                synchronized(this) {
-                    if (activeRuntime === exactOwner || pendingCleanup === exactOwner) cleanOwned(exactOwner)
-                }
-            }
+            val session = createSession(owned, launched, port, selected)
             checkCancellation()
             check(launched.isAlive) { "Opera process exited during startup" }
             failure = Event.STARTUP_TIMEOUT
             check(runtime.nanoTime() < deadline) { "Opera startup deadline exceeded before session publication" }
-            activeRuntime = exactOwner
+            activeRuntime = owned
             return session
         } catch (interrupted: InterruptedException) {
             // Cancellation must not interrupt retirement of the exact child and its output reader.
@@ -143,6 +133,22 @@ class OperaDesktopEngine internal constructor(
             val eligible = bootstrapExit && beforeSelection && !config.alternateBootstrap
             if (eligible && cleanup.isSuccess && canRetry(deadline)) return null
             throw IllegalStateException("Opera desktop process failed to become ready", error)
+        }
+    }
+
+    private fun createSession(
+        owner: OwnedRuntime,
+        launched: Process,
+        port: Int,
+        selected: String?,
+    ): ProxyEngineSession = ProxyEngineSession(
+        "127.0.0.1",
+        port,
+        onExit = launched.onExit().thenApply { it.exitValue() },
+        operaSelectedUpstreamHost = selected,
+    ) {
+        synchronized(this) {
+            if (activeRuntime === owner || pendingCleanup === owner) cleanOwned(owner)
         }
     }
 

@@ -125,7 +125,15 @@ class GfVpnV2Engine(
         } else {
             endpoints
         }
-        val attempts = ArrayDeque(round.prioritizeAttempts(ordered).take(maxAttempts))
+        return startCandidates(round.prioritizeAttempts(ordered).take(maxAttempts), round, deadline)
+    }
+
+    private fun startCandidates(
+        candidates: List<Pair<GfVpnNode, GfVpnNode>>,
+        round: GfVpnAttemptHistory.Round,
+        deadline: Long,
+    ): ProxyEngineSession {
+        val attempts = ArrayDeque(candidates)
         var lastFailure: Exception? = null
         var attempt = 0
         while (attempts.isNotEmpty()) {

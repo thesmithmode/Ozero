@@ -97,27 +97,31 @@ internal class DesktopManualProxyRuntime(
         // A cancelled startup still owns the listener and helper. Keep failed closes retryable.
         val interrupted = Thread.interrupted()
         try {
-            var failure: Throwable? = null
-            try {
-                bridge?.close()
-                bridge = null
-            } catch (closeFailure: Throwable) {
-                failure = closeFailure
-            }
-            try {
-                upstream?.let { session -> runBlocking { session.stop() } }
-                upstream = null
-            } catch (closeFailure: Throwable) {
-                if (failure == null) {
-                    failure = closeFailure
-                } else if (failure !== closeFailure) {
-                    failure.addSuppressed(closeFailure)
-                }
-            }
-            failure?.let { throw it }
+            closeOwnedResources()
         } finally {
             if (interrupted) Thread.currentThread().interrupt()
         }
+    }
+
+    private fun closeOwnedResources() {
+        var failure: Throwable? = null
+        try {
+            bridge?.close()
+            bridge = null
+        } catch (closeFailure: Throwable) {
+            failure = closeFailure
+        }
+        try {
+            upstream?.let { session -> runBlocking { session.stop() } }
+            upstream = null
+        } catch (closeFailure: Throwable) {
+            if (failure == null) {
+                failure = closeFailure
+            } else if (failure !== closeFailure) {
+                failure.addSuppressed(closeFailure)
+            }
+        }
+        failure?.let { throw it }
     }
 }
 

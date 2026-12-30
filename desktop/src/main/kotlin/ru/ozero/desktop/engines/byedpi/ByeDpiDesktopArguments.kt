@@ -13,22 +13,22 @@ object ByeDpiDesktopArguments {
     private const val MAX_COMMAND_LENGTH = 16_384
     private const val MAX_TOKEN_COUNT = 256
 
-    private enum class ValueKind {
-        SIGNED_INTEGER,
-        NON_NEGATIVE_INTEGER,
-        POSITIVE_INTEGER,
-        POSITION,
-        DOMAIN,
-        AUTO_EVENTS,
-        PROTOCOLS,
-        HTTP_MODIFIERS,
-        INLINE_FAKE_DATA,
-        INLINE_HOSTS,
-        INLINE_IPSET,
-        FAKE_TLS_MODIFIER,
-        PORT_RANGE,
-        ROUND,
-        AUTO_MODE,
+    private enum class ValueKind(val accepts: (String) -> Boolean) {
+        SIGNED_INTEGER({ integerInRange(it, -128..255) }),
+        NON_NEGATIVE_INTEGER({ integerInRange(it, 0..Int.MAX_VALUE) }),
+        POSITIVE_INTEGER({ integerInRange(it, 1..Int.MAX_VALUE) }),
+        POSITION({ ByeDpiDesktopArguments.POSITION.matches(it) }),
+        DOMAIN({ isDomain(it) }),
+        AUTO_EVENTS({ hasCommaSeparatedCharacters(it, "trsnc") }),
+        PROTOCOLS({ hasCommaSeparatedCharacters(it, "thui") }),
+        HTTP_MODIFIERS({ hasCommaSeparatedCharacters(it, "hdr") }),
+        INLINE_FAKE_DATA({ value -> isInlineValue(value) { it.code in VISIBLE_ASCII } }),
+        INLINE_HOSTS({ value -> isInlineValue(value) { it.isLetterOrDigit() || it in ".- " } }),
+        INLINE_IPSET({ value -> isInlineValue(value) { it.isLetterOrDigit() || it in ".,:/ " } }),
+        FAKE_TLS_MODIFIER({ it == "r" }),
+        PORT_RANGE({ ByeDpiDesktopArguments.PORT_RANGE.matches(it) }),
+        ROUND({ ByeDpiDesktopArguments.ROUND.matches(it) }),
+        AUTO_MODE({ it.length == 1 && it[0] in '0'..'3' }),
     }
 
     private data class OptionSpec(
@@ -193,7 +193,7 @@ object ByeDpiDesktopArguments {
         }
         val kind = spec.valueKind ?: return ParsedToken(listOf(token))
         val value = tokens.getOrNull(index + 1) ?: return null
-        return if (isValueValid(kind, value)) {
+        return if (kind.accepts(value)) {
             ParsedToken(listOf(token, value), consumedValue = true)
         } else {
             null
@@ -201,25 +201,7 @@ object ByeDpiDesktopArguments {
     }
 
     private fun hasValidValue(spec: OptionSpec, value: String): Boolean =
-        spec.valueKind?.let { isValueValid(it, value) } == true
-
-    private fun isValueValid(kind: ValueKind, value: String): Boolean = when (kind) {
-        ValueKind.SIGNED_INTEGER -> integerInRange(value, -128..255)
-        ValueKind.NON_NEGATIVE_INTEGER -> integerInRange(value, 0..Int.MAX_VALUE)
-        ValueKind.POSITIVE_INTEGER -> integerInRange(value, 1..Int.MAX_VALUE)
-        ValueKind.POSITION -> POSITION.matches(value)
-        ValueKind.ROUND -> ROUND.matches(value)
-        ValueKind.DOMAIN -> isDomain(value)
-        ValueKind.AUTO_EVENTS -> hasCommaSeparatedCharacters(value, "trsnc")
-        ValueKind.PROTOCOLS -> hasCommaSeparatedCharacters(value, "thui")
-        ValueKind.HTTP_MODIFIERS -> hasCommaSeparatedCharacters(value, "hdr")
-        ValueKind.INLINE_FAKE_DATA -> isInlineValue(value) { it.code in VISIBLE_ASCII }
-        ValueKind.INLINE_HOSTS -> isInlineValue(value) { it.isLetterOrDigit() || it in ".- " }
-        ValueKind.INLINE_IPSET -> isInlineValue(value) { it.isLetterOrDigit() || it in ".,:/ " }
-        ValueKind.FAKE_TLS_MODIFIER -> value == "r"
-        ValueKind.PORT_RANGE -> PORT_RANGE.matches(value)
-        ValueKind.AUTO_MODE -> value.length == 1 && value[0] in '0'..'3'
-    }
+        spec.valueKind?.let { it.accepts(value) } == true
 
     private fun integerInRange(value: String, range: IntRange): Boolean =
         value.toIntOrNull()?.let(range::contains) == true
