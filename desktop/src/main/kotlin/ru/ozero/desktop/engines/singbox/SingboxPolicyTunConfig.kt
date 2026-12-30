@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import ru.ozero.desktop.vpn.core.SocksCredentials
+import ru.ozero.desktop.vpn.routing.CompiledRouting
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingEngineOutbound
@@ -152,29 +153,8 @@ internal class SingboxPolicyTunConfig private constructor(
             val effectiveIpv6Enabled = ipv6Enabled && supportsIpv6(effectiveTags, tagsByEngineId, targets)
             val dns = buildLegacyDns(activeTarget, dnsServerAddress, realDnsTag, tagsByEngineId, effectiveIpv6Enabled)
             val rules = legacyPolicyRules(routeRules, usedBridge)
-            return JSONObject()
-                .put("log", JSONObject().put("level", "warn"))
-                .put("dns", dns)
-                .put(
-                    "inbounds",
-                    policyTunInbounds(effectiveIpv6Enabled)
-                )
-                .put(
-                    "outbounds",
-                    outbounds
-                        .put(JSONObject().put("type", "direct").put("tag", "direct"))
-                        .put(JSONObject().put("type", "block").put("tag", "block"))
-                )
-                .put(
-                    "route",
-                    JSONObject()
-                        .put("find_process", true)
-                        .put("auto_detect_interface", true)
-                        .put("default_domain_resolver", realDnsTag)
-                        .put("final", finalTag)
-                        .put("rules", rules)
-                )
-                .toString()
+            val route = buildPolicyRoute(realDnsTag, finalTag, rules)
+            return policyTunJson(dns, effectiveIpv6Enabled, outbounds, route)
         }
 
         private data class PolicyOutboundAdmission(
@@ -639,6 +619,20 @@ private fun buildRoutingConfig(
         "The active bridge must provide its protected DNS interface."
     }
     val realDns = buildRealDns(config, activeTarget, dnsServerAddress, realDnsTag, tagsByEngineId)
+    val dns = buildRoutingDns(config.dnsProvider, compiled, realDns, realDnsTag, directDnsAddress, effectiveIpv6Enabled)
+    val rules = buildPolicyRouteRules(routeRules, usedBridge)
+    val route = buildPolicyRoute(realDnsTag, compiled.finalTag, rules, compiled.ruleSets)
+    return policyTunJson(dns, effectiveIpv6Enabled, outbounds, route)
+}
+
+private fun buildRoutingDns(
+    provider: DnsProvider,
+    compiled: CompiledRouting,
+    realDns: JSONObject,
+    realDnsTag: String,
+    directDnsAddress: String,
+    effectiveIpv6Enabled: Boolean,
+): JSONObject {
     val servers = JSONArray()
         .put(
             JSONObject()
@@ -650,7 +644,7 @@ private fun buildRoutingConfig(
         .put(realDns)
     if (compiled.usesDirectDns) {
         servers.put(
-            config.dnsProvider.toSingboxServer(SingboxPolicyTunConfig.DIRECT_DNS_TAG) ?: JSONObject()
+            provider.toSingboxServer(SingboxPolicyTunConfig.DIRECT_DNS_TAG) ?: JSONObject()
                 .put("type", "udp")
                 .put("tag", SingboxPolicyTunConfig.DIRECT_DNS_TAG)
                 .put("server", directDnsAddress)
@@ -664,41 +658,18 @@ private fun buildRoutingConfig(
         // Real tunnel DNS can return addresses for domain-based policy rules too.
         .put("reverse_mapping", true)
     configureIpv4Dns(dns, effectiveIpv6Enabled)
-    val rules = buildPolicyRouteRules(routeRules, usedBridge)
+    return dns
+}
+
+private fun policyTunJson(dns: JSONObject, ipv6Enabled: Boolean, outbounds: JSONArray, route: JSONObject): String {
     val direct = JSONObject().put("type", "direct").put("tag", "direct")
-    // Dial-side lookups must use the protected default. Explicit Direct DNS is
-    // selected only by DNS rules, where the question and rule order are known.
-    val route = JSONObject()
-        .put("find_process", true)
-        .put("auto_detect_interface", true)
-        .put("default_domain_resolver", realDnsTag)
-        .put("final", compiled.finalTag)
-        .put("rules", rules)
-    if (compiled.ruleSets.length() > 0) route.put("rule_set", compiled.ruleSets)
     return JSONObject()
         .put("log", JSONObject().put("level", "warn"))
         .put("dns", dns)
-        .put("inbounds", policyTunInbounds(effectiveIpv6Enabled))
+        .put("inbounds", policyTunInbounds(ipv6Enabled))
         .put("outbounds", outbounds.put(direct).put(JSONObject().put("type", "block").put("tag", "block")))
         .put("route", route)
         .toString()
-}
-
-private fun legacyPolicyRules(routeRules: JSONArray, usedBridge: Boolean): JSONArray {
-    val rules = JSONArray()
-    if (!usedBridge) rules.put(JSONObject().put("action", "sniff"))
-    rules.put(
-        JSONObject()
-            .put("protocol", JSONArray().put("dns"))
-            .put("action", "hijack-dns"),
-    )
-    rules.put(
-        JSONObject()
-            .put("port", JSONArray().put(53))
-            .put("action", "hijack-dns"),
-    )
-    for (index in 0 until routeRules.length()) rules.put(routeRules.getJSONObject(index))
-    return rules
 }
 
 private fun policyTunInbounds(ipv6Enabled: Boolean): JSONArray = JSONArray().put(
@@ -711,13 +682,6 @@ private fun policyTunInbounds(ipv6Enabled: Boolean): JSONArray = JSONArray().put
         .put("strict_route", true)
         .put("stack", "mixed"),
 )
-
-private fun compiledOutboundTags(rules: JSONArray): Set<String> = buildSet {
-    for (index in 0 until rules.length()) {
-        val tag = rules.getJSONObject(index).optString("outbound")
-        if (tag.isNotBlank()) add(tag)
-    }
-}
 
 private fun tunAddresses(ipv6Enabled: Boolean): List<String> =
     if (ipv6Enabled) RoutePlan.SINGBOX_TUN_ADDRESSES else listOf(RoutePlan.SINGBOX_TUN_ADDRESSES.first())

@@ -3,28 +3,6 @@ package ru.ozero.desktop.engines.singbox
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal fun buildPolicyRouteRules(routeRules: JSONArray, usedBridge: Boolean): JSONArray {
-    val rules = JSONArray()
-    // Protocol matchers need sniffed metadata even when a bridge carries the traffic.
-    val needsSniff = (0 until routeRules.length()).any { hasProtocolMatcher(routeRules.getJSONObject(it)) }
-    if (!usedBridge || needsSniff) rules.put(JSONObject().put("action", "sniff"))
-    rules.put(JSONObject().put("protocol", JSONArray().put("dns")).put("action", "hijack-dns"))
-    rules.put(JSONObject().put("port", JSONArray().put(53)).put("action", "hijack-dns"))
-    for (index in 0 until routeRules.length()) rules.put(routeRules.getJSONObject(index))
-    require(rules.length() <= MAX_LINUX_POLICY_RULES) {
-        "Routing groups expand beyond the Linux policy router rule limit"
-    }
-    return rules
-}
-
-private fun hasProtocolMatcher(rule: JSONObject): Boolean {
-    if (rule.has("protocol")) return true
-    val children = rule.optJSONArray("rules") ?: return false
-    return (0 until children.length()).any { index ->
-        children.optJSONObject(index)?.let(::hasProtocolMatcher) == true
-    }
-}
-
 private fun policyRuleNeedsIpResolution(rule: JSONObject): Boolean {
     if (rule.has("ip_cidr") || rule.has("ip_is_private")) return true
     val tags = when (val value = rule.opt("rule_set")) {
@@ -43,10 +21,14 @@ private fun policyRuleNeedsIpResolution(rule: JSONObject): Boolean {
 
 private const val MAX_LINUX_POLICY_RULES = 1_024
 
-internal fun validatePolicyResolveRules(rules: JSONArray, realDnsTag: String, byeDpiTag: String?) {
+internal fun requirePolicyRuleLimit(rules: JSONArray) {
     require(rules.length() <= MAX_LINUX_POLICY_RULES) {
         "Routing groups expand beyond the Linux policy router rule limit"
     }
+}
+
+internal fun validatePolicyResolveRules(rules: JSONArray, realDnsTag: String, byeDpiTag: String?) {
+    requirePolicyRuleLimit(rules)
     var globallyResolved = false
     var seenRoute = false
     val first = rules.optJSONObject(0)
