@@ -60,6 +60,15 @@ class GroupSeeder(
         val knownKeys = history?.keys().orEmpty().toMutableSet()
         val allowed = BuiltinSubscriptionPolicy.missing(catalog, emptyList(), knownKeys, automatic)
             .toSet()
+        deleteStaleBuiltins(presets)
+
+        val seenUrls = mutableSetOf<String>()
+        presets.forEachIndexed { index, preset ->
+            if (seenUrls.add(preset.url)) seedPreset(preset, index, catalog, allowed, knownKeys, automatic)
+        }
+    }
+
+    private suspend fun deleteStaleBuiltins(presets: List<PresetGroup>) {
         val activePresetUrls = presets.flatMapTo(mutableSetOf()) { listOf(it.url) + it.previousUrls }
         dao.getBuiltins()
             .filterNot { group -> group.subscriptionUrl in activePresetUrls }
@@ -69,52 +78,60 @@ class GroupSeeder(
                 if (profileIds.isNotEmpty()) onStaleBuiltinProfilesDeleted(profileIds)
             }
 
-        val seenUrls = mutableSetOf<String>()
-        presets.forEachIndexed { index, preset ->
-            if (!seenUrls.add(preset.url)) {
-                return@forEachIndexed
-            }
-            var existing = dao.getByUrl(preset.url)
-            var migrated = false
-            val previousGroups = preset.previousUrls.mapNotNull { dao.getByUrl(it) }
-            if (existing == null && previousGroups.size == 1 && previousGroups.single().isBuiltin &&
-                previousGroups.single().refreshGeneration < Long.MAX_VALUE
-            ) {
-                val old = previousGroups.single()
-                if (dao.migrateBuiltinUrl(old.id, old.subscriptionUrl, preset.url, old.refreshGeneration) == 1) {
-                    existing = dao.getById(old.id)
-                    migrated = true
-                }
-            }
-            val eligible = preset.url.trim() in allowed &&
-                (!automatic || history?.keyFor(preset.url) !in knownKeys)
-            var inserted = false
-            if (existing == null && previousGroups.isEmpty() && eligible) {
-                inserted = dao.insertBuiltinIfAbsent(
-                    SubscriptionGroup(
-                        name = preset.name,
-                        subscriptionUrl = preset.url,
-                        isBuiltin = true,
-                        autoUpdate = true,
-                        userOrder = index,
-                    ),
-                ) != null
-                if (!inserted) existing = dao.getByUrl(preset.url)
-            } else if (existing?.isBuiltin == true && !migrated) {
-                val synced = existing.copy(
+    }
+
+    private suspend fun seedPreset(
+        preset: PresetGroup,
+        index: Int,
+        catalog: List<String>,
+        allowed: Set<String>,
+        knownKeys: MutableSet<String>,
+        automatic: Boolean,
+    ) {
+        val current = dao.getByUrl(preset.url)
+        val previousGroups = preset.previousUrls.mapNotNull { dao.getByUrl(it) }
+        val (resolved, migrated) = migratePrevious(preset, current, previousGroups)
+        var existing = resolved
+        val eligible = preset.url.trim() in allowed &&
+            (!automatic || history?.keyFor(preset.url) !in knownKeys)
+        var inserted = false
+        if (existing == null && previousGroups.isEmpty() && eligible) {
+            inserted = dao.insertBuiltinIfAbsent(
+                SubscriptionGroup(
                     name = preset.name,
+                    subscriptionUrl = preset.url,
+                    isBuiltin = true,
+                    autoUpdate = true,
                     userOrder = index,
-                )
-                if (synced != existing) dao.update(synced)
-            }
-            if (existing != null || inserted) {
-                (history?.keyFor(preset.url) ?: BuiltinSubscriptionPolicy.key(preset.url, catalog))?.let { key ->
-                    if (key !in knownKeys && history != null) {
-                        history.remember(key)
-                        knownKeys.add(key)
-                    }
-                }
-            }
+                ),
+            ) != null
+            if (!inserted) existing = dao.getByUrl(preset.url)
+        } else if (existing?.isBuiltin == true && !migrated) {
+            val synced = existing.copy(name = preset.name, userOrder = index)
+            if (synced != existing) dao.update(synced)
+        }
+        if (existing != null || inserted) rememberPreset(preset.url, catalog, knownKeys)
+    }
+
+    private suspend fun migratePrevious(
+        preset: PresetGroup,
+        current: SubscriptionGroup?,
+        previousGroups: List<SubscriptionGroup>,
+    ): Pair<SubscriptionGroup?, Boolean> {
+        if (current != null || previousGroups.size != 1) return current to false
+        val old = previousGroups.single()
+        if (!old.isBuiltin || old.refreshGeneration == Long.MAX_VALUE) return current to false
+        if (dao.migrateBuiltinUrl(old.id, old.subscriptionUrl, preset.url, old.refreshGeneration) != 1) {
+            return current to false
+        }
+        return dao.getById(old.id) to true
+    }
+
+    private suspend fun rememberPreset(url: String, catalog: List<String>, knownKeys: MutableSet<String>) {
+        val key = history?.keyFor(url) ?: BuiltinSubscriptionPolicy.key(url, catalog)
+        if (key != null && key !in knownKeys && history != null) {
+            history.remember(key)
+            knownKeys.add(key)
         }
     }
 }

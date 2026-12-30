@@ -4,6 +4,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,15 +57,11 @@ internal fun DesktopSingboxMain(
     val access = inputs.access
     val groups = state.subscriptions.sortedBy(DesktopSubscriptionGroup::userOrder)
     val profiles = groups.flatMap { it.profiles }.associateBy { it.id }
-    var expandedGroupId by remember { mutableStateOf<String?>(null) }
+    val expandedGroup = remember { mutableStateOf<String?>(null) }
+    var expandedGroupId by expandedGroup
     val pendingRefresh = remember { DesktopPendingGroupRefresh() }
-    if (expandedGroupId != null && groups.none { it.id == expandedGroupId }) {
-        SideEffect { expandedGroupId = null }
-    }
-    SideEffect {
-        pendingRefresh.take(expandedGroupId, groups, access.canEditSubscriptions)
-            ?.let(actions.subscriptions.onRefreshSubscription)
-    }
+    manageExpandedGroup(expandedGroup, pendingRefresh, groups, access.canEditSubscriptions,
+        actions.subscriptions.onRefreshSubscription)
     var addMenu by remember { mutableStateOf(false) }
     val chainPresentation = singboxChainPresentation(
         profiles.values.toList(), { it.id }, selection.selectedSubscriptionProfileId, selection.chainProfileIds,
@@ -121,6 +118,20 @@ internal fun DesktopSingboxMain(
         extraDialogs = extraDialogs,
         snackbarHostState = snackbarHostState,
     )
+}
+
+@Composable
+private fun manageExpandedGroup(
+    expanded: MutableState<String?>,
+    pending: DesktopPendingGroupRefresh,
+    groups: List<DesktopSubscriptionGroup>,
+    canRefresh: Boolean,
+    refresh: (String) -> Unit,
+) {
+    SideEffect {
+        if (expanded.value != null && groups.none { it.id == expanded.value }) expanded.value = null
+        pending.take(expanded.value, groups, canRefresh)?.let(refresh)
+    }
 }
 
 internal fun emptyRemoteGroupToRefresh(

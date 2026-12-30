@@ -102,13 +102,16 @@ class SubscriptionInputBoundaryTest {
             val group = SubscriptionGroup(id = 1, name = "Test", subscriptionUrl = "https://edge.example/list")
             val groups = FakeSubscriptionGroupDao().apply { insert(group) }
             val profiles = FakeProxyProfileDao()
-            var reconciliations = 0
-            val updater = RawUpdater(client, groups, profiles, reconcileCommittedSelections = { reconciliations++ })
+            val reconciliationSizes = mutableListOf<Int>()
+            val updater = RawUpdater(client, groups, profiles, reconcileCommittedSelections = {
+                reconciliationSizes.add(profiles.profiles.size)
+            })
             assertEquals(1, updater.refresh(group).getOrThrow())
+            assertEquals(listOf(0, 1), reconciliationSizes)
             assertEquals(0, updater.refresh(group).getOrThrow())
             assertTrue(profiles.profiles.isEmpty())
             assertEquals(1L, groups.getById(group.id)?.expiryDate)
-            assertEquals(2, reconciliations)
+            assertEquals(listOf(0, 1, 1, 0), reconciliationSizes)
         }
     }
 

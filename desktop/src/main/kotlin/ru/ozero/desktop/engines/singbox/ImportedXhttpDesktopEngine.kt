@@ -3,6 +3,7 @@ package ru.ozero.desktop.engines.singbox
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.engines.gfvpn.ImportedXhttpXrayConfig
 import ru.ozero.desktop.engines.gfvpn.StagedGfVpnV2Engine
+import ru.ozero.desktop.engines.gfvpn.cleanupGfVpnOnFailure
 import ru.ozero.desktop.vpn.core.DesktopLoopbackOnlyProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.vpn.routing.RouteInputs
@@ -41,15 +42,8 @@ internal class ImportedXhttpDesktopEngine(
                 "IPv6 upstream addresses are disabled"
             }
             val staged = runtime.createEngine(mapOf(selected.serverAddress to hosts), ipv6Enabled)
-            try {
-                return ImportedXhttpDesktopEngine(selected, hosts, staged)
-            } catch (failure: Throwable) {
-                try {
-                    staged.close()
-                } catch (cleanup: Throwable) {
-                    if (failure !== cleanup) failure.addSuppressed(cleanup)
-                }
-                throw failure
+            return cleanupGfVpnOnFailure(staged::close) {
+                ImportedXhttpDesktopEngine(selected, hosts, staged)
             }
         }
 

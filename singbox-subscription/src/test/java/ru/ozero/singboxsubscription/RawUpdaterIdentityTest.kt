@@ -346,11 +346,16 @@ class RawUpdaterIdentityTest : RawUpdaterTestFixture() {
         val grpcId = firstByName.getValue("GRPC").id
 
         server.enqueue(MockResponse().setBody(grpc))
+        server.enqueue(MockResponse().setBody(grpc))
         rawUpdater.refresh(g)
 
         val onlyProfile = profileDao.profiles.single()
         assertEquals("GRPC", onlyProfile.name)
         assertEquals(grpcId, onlyProfile.id)
+        assertEquals(3, server.requestCount)
+        assertEquals(null, server.takeRequest().getHeader("Cache-Control"))
+        assertEquals(null, server.takeRequest().getHeader("Cache-Control"))
+        assertEquals("no-cache", server.takeRequest().getHeader("Cache-Control"))
     }
 
     @Test

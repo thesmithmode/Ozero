@@ -66,7 +66,7 @@ class GfVpnV2Runtime internal constructor(
         if (!platformSupported) throw UnsupportedOperationException(UNSUPPORTED_MESSAGE)
         check(supported) { MISSING_RUNTIME_MESSAGE }
         val workspace = createWorkspace()
-        try {
+        return cleanupGfVpnOnFailure({ removeWorkspace(workspace) }) {
             val staged = mutableMapOf<GfVpnRuntimeKind, Path?>()
             val binaries: (GfVpnRuntimeKind) -> Path? = { kind ->
                 synchronized(staged) { staged.getOrPut(kind) { stage(kind, workspace) } }
@@ -76,14 +76,7 @@ class GfVpnV2Runtime internal constructor(
                 processStarter = processStarter,
                 trafficProbe = trafficProbe,
             )
-            return StagedGfVpnV2Engine(engine, workspace)
-        } catch (failure: Throwable) {
-            try {
-                removeWorkspace(workspace)
-            } catch (cleanup: Throwable) {
-                if (failure !== cleanup) failure.addSuppressed(cleanup)
-            }
-            throw failure
+            StagedGfVpnV2Engine(engine, workspace)
         }
     }
 
@@ -202,6 +195,17 @@ class GfVpnV2Runtime internal constructor(
         fun startParentBound(builder: ProcessBuilder): Process =
             startParentBoundProcess(builder.command(parentBoundCommand(builder.command())))
     }
+}
+
+internal inline fun <T> cleanupGfVpnOnFailure(cleanup: () -> Unit, block: () -> T): T = try {
+    block()
+} catch (failure: Throwable) {
+    try {
+        cleanup()
+    } catch (cleanupFailure: Throwable) {
+        if (failure !== cleanupFailure) failure.addSuppressed(cleanupFailure)
+    }
+    throw failure
 }
 
 /** gfVPN v2 engine that owns its staged runtimes; closing it removes them. */

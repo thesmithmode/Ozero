@@ -17,6 +17,16 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
 class GfVpnV2RuntimeTest {
+    @Test
+    fun `failed preparation retains cleanup failure as suppressed`() {
+        val original = IllegalStateException("prepare")
+        val cleanup = IllegalStateException("cleanup")
+        val thrown = assertThrows(IllegalStateException::class.java) {
+            cleanupGfVpnOnFailure({ throw cleanup }) { throw original }
+        }
+        assertTrue(thrown === original)
+        assertEquals(listOf(cleanup), thrown.suppressed.toList())
+    }
     @TempDir
     lateinit var tempDir: Path
 

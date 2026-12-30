@@ -48,11 +48,16 @@ class RawUpdaterStableIdTest {
         val grpcId = profileDao.profiles.single { it.name == "GRPC" }.id
 
         server.enqueue(MockResponse().setBody(grpc))
+        server.enqueue(MockResponse().setBody(grpc))
         rawUpdater.refresh(group)
 
         val refreshed = profileDao.profiles.single()
         assertEquals("GRPC", refreshed.name)
         assertEquals(grpcId, refreshed.id)
+        assertEquals(3, server.requestCount)
+        assertEquals(null, server.takeRequest().getHeader("Cache-Control"))
+        assertEquals(null, server.takeRequest().getHeader("Cache-Control"))
+        assertEquals("no-cache", server.takeRequest().getHeader("Cache-Control"))
     }
 
     private fun group(id: Long = 1L): SubscriptionGroup {

@@ -524,22 +524,7 @@ internal fun SingboxEditorDialog(
                 if (source == null) subscriptionActions.onClearAddSubscriptionError()
             },
             onConfirm = {
-                if (source == null && ru.ozero.enginescore.settings.isCyberportalCatalogImport(editor.url.trim())) {
-                    val attempt = editor.nextAttempt()
-                    subscriptionActions.onImportCyberportalCatalog(
-                        { editor.isCurrentAttempt(attempt) },
-                        { if (editor.isCurrentAttempt(attempt)) editor.showDialog = false },
-                    )
-                    return@SingboxSubscriptionEditorDialog
-                }
-                val committed = if (source == null) {
-                    subscriptionActions.onAddSubscription(editor.name.trim(), editor.url.trim())
-                } else {
-                    subscriptionActions.onEditSubscription(source.id, editor.name.trim(), editor.url.trim())
-                }
-                if (committed) {
-                    editor.showDialog = false
-                }
+                confirmSubscriptionEditor(editor, source, subscriptionActions)
             },
             onDismiss = {
                 editor.invalidateAttempt()
@@ -552,6 +537,27 @@ internal fun SingboxEditorDialog(
             dismissEnabled = access.canEditSubscriptions,
         )
     }
+}
+
+private fun confirmSubscriptionEditor(
+    editor: SubscriptionEditor,
+    source: DesktopSubscriptionGroup?,
+    actions: SingboxSubscriptionActions,
+) {
+    if (source == null && ru.ozero.enginescore.settings.isCyberportalCatalogImport(editor.url.trim())) {
+        val attempt = editor.nextAttempt()
+        actions.onImportCyberportalCatalog(
+            { editor.isCurrentAttempt(attempt) },
+            { if (editor.isCurrentAttempt(attempt)) editor.showDialog = false },
+        )
+        return
+    }
+    val committed = if (source == null) {
+        actions.onAddSubscription(editor.name.trim(), editor.url.trim())
+    } else {
+        actions.onEditSubscription(source.id, editor.name.trim(), editor.url.trim())
+    }
+    if (committed) editor.showDialog = false
 }
 
 private fun canConfirmSubscriptionEditor(

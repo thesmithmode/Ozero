@@ -80,13 +80,13 @@ class DesktopSubscriptionClient(
         } else {
             convertProfiles(group, parseBeans(responseBody), retainCached)
         }
-        if (group.lastUpdated > 0 && requiresSubscriptionConfirmation(
-                group.profiles.map { it.id },
-                pool.profiles.map { it.id },
-                pool.truncated,
-                isSubscriptionExpired(expiry, now),
-            )
-        ) {
+        val needsConfirmation = requiresSubscriptionConfirmation(
+            group.profiles.map { it.id },
+            pool.profiles.map { it.id },
+            pool.truncated,
+            isSubscriptionExpired(expiry, now),
+        )
+        if (group.lastUpdated > 0 && needsConfirmation) {
             val firstIds = pool.profiles.map { it.id }
             val confirmation = fetch(group, now, onCall, noCache = true)
             responseBody = confirmation.first
@@ -178,20 +178,22 @@ class DesktopSubscriptionClient(
             call.execute().use { response ->
                 onResponse()
                 val next = redirectRequest(request, response, redirects)
-                if (next == null) {
-                    val userInfo = response.header("Subscription-Userinfo")
-                    val expiry = SubscriptionInfoParser.parseQuota(userInfo)?.expiryTimestamp ?: 0L
-                    val body = if (response.isSuccessful && isSubscriptionExpired(expiry, now)) {
-                        ""
-                    } else {
-                        readBoundedBody(response)
-                    }
-                    return body to userInfo
-                }
+                if (next == null) return readSubscriptionResponse(response, now)
                 redirects++
                 request = next
             }
         }
+    }
+
+    private fun readSubscriptionResponse(response: Response, now: Long): Pair<String, String?> {
+        val userInfo = response.header("Subscription-Userinfo")
+        val expiry = SubscriptionInfoParser.parseQuota(userInfo)?.expiryTimestamp ?: 0L
+        val body = if (response.isSuccessful && isSubscriptionExpired(expiry, now)) {
+            ""
+        } else {
+            readBoundedBody(response)
+        }
+        return body to userInfo
     }
 
     private fun redirectRequest(request: Request, response: Response, redirects: Int): Request? {

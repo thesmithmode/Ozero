@@ -40,4 +40,15 @@ internal class DesktopSubscriptionExpandTest {
         val loaded = remote.copy(profiles = listOf(DesktopSubscriptionProfile("p", "Profile", "{}")))
         assertEquals(null, pending.take("remote", listOf(loaded), true))
     }
+
+    @Test
+    fun `opening another group replaces the deferred request`() {
+        val first = DesktopSubscriptionGroup("first", "First", "https://example.test/first")
+        val second = DesktopSubscriptionGroup("second", "Second", "https://example.test/second")
+        val pending = DesktopPendingGroupRefresh()
+        pending.onToggle(null, first)
+        pending.onToggle("first", second)
+        assertEquals("second", pending.take("second", listOf(first, second), true))
+        assertEquals(null, pending.take("second", listOf(first, second), true))
+    }
 }
