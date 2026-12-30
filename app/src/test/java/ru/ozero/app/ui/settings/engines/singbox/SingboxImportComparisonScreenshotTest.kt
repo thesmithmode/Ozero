@@ -255,6 +255,8 @@ class SingboxImportComparisonScreenshotTest {
                 dialogMeasureSpec(viewport.width, window.attributes.width),
                 dialogMeasureSpec(viewport.height, window.attributes.height),
             )
+            val measuredWidth = decor.measuredWidth
+            val measuredHeight = decor.measuredHeight
             decor.layout(decor.left, decor.top, decor.left + decor.measuredWidth, decor.top + decor.measuredHeight)
             phase("$label: measure root")
             root.measureAndLayoutForTest()
@@ -262,7 +264,15 @@ class SingboxImportComparisonScreenshotTest {
             phase("$label: draw")
             decor.drawToBitmap().recycle()
             phase("$label: finish layout")
-            if (root.hasPendingMeasureOrLayout) root.measureAndLayoutForTest()
+            if (root.hasPendingMeasureOrLayout) {
+                decor.measure(
+                    View.MeasureSpec.makeMeasureSpec(measuredWidth, View.MeasureSpec.EXACTLY),
+                    dialogMeasureSpec(viewport.height, window.attributes.height),
+                )
+                decor.layout(decor.left, decor.top, decor.left + decor.measuredWidth, decor.top + decor.measuredHeight)
+            }
+            assertEquals("$label dialog width must remain stable", measuredWidth, decor.measuredWidth)
+            assertEquals("$label dialog height must remain stable", measuredHeight, decor.measuredHeight)
             assertFalse("$label dialog must finish layout before semantics assertions", root.hasPendingMeasureOrLayout)
         }
     }
