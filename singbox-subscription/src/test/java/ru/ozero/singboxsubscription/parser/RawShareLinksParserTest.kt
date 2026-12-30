@@ -140,5 +140,4 @@ class RawShareLinksParserTest {
         val bean = result.first() as VLESSBean
         assertEquals("proxy.example.com", bean.serverAddress)
     }
-
 }

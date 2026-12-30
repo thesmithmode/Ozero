@@ -234,7 +234,7 @@ class RawShareLinksParserEdgeTest {
                 }
               ]
             }
-        """.trimIndent()
+            """.trimIndent()
 
     @Test
     fun `should parse valid sing-box outbounds and skip unknown type`() {

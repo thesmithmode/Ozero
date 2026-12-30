@@ -88,6 +88,7 @@ internal class RootNavigationScreensFixture {
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class RootNavigationLocationsFlowTest {
     private val fixture = RootNavigationScreensFixture()
+
     @get:Rule val rule = fixture.rule
 
     private data class Location(

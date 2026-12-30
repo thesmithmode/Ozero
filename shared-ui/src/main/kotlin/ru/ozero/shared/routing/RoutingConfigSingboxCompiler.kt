@@ -148,7 +148,8 @@ object RoutingConfigSingboxCompiler {
         environment: RouteEnvironment,
     ): JSONArray {
         val probeOverride = canOverrideProbe(config, probeHosts, environment.directAllowed)
-        val bridgeUsed = compiledGroups.any { it.target.isBridge } || finalTarget.isBridge ||
+        val bridgeUsed = compiledGroups.any { it.target.isBridge } ||
+            finalTarget.isBridge ||
             (probeOverride && activeEngine.isBridge)
         val routeRules = JSONArray()
         // FakeIP is restored to a domain before routing. Resolve it before IP predicates
@@ -156,8 +157,10 @@ object RoutingConfigSingboxCompiler {
         val hasIpSelectors = hasIpSelectors(compiledGroups, ruleSetKinds)
         val needsIpResolution =
             !environment.android &&
-                ((config.privateDirect && environment.directAllowed) ||
-                    hasIpSelectors)
+                (
+                    (config.privateDirect && environment.directAllowed) ||
+                        hasIpSelectors
+                )
         if (bridgeUsed || needsIpResolution) {
             require(
                 environment.resolveServerTag != null &&

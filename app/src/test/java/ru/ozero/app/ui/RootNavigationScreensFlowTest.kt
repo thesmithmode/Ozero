@@ -64,6 +64,7 @@ import ru.ozero.enginescore.settings.TrafficMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class RootNavigationScreensFlowTest {
     private val fixture = RootNavigationScreensFixture()
+
     @get:Rule val rule = fixture.rule
 
     private fun registerExpertSettings() {

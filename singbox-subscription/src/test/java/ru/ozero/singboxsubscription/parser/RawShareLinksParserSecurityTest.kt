@@ -228,5 +228,4 @@ class RawShareLinksParserSecurityTest {
         assertEquals("front.example.com", bean.sni)
         assertTrue(bean.allowInsecure)
     }
-
 }

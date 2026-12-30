@@ -134,7 +134,7 @@ class SubscriptionParserYamlEdgeCoverageTest {
                 net: xhttp
                 security: ""
                 skip-cert-verify: yes
-        """.trimIndent()
+            """.trimIndent()
 
     @Test
     fun `clash parser covers yaml coercion bool aliases and transport direct fields`() {

@@ -222,5 +222,4 @@ class RawShareLinksParserOutboundTest {
             ).isEmpty(),
         )
     }
-
 }
