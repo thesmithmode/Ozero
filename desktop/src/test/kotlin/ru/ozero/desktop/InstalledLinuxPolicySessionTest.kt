@@ -292,6 +292,10 @@ class InstalledLinuxPolicySessionTest {
             ) {
                 return CommandResult(0, defaultRoute)
             }
+            return lookupRoute(args)
+        }
+
+        private fun lookupRoute(args: List<String>): CommandResult {
             val destination = args.last()
             routes += destination
             if (args == listOf("route", "get", destination)) {

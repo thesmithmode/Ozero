@@ -94,11 +94,7 @@ class InstalledLinuxGfVpnScenarioTest {
         override fun request(): String {
             calls += "request"
             check(engineUp)
-            if (!peerUp) {
-                if (fault == Fault.DIRECT_BYPASS || fault == Fault.LEAK_THEN_FAIL) count++
-                if (fault == Fault.DIRECT_BYPASS) return marker
-                throw IOException("Peer unavailable")
-            }
+            if (!peerUp) return requestDuringPeerLoss()
             if (fault == Fault.RECOVERY && peerStarts > 1) throw IOException("Recovery failed")
             val recovery = peerStarts > 1 && engineStarts == 1
             val second = engineStarts > 1
@@ -110,6 +106,12 @@ class InstalledLinuxGfVpnScenarioTest {
                 (fault == Fault.RECOVERY_MARKER && recovery) ||
                 (fault == Fault.SECOND_MARKER && second)
             return if (wrongMarker) "wrong" else marker
+        }
+
+        private fun requestDuringPeerLoss(): String {
+            if (fault == Fault.DIRECT_BYPASS || fault == Fault.LEAK_THEN_FAIL) count++
+            if (fault == Fault.DIRECT_BYPASS) return marker
+            throw IOException("Peer unavailable")
         }
 
         override fun hits(): Int = count

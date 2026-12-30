@@ -45,21 +45,23 @@ class InstalledLinuxPolicySmokeBehaviorTest {
             val key = "request:$address:$host"
             record(key)
             if (key == fault && replacement != null) return replacement!!
-            return when {
-                host == "direct.ozero.test" && address == "203.0.113.9" -> "policy-direct"
-                host == "allowed.ozero.test" && address == "198.18.0.3" -> "policy-allowed"
-                host == "overlap.ozero.test" && address == "198.18.0.1" ->
-                    if (blockFirst) throw IOException("Blocked") else "policy-overlap"
-                host == "blocked.ozero.test" && address == "198.19.0.2" -> throw IOException("Blocked")
-                host == address && address == "203.0.113.7" ->
-                    if (blockFirst) "policy-ipv4" else throw IOException("Peer stopped")
-                host == address && address == "2001:db8::7" && blockFirst -> "policy-ipv6"
-                host == address && address == "203.0.113.8" ->
-                    if (blockFirst) throw IOException("Blocked") else "policy-ipv4-retry"
-                host == address && address == "2001:db8::8" ->
-                    if (blockFirst) throw IOException("Blocked") else "policy-ipv6-retry"
-                else -> error("Unexpected request: $key")
-            }
+            return if (host == address) requestByAddress(address, key) else requestByDomain(address, host, key)
+        }
+
+        private fun requestByDomain(address: String, host: String, key: String): String = when (host to address) {
+            ("direct.ozero.test" to "203.0.113.9") -> "policy-direct"
+            ("allowed.ozero.test" to "198.18.0.3") -> "policy-allowed"
+            ("overlap.ozero.test" to "198.18.0.1") -> if (blockFirst) throw IOException("Blocked") else "policy-overlap"
+            ("blocked.ozero.test" to "198.19.0.2") -> throw IOException("Blocked")
+            else -> error("Unexpected request: $key")
+        }
+
+        private fun requestByAddress(address: String, key: String): String = when (address) {
+            "203.0.113.7" -> if (blockFirst) "policy-ipv4" else throw IOException("Peer stopped")
+            "2001:db8::7" -> if (blockFirst) "policy-ipv6" else error("Unexpected request: $key")
+            "203.0.113.8" -> if (blockFirst) throw IOException("Blocked") else "policy-ipv4-retry"
+            "2001:db8::8" -> if (blockFirst) throw IOException("Blocked") else "policy-ipv6-retry"
+            else -> error("Unexpected request: $key")
         }
     }
 

@@ -36,15 +36,17 @@ class InstalledLinuxVpnLifecycleBehaviorTest {
                     if (fault == "snapshot-error") 1 else 0,
                     if (fault == "restore" && cycles > 0) """[{"ifname":"leftover"}]""" else "[]",
                 )
-                command.contains("route get") -> when {
-                    active && command.startsWith(routeFaultFamily) && routeFaultFamily.isNotEmpty() -> routeFault
-                    active -> CommandResult(0, if (fault == "route") "dev wrong" else "dev ozerotun")
-                    fault == "preexisting" || (fault == "stale-route" && cycles > 0) -> CommandResult(0, "dev lo")
-                    else -> CommandResult(2, "")
-                }
+                command.contains("route get") -> lookupRoute(command)
                 command == "link show dev ozerotun" -> CommandResult(if (fault == "stale-link") 0 else 1, "")
                 else -> error("Unexpected command: $command")
             }
+        }
+
+        private fun lookupRoute(command: String): CommandResult = when {
+            active && command.startsWith(routeFaultFamily) && routeFaultFamily.isNotEmpty() -> routeFault
+            active -> CommandResult(0, if (fault == "route") "dev wrong" else "dev ozerotun")
+            fault == "preexisting" || (fault == "stale-route" && cycles > 0) -> CommandResult(0, "dev lo")
+            else -> CommandResult(2, "")
         }
 
         override fun pkexecAuthorizationAvailable() = true

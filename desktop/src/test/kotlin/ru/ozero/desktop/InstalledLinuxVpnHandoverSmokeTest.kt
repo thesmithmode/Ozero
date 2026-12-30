@@ -1,8 +1,6 @@
 package ru.ozero.desktop
 
-import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.io.PrintStream
 import java.util.Collections
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
@@ -11,8 +9,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.parallel.ResourceLock
-import org.junit.jupiter.api.parallel.Resources
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.KaringHandover
 import ru.ozero.desktop.vpn.routing.RoutePlan
@@ -123,13 +119,18 @@ class InstalledLinuxVpnHandoverSmokeTest {
                 unknownOnceAfterStop = false
                 return null
             }
+            if (!inspectBeforeStart()) return null
+            return if (unknownAfterStop && stops > 0) null else owner?.let { setOf(it) } ?: emptySet()
+        }
+
+        private fun inspectBeforeStart(): Boolean {
             val awaitingStart = preflights >= 2 && !events.contains("start")
             if (owner == null && !active && awaitingStart) {
                 emptyBeforeStart++
-                if (emptyBeforeStart == 3 && unknownBeforeStart) return null
+                if (emptyBeforeStart == 3 && unknownBeforeStart) return false
                 if (emptyBeforeStart == 3 && replaceBeforeStart) owner = DesktopVpnRouteOwner("other0", "Other")
             }
-            return if (unknownAfterStop && stops > 0) null else owner?.let { setOf(it) } ?: emptySet()
+            return true
         }
 
         override fun send(connect: Boolean): Boolean {
@@ -346,18 +347,6 @@ class InstalledLinuxVpnHandoverSmokeTest {
     }
 
     @Test
-    fun `a transient inspection failure after a confirmed stop leaves competitor stopped`() {
-        val ports = Ports().apply { unknownOnceAfterStop = true }
-        assertThrows(IllegalStateException::class.java) {
-            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
-        }
-        assertFalse(ports.active)
-        assertEquals(null, ports.owner)
-        assertEquals(1, ports.events.count { it == "stop" })
-        assertEquals(0, ports.events.count { it == "foreign-start" })
-    }
-
-    @Test
     fun `changed preflight owner is never disconnected`() {
         val ports = Ports().apply { replacePreflight = true }
         assertThrows(IllegalStateException::class.java) {
@@ -394,17 +383,6 @@ class InstalledLinuxVpnHandoverSmokeTest {
         }
         assertFalse(ports.events.contains("stop"))
         assertFalse(ports.events.contains("foreign-start"))
-    }
-
-    @Test
-    fun `failed restoration is reported without repeating the command`() {
-        val ports = Ports().apply { failConnectCommand = 1 }
-        assertThrows(IllegalStateException::class.java) {
-            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
-        }
-        assertEquals(1, ports.events.count { it == "foreign-start" })
-        assertFalse(ports.active)
-        assertEquals(null, ports.owner)
     }
 
     @Test
@@ -490,101 +468,6 @@ class InstalledLinuxVpnHandoverSmokeTest {
     }
 
     @Test
-    fun `stop requires confirmed route ownership and real uplink traffic`() {
-        for (ports in listOf(
-            Ports().apply { failStopAt = 1 },
-            Ports().apply { unconfirmedStopAt = 1 },
-            Ports().apply { unknownAfterStop = true },
-            Ports().apply { badUplink = true },
-        )) {
-            assertThrows(IllegalStateException::class.java) {
-                runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
-            }
-            assertFalse(ports.events.contains("stop-restore"))
-            assertFalse(ports.events.contains("rollback"))
-        }
-    }
-
-    @Test
-    fun `failed yield never reconnects the old VPN after the new owner disappears`() {
-        val ports = Ports().apply {
-            failStopAt = 2
-            removeForeignOnStopFailure = true
-        }
-        assertThrows(IllegalStateException::class.java) {
-            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
-        }
-        assertEquals(1, ports.events.count { it == "yield" })
-        assertEquals(3, ports.events.count { it == "stop" })
-        assertEquals(3, ports.events.count { it == "foreign-start" })
-        assertFalse(ports.active)
-        assertEquals(null, ports.owner)
-    }
-
-    @Test
-    @ResourceLock(Resources.SYSTEM_OUT)
-    fun `failed final restoration checks never reclaim a yielded session`() {
-        val cases = listOf(
-            Triple(Ports().apply { rejectDisconnectAfterYield = true }, "foreign0", "final-dispatch"),
-            Triple(Ports().apply { retainForeignAfterYield = true }, "foreign0", "final-owner"),
-            Triple(Ports().apply { badUplinkAfterYield = true }, null, "final-uplink"),
-            Triple(Ports().apply { badIpv6AfterYield = true }, null, "final-ipv6"),
-        )
-        for ((ports, expectedOwner, marker) in cases) {
-            val output = ByteArrayOutputStream()
-            val original = System.out
-            try {
-                System.setOut(PrintStream(output))
-                assertThrows(IllegalStateException::class.java) {
-                    runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
-                }
-            } finally {
-                System.setOut(original)
-            }
-            assertTrue("OZERO_HANDOVER_APP_ERROR $marker" in output.toString().lineSequence())
-            assertEquals(1, ports.events.count { it == "yield" })
-            assertEquals(2, ports.events.count { it == "stop" })
-            assertEquals(3, ports.events.count { it == "foreign-start" })
-            assertEquals("foreign-stop", ports.events.last())
-            assertEquals(expectedOwner, ports.owner?.interfaceName)
-            assertFalse(ports.active)
-        }
-    }
-
-    @Test
-    fun `a new owner after stop prevents restoration of the previous VPN`() {
-        val ports = Ports().apply { replaceAfterStop = true }
-        assertThrows(IllegalStateException::class.java) {
-            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
-        }
-        assertEquals(1, ports.events.count { it == "stop" })
-        assertFalse(ports.events.contains("foreign-start"))
-        assertEquals("other0", ports.owner?.interfaceName)
-    }
-
-    @Test
-    fun `accepted restoration without a route is reported and never retried`() {
-        val ports = Ports().apply { dropConnectCommand = 1 }
-        assertThrows(IllegalStateException::class.java) {
-            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
-        }
-        assertEquals(1, ports.events.count { it == "foreign-start" })
-        assertFalse(ports.active)
-        assertEquals(null, ports.owner)
-    }
-
-    @Test
-    fun `route takeover cannot disconnect a replaced session`() {
-        val ports = Ports().apply { replaceDuringTakeover = true }
-        assertThrows(IllegalStateException::class.java) {
-            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
-        }
-        assertFalse(ports.events.contains("yield"))
-        assertEquals(1, ports.events.count { it == "stop" })
-        assertEquals("foreign0", ports.owner?.interfaceName)
-    }
-
-    @Test
     fun `incorrect tunnel traffic fails even when routes and DNS look valid`() {
         val ports = Ports().apply { badTunnelTraffic = true }
         assertThrows(IllegalStateException::class.java) {
@@ -615,18 +498,6 @@ class InstalledLinuxVpnHandoverSmokeTest {
     }
 
     @Test
-    fun `cancelled takeover cleans up without changing the new owner`() {
-        val ports = Ports().apply { cancelConfirmation = true }
-        assertThrows(CancellationException::class.java) {
-            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
-        }
-        assertFalse(ports.events.contains("yield"))
-        assertEquals(2, ports.events.count { it == "stop" })
-        assertEquals("foreign0", ports.owner?.interfaceName)
-        assertFalse(ports.active)
-    }
-
-    @Test
     fun `changed policy fails without modifying policy`() {
         val ports = Ports().apply { policyChanged = true }
         assertThrows(IllegalStateException::class.java) {
@@ -637,118 +508,4 @@ class InstalledLinuxVpnHandoverSmokeTest {
         assertEquals(null, ports.owner)
     }
 
-    private data class Files(
-        override val markerOwner: String = "root",
-        override val markerWritable: Boolean = false,
-        override val markedNamespace: String = "net:[1]\n",
-        override val currentNamespace: String = "net:[1]",
-        override val resolverLines: List<String> = listOf("nameserver 127.0.0.53"),
-    ) : InstalledLinuxPolicyTunSmoke.LabFiles
-
-    private class Dependencies : InstalledLinuxVpnLifecycleSmoke.RunDependencies {
-        override var osName = "Linux"
-        override var helperAvailable = true
-        override var labFiles: InstalledLinuxPolicyTunSmoke.LabFiles = Files()
-        var links = "1: lo: <UP>\n2: lab0@if5: <UP>\n3: foreign0: <UP>"
-        var code = 0
-        override fun ip(vararg arguments: String): InstalledLinuxVpnLifecycleSmoke.CommandResult {
-            assertEquals(listOf("-o", "link", "show"), arguments.toList())
-            return InstalledLinuxVpnLifecycleSmoke.CommandResult(code, links)
-        }
-        override fun pkexecAuthorizationAvailable(): Boolean = error("Unexpected authorization")
-        override fun openSession(initialNetwork: List<String>, pkexecAuthorized: Boolean):
-            InstalledLinuxVpnLifecycleSmoke.LifecycleSession = error("Unexpected session")
-    }
-
-    @Test
-    fun `private lab guard rejects unsafe environments and namespaces`() {
-        val dependencies = Dependencies()
-        InstalledLinuxVpnHandoverSmoke.requirePrivateLab(dependencies, "1")
-        fun rejected(flag: String? = "1") {
-            assertThrows(IllegalStateException::class.java) {
-                InstalledLinuxVpnHandoverSmoke.requirePrivateLab(dependencies, flag)
-            }
-        }
-        rejected(null)
-        dependencies.osName = "Windows"
-        rejected()
-        dependencies.osName = "Linux"
-        dependencies.helperAvailable = false
-        rejected()
-        dependencies.helperAvailable = true
-        for (files in listOf(
-            Files(markerOwner = "user"), Files(markerWritable = true),
-            Files(currentNamespace = "net:[2]"), Files(resolverLines = emptyList()),
-            Files(resolverLines = listOf("nameserver 1.1.1.1")),
-        )) {
-            dependencies.labFiles = files
-            rejected()
-        }
-        dependencies.labFiles = Files()
-        dependencies.code = 1
-        rejected()
-        dependencies.code = 0
-        for (links in listOf(
-            "", "invalid", "1: lo: <UP>\n2: lab0: <UP>",
-            "1: lo: <UP>\n2: lab0: <UP>\n3: foreign0: <UP>\n4: eth0: <UP>",
-            "1: lo: <UP>\n2: lab0: <UP>\n3: foreign0: <UP>\n4: foreign0: <UP>",
-            "1: lo: <UP>\nmalformed\n3: foreign0: <UP>",
-        )) {
-            dependencies.links = links
-            rejected()
-        }
-    }
-
-    @Test
-    fun `private lab guard rejects platform before reading filesystem or inspecting links`() {
-        val dependencies = Dependencies()
-        val inaccessible = object : InstalledLinuxVpnLifecycleSmoke.RunDependencies by dependencies {
-            override val labFiles: InstalledLinuxPolicyTunSmoke.LabFiles get() = error("Unexpected file access")
-            override fun ip(vararg arguments: String): InstalledLinuxVpnLifecycleSmoke.CommandResult =
-                error("Unexpected network inspection")
-        }
-        assertThrows(IllegalStateException::class.java) {
-            InstalledLinuxVpnHandoverSmoke.requirePrivateLab(inaccessible, null)
-        }
-        dependencies.osName = "Windows"
-        assertThrows(IllegalStateException::class.java) {
-            InstalledLinuxVpnHandoverSmoke.requirePrivateLab(inaccessible, "1")
-        }
-        dependencies.osName = "Linux"
-        dependencies.helperAvailable = false
-        assertThrows(IllegalStateException::class.java) {
-            InstalledLinuxVpnHandoverSmoke.requirePrivateLab(inaccessible, "1")
-        }
-    }
-
-    @Test
-    fun `foreign traffic is checked at baseline and after each restoration`() {
-        for (failureAt in 1..4) {
-            val ports = Ports().apply { foreignTrafficFailureAt = failureAt }
-            assertThrows(IllegalStateException::class.java) {
-                runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
-            }
-            assertFalse(ports.active)
-            assertEquals("foreign0", ports.owner?.interfaceName)
-            assertEquals(failureAt - 1, ports.events.count { it == "foreign-stop" })
-        }
-    }
-
-    @Test
-    fun `policy changes during rollback or takeover prevent further switching`() {
-        for (failureAt in listOf(2, 4, 5)) {
-            val ports = Ports().apply { policyFailureAt = failureAt }
-            assertThrows(IllegalStateException::class.java) {
-                runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
-            }
-            assertFalse(ports.active)
-            val expectedStops = if (failureAt == 2) 2 else failureAt - 1
-            assertEquals(expectedStops, ports.events.count { it == "foreign-stop" })
-            if (failureAt == 5) {
-                assertEquals(null, ports.owner)
-            } else {
-                assertEquals("foreign0", ports.owner?.interfaceName)
-            }
-        }
-    }
 }

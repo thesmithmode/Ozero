@@ -276,7 +276,9 @@ class DesktopWindowsPackageSmokeOrchestrationMatrixTest {
 
     private fun failureCases(): List<FailureCase> = startupFailureCases() + resultFailureCases()
 
-    private fun startupFailureCases(): List<FailureCase> = listOf(
+    private fun startupFailureCases(): List<FailureCase> = hostFailureCases() + runtimeStartupFailureCases()
+
+    private fun hostFailureCases(): List<FailureCase> = listOf(
         FailureCase(
             name = "non-Windows host",
             configure = { windows = false },
@@ -298,6 +300,9 @@ class DesktopWindowsPackageSmokeOrchestrationMatrixTest {
             expectedSteps = emptyList(),
             message = "Installed Windows package smoke must run with an unelevated UI token",
         ),
+    )
+
+    private fun runtimeStartupFailureCases(): List<FailureCase> = listOf(
         FailureCase(
             name = "generated WARP profile failure",
             configure = { failAt = FailurePoint.GENERATED_WARP },
