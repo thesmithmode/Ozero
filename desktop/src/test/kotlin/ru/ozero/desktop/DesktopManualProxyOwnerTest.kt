@@ -77,25 +77,78 @@ class DesktopManualProxyOwnerTest {
         assertEquals(10818, owner.snapshot().endpoint?.port)
     }
 
-    @Test fun `stale recheck cannot republish after another network change`() {
+    @Test fun `network changes during a recheck cause one retry for the latest revision`() {
         val runtime = FakeRuntime()
         val owner = DesktopManualProxyOwner { runtime }
         assertTrue(owner.start(profile))
         val entered = java.util.concurrent.CountDownLatch(1)
         val release = java.util.concurrent.CountDownLatch(1)
+        val retryEntered = java.util.concurrent.CountDownLatch(1)
+        val retryRelease = java.util.concurrent.CountDownLatch(1)
+        val calls = java.util.concurrent.atomic.AtomicInteger()
         runtime.duringRecheck = {
+            if (calls.incrementAndGet() == 1) {
+                entered.countDown()
+                release.await()
+            } else {
+                retryEntered.countDown()
+                retryRelease.await()
+            }
+        }
+        val worker = Thread { owner.recheck() }.apply { isDaemon = true }
+        worker.start()
+        try {
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            repeat(3) {
+                owner.networkChanged()
+                assertFalse(owner.recheck())
+            }
+            release.countDown()
+            assertTrue(retryEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertNull(owner.snapshot().endpoint)
+            assertEquals(State.ACTIVE_UNVERIFIED, owner.snapshot().state)
+        } finally {
+            release.countDown()
+            retryRelease.countDown()
+            worker.join(5000)
+        }
+        assertFalse(worker.isAlive)
+        assertEquals(2, calls.get())
+        assertEquals(10818, owner.snapshot().endpoint?.port)
+        assertEquals(State.VERIFIED, owner.snapshot().state)
+    }
+
+    @Test fun `stopping and replacing a service prevents a stale recheck from retrying or publishing`() {
+        val old = FakeRuntime()
+        val replacement = FakeRuntime()
+        var next = old
+        val owner = DesktopManualProxyOwner { next }
+        assertTrue(owner.start(profile))
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        old.duringRecheck = {
+            calls.incrementAndGet()
             entered.countDown()
             release.await()
         }
-        val worker = Thread { owner.recheck() }
+        val worker = Thread { owner.recheck() }.apply { isDaemon = true }
         worker.start()
-        assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
-        owner.networkChanged()
-        release.countDown()
-        worker.join(5000)
-        assertNull(owner.snapshot().endpoint)
-        assertEquals(State.ACTIVE_UNVERIFIED, owner.snapshot().state)
-        assertTrue(owner.recheck())
+        try {
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            owner.networkChanged()
+            assertFalse(owner.recheck())
+            assertTrue(owner.stop())
+            next = replacement
+            assertTrue(owner.start(profile))
+        } finally {
+            release.countDown()
+            worker.join(5000)
+        }
+        assertFalse(worker.isAlive)
+        assertEquals(1, calls.get())
+        assertEquals(State.VERIFIED, owner.snapshot().state)
+        assertEquals(10818, owner.snapshot().endpoint?.port)
     }
 
     @Test fun `failed close retains ownership for retry`() {

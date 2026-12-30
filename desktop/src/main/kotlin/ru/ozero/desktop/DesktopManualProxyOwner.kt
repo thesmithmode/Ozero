@@ -23,7 +23,7 @@ internal class DesktopManualProxyOwner(
     private var state = State.STOPPED
     private var endpoint: SocksEndpoint? = null
     private var cancelled = false
-    private var checking = false
+    private var checking: Any? = null
     private var revision = 0L
 
     fun snapshot(): Snapshot = synchronized(lock) { Snapshot(state, endpoint) }
@@ -79,6 +79,7 @@ internal class DesktopManualProxyOwner(
         val (current, starting) = synchronized(lock) {
             endpoint = null
             revision++
+            checking = null
             val active = service ?: run {
                 state = State.STOPPED
                 return true
@@ -122,25 +123,33 @@ internal class DesktopManualProxyOwner(
     }
 
     fun recheck(): Boolean {
+        val token = Any()
         val (current, generation) = synchronized(lock) {
             val active = service ?: return false
-            if (checking || state !in setOf(State.VERIFIED, State.ACTIVE_UNVERIFIED)) return false
-            checking = true
+            if (checking != null || state !in setOf(State.VERIFIED, State.ACTIVE_UNVERIFIED)) return false
+            checking = token
             endpoint = null
             state = State.ACTIVE_UNVERIFIED
             active to revision
         }
-        val valid = runCatching { current.recheck() }.getOrDefault(false)
-        synchronized(lock) {
-            checking = false
-            if (service !== current || state != State.ACTIVE_UNVERIFIED || revision != generation) return false
-            if (valid) {
-                endpoint = SocksEndpoint("127.0.0.1", port)
-                state = State.VERIFIED
-            } else {
-                state = State.FAILED
+        var checkedRevision = generation
+        while (true) {
+            val valid = runCatching { current.recheck() }.getOrDefault(false)
+            synchronized(lock) {
+                if (checking !== token || service !== current || state != State.ACTIVE_UNVERIFIED) return false
+                if (revision != checkedRevision) {
+                    checkedRevision = revision
+                } else {
+                    checking = null
+                    if (valid) {
+                        endpoint = SocksEndpoint("127.0.0.1", port)
+                        state = State.VERIFIED
+                    } else {
+                        state = State.FAILED
+                    }
+                    return valid
+                }
             }
-            return valid
         }
     }
 
