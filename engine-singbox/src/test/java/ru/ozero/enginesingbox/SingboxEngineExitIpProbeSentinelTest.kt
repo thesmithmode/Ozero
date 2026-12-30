@@ -103,13 +103,18 @@ class SingboxEngineExitIpProbeSentinelTest {
         )
         assertTrue(
             source.substringAfter("onServiceDisconnected").substringBefore("onBindingDied")
-                .contains("clearRuntimeState()"),
-            "onServiceDisconnected must clear activeSocksPort after system disconnect",
+                .contains("handleDisconnect(\"serviceDisconnected\""),
+            "onServiceDisconnected must use the shared disconnect handler",
         )
         assertTrue(
-            source.substringAfter("onBindingDied").substringBefore("private fun bindOrFail")
+            source.substringAfter("onBindingDied").substringBefore("private fun handleDisconnect")
+                .contains("handleDisconnect(\"bindingDied\""),
+            "onBindingDied must use the shared disconnect handler",
+        )
+        assertTrue(
+            source.substringAfter("private fun handleDisconnect").substringBefore("private fun bindOrFail")
                 .contains("clearRuntimeState()"),
-            "onBindingDied must clear activeSocksPort after binding death",
+            "the disconnect handler must clear activeSocksPort",
         )
     }
 

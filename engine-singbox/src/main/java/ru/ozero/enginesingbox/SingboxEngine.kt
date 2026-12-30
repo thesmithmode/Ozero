@@ -38,7 +38,6 @@ import ru.ozero.enginescore.TunAttachResult
 import ru.ozero.enginescore.TunFdAcceptor
 import ru.ozero.enginescore.TunSpec
 import ru.ozero.enginescore.Upstream
-import ru.ozero.enginescore.VpnSocketProtectorHolder
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.singboxconfig.ConfigBuilder
 import ru.ozero.singboxfmt.ManualProfileBean
@@ -149,13 +148,7 @@ class SingboxEngine @Inject constructor(
     @Volatile
     private var activeProfileId: Long? = null
 
-    private val localProtector = object : ISingboxProtector.Stub() {
-        override fun protect(socket: ParcelFileDescriptor): Boolean = socket.use {
-            val result = VpnSocketProtectorHolder.protect(it.fd)
-            if (!result) PersistentLoggers.warn(TAG, "operation=protect stableCategory=SOCKET_PROTECT_FAILED")
-            result
-        }
-    }
+    private val localProtector = SingboxSocketProtector()
 
     override suspend fun start(config: EngineConfig, upstream: Upstream): StartResult {
         require(config is EngineConfig.Singbox) { "SingboxEngine requires EngineConfig.Singbox" }
@@ -546,10 +539,7 @@ class SingboxEngine @Inject constructor(
             } finally {
                 runCatching { transportPfd.close() }
             }
-            if (result == TunAttachResult.Success) {
-                runCatching { ParcelFileDescriptor.adoptFd(tunFd).close() }
-                    .onFailure { PersistentLoggers.warn(TAG, "attachTun raw fd close failed: ${it.message}") }
-            }
+            if (result == TunAttachResult.Success) closeAttachedTun(tunFd)
             return@attach result
         }
     }
@@ -720,7 +710,91 @@ class SingboxEngine @Inject constructor(
     override suspend fun buildProxyConfigAwaitingStorage(settings: SettingsModel?): EngineConfig? =
         buildManualConfigAwaitingStorage(settings)?.let { it as? EngineConfig.Singbox }?.copy(proxyMode = true)
 
-    @Suppress("CognitiveComplexMethod")
+    private inner class EngineServiceConnection(
+        private val connectionId: Long,
+        private val latch: CountDownLatch,
+    ) : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            if (!isCurrentConnection(connectionId, this)) return
+            val connection = this
+            val process = ISingboxEngineProcess.Stub.asInterface(binder)
+            val connectedProcessId = runCatching { process?.processId() ?: -1 }.getOrElse {
+                logIpcFailure("processId", it, connectionId, -1)
+                -1
+            }
+            val recipient = IBinder.DeathRecipient {
+                synchronized(bindLock) {
+                    if (!isCurrentConnection(connectionId, connection)) return@synchronized
+                    proxy = null
+                    engineBinder = null
+                    lifecycleGeneration.incrementAndGet()
+                    clearRuntimeState()
+                    releaseDisconnectedSession()
+                    logSingboxProcessExitInfo(context, engineScope, connectedProcessId)
+                    engineProcessId = -1
+                    val ref = serviceConn
+                    serviceConn = null
+                    if (ref != null) unbindService(ref, "binderDeath", connectionId, connectedProcessId)
+                    PersistentLoggers.warn(TAG, "SingboxEngineService binder died — :engine_singbox crash")
+                    runCatching { onProcessDied() }.onFailure {
+                        logIpcFailure("onProcessDied", it, connectionId, connectedProcessId)
+                    }
+                }
+            }
+            synchronized(bindLock) {
+                if (!isCurrentConnection(connectionId, this)) return
+                proxy = process
+                engineBinder = binder
+                engineProcessId = connectedProcessId
+                deathRecipient = recipient
+                if (runCatching { binder.linkToDeath(recipient, 0) }.onFailure {
+                        logIpcFailure("linkToDeath", it, connectionId, connectedProcessId)
+                    }.isFailure
+                ) {
+                    recipient.binderDied()
+                    latch.countDown()
+                    return
+                }
+                latch.countDown()
+            }
+            PersistentLoggers.debug(TAG, "SingboxEngineService connected")
+        }
+
+        override fun onNullBinding(name: ComponentName) {
+            latch.countDown()
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {
+            handleDisconnect("serviceDisconnected", "SingboxEngineService disconnected — system unbind")
+        }
+
+        override fun onBindingDied(name: ComponentName?) {
+            handleDisconnect("bindingDied", "SingboxEngineService binding died")
+        }
+
+        private fun handleDisconnect(operation: String, message: String) {
+            synchronized(bindLock) {
+                if (!isCurrentConnection(connectionId, this)) return@synchronized
+                proxy = null
+                engineBinder = null
+                lifecycleGeneration.incrementAndGet()
+                clearRuntimeState()
+                releaseDisconnectedSession()
+                logSingboxProcessExitInfo(context, engineScope, engineProcessId)
+                engineProcessId = -1
+                unlinkDeath()
+                val ref = serviceConn
+                serviceConn = null
+                if (ref != null) unbindService(ref, operation, connectionId)
+                latch.countDown()
+                PersistentLoggers.warn(TAG, message)
+                runCatching { onProcessDied() }.onFailure {
+                    logIpcFailure("onProcessDied", it, connectionId)
+                }
+            }
+        }
+    }
+
     private fun bindOrFail(): StartResult.Failure? {
         val conn: ServiceConnection
         val connectionId: Long
@@ -730,101 +804,7 @@ class SingboxEngine @Inject constructor(
             connectionId = connectionGeneration.incrementAndGet()
             serviceConn?.let { unbindService(it, "replaceBinding") }
             unlinkDeath()
-            conn = object : ServiceConnection {
-                override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-                    if (!isCurrentConnection(connectionId, this)) return
-                    val connection = this
-                    val process = ISingboxEngineProcess.Stub.asInterface(binder)
-                    val connectedProcessId = runCatching { process?.processId() ?: -1 }.getOrElse {
-                        logIpcFailure("processId", it, connectionId, -1)
-                        -1
-                    }
-                    val recipient = IBinder.DeathRecipient {
-                        synchronized(bindLock) {
-                            if (!isCurrentConnection(connectionId, connection)) return@synchronized
-                            proxy = null
-                            engineBinder = null
-                            lifecycleGeneration.incrementAndGet()
-                            clearRuntimeState()
-                            releaseDisconnectedSession()
-                            logSingboxProcessExitInfo(context, engineScope, connectedProcessId)
-                            engineProcessId = -1
-                            val ref = serviceConn
-                            serviceConn = null
-                            if (ref != null) unbindService(ref, "binderDeath", connectionId, connectedProcessId)
-                            PersistentLoggers.warn(TAG, "SingboxEngineService binder died — :engine_singbox crash")
-                            runCatching { onProcessDied() }.onFailure {
-                                logIpcFailure("onProcessDied", it, connectionId, connectedProcessId)
-                            }
-                        }
-                    }
-                    synchronized(bindLock) {
-                        if (!isCurrentConnection(connectionId, this)) return
-                        proxy = process
-                        engineBinder = binder
-                        engineProcessId = connectedProcessId
-                        deathRecipient = recipient
-                        if (runCatching { binder.linkToDeath(recipient, 0) }.onFailure {
-                                logIpcFailure("linkToDeath", it, connectionId, connectedProcessId)
-                            }.isFailure
-                        ) {
-                            recipient.binderDied()
-                            latch.countDown()
-                            return
-                        }
-                        latch.countDown()
-                    }
-                    PersistentLoggers.debug(TAG, "SingboxEngineService connected")
-                }
-
-                override fun onNullBinding(name: ComponentName) {
-                    latch.countDown()
-                }
-
-                override fun onServiceDisconnected(name: ComponentName) {
-                    synchronized(bindLock) {
-                        if (!isCurrentConnection(connectionId, this)) return@synchronized
-                        proxy = null
-                        engineBinder = null
-                        lifecycleGeneration.incrementAndGet()
-                        clearRuntimeState()
-                        releaseDisconnectedSession()
-                        logSingboxProcessExitInfo(context, engineScope, engineProcessId)
-                        engineProcessId = -1
-                        unlinkDeath()
-                        val ref = serviceConn
-                        serviceConn = null
-                        if (ref != null) unbindService(ref, "serviceDisconnected", connectionId)
-                        latch.countDown()
-                        PersistentLoggers.warn(TAG, "SingboxEngineService disconnected — system unbind")
-                        runCatching { onProcessDied() }.onFailure {
-                            logIpcFailure("onProcessDied", it, connectionId)
-                        }
-                    }
-                }
-
-                override fun onBindingDied(name: ComponentName?) {
-                    synchronized(bindLock) {
-                        if (!isCurrentConnection(connectionId, this)) return@synchronized
-                        proxy = null
-                        engineBinder = null
-                        lifecycleGeneration.incrementAndGet()
-                        clearRuntimeState()
-                        releaseDisconnectedSession()
-                        logSingboxProcessExitInfo(context, engineScope, engineProcessId)
-                        engineProcessId = -1
-                        unlinkDeath()
-                        val ref = serviceConn
-                        serviceConn = null
-                        if (ref != null) unbindService(ref, "bindingDied", connectionId)
-                        latch.countDown()
-                        PersistentLoggers.warn(TAG, "SingboxEngineService binding died")
-                        runCatching { onProcessDied() }.onFailure {
-                            logIpcFailure("onProcessDied", it, connectionId)
-                        }
-                    }
-                }
-            }
+            conn = EngineServiceConnection(connectionId, latch)
             serviceConn = conn
             val component = ComponentName(context, "ru.ozero.singboxprocess.SingboxEngineService")
             val intent = Intent().apply { this.component = component }
@@ -949,6 +929,11 @@ class SingboxEngine @Inject constructor(
         const val PROTOCOL_TROJAN = 2
         const val PROTOCOL_SHADOWSOCKS = 3
     }
+}
+
+private fun closeAttachedTun(tunFd: Int) {
+    runCatching { ParcelFileDescriptor.adoptFd(tunFd).close() }
+        .onFailure { PersistentLoggers.warn(TAG, "attachTun raw fd close failed: ${it.message}") }
 }
 
 internal fun Throwable.safeExceptionClass(): String = this::class.simpleName ?: "Throwable"
