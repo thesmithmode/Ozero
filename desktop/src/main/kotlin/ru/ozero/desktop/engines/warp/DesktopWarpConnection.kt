@@ -102,6 +102,7 @@ class DesktopWarpConnection internal constructor(
     private enum class Operation { CONNECT, DISCONNECT }
 
     private val lock = Any()
+    private val sessionState = DesktopWarpSessionState()
     private val platformStarter = DesktopWarpPlatformStarter(
         linuxWarpSessionProviderFactory, windowsWarpSessionStarter, windowsStartupStageReporter, upstreamResolver,
     )
@@ -114,53 +115,37 @@ class DesktopWarpConnection internal constructor(
     }
 
     @Volatile
-    private var state = State.STOPPED
-
-    @Volatile
     private var operation: Operation? = null
 
     private var cancelConnectRequested: AtomicBoolean? = null
 
     private var connectPublicationStarted = false
 
-    @Volatile
-    private var errorMessage: String? = null
-
-    @Volatile
-    private var diagnosticFailure: Throwable? = null
-
-    @Volatile
-    private var session: AutoCloseable? = null
-
     private var exitCleanup: CompletableFuture<Unit>? = null
     private var closeTask: Future<Boolean>? = null
-
-    @Volatile
-    private var peerHandshakeConfirmed = false
-
-    @Volatile
-    private var activeProfileName: String? = null
 
     @Volatile
     private var closed = false
     private var generation = 0L
 
-    @Volatile
-    private var activeEgressTarget: DesktopWarpEgressTarget? = null
-
     private var physicalNetworkChanged = false
     private var egressOnlySession = false
 
     private val routedSocksLease = DesktopWarpRoutedSocksLease(
-        lock, { session }, { activeEgressTarget }, ::isRoutedSocksLeaseActive, linuxScopedConnectorFactory,
+        lock, { sessionState.session }, { sessionState.activeEgressTarget }, ::isRoutedSocksLeaseActive, linuxScopedConnectorFactory,
     )
 
     private val trafficMonitor = DesktopWarpTrafficMonitor(
         lock, trafficSampler, trafficExecutor,
         isCurrent = { sampleGeneration ->
-            generation == sampleGeneration && state.isActive() && operation == null
+            generation == sampleGeneration && sessionState.state.isActive() && operation == null
         },
         publish = { publishSnapshot() },
+    )
+
+    private val startupPublisher = DesktopWarpStartupPublisher(
+        lock, sessionState, routedSocksLease, trafficMonitor, trafficExecutor,
+        { generation }, { attempt -> generation == attempt && operation == Operation.CONNECT }, ::onSessionExit,
     )
 
     data class VersionedSnapshot(val version: Long, val snapshot: Snapshot)
@@ -175,21 +160,21 @@ class DesktopWarpConnection internal constructor(
 
     fun snapshot(): Snapshot = synchronized(lock) {
         Snapshot(
-            state = state,
+            state = sessionState.state,
             operationPending = operation != null,
-            errorMessage = errorMessage,
-            activeProfileName = activeProfileName,
-            peerHandshakeConfirmed = peerHandshakeConfirmed,
+            errorMessage = sessionState.errorMessage,
+            activeProfileName = sessionState.activeProfileName,
+            peerHandshakeConfirmed = sessionState.peerHandshakeConfirmed,
             receivedBytes = trafficMonitor.sample?.receivedBytes,
             sentBytes = trafficMonitor.sample?.sentBytes,
-            diagnosticFailure = diagnosticFailure,
+            diagnosticFailure = sessionState.diagnosticFailure,
             sessionPresent = hasSessionResources(),
         )
     }
 
     fun markVerified(): Boolean = synchronized(lock) {
-        if (state != State.ACTIVE_UNVERIFIED || operation != null || physicalNetworkChanged) return@synchronized false
-        state = State.VERIFIED
+        if (sessionState.state != State.ACTIVE_UNVERIFIED || operation != null || physicalNetworkChanged) return@synchronized false
+        sessionState.state = State.VERIFIED
         publishSnapshot()
         true
     }
@@ -201,31 +186,29 @@ class DesktopWarpConnection internal constructor(
         val verify: () -> String,
     )
 
-    private var activeProbeDnsServers: List<String> = emptyList()
-
     internal fun windowsProbeLease(): WindowsProbeLease? = synchronized(lock) {
-        val unavailable = state != State.ACTIVE_UNVERIFIED || operation != null
+        val unavailable = sessionState.state != State.ACTIVE_UNVERIFIED || operation != null
         val invalidNetwork = physicalNetworkChanged || egressOnlySession
         if (unavailable || invalidNetwork) return@synchronized null
-        val active = session as? WindowsNetworkBrokerClient.WindowsWarpBrokerSession ?: return@synchronized null
-        if (activeProbeDnsServers.isEmpty()) return@synchronized null
-        WindowsProbeLease(generation, active.interfaceName, activeProbeDnsServers.toList(), active::verifyWarpLease)
+        val active = sessionState.session as? WindowsNetworkBrokerClient.WindowsWarpBrokerSession ?: return@synchronized null
+        if (sessionState.activeProbeDnsServers.isEmpty()) return@synchronized null
+        WindowsProbeLease(generation, active.interfaceName, sessionState.activeProbeDnsServers.toList(), active::verifyWarpLease)
     }
 
     internal fun completeWindowsProbe(generation: Long, result: LinuxPolicyProbeResult): Boolean = synchronized(lock) {
         if (this.generation != generation) return@synchronized false
-        val unavailable = state != State.ACTIVE_UNVERIFIED || operation != null
+        val unavailable = sessionState.state != State.ACTIVE_UNVERIFIED || operation != null
         val invalidNetwork = physicalNetworkChanged || egressOnlySession
         if (unavailable || invalidNetwork) return@synchronized false
-        state = if (result is LinuxPolicyProbeResult.Verified) State.VERIFIED else State.ACTIVE_UNVERIFIED
-        errorMessage = (result as? LinuxPolicyProbeResult.Unavailable)?.message
+        sessionState.state = if (result is LinuxPolicyProbeResult.Verified) State.VERIFIED else State.ACTIVE_UNVERIFIED
+        sessionState.errorMessage = (result as? LinuxPolicyProbeResult.Unavailable)?.message
         publishSnapshot()
         true
     }
 
     internal fun withCurrentWindowsVerifiedProbe(generation: Long, action: () -> Unit): Boolean = synchronized(lock) {
         if (this.generation != generation) return@synchronized false
-        val unavailable = state != State.VERIFIED || operation != null
+        val unavailable = sessionState.state != State.VERIFIED || operation != null
         if (unavailable || physicalNetworkChanged) return@synchronized false
         action()
         true
@@ -233,18 +216,18 @@ class DesktopWarpConnection internal constructor(
 
     /** Returns the current generation only while a WARP session is active. */
     internal fun activeNetworkGuardGeneration(): Long? = synchronized(lock) {
-        generation.takeIf { state.isActive() && operation == null && !egressOnlySession }
+        generation.takeIf { sessionState.state.isActive() && operation == null && !egressOnlySession }
     }
 
     /** Network evidence belongs to one session; stale observers cannot change a newer connection. */
     internal fun markPhysicalNetworkChanged(expectedGeneration: Long): Boolean = synchronized(lock) {
-        if (generation != expectedGeneration || !state.isActive() || operation != null) return@synchronized false
+        if (generation != expectedGeneration || !sessionState.state.isActive() || operation != null) return@synchronized false
         if (egressOnlySession) return@synchronized false
         if (physicalNetworkChanged) return@synchronized true
         physicalNetworkChanged = true
-        state = State.ACTIVE_UNVERIFIED
-        errorMessage = "Сеть изменилась. Отключите и подключите WARP снова для повторной проверки."
-        diagnosticFailure = IllegalStateException(errorMessage)
+        sessionState.state = State.ACTIVE_UNVERIFIED
+        sessionState.errorMessage = "Сеть изменилась. Отключите и подключите WARP снова для повторной проверки."
+        sessionState.diagnosticFailure = IllegalStateException(sessionState.errorMessage)
         publishSnapshot()
         true
     }
@@ -275,29 +258,27 @@ class DesktopWarpConnection internal constructor(
             handoverIdentity = handoverIdentity,
         )
 
-    fun egressTarget(): DesktopWarpEgressTarget? = activeEgressTarget
+    fun egressTarget(): DesktopWarpEgressTarget? = sessionState.activeEgressTarget
 
     internal fun fullLinuxFallbackIpv6Available(): Boolean = synchronized(lock) {
         routedSocksLease.fullFallbackIpv6Available()
     }
 
-    private fun ownsConnect(attempt: Long): Boolean = generation == attempt && operation == Operation.CONNECT
-
     private fun hasSessionResources(): Boolean =
-        session != null || routedSocksLease.hasResources() || activeEgressTarget != null
+        sessionState.session != null || routedSocksLease.hasResources() || sessionState.activeEgressTarget != null
 
-    private fun canRetryFailure(): Boolean = state == State.FAILED && !hasSessionResources()
+    private fun canRetryFailure(): Boolean = sessionState.state == State.FAILED && !hasSessionResources()
 
     fun clearRecoverableFailure() = synchronized(lock) {
         if (closed || operation != null || !canRetryFailure()) return@synchronized
-        state = State.STOPPED
-        errorMessage = null
-        diagnosticFailure = null
-        activeProfileName = null
+        sessionState.state = State.STOPPED
+        sessionState.errorMessage = null
+        sessionState.diagnosticFailure = null
+        sessionState.activeProfileName = null
         routedSocksLease.allowed = false
-        peerHandshakeConfirmed = false
-        activeEgressTarget = null
-        clearTrafficSample()
+        sessionState.peerHandshakeConfirmed = false
+        sessionState.activeEgressTarget = null
+        trafficMonitor.clear()
         publishSnapshot()
     }
 
@@ -308,9 +289,9 @@ class DesktopWarpConnection internal constructor(
     ): String = routedSocksLease.createConfig(baseJson, fullLinuxFallback)
 
     private fun isRoutedSocksLeaseActive(): Boolean {
-        val current = session
-        val egressTarget = activeEgressTarget
-        return state.isActive() &&
+        val current = sessionState.session
+        val egressTarget = sessionState.activeEgressTarget
+        return sessionState.state.isActive() &&
             operation == null &&
             current != null &&
             !closed &&
@@ -331,7 +312,7 @@ class DesktopWarpConnection internal constructor(
         synchronized(lock) {
             val cleanFailureCanRetry = canRetryFailure()
             val ownerBusy = closed || operation != null || hasSessionResources()
-            if (ownerBusy || (state != State.STOPPED && !cleanFailureCanRetry)) {
+            if (ownerBusy || (sessionState.state != State.STOPPED && !cleanFailureCanRetry)) {
                 return CompletableFuture.completedFuture(StartupAttemptResult.NotStarted)
             }
             val startupResult = CompletableFuture<StartupAttemptResult>()
@@ -339,14 +320,14 @@ class DesktopWarpConnection internal constructor(
             val cancellation = AtomicBoolean()
             cancelConnectRequested = cancellation
             connectPublicationStarted = false
-            state = State.STARTING
-            errorMessage = null
-            diagnosticFailure = null
-            peerHandshakeConfirmed = false
-            activeEgressTarget = null
-            activeProfileName = profileName
+            sessionState.state = State.STARTING
+            sessionState.errorMessage = null
+            sessionState.diagnosticFailure = null
+            sessionState.peerHandshakeConfirmed = false
+            sessionState.activeEgressTarget = null
+            sessionState.activeProfileName = profileName
             physicalNetworkChanged = false
-            activeProbeDnsServers = emptyList()
+            sessionState.activeProbeDnsServers = emptyList()
             egressOnlySession = egressOnly
             val sessionGeneration = ++generation
             publishSnapshot()
@@ -358,7 +339,7 @@ class DesktopWarpConnection internal constructor(
                         handoverIdentity, cancellation,
                     )
                     val shouldCancelPublication = synchronized(lock) {
-                        val currentAttempt = ownsConnect(sessionGeneration) &&
+                        val currentAttempt = startupPublisher.ownsConnect(sessionGeneration) &&
                             !connectPublicationStarted
                         if (currentAttempt && !cancellation.get()) {
                             connectPublicationStarted = true
@@ -366,15 +347,15 @@ class DesktopWarpConnection internal constructor(
                         currentAttempt && cancellation.get()
                     }
                     result = if (shouldCancelPublication) {
-                        cancelPublication(sessionGeneration, startupOutcome, result)
+                        startupPublisher.cancelPublication(sessionGeneration, startupOutcome, result)
                     } else {
-                        publishStartup(sessionGeneration, startupOutcome, egressOnly, profile, ipv6Enabled, result)
+                        startupPublisher.publishStartup(sessionGeneration, startupOutcome, egressOnly, profile, ipv6Enabled, result)
                     }
                 } catch (failure: Throwable) {
-                    result = handleConnectFailure(sessionGeneration, failure, result)
+                    result = startupPublisher.handleConnectFailure(sessionGeneration, failure, result)
                 } finally {
                     synchronized(lock) {
-                        if (ownsConnect(sessionGeneration)) {
+                        if (startupPublisher.ownsConnect(sessionGeneration)) {
                             operation = null
                             cancelConnectRequested = null
                             connectPublicationStarted = false
@@ -388,176 +369,9 @@ class DesktopWarpConnection internal constructor(
         }
     }
 
-    private fun handleConnectFailure(
-        sessionGeneration: Long,
-        failure: Throwable,
-        previous: StartupAttemptResult,
-    ): StartupAttemptResult {
-        val uncommittedSession = synchronized(lock) {
-            if (!ownsConnect(sessionGeneration)) {
-                null
-            } else {
-                session.also { session = null }
-            }
-        }
-        val cleaned = uncommittedSession != null && runCatching { uncommittedSession.close() }.isSuccess
-        return synchronized(lock) {
-            if (ownsConnect(sessionGeneration)) {
-                diagnosticFailure = failure
-                routedSocksLease.allowed = false
-                peerHandshakeConfirmed = false
-                activeEgressTarget = null
-                clearTrafficSample()
-                if (cleaned || uncommittedSession == null) {
-                    activeProfileName = null
-                    errorMessage = safeWarpError(failure)
-                    state = State.STOPPED
-                    return@synchronized StartupAttemptResult.FailedCleanupComplete
-                } else {
-                    session = uncommittedSession
-                    errorMessage = safeWarpStopError()
-                    state = State.FAILED
-                    return@synchronized StartupAttemptResult.FailedCleanupLeasePending
-                }
-            } else {
-                previous
-            }
-        }
-    }
-
-    private fun cancelPublication(
-        sessionGeneration: Long,
-        startupOutcome: StartupOutcome,
-        previous: StartupAttemptResult,
-    ): StartupAttemptResult {
-        var result = previous
-        val cleanup = when (startupOutcome) {
-            is StartupOutcome.Started -> startupOutcome.session
-            is StartupOutcome.Failed -> startupOutcome.pendingCleanup
-        }
-        val cleanupFailure = cleanup?.let { resource ->
-            runCatching { resource.close() }.exceptionOrNull()
-        }
-        synchronized(lock) {
-            if (ownsConnect(sessionGeneration)) {
-                routedSocksLease.allowed = false
-                peerHandshakeConfirmed = false
-                activeEgressTarget = null
-                clearTrafficSample()
-                if (cleanupFailure == null) {
-                    session = null
-                    activeProfileName = null
-                    errorMessage = null
-                    diagnosticFailure = null
-                    state = State.STOPPED
-                    result = StartupAttemptResult.Cancelled
-                } else {
-                    session = cleanup
-                    errorMessage = safeWarpStopError()
-                    diagnosticFailure = cleanupFailure
-                    state = State.FAILED
-                    result = StartupAttemptResult.FailedCleanupLeasePending
-                }
-            }
-        }
-        return result
-    }
-
-    private fun publishStartup(
-        sessionGeneration: Long,
-        startupOutcome: StartupOutcome,
-        egressOnly: Boolean,
-        profile: DesktopWarpProfile,
-        ipv6Enabled: Boolean,
-        previous: StartupAttemptResult,
-    ): StartupAttemptResult = when (startupOutcome) {
-        is StartupOutcome.Started -> publishStarted(
-            sessionGeneration, startupOutcome, egressOnly, profile, ipv6Enabled, previous,
-        )
-        is StartupOutcome.Failed -> publishFailed(sessionGeneration, startupOutcome, previous)
-    }
-
-    private fun publishStarted(
-        sessionGeneration: Long,
-        outcome: StartupOutcome.Started,
-        egressOnly: Boolean,
-        profile: DesktopWarpProfile,
-        ipv6Enabled: Boolean,
-        previous: StartupAttemptResult,
-    ): StartupAttemptResult = synchronized(lock) {
-        if (!ownsConnect(sessionGeneration)) return@synchronized previous
-        session = outcome.session
-        activeProbeDnsServers = outcome.dnsServers.toList()
-        routedSocksLease.allowed = outcome.routedSocksAllowed
-        routedSocksLease.ipv4Only = outcome.routedSocksIpv4Only
-        peerHandshakeConfirmed = outcome.peerHandshakeConfirmed
-        if (egressOnly) {
-            val interfaceName = outcome.interfaceName
-                ?: throw IllegalStateException("WARP egress interface identity was not reported")
-            activeEgressTarget = DesktopWarpEgressTarget(
-                interfaceName = interfaceName,
-                mtu = profile.config.mtu,
-                addresses = DesktopWarpRoutePlanFactory.egressAddresses(profile.config, ipv6Enabled),
-                upstreamHosts = outcome.upstreamHosts,
-                parentHelperLeaseId = (outcome.session as? LinuxWarpSessionProvider.LinuxWarpSession)?.helperLeaseId,
-                ready = true,
-                peerHandshakeConfirmed = outcome.peerHandshakeConfirmed,
-                exitSignal = outcome.onExit ?: (outcome.session as? LinuxWarpSessionProvider.LinuxWarpSession)?.onExit,
-            )
-        }
-        state = State.ACTIVE_UNVERIFIED
-        observeStartupExit(sessionGeneration, outcome)
-        if (state.isActive()) outcome.interfaceName?.let { trafficMonitor.start(it, generation) }
-        if (!state.isActive() || (egressOnly && activeEgressTarget == null)) {
-            StartupAttemptResult.FailedCleanupLeasePending
-        } else {
-            StartupAttemptResult.Active
-        }
-    }
-
-    private fun observeStartupExit(sessionGeneration: Long, outcome: StartupOutcome.Started) {
-        val linuxSession = outcome.session as? LinuxWarpSessionProvider.LinuxWarpSession
-        if (linuxSession != null && (outcome.onExit == null || outcome.onExit === linuxSession.onExit)) {
-            linuxSession.observeExit { exitCode, failure ->
-                onSessionExit(sessionGeneration, exitCode, failure)
-            }
-        } else {
-            val windows = outcome.session as? WindowsNetworkBrokerClient.WindowsWarpBrokerSession
-            val exit = outcome.onExit ?: windows?.observeExit(trafficExecutor)
-            exit?.whenComplete { exitCode, failure ->
-                onSessionExit(sessionGeneration, exitCode, failure)
-            }
-        }
-    }
-
-    private fun publishFailed(
-        sessionGeneration: Long,
-        outcome: StartupOutcome.Failed,
-        previous: StartupAttemptResult,
-    ): StartupAttemptResult = synchronized(lock) {
-        if (!ownsConnect(sessionGeneration)) return@synchronized previous
-        routedSocksLease.allowed = false
-        peerHandshakeConfirmed = false
-        activeEgressTarget = null
-        if (outcome.pendingCleanup != null) {
-            session = outcome.pendingCleanup
-            errorMessage = safeWarpStopError()
-        } else {
-            activeProfileName = null
-            errorMessage = safeWarpError(outcome.failure)
-        }
-        diagnosticFailure = outcome.failure
-        state = State.FAILED
-        if (outcome.pendingCleanup == null) {
-            StartupAttemptResult.FailedCleanupComplete
-        } else {
-            StartupAttemptResult.FailedCleanupLeasePending
-        }
-    }
-
     fun cancelConnect(): Boolean {
         val cancellation = synchronized(lock) {
-            if (operation != Operation.CONNECT || state != State.STARTING || connectPublicationStarted) {
+            if (operation != Operation.CONNECT || sessionState.state != State.STARTING || connectPublicationStarted) {
                 return@synchronized null
             }
             cancelConnectRequested?.also { it.set(true) }
@@ -568,7 +382,7 @@ class DesktopWarpConnection internal constructor(
 
     fun disconnect() {
         synchronized(lock) {
-            val alreadyStopped = !hasSessionResources() && state == State.STOPPED
+            val alreadyStopped = !hasSessionResources() && sessionState.state == State.STOPPED
             if (closed || operation != null || alreadyStopped) return
             beginDisconnect()
             executor.execute { stopSession() }
@@ -578,7 +392,7 @@ class DesktopWarpConnection internal constructor(
     /** Atomically refuse takeover cleanup for an ended or replaced full-tunnel session. */
     internal fun disconnectActiveNetworkGeneration(expectedGeneration: Long, stillCurrent: () -> Boolean): Boolean =
         synchronized(lock) {
-            if (closed || operation != null || !state.isActive()) return@synchronized false
+            if (closed || operation != null || !sessionState.state.isActive()) return@synchronized false
             if (egressOnlySession || generation != expectedGeneration) return@synchronized false
             if (!hasSessionResources()) return@synchronized false
             if (!stillCurrent()) return@synchronized false
@@ -596,16 +410,16 @@ class DesktopWarpConnection internal constructor(
         stopSession()
         synchronized(lock) {
             if (hasSessionResources()) {
-                throw IllegalStateException("Could not clean up the WARP egress lease.", diagnosticFailure)
+                throw IllegalStateException("Could not clean up the WARP egress lease.", sessionState.diagnosticFailure)
             }
         }
     }
 
     private fun beginDisconnect() {
         operation = Operation.DISCONNECT
-        state = State.STOPPING
-        errorMessage = null
-        diagnosticFailure = null
+        sessionState.state = State.STOPPING
+        sessionState.errorMessage = null
+        sessionState.diagnosticFailure = null
         publishSnapshot()
     }
 
@@ -615,16 +429,16 @@ class DesktopWarpConnection internal constructor(
             closeTask?.let { return@synchronized it }
             if (closed) return true
             closed = true
-            if (operation == Operation.CONNECT && state == State.STARTING && !connectPublicationStarted) {
+            if (operation == Operation.CONNECT && sessionState.state == State.STARTING && !connectPublicationStarted) {
                 cancellation = cancelConnectRequested?.also { it.set(true) }
             }
             if (operation == null &&
-                state == State.STOPPED &&
+                sessionState.state == State.STOPPED &&
                 !hasSessionResources()
             ) {
-                clearTrafficSample()
-                peerHandshakeConfirmed = false
-                activeProfileName = null
+                trafficMonitor.clear()
+                sessionState.peerHandshakeConfirmed = false
+                sessionState.activeProfileName = null
                 return@synchronized null
             }
             executor.submit<Boolean> {
@@ -660,23 +474,23 @@ class DesktopWarpConnection internal constructor(
             awaitExitCleanup()
             routedSocksLease.closePendingStartup()
             routedSocksLease.closeServer()
-            val current = session
+            val current = sessionState.session
             if (current != null) current.close()
             synchronized(lock) {
-                session = null
+                sessionState.session = null
                 routedSocksLease.releaseAfterStop()
             }
-            clearTrafficSample()
-            peerHandshakeConfirmed = false
-            activeEgressTarget = null
-            activeProfileName = null
-            state = State.STOPPED
-            errorMessage = null
+            trafficMonitor.clear()
+            sessionState.peerHandshakeConfirmed = false
+            sessionState.activeEgressTarget = null
+            sessionState.activeProfileName = null
+            sessionState.state = State.STOPPED
+            sessionState.errorMessage = null
             true
         } catch (failure: Throwable) {
-            state = State.FAILED
-            errorMessage = safeWarpStopError()
-            diagnosticFailure = failure
+            sessionState.state = State.FAILED
+            sessionState.errorMessage = safeWarpStopError()
+            sessionState.diagnosticFailure = failure
             false
         } finally {
             synchronized(lock) {
@@ -689,8 +503,8 @@ class DesktopWarpConnection internal constructor(
     private fun onSessionExit(generationAtStart: Long, exitCode: Int?, failure: Throwable?) {
         val cleanup = CompletableFuture<Unit>()
         val server = synchronized(lock) {
-            if (generation != generationAtStart || !state.isActive()) return
-            state = State.FAILED
+            if (generation != generationAtStart || !sessionState.state.isActive()) return
+            sessionState.state = State.FAILED
             val server = routedSocksLease.revokeForExit()
             exitCleanup = cleanup
             server
@@ -703,13 +517,13 @@ class DesktopWarpConnection internal constructor(
             if (!cleanupFailed) routedSocksLease.clearClosedServer(server)
             exitCleanup = null
             cleanup.complete(Unit)
-            if (generation != generationAtStart || state == State.STOPPING || state == State.STOPPED) return
-            clearTrafficSample()
-            peerHandshakeConfirmed = false
-            activeEgressTarget = null
+            if (generation != generationAtStart || sessionState.state == State.STOPPING || sessionState.state == State.STOPPED) return
+            trafficMonitor.clear()
+            sessionState.peerHandshakeConfirmed = false
+            sessionState.activeEgressTarget = null
             routedSocksLease.retainAfterExit(server, cleanupFailed)
-            state = State.FAILED
-            errorMessage = if (session is WindowsNetworkBrokerClient.WindowsWarpBrokerSession) {
+            sessionState.state = State.FAILED
+            sessionState.errorMessage = if (sessionState.session is WindowsNetworkBrokerClient.WindowsWarpBrokerSession) {
                 "Потеряна связь со службой WARP в Windows. Трафик может идти без VPN. " +
                     "Нажмите «Отключить» и подключитесь заново."
             } else if (failure == null && exitCode == 0) {
@@ -717,9 +531,9 @@ class DesktopWarpConnection internal constructor(
             } else {
                 "The Linux WARP runtime exited unexpectedly. Routes remain fail-closed until Disconnect succeeds."
             }
-            diagnosticFailure = failure ?: IllegalStateException(errorMessage)
-            if (cleanupFailed && session !is WindowsNetworkBrokerClient.WindowsWarpBrokerSession) {
-                errorMessage =
+            sessionState.diagnosticFailure = failure ?: IllegalStateException(sessionState.errorMessage)
+            if (cleanupFailed && sessionState.session !is WindowsNetworkBrokerClient.WindowsWarpBrokerSession) {
+                sessionState.errorMessage =
                     "The WARP SOCKS relay could not be stopped. Routes remain fail-closed until cleanup succeeds."
             }
             publishSnapshot()
@@ -732,8 +546,6 @@ class DesktopWarpConnection internal constructor(
     }
 
     private fun State.isActive(): Boolean = this == State.ACTIVE_UNVERIFIED || this == State.VERIFIED
-
-    private fun clearTrafficSample() = trafficMonitor.clear()
 
     private companion object {
         const val STOP_WAIT_SECONDS = 5L
