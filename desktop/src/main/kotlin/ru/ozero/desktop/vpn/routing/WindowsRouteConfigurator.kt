@@ -633,188 +633,200 @@ class WindowsRouteConfigurator internal constructor(
             private val COMMAND_TIMEOUT = Duration.ofSeconds(12)
             private val ROUTE_LOOKUP_TIMEOUT = Duration.ofSeconds(30)
 
-            private val FIND_ROUTE = powershell(
-                """
-                __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
-                __OZERO_DOLLAR__adapter = Get-NetAdapter -Name __OZERO_DOLLAR__env:OZERO_TUNNEL_ALIAS -ErrorAction Stop | Select-Object -First 1
-                if (__OZERO_DOLLAR__null -eq __OZERO_DOLLAR__adapter) { throw 'Tunnel adapter not found' }
-                if (__OZERO_DOLLAR__adapter.Status -ne 'Up') { throw 'Tunnel adapter is not up' }
-                __OZERO_DOLLAR__found = Find-NetRoute -RemoteIPAddress __OZERO_DOLLAR__env:OZERO_REMOTE_IP -ErrorAction Stop
-                __OZERO_DOLLAR__route = __OZERO_DOLLAR__found.NetRoute | Select-Object -First 1
-                if (__OZERO_DOLLAR__null -eq __OZERO_DOLLAR__route) {
-                    __OZERO_DOLLAR__route = __OZERO_DOLLAR__found | Where-Object {
-                        __OZERO_DOLLAR___.PSObject.Properties['DestinationPrefix'] -and __OZERO_DOLLAR___.PSObject.Properties['NextHop'] -and __OZERO_DOLLAR___.PSObject.Properties['RouteMetric']
-                    } | Select-Object -First 1
-                }
-                if (__OZERO_DOLLAR__null -eq __OZERO_DOLLAR__route) { throw 'No upstream route found for endpoint' }
-                __OZERO_DOLLAR__upstreamAdapter = Get-NetAdapter -InterfaceIndex __OZERO_DOLLAR__route.InterfaceIndex -ErrorAction Stop | Select-Object -First 1
-                if (__OZERO_DOLLAR__null -eq __OZERO_DOLLAR__upstreamAdapter) { throw 'Upstream interface not found' }
-                Write-Output ('ROUTE|{0}|{1}|{2}|{3}|{4}|{5}' -f __OZERO_DOLLAR__adapter.ifIndex, __OZERO_DOLLAR__route.InterfaceIndex, __OZERO_DOLLAR__route.NextHop, __OZERO_DOLLAR__route.DestinationPrefix, __OZERO_DOLLAR__route.RouteMetric, [bool]__OZERO_DOLLAR__upstreamAdapter.HardwareInterface)
-                """,
-            )
-
-            private val BRIDGE_ADAPTER = powershell(
-                """
-                __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
-                __OZERO_DOLLAR__adapters = @(Get-NetAdapter -Name __OZERO_DOLLAR__env:OZERO_BRIDGE_INTERFACE -ErrorAction Stop)
-                if (__OZERO_DOLLAR__adapters.Count -ne 1) { throw 'Bridge adapter identity is ambiguous' }
-                __OZERO_DOLLAR__adapter = __OZERO_DOLLAR__adapters[0]
-                if (__OZERO_DOLLAR__adapter.Name -cne __OZERO_DOLLAR__env:OZERO_BRIDGE_INTERFACE) { throw 'Bridge adapter name changed' }
-                __OZERO_DOLLAR__hardware = __OZERO_DOLLAR__adapter.PSObject.Properties['HardwareInterface']
-                if (__OZERO_DOLLAR__null -eq __OZERO_DOLLAR__hardware -or __OZERO_DOLLAR__hardware.Value -isnot [bool]) { throw 'Bridge adapter hardware identity is unavailable' }
-                Write-Output ('BRIDGE|{0}|{1}|{2}|{3}' -f [int]__OZERO_DOLLAR__adapter.ifIndex, __OZERO_DOLLAR__adapter.Name, [string]__OZERO_DOLLAR__adapter.Status, [bool]__OZERO_DOLLAR__adapter.HardwareInterface)
-                """,
-            )
-
-            private val EXISTING_ROUTES = powershell(
-                """
-                __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
-                __OZERO_DOLLAR__routes = @(Get-NetRoute -PolicyStore ActiveStore -ErrorAction Stop | Where-Object {
-                    __OZERO_DOLLAR___.DestinationPrefix -eq __OZERO_DOLLAR__env:OZERO_DESTINATION_PREFIX
-                })
-                if (__OZERO_DOLLAR__routes.Count -eq 0) { Write-Output 'NONE' }
-                foreach (__OZERO_DOLLAR__route in __OZERO_DOLLAR__routes) {
-                    Write-Output ('ROUTE|{0}|{1}|{2}' -f __OZERO_DOLLAR__route.InterfaceIndex, __OZERO_DOLLAR__route.NextHop, __OZERO_DOLLAR__route.RouteMetric)
-                }
-                """,
-            )
-
-            private val ADD_ROUTE = powershell(
-                """
-                __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
-                __OZERO_DOLLAR__null = New-NetRoute -DestinationPrefix __OZERO_DOLLAR__env:OZERO_DESTINATION_PREFIX -InterfaceIndex ([int]__OZERO_DOLLAR__env:OZERO_INTERFACE_INDEX) -NextHop __OZERO_DOLLAR__env:OZERO_NEXT_HOP -RouteMetric ([int]__OZERO_DOLLAR__env:OZERO_ROUTE_METRIC) -PolicyStore ActiveStore -ErrorAction Stop
-                Write-Output 'ADDED'
-                """,
-            )
-
-            private val REMOVE_ROUTE = powershell(
-                """
-                __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
-                __OZERO_DOLLAR__matches = @(Get-NetRoute -PolicyStore ActiveStore -ErrorAction Stop | Where-Object {
-                    __OZERO_DOLLAR___.DestinationPrefix -eq __OZERO_DOLLAR__env:OZERO_DESTINATION_PREFIX -and
-                    __OZERO_DOLLAR___.InterfaceIndex -eq [int]__OZERO_DOLLAR__env:OZERO_INTERFACE_INDEX -and
-                    __OZERO_DOLLAR___.NextHop -eq __OZERO_DOLLAR__env:OZERO_NEXT_HOP -and
-                    __OZERO_DOLLAR___.RouteMetric -eq [int]__OZERO_DOLLAR__env:OZERO_ROUTE_METRIC
-                })
-                if (__OZERO_DOLLAR__matches.Count -gt 1) { throw 'Owned route identity is ambiguous' }
-                if (__OZERO_DOLLAR__matches.Count -eq 1) {
-                    Remove-NetRoute -InputObject __OZERO_DOLLAR__matches[0] -Confirm:__OZERO_DOLLAR__false -ErrorAction Stop
-                }
-                Write-Output 'REMOVED'
-                """,
-            )
-
-            private val DNS_OWNER_EXISTS = powershell(
-                """
-                __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
-                __OZERO_DOLLAR__matches = @(Get-NetAdapter -IncludeHidden | Where-Object {
-                    ([guid]__OZERO_DOLLAR___.InterfaceGuid).ToString() -eq __OZERO_DOLLAR__env:OZERO_TUNNEL_GUID
-                })
-                if (__OZERO_DOLLAR__matches.Count -eq 0) { Write-Output 'ABSENT' } else { Write-Output 'PRESENT' }
-                """,
-            )
-
-            private val GET_DNS_OWNER = powershell(
-                """
-                __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
-                __OZERO_DOLLAR__adapter = @(Get-NetAdapter -IncludeHidden | Where-Object { __OZERO_DOLLAR___.ifIndex -eq [int]__OZERO_DOLLAR__env:OZERO_INTERFACE_INDEX })
-                if (__OZERO_DOLLAR__adapter.Count -ne 1 -or
-                    __OZERO_DOLLAR__adapter[0].HardwareInterface -isnot [bool] -or
-                    __OZERO_DOLLAR__adapter[0].HardwareInterface -ne __OZERO_DOLLAR__false -or
-                    __OZERO_DOLLAR__adapter[0].Name -ne __OZERO_DOLLAR__env:OZERO_TUNNEL_ALIAS) {
-                    throw 'Tunnel adapter identity mismatch'
-                }
-                Write-Output (([guid]__OZERO_DOLLAR__adapter[0].InterfaceGuid).ToString())
-                """,
-            )
-
-            private val READ_DNS_FAMILY = """
-                function Get-OzeroDnsFamily(__OZERO_DOLLAR__adapter, __OZERO_DOLLAR__index, __OZERO_DOLLAR__family) {
-                    __OZERO_DOLLAR__service = if (__OZERO_DOLLAR__family -eq 'IPv4') { 'Tcpip' } else { 'Tcpip6' }
-                    __OZERO_DOLLAR__guid = ([guid]__OZERO_DOLLAR__adapter.InterfaceGuid).ToString('B')
-                    __OZERO_DOLLAR__path = "HKLM:\SYSTEM\CurrentControlSet\Services\__OZERO_DOLLAR__service\Parameters\Interfaces\__OZERO_DOLLAR__guid"
-                    try {
-                        __OZERO_DOLLAR__raw = (Get-ItemProperty -LiteralPath __OZERO_DOLLAR__path -ErrorAction Stop).NameServer
-                    } catch [System.Management.Automation.ItemNotFoundException] {
-                        __OZERO_DOLLAR__raw = __OZERO_DOLLAR__null
-                    }
-                    if (__OZERO_DOLLAR__null -ne __OZERO_DOLLAR__raw -and __OZERO_DOLLAR__raw -isnot [string]) { throw 'Unrecognized tunnel DNS source' }
-                    __OZERO_DOLLAR__configured = @([string]__OZERO_DOLLAR__raw -split '[,;\s]+' | Where-Object { __OZERO_DOLLAR___ } |
-                        ForEach-Object { ([System.Net.IPAddress]::Parse(__OZERO_DOLLAR___)).ToString() })
-                    __OZERO_DOLLAR__row = @(Get-DnsClientServerAddress -InterfaceIndex __OZERO_DOLLAR__index -AddressFamily __OZERO_DOLLAR__family -ErrorAction Stop)
-                    if (__OZERO_DOLLAR__row.Count -ne 1) { throw 'Tunnel DNS interface family was not unique' }
-                    __OZERO_DOLLAR__effective = @(__OZERO_DOLLAR__row[0].ServerAddresses | Where-Object { __OZERO_DOLLAR___ } |
-                        ForEach-Object { ([System.Net.IPAddress]::Parse(__OZERO_DOLLAR___)).ToString() })
-                    if (__OZERO_DOLLAR__configured.Count -gt 0 -and (__OZERO_DOLLAR__configured -join ',') -ne (__OZERO_DOLLAR__effective -join ',')) {
-                        throw 'Tunnel DNS source does not match effective configuration'
-                    }
-                    [pscustomobject]@{ Row = __OZERO_DOLLAR__row[0]; Configured = __OZERO_DOLLAR__configured; Effective = __OZERO_DOLLAR__effective }
-                }
-            """.trimIndent()
-
-            private val CHANGE_OWNED_DNS = powershell(
-                """
-                __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
-                __OZERO_DOLLAR__index = [int]__OZERO_DOLLAR__env:OZERO_INTERFACE_INDEX
-                __OZERO_DOLLAR__adapter = @(Get-NetAdapter -IncludeHidden | Where-Object { __OZERO_DOLLAR___.ifIndex -eq __OZERO_DOLLAR__index })
-                if (__OZERO_DOLLAR__adapter.Count -ne 1 -or
-                    __OZERO_DOLLAR__adapter[0].HardwareInterface -isnot [bool] -or
-                    __OZERO_DOLLAR__adapter[0].HardwareInterface -ne __OZERO_DOLLAR__false -or
-                    __OZERO_DOLLAR__adapter[0].Name -ne __OZERO_DOLLAR__env:OZERO_TUNNEL_ALIAS -or
-                    ([guid]__OZERO_DOLLAR__adapter[0].InterfaceGuid).ToString() -ne __OZERO_DOLLAR__env:OZERO_TUNNEL_GUID) {
-                    throw 'Tunnel adapter identity changed'
-                }
-                __OZERO_DOLLAR__previous = @(([string]__OZERO_DOLLAR__env:OZERO_DNS_PREVIOUS).Split(',') |
-                    Where-Object { __OZERO_DOLLAR___ } |
-                    ForEach-Object { ([System.Net.IPAddress]::Parse(__OZERO_DOLLAR___)).ToString() })
-                __OZERO_DOLLAR__desired = @(([string]__OZERO_DOLLAR__env:OZERO_DNS_DESIRED).Split(',') |
-                    Where-Object { __OZERO_DOLLAR___ } |
-                    ForEach-Object { ([System.Net.IPAddress]::Parse(__OZERO_DOLLAR___)).ToString() })
-                $READ_DNS_FAMILY
-                __OZERO_DOLLAR__restore = __OZERO_DOLLAR__env:OZERO_DNS_RESTORE -eq 'true'
-                __OZERO_DOLLAR__pending = @()
-                foreach (__OZERO_DOLLAR__family in @('IPv4', 'IPv6')) {
-                    __OZERO_DOLLAR__ipv6 = __OZERO_DOLLAR__family -eq 'IPv6'
-                    __OZERO_DOLLAR__filter = { (__OZERO_DOLLAR___ -like '*:*') -eq __OZERO_DOLLAR__ipv6 }
-                    __OZERO_DOLLAR__observed = Get-OzeroDnsFamily __OZERO_DOLLAR__adapter[0] __OZERO_DOLLAR__index __OZERO_DOLLAR__family
-                    __OZERO_DOLLAR__actual = __OZERO_DOLLAR__observed.Configured -join ','
-                    __OZERO_DOLLAR__before = @(__OZERO_DOLLAR__previous | Where-Object __OZERO_DOLLAR__filter)
-                    __OZERO_DOLLAR__after = @(__OZERO_DOLLAR__desired | Where-Object __OZERO_DOLLAR__filter)
-                    if (__OZERO_DOLLAR__actual -ne (__OZERO_DOLLAR__before -join ',') -and (-not __OZERO_DOLLAR__restore -or __OZERO_DOLLAR__actual -ne (__OZERO_DOLLAR__after -join ','))) {
-                        throw 'Tunnel DNS changed externally'
-                    }
-                    __OZERO_DOLLAR__target = if (__OZERO_DOLLAR__restore) { __OZERO_DOLLAR__before } else { __OZERO_DOLLAR__after }
-                    if (__OZERO_DOLLAR__actual -ne (__OZERO_DOLLAR__target -join ',')) {
-                        __OZERO_DOLLAR__pending += [pscustomobject]@{ Row = __OZERO_DOLLAR__observed.Row; Addresses = [string[]]__OZERO_DOLLAR__target }
-                    }
-                }
-                foreach (__OZERO_DOLLAR__change in __OZERO_DOLLAR__pending) {
-                    if (__OZERO_DOLLAR__null -eq __OZERO_DOLLAR__change.Addresses -or __OZERO_DOLLAR__change.Addresses.Count -eq 0) {
-                        Set-DnsClientServerAddress -InputObject __OZERO_DOLLAR__change.Row -ResetServerAddresses -ErrorAction Stop
-                    } else {
-                        Set-DnsClientServerAddress -InputObject __OZERO_DOLLAR__change.Row -ServerAddresses __OZERO_DOLLAR__change.Addresses -ErrorAction Stop
-                    }
-                }
-                Write-Output 'DNS_UPDATED'
-                """,
-            )
-
-            private val GET_DNS = powershell(
-                """
-                __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
-                __OZERO_DOLLAR__index = [int]__OZERO_DOLLAR__env:OZERO_INTERFACE_INDEX
-                $READ_DNS_FAMILY
-                __OZERO_DOLLAR__adapter = @(Get-NetAdapter -IncludeHidden | Where-Object { __OZERO_DOLLAR___.ifIndex -eq __OZERO_DOLLAR__index })
-                if (__OZERO_DOLLAR__adapter.Count -ne 1) { throw 'Tunnel DNS interface was not unique' }
-                foreach (__OZERO_DOLLAR__family in @('IPv4', 'IPv6')) {
-                    __OZERO_DOLLAR__state = Get-OzeroDnsFamily __OZERO_DOLLAR__adapter[0] __OZERO_DOLLAR__index __OZERO_DOLLAR__family
-                    __OZERO_DOLLAR__mode = if (__OZERO_DOLLAR__state.Configured.Count -eq 0) { 'AUTO' } else { 'STATIC' }
-                    Write-Output ('DNS|{0}|{1}|{2}' -f __OZERO_DOLLAR__family, __OZERO_DOLLAR__mode, (__OZERO_DOLLAR__state.Effective -join ','))
-                }
-                """,
-            )
-            private fun powershell(template: String): String =
-                template.trimIndent().replace("__OZERO_DOLLAR__", 36.toChar().toString())
+            private val FIND_ROUTE = WindowsRouteScripts.FIND_ROUTE
+            private val BRIDGE_ADAPTER = WindowsRouteScripts.BRIDGE_ADAPTER
+            private val EXISTING_ROUTES = WindowsRouteScripts.EXISTING_ROUTES
+            private val ADD_ROUTE = WindowsRouteScripts.ADD_ROUTE
+            private val REMOVE_ROUTE = WindowsRouteScripts.REMOVE_ROUTE
+            private val DNS_OWNER_EXISTS = WindowsRouteScripts.DNS_OWNER_EXISTS
+            private val GET_DNS_OWNER = WindowsRouteScripts.GET_DNS_OWNER
+            private val CHANGE_OWNED_DNS = WindowsRouteScripts.CHANGE_OWNED_DNS
+            private val GET_DNS = WindowsRouteScripts.GET_DNS
         }
     }
+}
+
+private object WindowsRouteScripts {
+    val FIND_ROUTE = powershell(
+        """
+        __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
+        __OZERO_DOLLAR__adapter = Get-NetAdapter -Name __OZERO_DOLLAR__env:OZERO_TUNNEL_ALIAS -ErrorAction Stop | Select-Object -First 1
+        if (__OZERO_DOLLAR__null -eq __OZERO_DOLLAR__adapter) { throw 'Tunnel adapter not found' }
+        if (__OZERO_DOLLAR__adapter.Status -ne 'Up') { throw 'Tunnel adapter is not up' }
+        __OZERO_DOLLAR__found = Find-NetRoute -RemoteIPAddress __OZERO_DOLLAR__env:OZERO_REMOTE_IP -ErrorAction Stop
+        __OZERO_DOLLAR__route = __OZERO_DOLLAR__found.NetRoute | Select-Object -First 1
+        if (__OZERO_DOLLAR__null -eq __OZERO_DOLLAR__route) {
+            __OZERO_DOLLAR__route = __OZERO_DOLLAR__found | Where-Object {
+                __OZERO_DOLLAR___.PSObject.Properties['DestinationPrefix'] -and __OZERO_DOLLAR___.PSObject.Properties['NextHop'] -and __OZERO_DOLLAR___.PSObject.Properties['RouteMetric']
+            } | Select-Object -First 1
+        }
+        if (__OZERO_DOLLAR__null -eq __OZERO_DOLLAR__route) { throw 'No upstream route found for endpoint' }
+        __OZERO_DOLLAR__upstreamAdapter = Get-NetAdapter -InterfaceIndex __OZERO_DOLLAR__route.InterfaceIndex -ErrorAction Stop | Select-Object -First 1
+        if (__OZERO_DOLLAR__null -eq __OZERO_DOLLAR__upstreamAdapter) { throw 'Upstream interface not found' }
+        Write-Output ('ROUTE|{0}|{1}|{2}|{3}|{4}|{5}' -f __OZERO_DOLLAR__adapter.ifIndex, __OZERO_DOLLAR__route.InterfaceIndex, __OZERO_DOLLAR__route.NextHop, __OZERO_DOLLAR__route.DestinationPrefix, __OZERO_DOLLAR__route.RouteMetric, [bool]__OZERO_DOLLAR__upstreamAdapter.HardwareInterface)
+        """,
+    )
+
+    val BRIDGE_ADAPTER = powershell(
+        """
+        __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
+        __OZERO_DOLLAR__adapters = @(Get-NetAdapter -Name __OZERO_DOLLAR__env:OZERO_BRIDGE_INTERFACE -ErrorAction Stop)
+        if (__OZERO_DOLLAR__adapters.Count -ne 1) { throw 'Bridge adapter identity is ambiguous' }
+        __OZERO_DOLLAR__adapter = __OZERO_DOLLAR__adapters[0]
+        if (__OZERO_DOLLAR__adapter.Name -cne __OZERO_DOLLAR__env:OZERO_BRIDGE_INTERFACE) { throw 'Bridge adapter name changed' }
+        __OZERO_DOLLAR__hardware = __OZERO_DOLLAR__adapter.PSObject.Properties['HardwareInterface']
+        if (__OZERO_DOLLAR__null -eq __OZERO_DOLLAR__hardware -or __OZERO_DOLLAR__hardware.Value -isnot [bool]) { throw 'Bridge adapter hardware identity is unavailable' }
+        Write-Output ('BRIDGE|{0}|{1}|{2}|{3}' -f [int]__OZERO_DOLLAR__adapter.ifIndex, __OZERO_DOLLAR__adapter.Name, [string]__OZERO_DOLLAR__adapter.Status, [bool]__OZERO_DOLLAR__adapter.HardwareInterface)
+        """,
+    )
+
+    val EXISTING_ROUTES = powershell(
+        """
+        __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
+        __OZERO_DOLLAR__routes = @(Get-NetRoute -PolicyStore ActiveStore -ErrorAction Stop | Where-Object {
+            __OZERO_DOLLAR___.DestinationPrefix -eq __OZERO_DOLLAR__env:OZERO_DESTINATION_PREFIX
+        })
+        if (__OZERO_DOLLAR__routes.Count -eq 0) { Write-Output 'NONE' }
+        foreach (__OZERO_DOLLAR__route in __OZERO_DOLLAR__routes) {
+            Write-Output ('ROUTE|{0}|{1}|{2}' -f __OZERO_DOLLAR__route.InterfaceIndex, __OZERO_DOLLAR__route.NextHop, __OZERO_DOLLAR__route.RouteMetric)
+        }
+        """,
+    )
+
+    val ADD_ROUTE = powershell(
+        """
+        __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
+        __OZERO_DOLLAR__null = New-NetRoute -DestinationPrefix __OZERO_DOLLAR__env:OZERO_DESTINATION_PREFIX -InterfaceIndex ([int]__OZERO_DOLLAR__env:OZERO_INTERFACE_INDEX) -NextHop __OZERO_DOLLAR__env:OZERO_NEXT_HOP -RouteMetric ([int]__OZERO_DOLLAR__env:OZERO_ROUTE_METRIC) -PolicyStore ActiveStore -ErrorAction Stop
+        Write-Output 'ADDED'
+        """,
+    )
+
+    val REMOVE_ROUTE = powershell(
+        """
+        __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
+        __OZERO_DOLLAR__matches = @(Get-NetRoute -PolicyStore ActiveStore -ErrorAction Stop | Where-Object {
+            __OZERO_DOLLAR___.DestinationPrefix -eq __OZERO_DOLLAR__env:OZERO_DESTINATION_PREFIX -and
+            __OZERO_DOLLAR___.InterfaceIndex -eq [int]__OZERO_DOLLAR__env:OZERO_INTERFACE_INDEX -and
+            __OZERO_DOLLAR___.NextHop -eq __OZERO_DOLLAR__env:OZERO_NEXT_HOP -and
+            __OZERO_DOLLAR___.RouteMetric -eq [int]__OZERO_DOLLAR__env:OZERO_ROUTE_METRIC
+        })
+        if (__OZERO_DOLLAR__matches.Count -gt 1) { throw 'Owned route identity is ambiguous' }
+        if (__OZERO_DOLLAR__matches.Count -eq 1) {
+            Remove-NetRoute -InputObject __OZERO_DOLLAR__matches[0] -Confirm:__OZERO_DOLLAR__false -ErrorAction Stop
+        }
+        Write-Output 'REMOVED'
+        """,
+    )
+
+    val DNS_OWNER_EXISTS = powershell(
+        """
+        __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
+        __OZERO_DOLLAR__matches = @(Get-NetAdapter -IncludeHidden | Where-Object {
+            ([guid]__OZERO_DOLLAR___.InterfaceGuid).ToString() -eq __OZERO_DOLLAR__env:OZERO_TUNNEL_GUID
+        })
+        if (__OZERO_DOLLAR__matches.Count -eq 0) { Write-Output 'ABSENT' } else { Write-Output 'PRESENT' }
+        """,
+    )
+
+    val GET_DNS_OWNER = powershell(
+        """
+        __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
+        __OZERO_DOLLAR__adapter = @(Get-NetAdapter -IncludeHidden | Where-Object { __OZERO_DOLLAR___.ifIndex -eq [int]__OZERO_DOLLAR__env:OZERO_INTERFACE_INDEX })
+        if (__OZERO_DOLLAR__adapter.Count -ne 1 -or
+            __OZERO_DOLLAR__adapter[0].HardwareInterface -isnot [bool] -or
+            __OZERO_DOLLAR__adapter[0].HardwareInterface -ne __OZERO_DOLLAR__false -or
+            __OZERO_DOLLAR__adapter[0].Name -ne __OZERO_DOLLAR__env:OZERO_TUNNEL_ALIAS) {
+            throw 'Tunnel adapter identity mismatch'
+        }
+        Write-Output (([guid]__OZERO_DOLLAR__adapter[0].InterfaceGuid).ToString())
+        """,
+    )
+
+    private val READ_DNS_FAMILY = """
+        function Get-OzeroDnsFamily(__OZERO_DOLLAR__adapter, __OZERO_DOLLAR__index, __OZERO_DOLLAR__family) {
+            __OZERO_DOLLAR__service = if (__OZERO_DOLLAR__family -eq 'IPv4') { 'Tcpip' } else { 'Tcpip6' }
+            __OZERO_DOLLAR__guid = ([guid]__OZERO_DOLLAR__adapter.InterfaceGuid).ToString('B')
+            __OZERO_DOLLAR__path = "HKLM:\SYSTEM\CurrentControlSet\Services\__OZERO_DOLLAR__service\Parameters\Interfaces\__OZERO_DOLLAR__guid"
+            try {
+                __OZERO_DOLLAR__raw = (Get-ItemProperty -LiteralPath __OZERO_DOLLAR__path -ErrorAction Stop).NameServer
+            } catch [System.Management.Automation.ItemNotFoundException] {
+                __OZERO_DOLLAR__raw = __OZERO_DOLLAR__null
+            }
+            if (__OZERO_DOLLAR__null -ne __OZERO_DOLLAR__raw -and __OZERO_DOLLAR__raw -isnot [string]) { throw 'Unrecognized tunnel DNS source' }
+            __OZERO_DOLLAR__configured = @([string]__OZERO_DOLLAR__raw -split '[,;\s]+' | Where-Object { __OZERO_DOLLAR___ } |
+                ForEach-Object { ([System.Net.IPAddress]::Parse(__OZERO_DOLLAR___)).ToString() })
+            __OZERO_DOLLAR__row = @(Get-DnsClientServerAddress -InterfaceIndex __OZERO_DOLLAR__index -AddressFamily __OZERO_DOLLAR__family -ErrorAction Stop)
+            if (__OZERO_DOLLAR__row.Count -ne 1) { throw 'Tunnel DNS interface family was not unique' }
+            __OZERO_DOLLAR__effective = @(__OZERO_DOLLAR__row[0].ServerAddresses | Where-Object { __OZERO_DOLLAR___ } |
+                ForEach-Object { ([System.Net.IPAddress]::Parse(__OZERO_DOLLAR___)).ToString() })
+            if (__OZERO_DOLLAR__configured.Count -gt 0 -and (__OZERO_DOLLAR__configured -join ',') -ne (__OZERO_DOLLAR__effective -join ',')) {
+                throw 'Tunnel DNS source does not match effective configuration'
+            }
+            [pscustomobject]@{ Row = __OZERO_DOLLAR__row[0]; Configured = __OZERO_DOLLAR__configured; Effective = __OZERO_DOLLAR__effective }
+        }
+    """.trimIndent()
+
+    val CHANGE_OWNED_DNS = powershell(
+        """
+        __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
+        __OZERO_DOLLAR__index = [int]__OZERO_DOLLAR__env:OZERO_INTERFACE_INDEX
+        __OZERO_DOLLAR__adapter = @(Get-NetAdapter -IncludeHidden | Where-Object { __OZERO_DOLLAR___.ifIndex -eq __OZERO_DOLLAR__index })
+        if (__OZERO_DOLLAR__adapter.Count -ne 1 -or
+            __OZERO_DOLLAR__adapter[0].HardwareInterface -isnot [bool] -or
+            __OZERO_DOLLAR__adapter[0].HardwareInterface -ne __OZERO_DOLLAR__false -or
+            __OZERO_DOLLAR__adapter[0].Name -ne __OZERO_DOLLAR__env:OZERO_TUNNEL_ALIAS -or
+            ([guid]__OZERO_DOLLAR__adapter[0].InterfaceGuid).ToString() -ne __OZERO_DOLLAR__env:OZERO_TUNNEL_GUID) {
+            throw 'Tunnel adapter identity changed'
+        }
+        __OZERO_DOLLAR__previous = @(([string]__OZERO_DOLLAR__env:OZERO_DNS_PREVIOUS).Split(',') |
+            Where-Object { __OZERO_DOLLAR___ } |
+            ForEach-Object { ([System.Net.IPAddress]::Parse(__OZERO_DOLLAR___)).ToString() })
+        __OZERO_DOLLAR__desired = @(([string]__OZERO_DOLLAR__env:OZERO_DNS_DESIRED).Split(',') |
+            Where-Object { __OZERO_DOLLAR___ } |
+            ForEach-Object { ([System.Net.IPAddress]::Parse(__OZERO_DOLLAR___)).ToString() })
+        $READ_DNS_FAMILY
+        __OZERO_DOLLAR__restore = __OZERO_DOLLAR__env:OZERO_DNS_RESTORE -eq 'true'
+        __OZERO_DOLLAR__pending = @()
+        foreach (__OZERO_DOLLAR__family in @('IPv4', 'IPv6')) {
+            __OZERO_DOLLAR__ipv6 = __OZERO_DOLLAR__family -eq 'IPv6'
+            __OZERO_DOLLAR__filter = { (__OZERO_DOLLAR___ -like '*:*') -eq __OZERO_DOLLAR__ipv6 }
+            __OZERO_DOLLAR__observed = Get-OzeroDnsFamily __OZERO_DOLLAR__adapter[0] __OZERO_DOLLAR__index __OZERO_DOLLAR__family
+            __OZERO_DOLLAR__actual = __OZERO_DOLLAR__observed.Configured -join ','
+            __OZERO_DOLLAR__before = @(__OZERO_DOLLAR__previous | Where-Object __OZERO_DOLLAR__filter)
+            __OZERO_DOLLAR__after = @(__OZERO_DOLLAR__desired | Where-Object __OZERO_DOLLAR__filter)
+            if (__OZERO_DOLLAR__actual -ne (__OZERO_DOLLAR__before -join ',') -and (-not __OZERO_DOLLAR__restore -or __OZERO_DOLLAR__actual -ne (__OZERO_DOLLAR__after -join ','))) {
+                throw 'Tunnel DNS changed externally'
+            }
+            __OZERO_DOLLAR__target = if (__OZERO_DOLLAR__restore) { __OZERO_DOLLAR__before } else { __OZERO_DOLLAR__after }
+            if (__OZERO_DOLLAR__actual -ne (__OZERO_DOLLAR__target -join ',')) {
+                __OZERO_DOLLAR__pending += [pscustomobject]@{ Row = __OZERO_DOLLAR__observed.Row; Addresses = [string[]]__OZERO_DOLLAR__target }
+            }
+        }
+        foreach (__OZERO_DOLLAR__change in __OZERO_DOLLAR__pending) {
+            if (__OZERO_DOLLAR__null -eq __OZERO_DOLLAR__change.Addresses -or __OZERO_DOLLAR__change.Addresses.Count -eq 0) {
+                Set-DnsClientServerAddress -InputObject __OZERO_DOLLAR__change.Row -ResetServerAddresses -ErrorAction Stop
+            } else {
+                Set-DnsClientServerAddress -InputObject __OZERO_DOLLAR__change.Row -ServerAddresses __OZERO_DOLLAR__change.Addresses -ErrorAction Stop
+            }
+        }
+        Write-Output 'DNS_UPDATED'
+        """,
+    )
+
+    val GET_DNS = powershell(
+        """
+        __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
+        __OZERO_DOLLAR__index = [int]__OZERO_DOLLAR__env:OZERO_INTERFACE_INDEX
+        $READ_DNS_FAMILY
+        __OZERO_DOLLAR__adapter = @(Get-NetAdapter -IncludeHidden | Where-Object { __OZERO_DOLLAR___.ifIndex -eq __OZERO_DOLLAR__index })
+        if (__OZERO_DOLLAR__adapter.Count -ne 1) { throw 'Tunnel DNS interface was not unique' }
+        foreach (__OZERO_DOLLAR__family in @('IPv4', 'IPv6')) {
+            __OZERO_DOLLAR__state = Get-OzeroDnsFamily __OZERO_DOLLAR__adapter[0] __OZERO_DOLLAR__index __OZERO_DOLLAR__family
+            __OZERO_DOLLAR__mode = if (__OZERO_DOLLAR__state.Configured.Count -eq 0) { 'AUTO' } else { 'STATIC' }
+            Write-Output ('DNS|{0}|{1}|{2}' -f __OZERO_DOLLAR__family, __OZERO_DOLLAR__mode, (__OZERO_DOLLAR__state.Effective -join ','))
+        }
+        """,
+    )
+    private fun powershell(template: String): String =
+        template.trimIndent().replace("__OZERO_DOLLAR__", 36.toChar().toString())
 }

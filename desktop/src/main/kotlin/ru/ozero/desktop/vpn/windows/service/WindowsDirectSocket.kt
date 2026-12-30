@@ -99,28 +99,32 @@ internal class WindowsDirectSocket private constructor(
         if (length == 0) return@synchronized 0
         beginConnectedOperation()
         try {
-            var result = 0
-            var complete = false
-            val limit = minOf(length, if (datagram) MAX_DATAGRAM_BYTES else IO_BUFFER_BYTES)
-            while (!complete) {
-                ensureRunning()
-                val count = api.recv(handle, readBuffer, limit, 0)
-                if (count > 0) {
-                    copyReceived(buffer, offset, count, limit)
-                    result = count
-                    complete = true
-                } else if (count == 0) {
-                    result = if (datagram) 0 else -1
-                    complete = true
-                } else {
-                    if (Native.getLastError() != WSAEWOULDBLOCK) throw IOException("Direct TCP receive failed")
-                    waitReady(readWait, read = true)
-                }
-            }
-            result
+            receiveInto(buffer, offset, length, datagram)
         } finally {
             endOperation()
         }
+    }
+
+    private fun receiveInto(buffer: ByteArray, offset: Int, length: Int, datagram: Boolean): Int {
+        var result = 0
+        var complete = false
+        val limit = minOf(length, if (datagram) MAX_DATAGRAM_BYTES else IO_BUFFER_BYTES)
+        while (!complete) {
+            ensureRunning()
+            val count = api.recv(handle, readBuffer, limit, 0)
+            if (count > 0) {
+                copyReceived(buffer, offset, count, limit)
+                result = count
+                complete = true
+            } else if (count == 0) {
+                result = if (datagram) 0 else -1
+                complete = true
+            } else {
+                if (Native.getLastError() != WSAEWOULDBLOCK) throw IOException("Direct TCP receive failed")
+                waitReady(readWait, read = true)
+            }
+        }
+        return result
     }
 
     private fun copyReceived(buffer: ByteArray, offset: Int, count: Int, limit: Int) {
