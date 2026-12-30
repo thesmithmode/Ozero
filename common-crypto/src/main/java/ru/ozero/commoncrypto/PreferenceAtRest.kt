@@ -8,20 +8,20 @@ object AtRestSecrets {
     const val PREFIX = "enc1:"
 
     @Volatile
-    private var override: AtRestCipher? = null
+    private var installedCipher: AtRestCipher? = null
 
     @Volatile
     private var cached: AtRestCipher? = null
 
     fun installCipher(cipher: AtRestCipher) {
-        override = cipher
+        installedCipher = cipher
     }
 
     fun cipher(): AtRestCipher {
-        override?.let { return it }
+        installedCipher?.let { return it }
         cached?.let { return it }
         return synchronized(this) {
-            override ?: cached ?: AndroidKeystoreAtRest.cipher().also { cached = it }
+            installedCipher ?: cached ?: AndroidKeystoreAtRest.cipher().also { cached = it }
         }
     }
 }

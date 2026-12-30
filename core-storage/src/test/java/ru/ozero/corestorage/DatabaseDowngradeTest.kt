@@ -22,7 +22,7 @@ class DatabaseDowngradeTest {
         val context = RuntimeEnvironment.getApplication()
         val name = "downgrade.db"
         val executor = Executor { it.run() }
-        fun open(): OzeroDatabase = OzeroDatabase_Impl().apply {
+        fun openDatabase(): OzeroDatabase = OzeroDatabase_Impl().apply {
             init(
                 DatabaseConfiguration(
                     context, name, FrameworkSQLiteOpenHelperFactory(), RoomDatabase.MigrationContainer(),
@@ -33,14 +33,14 @@ class DatabaseDowngradeTest {
         }
         try {
             val rule = AppSplitRule("com.example", isExcluded = true)
-            val version = open().useDatabase { database ->
+            val version = openDatabase().useDatabase { database ->
                 val dao = database.appSplitRuleDao()
                 dao.upsert(rule)
                 assertEquals(listOf(rule), dao.observeAll().first())
                 val sqlite = database.openHelper.writableDatabase
                 sqlite.version.also { sqlite.version = it + 1 }
             }
-            open().useDatabase { database ->
+            openDatabase().useDatabase { database ->
                 assertEquals(version, database.openHelper.writableDatabase.version)
                 val dao = database.appSplitRuleDao()
                 assertEquals(emptyList(), dao.observeAll().first())

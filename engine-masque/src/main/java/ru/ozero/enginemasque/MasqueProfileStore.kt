@@ -40,8 +40,8 @@ class MasqueProfileStore(private val store: DataStore<Preferences>) {
     fun profiles(): Flow<MasqueProfile?> = settings().map { it.profile.takeUnless { _ -> it.corrupt } }
 
     suspend fun save(profile: MasqueProfile) {
-        val sealed = encrypt(profile)
-        store.edit { it[PROFILE] = sealed }
+        val encryptedProfile = encrypt(profile)
+        store.edit { it[PROFILE] = encryptedProfile }
     }
 
     suspend fun setTransport(transport: MasqueTransport) {
@@ -53,9 +53,9 @@ class MasqueProfileStore(private val store: DataStore<Preferences>) {
     }
 
     suspend fun restore(profile: MasqueProfile?, transport: MasqueTransport, autoEnabled: Boolean) {
-        val sealed = profile?.let(::encrypt)
+        val encryptedProfile = profile?.let(::encrypt)
         store.edit {
-            sealed?.let { encrypted -> it[PROFILE] = encrypted }
+            encryptedProfile?.let { encrypted -> it[PROFILE] = encrypted }
             it[TRANSPORT] = transport.name
             it[AUTO_ENABLED] = autoEnabled
         }
@@ -69,9 +69,9 @@ class MasqueProfileStore(private val store: DataStore<Preferences>) {
     }
 
     private fun encrypt(profile: MasqueProfile): String {
-        val sealed = PreferenceAtRest.seal(profile.json)
-        check(PreferenceAtRest.isSealed(sealed)) { "MASQUE profile encryption failed" }
-        return sealed
+        val encryptedProfile = PreferenceAtRest.seal(profile.json)
+        check(PreferenceAtRest.isSealed(encryptedProfile)) { "MASQUE profile encryption failed" }
+        return encryptedProfile
     }
 
     private fun decodeOrNull(value: String): MasqueProfile? {
