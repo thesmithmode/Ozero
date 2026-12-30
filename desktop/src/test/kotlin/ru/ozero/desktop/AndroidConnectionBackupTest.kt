@@ -487,27 +487,23 @@ internal class AndroidConnectionBackupTest {
     }
 }
 
+private fun routingOnlyAndroidBackup(policy: RoutingConfig): ByteArray = portableAndroidBackup { fixture ->
+    fixture.copy(
+        settings = androidBackupSettings.copy(
+            fptnToken = null, operaRegion = null, operaSelection = null, operaServerAddress = null,
+            routingConfigJson = DesktopRoutingConfigJson.toJson(policy),
+        ),
+        warpSlots = emptyList(),
+        singbox = null,
+    )
+}
+
 internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
     @Test
     fun `Android routing import skips unsafe app groups and reports the omission`() {
         val input = home.resolve("routing.ozb")
         val original = RoutingConfig(finalAction = RoutingGroupAction.Block)
         val policy = RoutingConfig(finalAction = RoutingGroupAction.Auto, privateDirect = false)
-        fun writePolicy(value: RoutingConfig) {
-            Files.write(
-                input,
-                portableAndroidBackup { fixture ->
-                    fixture.copy(
-                        settings = androidBackupSettings.copy(
-                            fptnToken = null, operaRegion = null, operaSelection = null, operaServerAddress = null,
-                            routingConfigJson = DesktopRoutingConfigJson.toJson(value),
-                        ),
-                        warpSlots = emptyList(),
-                        singbox = null,
-                    )
-                },
-            )
-        }
         with(desktop) {
             ui = DesktopAppUiOverrides()
             routingPolicyStore.saveConfig(original)
@@ -519,7 +515,7 @@ internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
                     title: String, message: String, continueLabel: String, cancelLabel: String,
                 ): Boolean = true
             }
-            writePolicy(policy)
+            Files.write(input, routingOnlyAndroidBackup(policy))
             SwingUtilities.invokeAndWait { importDesktopBackupCategories(setOf(BackupCategory.CORE)) }
             awaitUi { !desktopBackupBusy && desktopBackupMessage != null }
             assertEquals(policy, routingPolicyStore.loadConfig())
@@ -531,7 +527,7 @@ internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
                     ),
                 ),
             )
-            writePolicy(incompatible)
+            Files.write(input, routingOnlyAndroidBackup(incompatible))
             SwingUtilities.invokeAndWait { importDesktopBackupCategories(setOf(BackupCategory.CORE)) }
             awaitUi { !desktopBackupBusy && desktopBackupMessage != null }
             val imported = policy.copy(groups = emptyList())
@@ -550,7 +546,6 @@ internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
     @Test
     fun `routing import confirms adjusted groups before commit and uses the decoded snapshot`() {
         val input = home.resolve("routing-snapshot.ozb")
-        val original = RoutingConfig(finalAction = RoutingGroupAction.Block)
         val imported = RoutingConfig(
             groups = listOf(
                 RoutingGroup(
@@ -570,18 +565,8 @@ internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
                 ),
             ),
         )
-        fun payload(policy: RoutingConfig) = portableAndroidBackup { fixture ->
-            fixture.copy(
-                settings = androidBackupSettings.copy(
-                    fptnToken = null, operaRegion = null, operaSelection = null, operaServerAddress = null,
-                    routingConfigJson = DesktopRoutingConfigJson.toJson(policy),
-                ),
-                warpSlots = emptyList(),
-                singbox = null,
-            )
-        }
-        Files.write(input, payload(imported))
-        val replacementBytes = payload(replacement)
+        Files.write(input, routingOnlyAndroidBackup(imported))
+        val replacementBytes = routingOnlyAndroidBackup(replacement)
         val initialDesktopPolicy = RoutingConfig(finalAction = RoutingGroupAction.Block, privateDirect = false)
         with(desktop) {
             ui = DesktopAppUiOverrides()
@@ -645,19 +630,7 @@ internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
                 ),
             ),
         )
-        Files.write(
-            input,
-            portableAndroidBackup { fixture ->
-                fixture.copy(
-                    settings = androidBackupSettings.copy(
-                        fptnToken = null, operaRegion = null, operaSelection = null, operaServerAddress = null,
-                        routingConfigJson = DesktopRoutingConfigJson.toJson(incompatible),
-                    ),
-                    warpSlots = emptyList(),
-                    singbox = null,
-                )
-            },
-        )
+        Files.write(input, routingOnlyAndroidBackup(incompatible))
         with(desktop) {
             ui = DesktopAppUiOverrides()
             routingPolicyStore.saveConfig(original)

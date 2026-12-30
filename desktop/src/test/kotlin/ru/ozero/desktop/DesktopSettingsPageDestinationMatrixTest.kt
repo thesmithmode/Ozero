@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -54,6 +55,33 @@ class DesktopSettingsPageDestinationMatrixTest {
             DesktopSettingsNavTestTags.SCROLL_CONTAINER,
             onNodeWithText("Auto-режим"),
         ).performClick()
+        clickEngineRows(settingsScrollState)
+        clickUtilityRows(settingsScrollState)
+
+        runOnIdle {
+            assertEquals(
+                listOf(
+                    SettingsDestination.Servers,
+                    SettingsDestination.AutoMode,
+                    SettingsDestination.ByeDpi,
+                    SettingsDestination.Urnetwork,
+                    SettingsDestination.Warp,
+                    SettingsDestination.Fptn,
+                    SettingsDestination.Singbox,
+                    SettingsDestination.Opera,
+                    SettingsDestination.GfVpn,
+                    SettingsDestination.TrafficStats,
+                    SettingsDestination.Backup,
+                    SettingsDestination.Language,
+                    SettingsDestination.Logs,
+                    SettingsDestination.About,
+                ),
+                destinations,
+            )
+        }
+    }
+
+    private fun ComposeUiTest.clickEngineRows(settingsScrollState: LazyListState) {
         val engineRows = listOf(
             "settings_byedpi_engine_row",
             "settings_urnetwork_row",
@@ -72,6 +100,9 @@ class DesktopSettingsPageDestinationMatrixTest {
         engineRows.forEach {
             scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, it).performClick()
         }
+    }
+
+    private fun ComposeUiTest.clickUtilityRows(settingsScrollState: LazyListState) {
         onNodeWithText("DNS для TUN").assertDoesNotExist()
         scrollToTarget(
             settingsScrollState,
@@ -98,28 +129,6 @@ class DesktopSettingsPageDestinationMatrixTest {
             DesktopSettingsNavTestTags.SCROLL_CONTAINER,
             onAllNodesWithText("О приложении")[1],
         ).performClick()
-
-        runOnIdle {
-            assertEquals(
-                listOf(
-                    SettingsDestination.Servers,
-                    SettingsDestination.AutoMode,
-                    SettingsDestination.ByeDpi,
-                    SettingsDestination.Urnetwork,
-                    SettingsDestination.Warp,
-                    SettingsDestination.Fptn,
-                    SettingsDestination.Singbox,
-                    SettingsDestination.Opera,
-                    SettingsDestination.GfVpn,
-                    SettingsDestination.TrafficStats,
-                    SettingsDestination.Backup,
-                    SettingsDestination.Language,
-                    SettingsDestination.Logs,
-                    SettingsDestination.About,
-                ),
-                destinations,
-            )
-        }
     }
 
     @Test

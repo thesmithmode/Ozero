@@ -78,77 +78,59 @@ class DesktopAppFptnServerPreferenceTest {
         val settingsFile = DesktopPaths.current.preferences()
         val displacedSettingsFile = settingsFile.resolveSibling("${settingsFile.fileName}.saved")
 
-        DesktopAppTestFixture(home).use { fixture ->
-            runComposeUiTest {
-                val settingsScrollState = ScrollState(0)
-                val overviewScrollState = LazyListState()
-                mainClock.autoAdvance = false
-                setContent {
-                    fixture.Content(
-                        settingsScrollState = overviewScrollState,
-                        fptnSettingsScrollState = settingsScrollState,
-                    )
-                }
+        withFptnSettings { settingsScrollState ->
+            assertSelectedFptnServer(primary, settingsScrollState)
+
+            Files.move(settingsFile, displacedSettingsFile)
+            try {
+                Files.createDirectory(settingsFile)
+                Files.writeString(settingsFile.resolve("blocker"), "prevent replacement")
+                onNodeWithTag("fptn_server_${FptnDesktopServerSelection.serverId(fallback)}")
+                    .performSemanticsAction(SemanticsActions.OnClick)
                 settle()
-                openFptnSettings(overviewScrollState)
+                scrollToEnd(settingsScrollState)
+                onNodeWithText("Не удалось сохранить сервер FPTN.").assertIsDisplayed()
                 assertSelectedFptnServer(primary, settingsScrollState)
+                assertEquals(
+                    FptnDesktopServerSelection.serverId(primary),
+                    DesktopPreferencesStore(displacedSettingsFile).load().fptnServerId,
+                )
 
-                Files.move(settingsFile, displacedSettingsFile)
-                try {
-                    Files.createDirectory(settingsFile)
-                    Files.writeString(settingsFile.resolve("blocker"), "prevent replacement")
-                    onNodeWithTag("fptn_server_${FptnDesktopServerSelection.serverId(fallback)}")
-                        .performSemanticsAction(SemanticsActions.OnClick)
-                    settle()
-                    scrollToEnd(settingsScrollState)
-                    onNodeWithText("Не удалось сохранить сервер FPTN.").assertIsDisplayed()
-                    assertSelectedFptnServer(primary, settingsScrollState)
-                    assertEquals(
-                        FptnDesktopServerSelection.serverId(primary),
-                        DesktopPreferencesStore(displacedSettingsFile).load().fptnServerId,
-                    )
-
-                    Files.delete(settingsFile.resolve("blocker"))
-                    Files.delete(settingsFile)
-                    Files.move(displacedSettingsFile, settingsFile)
-                    onNodeWithTag("fptn_server_${FptnDesktopServerSelection.serverId(fallback)}")
-                        .performSemanticsAction(SemanticsActions.OnClick)
-                    settle()
-                    assertSelectedFptnServer(fallback, settingsScrollState)
-                    assertTrue(onAllNodesWithText("Не удалось сохранить сервер FPTN.").fetchSemanticsNodes().isEmpty())
-                    assertEquals(FptnDesktopServerSelection.serverId(fallback), preferencesStore.load().fptnServerId)
-                } finally {
-                    if (Files.exists(displacedSettingsFile)) {
-                        Files.deleteIfExists(settingsFile.resolve("blocker"))
-                        Files.deleteIfExists(settingsFile)
-                        Files.move(displacedSettingsFile, settingsFile)
-                    }
-                }
-            }
-        }
-
-        DesktopAppTestFixture(home).use { fixture ->
-            runComposeUiTest {
-                val settingsScrollState = ScrollState(0)
-                val overviewScrollState = LazyListState()
-                mainClock.autoAdvance = false
-                setContent {
-                    fixture.Content(
-                        settingsScrollState = overviewScrollState,
-                        fptnSettingsScrollState = settingsScrollState,
-                    )
-                }
+                Files.delete(settingsFile.resolve("blocker"))
+                Files.delete(settingsFile)
+                Files.move(displacedSettingsFile, settingsFile)
+                onNodeWithTag("fptn_server_${FptnDesktopServerSelection.serverId(fallback)}")
+                    .performSemanticsAction(SemanticsActions.OnClick)
                 settle()
-                openFptnSettings(overviewScrollState)
                 assertSelectedFptnServer(fallback, settingsScrollState)
+                assertTrue(onAllNodesWithText("Не удалось сохранить сервер FPTN.").fetchSemanticsNodes().isEmpty())
                 assertEquals(FptnDesktopServerSelection.serverId(fallback), preferencesStore.load().fptnServerId)
-                onNodeWithTag("fptn_server_auto").performSemanticsAction(SemanticsActions.OnClick)
-                settle()
-                openFptnServerPicker(settingsScrollState)
-                onNodeWithTag("fptn_server_auto").assertIsSelected()
-                assertNull(preferencesStore.load().fptnServerId)
+            } finally {
+                if (Files.exists(displacedSettingsFile)) {
+                    Files.deleteIfExists(settingsFile.resolve("blocker"))
+                    Files.deleteIfExists(settingsFile)
+                    Files.move(displacedSettingsFile, settingsFile)
+                }
             }
         }
+
+        withFptnSettings { settingsScrollState ->
+            assertSelectedFptnServer(fallback, settingsScrollState)
+            assertEquals(FptnDesktopServerSelection.serverId(fallback), preferencesStore.load().fptnServerId)
+            onNodeWithTag("fptn_server_auto").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            openFptnServerPicker(settingsScrollState)
+            onNodeWithTag("fptn_server_auto").assertIsSelected()
+            assertNull(preferencesStore.load().fptnServerId)
+        }
+        withFptnSettings { settingsScrollState ->
+            openFptnServerPicker(settingsScrollState)
+            onNodeWithTag("fptn_server_auto").assertIsSelected()
+            assertNull(preferencesStore.load().fptnServerId)
+        }
+    }
+
+    private fun withFptnSettings(block: ComposeUiTest.(ScrollState) -> Unit) {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 val settingsScrollState = ScrollState(0)
@@ -162,9 +144,7 @@ class DesktopAppFptnServerPreferenceTest {
                 }
                 settle()
                 openFptnSettings(overviewScrollState)
-                openFptnServerPicker(settingsScrollState)
-                onNodeWithTag("fptn_server_auto").assertIsSelected()
-                assertNull(preferencesStore.load().fptnServerId)
+                block(settingsScrollState)
             }
         }
     }

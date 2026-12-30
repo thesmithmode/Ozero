@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -50,6 +51,25 @@ class DesktopSettingsPageBehaviorTest {
 
         onNodeWithText("Режим интерфейса").assertDoesNotExist()
         onNodeWithText("Настройки прочитаны частично").assertIsDisplayed()
+        exerciseExpertSettingsNavigation(settingsScrollState)
+
+        runOnIdle {
+            assertEquals(listOf("BYEDPI"), selectedEngines)
+            assertEquals(
+                listOf(
+                    SettingsDestination.Backup,
+                    SettingsDestination.Servers,
+                    SettingsDestination.TrafficStats,
+                    SettingsDestination.Language,
+                ),
+                destinations,
+            )
+            assertEquals(1, splitTunnelOpened)
+            assertEquals(0, autoStartChanges)
+        }
+    }
+
+    private fun ComposeUiTest.exerciseExpertSettingsNavigation(settingsScrollState: LazyListState) {
         val modeBounds = scrollToTarget(
             settingsScrollState,
             DesktopSettingsNavTestTags.SCROLL_CONTAINER,
@@ -91,21 +111,6 @@ class DesktopSettingsPageBehaviorTest {
         ).fetchSemanticsNode().boundsInRoot
         assertEquals(modeBounds.left, languageBounds.left)
         onNodeWithText("Язык").performClick()
-
-        runOnIdle {
-            assertEquals(listOf("BYEDPI"), selectedEngines)
-            assertEquals(
-                listOf(
-                    SettingsDestination.Backup,
-                    SettingsDestination.Servers,
-                    SettingsDestination.TrafficStats,
-                    SettingsDestination.Language,
-                ),
-                destinations,
-            )
-            assertEquals(1, splitTunnelOpened)
-            assertEquals(0, autoStartChanges)
-        }
     }
 
     @Test
