@@ -230,6 +230,24 @@ class SingboxEngineSettingsViewModelChainSelectionTest : SingboxSettingsViewMode
     }
 
     @Test
+    fun `deleting another subscription preserves the selected auto group and its filters`() = runTest {
+        val harness = Harness(initialGroups = listOf(group(1, 0), group(2, 1)))
+        harness.viewModel.onSelectAutoGroup(2)
+        harness.viewModel.onSetExcludedCountries(1, setOf("DE"))
+        harness.viewModel.onSetExcludedCountries(2, setOf("JP"))
+        advanceUntilIdle()
+
+        harness.viewModel.onDeleteGroup(group(1, 0))
+        advanceUntilIdle()
+
+        val prefs = harness.prefsFlow.value
+        assertEquals(2L, prefs[SINGBOX_AUTO_GROUP_KEY])
+        assertEquals(-1L, prefs[SingboxProbeService.SELECTED_PROFILE_KEY])
+        assertNull(prefs[singboxExcludedCountriesKey(1)])
+        assertEquals(setOf("JP"), prefs[singboxExcludedCountriesKey(2)])
+    }
+
+    @Test
     fun `onProfileSelect persists selected profile id and bean blob`() = runTest {
         val profile = profile(id = 41L, groupId = 1L, name = "Chosen", userOrder = 0)
         val harness = Harness(initialProfiles = listOf(profile))
