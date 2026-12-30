@@ -11,6 +11,22 @@ import ru.ozero.singboxfmt.V2RayFmt
 
 class AndroidXhttpBackupTransferTest {
     @Test
+    fun `android backup clears device TLS exception before restoring xhttp`() {
+        for (transport in listOf("xhttp", "splithttp")) {
+            val root = androidXhttpBackupJson()
+            val values = root.getJSONArray("groups").getJSONObject(0).getJSONArray("profiles")
+                .getJSONObject(0).getJSONObject("profile").getJSONObject("values")
+            values.put("type", transport).put("allowInsecure", true)
+
+            val profile = AndroidSingboxBackup.parse(root).groups.single().profiles.single()
+            val bean = requireNotNull(profile.importedXhttpBean())
+            assertEquals(false, bean.allowInsecure)
+            assertEquals("reality", bean.security)
+            assertEquals("packet-up", bean.splithttpMode)
+        }
+    }
+
+    @Test
     fun `android backup restores xhttp reality and its group on desktop`() {
         val root = androidXhttpBackupJson().put("selected", -1).apply { remove("pinnedProfile") }
 

@@ -200,6 +200,7 @@ internal class AndroidSingboxBackup private constructor(
             require(name.isNotBlank() && name.length <= DesktopSubscriptionStore.MAX_PROFILE_NAME_LENGTH)
             require(name.none(Char::isISOControl))
             val profile = if (bean is VLESSBean && bean.type in setOf("xhttp", "splithttp")) {
+                bean.allowInsecure = false
                 DesktopSubscriptionProfile.importedXhttp(groupId, name, bean)
             } else {
                 val source = decodeProfile(bean).sourceJson
@@ -217,7 +218,8 @@ internal class AndroidSingboxBackup private constructor(
             return chain
         }
 
-        private fun decodeProfile(json: JSONObject): SingboxDesktopProfile = decodeProfile(PortableProfileJson.decode(json))
+        private fun decodeProfile(json: JSONObject): SingboxDesktopProfile =
+            decodeProfile(PortableProfileJson.decode(json))
 
         private fun decodeProfile(bean: AbstractBean): SingboxDesktopProfile {
             when (bean) {

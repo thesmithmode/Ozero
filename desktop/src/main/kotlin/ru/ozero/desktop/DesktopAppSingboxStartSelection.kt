@@ -33,7 +33,8 @@ internal val DesktopAppState.selectedImportedXhttpRecord
 internal fun DesktopAppState.selectedImportedXhttp(): VLESSBean? =
     selectedImportedXhttp(
         subscriptionGroups, userPreferences.selectedSingboxSubscriptionId(), userPreferences.singboxPinnedProfileId,
-        singboxAutomaticSelected, userPreferences.effectiveManualEngineId().let {
+        singboxAutomaticSelected,
+        userPreferences.effectiveManualEngineId().let {
             it == null || it == DesktopEngineOption.SINGBOX.name
         },
         userPreferences.desktopProxyChainEnabled, userPreferences.singboxChainProfileIds,

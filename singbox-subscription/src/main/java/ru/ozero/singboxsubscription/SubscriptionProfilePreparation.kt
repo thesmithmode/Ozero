@@ -1,6 +1,5 @@
 package ru.ozero.singboxsubscription
 
-import android.util.Log
 import ru.ozero.singboxconfig.BeanSupportDecision
 import ru.ozero.singboxconfig.ConfigBuilder
 import ru.ozero.singboxfmt.AbstractBean
@@ -15,14 +14,17 @@ import ru.ozero.singboxsubscription.parser.RawShareLinksParser
 
 internal const val MAX_PROFILES_PER_GROUP = 2_000
 
-internal class SubscriptionProfilePreparation(private val profileDao: ProxyProfileDao) {
+internal class SubscriptionProfilePreparation(
+    private val profileDao: ProxyProfileDao,
+    private val onRejectedModern: (Int) -> Unit,
+) {
 
     fun parseProfiles(groupId: Long, body: String, referenced: List<ProxyProfile>): List<ProxyProfile> {
         var rejectedModern = 0
         val parsedBeans = Base64BundleParser.parse(body) { rejectedModern++ }
             .ifEmpty { RawShareLinksParser.parseSubscription(body) { rejectedModern++ } }
         if (rejectedModern > 0) {
-            Log.w("RawUpdater", "subscription rejected unsupported modern profiles count=$rejectedModern")
+            onRejectedModern(rejectedModern)
         }
         if (parsedBeans.isEmpty()) throw SubscriptionNoProfilesException()
         val cachedKeys = referencedKeys(groupId, parsedBeans, referenced)
@@ -73,7 +75,11 @@ internal class SubscriptionProfilePreparation(private val profileDao: ProxyProfi
             if (matches.isEmpty()) continue
             val config = ConfigBuilder.buildSingboxConfig(bean)
             for (key in matches) {
-                if (key !in found) found[key] = config else if (found[key] != config) found[key] = null
+                if (key !in found) {
+                    found[key] = config
+                } else if (found[key] != config) {
+                    found[key] = null
+                }
             }
         }
         exact.addAll(found.values.filterNotNull())

@@ -177,7 +177,7 @@ class RawUpdaterCoalescingTest {
 
     @Test
     fun `manual and scheduled overlap share success or failure in either order`() = runBlocking {
-        for (scheduledFirst in listOf(true, false)) for (success in listOf(true, false)) {
+        for ((scheduledFirst, success) in listOf(true to true, true to false, false to true, false to false)) {
             val group = SubscriptionGroup(id = 1, name = "Remote", subscriptionUrl = "https://example.com/sub")
             val groups = FakeSubscriptionGroupDao().apply { groups.add(group) }
             val profiles = FakeProxyProfileDao()
@@ -197,8 +197,11 @@ class RawUpdaterCoalescingTest {
             }
             if (success) {
                 val body = "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node.example:443?type=tcp&security=none#Node"
-                callback.onResponse(request, Response.Builder().request(Request.Builder().url(group.subscriptionUrl).build())
-                    .protocol(Protocol.HTTP_1_1).code(200).message("OK").body(body.toResponseBody()).build())
+                callback.onResponse(
+                    request,
+                    Response.Builder().request(Request.Builder().url(group.subscriptionUrl).build())
+                        .protocol(Protocol.HTTP_1_1).code(200).message("OK").body(body.toResponseBody()).build(),
+                )
             } else {
                 callback.onFailure(request, IOException("offline"))
             }

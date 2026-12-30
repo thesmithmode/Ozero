@@ -188,6 +188,8 @@ internal class DesktopManualProxyIntegrationTest {
     fun `failed stale probe can be followed by successful probe on current network`() {
         val entered = java.util.concurrent.CountDownLatch(1)
         val release = java.util.concurrent.CountDownLatch(1)
+        val retryEntered = java.util.concurrent.CountDownLatch(1)
+        val retryRelease = java.util.concurrent.CountDownLatch(1)
         val calls = java.util.concurrent.atomic.AtomicInteger()
         val session = object : LocalProxySession {
             override val port = 9050
@@ -195,10 +197,15 @@ internal class DesktopManualProxyIntegrationTest {
             override fun isReady() = true
             override suspend fun stop() = Unit
             override suspend fun verifyRoute(socksPort: Int): Boolean {
-                if (calls.incrementAndGet() == 3) {
+                val call = calls.incrementAndGet()
+                if (call == 3) {
                     entered.countDown()
                     check(release.await(3, java.util.concurrent.TimeUnit.SECONDS))
                     return false
+                }
+                if (call == 4) {
+                    retryEntered.countDown()
+                    check(retryRelease.await(3, java.util.concurrent.TimeUnit.SECONDS))
                 }
                 return true
             }
@@ -211,19 +218,30 @@ internal class DesktopManualProxyIntegrationTest {
         val owner = ru.ozero.desktop.DesktopManualProxyOwner { runtime }
         val profile = DesktopSingboxShareLinkImporter.parse("""{"type":"tor","port":9050}""").profiles.single().profile
         assertTrue(owner.start(profile))
-        val worker = Thread { owner.recheck() }
+        val result = java.util.concurrent.atomic.AtomicReference<Boolean>()
+        val worker = Thread { result.set(owner.recheck()) }
         worker.start()
         try {
             assertTrue(entered.await(3, java.util.concurrent.TimeUnit.SECONDS))
             owner.networkChanged()
             release.countDown()
+            assertTrue(retryEntered.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(ru.ozero.desktop.vpn.core.DesktopVpnController.State.ACTIVE_UNVERIFIED, owner.snapshot().state)
+            assertEquals(null, owner.snapshot().endpoint)
+            assertEquals(4, calls.get())
+            retryRelease.countDown()
             worker.join(3000)
             assertFalse(worker.isAlive)
-            assertEquals(ru.ozero.desktop.vpn.core.DesktopVpnController.State.ACTIVE_UNVERIFIED, owner.snapshot().state)
+            assertEquals(true, result.get())
+            assertEquals(ru.ozero.desktop.vpn.core.DesktopVpnController.State.VERIFIED, owner.snapshot().state)
+            assertEquals(10818, owner.snapshot().endpoint?.port)
+            assertEquals(4, calls.get())
             assertTrue(owner.recheck())
             assertEquals(10818, owner.snapshot().endpoint?.port)
+            assertEquals(5, calls.get())
         } finally {
             release.countDown()
+            retryRelease.countDown()
             worker.join(3000)
             owner.stop()
         }

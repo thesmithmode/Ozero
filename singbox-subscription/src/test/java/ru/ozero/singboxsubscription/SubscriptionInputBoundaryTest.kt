@@ -99,7 +99,7 @@ class SubscriptionInputBoundaryTest {
     }
 
     @Test
-    fun `refresh retains referenced servers beyond the working limit without restoring removed servers`() = runBlocking {
+    fun `refresh retains references beyond limit without restoring removed servers`() = runBlocking {
         fun link(n: Int) =
             "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node$n.example:443?encryption=none"
         val original = (0..2).map(::link)

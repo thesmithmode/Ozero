@@ -128,7 +128,9 @@ internal fun <T> startSingboxAutomaticCandidates(
                 result is DesktopEngineStartOutcome.Failed && !result.cleanupComplete ->
                     CompletableFuture.completedFuture(result)
                 cancelled() -> CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
-                result is DesktopEngineStartOutcome.Failed && result.cleanupComplete && result.reason == null &&
+                result is DesktopEngineStartOutcome.Failed &&
+                    result.cleanupComplete &&
+                    result.reason == null &&
                     mayRetry() &&
                     index + 1 < candidates.size -> attempt(index + 1)
                 else -> CompletableFuture.completedFuture(result)

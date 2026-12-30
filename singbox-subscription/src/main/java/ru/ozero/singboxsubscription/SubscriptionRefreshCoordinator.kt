@@ -3,7 +3,7 @@ package ru.ozero.singboxsubscription
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 
 internal class SubscriptionRefreshCoordinator {
@@ -39,19 +39,33 @@ internal class SubscriptionRefreshCoordinator {
                     throw failure
                 }
             }
-            val outcome = try {
-                flight.done.await()
-            } catch (cancelled: CancellationException) {
-                currentCoroutineContext().ensureActive()
-                null
-            }
-            if (outcome != null && scheduled != flight.scheduled && !insecureRetry && !flight.insecureRetry &&
-                source == flight.source && outcome.source?.source() == source && current()?.source() == source
-            ) {
+            val outcome = flight.awaitOutcome()
+            if (outcome != null && canShare(flight, outcome, source, scheduled, insecureRetry, current)) {
                 return outcome.result
             }
             waited = true
         }
+    }
+
+    private suspend fun Flight.awaitOutcome(): Outcome? =
+        try {
+            done.await()
+        } catch (cancelled: CancellationException) {
+            if (!currentCoroutineContext().isActive) throw cancelled
+            null
+        }
+
+    private suspend fun canShare(
+        flight: Flight,
+        outcome: Outcome,
+        source: Source,
+        scheduled: Boolean,
+        insecureRetry: Boolean,
+        current: suspend () -> SubscriptionGroup?,
+    ): Boolean {
+        if (scheduled == flight.scheduled || insecureRetry || flight.insecureRetry) return false
+        if (source != flight.source || outcome.source?.source() != source) return false
+        return current()?.source() == source
     }
 
     private fun SubscriptionGroup.source() = Source(id, subscriptionUrl, isBuiltin, allowInsecureTls)

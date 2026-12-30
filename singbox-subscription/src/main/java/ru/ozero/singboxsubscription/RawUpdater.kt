@@ -52,7 +52,9 @@ class RawUpdater(
     },
 ) {
     private val refreshLocks = SubscriptionRefreshCoordinator()
-    private val profilePreparation = SubscriptionProfilePreparation(profileDao)
+    private val profilePreparation = SubscriptionProfilePreparation(profileDao) { rejectedModern ->
+        Log.w(TAG, "subscription rejected unsupported modern profiles count=$rejectedModern")
+    }
 
     suspend fun refresh(group: SubscriptionGroup, allowInsecureRetry: Boolean = false): Result<Int> =
         refreshLocked(group, allowInsecureRetry, scheduled = false)
@@ -239,8 +241,8 @@ class RawUpdater(
     }
 
     private suspend fun referencedProfiles(groupId: Long, pin: Long?): List<ProxyProfile> =
-        (profileDao.getChainMembersForRefresh(groupId) +
-            listOfNotNull(pin?.let { profileDao.getById(it) }?.takeIf { it.groupId == groupId }))
+        profileDao.getChainMembersForRefresh(groupId)
+            .plus(listOfNotNull(pin?.let { profileDao.getById(it) }?.takeIf { it.groupId == groupId }))
             .distinctBy { it.id }
 
     private enum class CommitResult { COMMITTED, SUPERSEDED, RETRY }
@@ -271,7 +273,12 @@ class RawUpdater(
                         bytesUsed = updatedGroup.bytesUsed,
                         bytesRemaining = updatedGroup.bytesRemaining,
                         expiryDate = updatedGroup.expiryDate,
-                    ) == 1) CommitResult.COMMITTED else CommitResult.SUPERSEDED
+                    ) == 1
+                ) {
+                    CommitResult.COMMITTED
+                } else {
+                    CommitResult.SUPERSEDED
+                }
             }
             if (database != null) database.withTransaction { commit() } else commit()
         }
@@ -303,7 +310,9 @@ class RawUpdater(
                 val checked = if (waited) groupDao.getById(current.id) ?: return null else current
                 if (waited &&
                     (!checked.sameRefreshSource(current) || checked.refreshGeneration != current.refreshGeneration + 1)
-                ) return@repeat
+                ) {
+                    return@repeat
+                }
                 val source = if (scheduled || waited) checked else requested
                 return source.copy(lastAttemptAt = attemptAt, refreshGeneration = current.refreshGeneration + 1)
             }
@@ -312,8 +321,10 @@ class RawUpdater(
     }
 
     private fun SubscriptionGroup.sameRefreshSource(other: SubscriptionGroup): Boolean =
-        id == other.id && subscriptionUrl == other.subscriptionUrl &&
-            isBuiltin == other.isBuiltin && allowInsecureTls == other.allowInsecureTls
+        id == other.id &&
+            subscriptionUrl == other.subscriptionUrl &&
+            isBuiltin == other.isBuiltin &&
+            allowInsecureTls == other.allowInsecureTls
 
     private suspend fun recordRefreshFailure(
         groupId: Long,

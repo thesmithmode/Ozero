@@ -343,7 +343,7 @@ class DesktopSettingsScreenBranchMatrixTest {
                 "vless://00000000-0000-4000-8000-000000000000@edge.example:443?" +
                     "encryption=none&security=tls&sni=edge.example#Imported\n" +
                     "vless://00000000-0000-4000-8000-000000000000@other.example:443?" +
-                    "encryption=none&security=tls&sni=other.example&type=splithttp#Unsupported",
+                    "encryption=none&security=tls&sni=other.example&type=splithttp&mode=unsupported#Unsupported",
             )
         onNodeWithTag("singbox_manual_save").performClick()
         waitForIdle()

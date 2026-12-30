@@ -67,9 +67,12 @@ interface ProxyChainDao {
     @Transaction
     suspend fun addIfCurrent(profile: ProxyProfile, profileDao: ProxyProfileDao) {
         val current = profileDao.getById(profile.id) ?: return
-        if (current.groupId != profile.groupId || current.protocolType != profile.protocolType ||
+        if (current.groupId != profile.groupId ||
+            current.protocolType != profile.protocolType ||
             !current.beanBlob.contentEquals(profile.beanBlob)
-        ) return
+        ) {
+            return
+        }
         val profileIds = getAll().map { it.profileId }
         if (profile.id !in profileIds) replace(profileIds + profile.id)
     }
