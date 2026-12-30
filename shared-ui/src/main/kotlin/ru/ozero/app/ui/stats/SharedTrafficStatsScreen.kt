@@ -141,7 +141,9 @@ fun <P : Enum<P>, S> SharedTrafficStatsScreen(
             state = listState,
         ) {
             item { StatsPeriods(periodLabels.keys.toList(), period, onPeriod) { periodLabels.getValue(it) } }
-            trafficEngineFilterItems(engines, selectedEngines, onEngine, onClearEngines, labels.clearFilter, colorForEngine)
+            trafficEngineFilterItems(
+                engines, selectedEngines, onEngine, onClearEngines, labels.clearFilter, colorForEngine,
+            )
             item { StatsSummary(received, sent, sessionCountText) }
             trafficChartItems(chart, chartHeight, chartTag, labels.allEngines, colorForEngine)
             if (engineSummaries.size > 1) {

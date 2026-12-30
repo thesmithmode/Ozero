@@ -101,14 +101,20 @@ fun RoutingRegionSelector(
         if (dialogOpen) {
             RoutingRegionPicker(
                 countries, query, selectionError, regionNotice, enabled, tag, pickerFocus, localizedText,
-                onQueryChange = { query = it; selectionError = null },
+                onQueryChange = {
+                    query = it
+                    selectionError = null
+                },
                 onClose = { dialogOpen = false },
                 onSelect = { code ->
                     val result = RoutingRegionSelection.prepare(config, code, directAllowed)
                     selectionError = result.error?.let(::localizedRegionError)
                     if (result.error == null) {
-                        if (onChange(result.config)) dialogOpen = false
-                        else selectionError = "routing_region_save_failed"
+                        if (onChange(result.config)) {
+                            dialogOpen = false
+                        } else {
+                            selectionError = "routing_region_save_failed"
+                        }
                     }
                 },
             )

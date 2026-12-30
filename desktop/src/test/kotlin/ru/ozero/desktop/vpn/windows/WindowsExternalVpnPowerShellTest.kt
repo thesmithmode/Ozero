@@ -102,7 +102,7 @@ class WindowsExternalVpnPowerShellTest {
                         InterfaceType=131; Status='Down'}
                 )
             }
-        """.trimIndent()
+            """.trimIndent()
 
     private fun fixtureRoutes(mode: String): String = """
             function Get-NetRoute { param(${'$'}PolicyStore, ${'$'}ErrorAction)
@@ -166,5 +166,5 @@ class WindowsExternalVpnPowerShellTest {
             try { & {
                 ${WindowsExternalVpnPreflight.script.prependIndent("            ").trimStart()}
             } } catch { [Console]::Out.Write('fixture-error:' + ${'$'}_.Exception.Message) }
-        """.trimIndent()
+            """.trimIndent()
 }

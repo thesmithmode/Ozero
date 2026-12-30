@@ -99,22 +99,34 @@ fun SharedStrategySettingsSheet(
             style = MaterialTheme.typography.titleMedium,
         )
         StrategyNumberField(
-            value = requestsPerDomainDraft, onValueChange = { requestsPerDomainDraft = it; requestsError = it.isBlank() },
+            value = requestsPerDomainDraft, onValueChange = {
+                requestsPerDomainDraft = it
+                requestsError = it.isBlank()
+            },
             error = requestsError, enabled = enabled, label = labels.requestsPerDomain, empty = labels.empty,
             tag = "settings_requests_per_domain",
         )
         StrategyNumberField(
-            value = concurrentLimitDraft, onValueChange = { concurrentLimitDraft = it; concurrentError = it.isBlank() },
+            value = concurrentLimitDraft, onValueChange = {
+                concurrentLimitDraft = it
+                concurrentError = it.isBlank()
+            },
             error = concurrentError, enabled = enabled, label = labels.concurrentLimit, empty = labels.empty,
             tag = "settings_concurrent_limit",
         )
         StrategyNumberField(
-            value = timeoutSecondsDraft, onValueChange = { timeoutSecondsDraft = it; timeoutError = it.isBlank() },
+            value = timeoutSecondsDraft, onValueChange = {
+                timeoutSecondsDraft = it
+                timeoutError = it.isBlank()
+            },
             error = timeoutError, enabled = enabled, label = labels.timeout, empty = labels.empty,
             tag = "settings_timeout",
         )
         StrategyNumberField(
-            value = delayBetweenMsDraft, onValueChange = { delayBetweenMsDraft = it; delayError = it.isBlank() },
+            value = delayBetweenMsDraft, onValueChange = {
+                delayBetweenMsDraft = it
+                delayError = it.isBlank()
+            },
             error = delayError, enabled = enabled, label = labels.delay, empty = labels.empty,
             tag = "settings_delay",
         )
@@ -172,7 +184,11 @@ private fun StrategyNumberField(
         onValueChange = onValueChange,
         enabled = enabled,
         isError = error,
-        supportingText = if (error) { { Text(empty) } } else { null },
+        supportingText = if (error) {
+            { Text(empty) }
+        } else {
+            null
+        },
         label = { Text(label) },
         modifier = Modifier.fillMaxWidth().testTag(tag),
     )

@@ -9,7 +9,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
-private const val validRealityPublicKey = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"
+private const val VALID_REALITY_PUBLIC_KEY = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"
 
 private fun makeBean(
     uuid: String = "12345678-1234-1234-1234-123456789abc",
@@ -214,7 +214,7 @@ class ConfigBuilderVLESSTest {
             host = "full.example.com"
             path = "/websocket"
             grpcServiceName = "grpcService"
-            realityPublicKey = validRealityPublicKey
+            realityPublicKey = VALID_REALITY_PUBLIC_KEY
             realityShortId = "deadbeef"
             realityFingerprint = "safari"
             name = "full-server"
@@ -366,7 +366,7 @@ class ConfigBuilderVLESSTlsTest {
     fun `should include reality block when security is reality`() {
         val bean = makeBean(security = "reality").apply {
             sni = "reality.example.com"
-            realityPublicKey = validRealityPublicKey
+            realityPublicKey = VALID_REALITY_PUBLIC_KEY
             realityShortId = "ab12"
             realityFingerprint = "chrome"
         }
@@ -374,7 +374,7 @@ class ConfigBuilderVLESSTlsTest {
 
         assertContains(json, "\"reality\":")
         assertContains(json, "\"enabled\":true")
-        assertContains(json, validRealityPublicKey)
+        assertContains(json, VALID_REALITY_PUBLIC_KEY)
         assertContains(json, "ab12")
         assertContains(json, "chrome")
     }
@@ -418,7 +418,7 @@ class ConfigBuilderVLESSTlsTest {
         val bean = V2RayFmt.parseVLESS(
             "vless://12345678-1234-1234-1234-123456789abc@203.0.113.10:443" +
                 "?type=tcp&security=reality&sni=front.example.com&fp=chrome" +
-                "&pbk=$validRealityPublicKey&sid=ab12&flow=xtls-rprx-vision#Reality",
+                "&pbk=$VALID_REALITY_PUBLIC_KEY&sid=ab12&flow=xtls-rprx-vision#Reality",
         )
 
         val json = ConfigBuilder.buildSingboxConfig(bean)
@@ -426,7 +426,7 @@ class ConfigBuilderVLESSTlsTest {
         assertContains(json, "\"tls\":")
         assertContains(json, "\"server_name\":\"front.example.com\"")
         assertContains(json, "\"reality\":{\"enabled\":true")
-        assertContains(json, "\"public_key\":\"$validRealityPublicKey\"")
+        assertContains(json, "\"public_key\":\"$VALID_REALITY_PUBLIC_KEY\"")
         assertContains(json, "\"short_id\":\"ab12\"")
         assertContains(json, "\"utls\":{\"enabled\":true,\"fingerprint\":\"chrome\"}")
         assertFalse(json.contains("\"insecure\":true"))
@@ -436,7 +436,7 @@ class ConfigBuilderVLESSTlsTest {
     fun `reality config preserves allow insecure`() {
         val bean = makeBean(security = "reality").apply {
             sni = "reality.example.com"
-            realityPublicKey = validRealityPublicKey
+            realityPublicKey = VALID_REALITY_PUBLIC_KEY
             realityShortId = "ab12"
             allowInsecure = true
         }
@@ -452,7 +452,7 @@ class ConfigBuilderVLESSTlsTest {
         val bean = V2RayFmt.parseVLESS(
             "vless://12345678-1234-1234-1234-123456789abc@proxy.example.com:443" +
                 "?type=tcp&security=reality&host=front.example.com&fp=chrome" +
-                "&pbk=$validRealityPublicKey&sid=ab12#Reality",
+                "&pbk=$VALID_REALITY_PUBLIC_KEY&sid=ab12#Reality",
         )
 
         val json = ConfigBuilder.buildSingboxConfig(bean)
@@ -488,7 +488,7 @@ class ConfigBuilderVLESSTlsTest {
     fun `should include both reality block and flow when combined`() {
         val bean = makeBean(security = "reality", flow = "xtls-rprx-vision").apply {
             sni = "reality.example.com"
-            realityPublicKey = validRealityPublicKey
+            realityPublicKey = VALID_REALITY_PUBLIC_KEY
             realityShortId = "aabb1234"
             realityFingerprint = "safari"
         }
@@ -496,6 +496,6 @@ class ConfigBuilderVLESSTlsTest {
 
         assertContains(json, "\"reality\":")
         assertContains(json, "xtls-rprx-vision")
-        assertContains(json, validRealityPublicKey)
+        assertContains(json, VALID_REALITY_PUBLIC_KEY)
     }
 }

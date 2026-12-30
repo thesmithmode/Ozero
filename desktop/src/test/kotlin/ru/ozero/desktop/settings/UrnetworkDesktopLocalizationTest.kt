@@ -37,11 +37,13 @@ class UrnetworkDesktopLocalizationTest {
         var language by mutableStateOf("en")
         setContent {
             OzeroDesktopTheme(languageTag = language) {
-                CompositionLocalProvider(LocalUriHandler provides object : UriHandler {
-                    override fun openUri(uri: String) {
-                        error("unavailable")
-                    }
-                }) {
+                CompositionLocalProvider(
+                    LocalUriHandler provides object : UriHandler {
+                        override fun openUri(uri: String) {
+                            error("unavailable")
+                        }
+                    },
+                ) {
                     Box(Modifier.size(460.dp, 900.dp)) {
                         UrnetworkDesktopSettingsScreen(
                             connection = UrnetworkDesktopConnection.Snapshot(
