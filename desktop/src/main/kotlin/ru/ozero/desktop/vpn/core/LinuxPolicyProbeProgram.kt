@@ -7,8 +7,10 @@ internal val LINUX_POLICY_PROBE: String? by lazy {
     loadLinuxPolicyProbe { LinuxPolicyTunReadiness::class.java.getResourceAsStream("/linux_policy_probe.py") }
 }
 
-internal fun loadLinuxPolicyProbe(open: () -> InputStream?): String? = try {
-    open()?.bufferedReader()?.use { it.readText() }
-} catch (_: IOException) {
-    null
+internal fun loadLinuxPolicyProbe(openStream: () -> InputStream?): String? {
+    return try {
+        openStream()?.bufferedReader()?.use { it.readText() }
+    } catch (_: IOException) {
+        null
+    }
 }

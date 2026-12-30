@@ -182,7 +182,7 @@ class MainViewModel @Inject constructor(
     val ipInfo: StateFlow<IpInfoState> = combine(
         _ipInfo,
         urnetworkLocationOverride,
-    ) { base, override -> override ?: base }
+    ) { base, locationOverride -> locationOverride ?: base }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(0),
