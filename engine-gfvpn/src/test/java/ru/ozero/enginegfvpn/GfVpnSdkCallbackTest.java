@@ -5,12 +5,14 @@ import android.content.ContextWrapper;
 import android.content.res.AssetManager;
 import android.content.res.Resources;
 import android.os.Build;
+import gfvpnclient.CaptchaCallback;
+import gfvpnclient.NetworkDNSCallback;
 import java.io.IOException;
-import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
+import org.junit.After;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -26,22 +28,34 @@ public class GfVpnSdkCallbackTest {
     private final List<String> events = new ArrayList<>();
     private final GfVpnSdk sdk = new GfVpnSdk(RuntimeEnvironment.getApplication(), events::add);
 
-    public interface Callback {
-        String getNetworkDNSServers();
-        void onCaptchaRequired(String url);
-        void onCaptchaResolved();
-        void unknown();
+    public static final class FakeApi {
+        private static NetworkDNSCallback dns;
+        private static CaptchaCallback captcha;
+
+        public static void setNetworkDNSCallback(NetworkDNSCallback callback) { dns = callback; }
+        public static void setCaptchaCallback(CaptchaCallback callback) { captcha = callback; }
     }
 
-    @Test public void underlyingDnsCallbackReadsCurrentPhysicalNetworkAndRejectsOtherMethods() throws Exception {
-        Callback dns = callback("gfVPN underlying DNS callback");
+    @After public void clearCallbacks() {
+        FakeApi.dns = null;
+        FakeApi.captcha = null;
+    }
+
+    @Test public void underlyingDnsCallbackReadsCurrentPhysicalNetworkAndRejectsOtherMethods() throws Throwable {
+        install("installNetworkDnsCallback");
+        NetworkDNSCallback dns = FakeApi.dns;
+        assertNotNull(dns);
+        verifyObjectContract(dns, "gfVPN underlying DNS callback");
         assertEquals(GfVpnNetworkDns.current(RuntimeEnvironment.getApplication()), dns.getNetworkDNSServers());
         assertThrows(UnsupportedOperationException.class, dns::unknown);
         assertTrue(events.isEmpty());
     }
 
-    @Test public void captchaCallbackForwardsResolutionAndDoesNotExposeChallengeInDescription() throws Exception {
-        Callback captcha = callback("gfVPN manual CAPTCHA callback");
+    @Test public void captchaCallbackForwardsResolutionAndDoesNotExposeChallengeInDescription() throws Throwable {
+        install("installCaptchaCallback");
+        CaptchaCallback captcha = FakeApi.captcha;
+        assertNotNull(captcha);
+        verifyObjectContract(captcha, "gfVPN manual CAPTCHA callback");
         captcha.onCaptchaRequired("http://localhost:1234/");
         assertEquals("http://localhost:1234/", events.get(0));
         assertEquals("gfVPN manual CAPTCHA callback", captcha.toString());
@@ -72,28 +86,20 @@ public class GfVpnSdkCallbackTest {
         }
     }
 
-    private Callback callback(String name) throws Exception {
-        for (Method handler : GfVpnSdk.class.getDeclaredMethods()) {
-            if (!handler.isSynthetic() || !handler.getName().startsWith("lambda$install")) continue;
-            handler.setAccessible(true);
-            Callback proxy = (Callback) Proxy.newProxyInstance(Callback.class.getClassLoader(),
-                new Class<?>[]{Callback.class}, (target, method, args) -> {
-                    try {
-                        return handler.invoke(sdk, target, method, args);
-                    } catch (InvocationTargetException exception) {
-                        throw exception.getCause();
-                    }
-                });
-            if (!name.equals(proxy.toString())) continue;
-            assertEquals(System.identityHashCode(proxy), proxy.hashCode());
-            assertTrue(proxy.equals(proxy));
-            assertFalse(proxy.equals(null));
-            assertFalse(proxy.equals(new Object()));
-            Method equals = Object.class.getMethod("equals", Object.class);
-            assertEquals(false, handler.invoke(sdk, proxy, equals, null));
-            assertEquals(false, handler.invoke(sdk, proxy, equals, new Object[0]));
-            return proxy;
-        }
-        throw new AssertionError("Missing callback: " + name);
+    private void install(String methodName) throws Exception {
+        Method method = GfVpnSdk.class.getDeclaredMethod(methodName, ClassLoader.class, Class.class);
+        method.setAccessible(true);
+        method.invoke(sdk, FakeApi.class.getClassLoader(), FakeApi.class);
+    }
+
+    private void verifyObjectContract(Object proxy, String name) throws Throwable {
+        assertEquals(name, proxy.toString());
+        assertEquals(System.identityHashCode(proxy), proxy.hashCode());
+        assertTrue(proxy.equals(proxy));
+        assertFalse(proxy.equals(null));
+        assertFalse(proxy.equals(new Object()));
+        Method equals = Object.class.getMethod("equals", Object.class);
+        assertEquals(false, Proxy.getInvocationHandler(proxy).invoke(proxy, equals, null));
+        assertEquals(false, Proxy.getInvocationHandler(proxy).invoke(proxy, equals, new Object[0]));
     }
 }
