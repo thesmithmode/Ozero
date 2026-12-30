@@ -168,7 +168,9 @@ class SingboxHttp204RoutedProbeTest {
 
         assertEquals(RoutedProbeResult.Reason.TLS_CERTIFICATE, result.reason)
     }
+}
 
+class SingboxHttp204RoutedProbeConnectionTest {
     @Test
     fun `routed probe rejects non positive socks ports without opening connection`() = runTest {
         val probe = SingboxHttp204RoutedProbe(
@@ -343,7 +345,9 @@ class SingboxHttp204RoutedProbeTest {
             assertEquals("", socks.requestText)
         }
     }
+}
 
+class SingboxHttp204RoutedProbeResponseTest {
     @Test
     fun `routed probe succeeds after HTTP 204 through SOCKS`() = runTest {
         val ticks = 1_000L
@@ -555,187 +559,187 @@ class SingboxHttp204RoutedProbeTest {
             assertTrue(server.destinationPorts.isEmpty())
         }
     }
+}
 
-    private class SocksHttpServer(
-        private val statusCode: Int,
-        private val reason: String,
-        failuresBeforeResponse: Int = 0,
-        private val body: String = "",
-        private val acceptPlainHttps: Boolean = false,
-        private val version: String = "HTTP/1.1",
-    ) : AutoCloseable {
-        // The probe performs a readiness connection immediately before SOCKS.
-        // Use its exact IPv4 listener and leave space for both connections on Windows.
-        private val server = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
-        private val failuresRemaining = AtomicInteger(failuresBeforeResponse)
+private class SocksHttpServer(
+    private val statusCode: Int,
+    private val reason: String,
+    failuresBeforeResponse: Int = 0,
+    private val body: String = "",
+    private val acceptPlainHttps: Boolean = false,
+    private val version: String = "HTTP/1.1",
+) : AutoCloseable {
+    // The probe performs a readiness connection immediately before SOCKS.
+    // Use its exact IPv4 listener and leave space for both connections on Windows.
+    private val server = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+    private val failuresRemaining = AtomicInteger(failuresBeforeResponse)
 
-        @Volatile private var stage = "accept"
+    @Volatile private var stage = "accept"
 
-        @Volatile private var fixtureFailure: String? = null
+    @Volatile private var fixtureFailure: String? = null
 
-        @Volatile private var probeDiagnostic: String? = null
-        private val worker = thread(start = true, isDaemon = true) {
-            while (!server.isClosed) {
-                stage = "accept"
-                runCatching {
-                    server.accept().use { socket ->
-                        socket.soTimeout = 5_000
-                        handle(socket)
-                    }
-                }.onFailure { failure ->
-                    if (!server.isClosed) fixtureFailure = "$stage:${failure.javaClass.simpleName}"
-                }
-            }
-        }
-
-        @Volatile
-        var requestText: String = ""
-
-        val destinationPorts = mutableListOf<Int>()
-
-        val port: Int = server.localPort
-
-        fun recordProbeDiagnostic(message: String, warning: Boolean) {
-            probeDiagnostic = if (warning) "warning: $message" else message
-        }
-
-        private fun handle(socket: Socket) {
-            stage = "greeting"
-            val input = DataInputStream(socket.getInputStream())
-            val output = socket.getOutputStream()
-            val socksVersion = input.read()
-            // The readiness socket closes without sending a greeting.
-            if (socksVersion < 0) return
-            assertEquals(5, socksVersion)
-            val methods = input.readUnsignedByte()
-            repeat(methods) { input.readUnsignedByte() }
-            output.write(byteArrayOf(5, 0))
-            output.flush()
-
-            stage = "connect"
-            assertEquals(5, input.readUnsignedByte())
-            assertEquals(1, input.readUnsignedByte())
-            input.readUnsignedByte()
-            when (input.readUnsignedByte()) {
-                1 -> input.skipNBytesCompat(4)
-                3 -> input.skipNBytesCompat(input.readUnsignedByte().toLong())
-                4 -> input.skipNBytesCompat(16)
-                else -> error("unsupported address type")
-            }
-            val destinationPort = input.readUnsignedShort()
-            synchronized(destinationPorts) { destinationPorts += destinationPort }
-            output.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0))
-            output.flush()
-            if (destinationPort == HTTPS_PORT && !acceptPlainHttps) return
-            if (failuresRemaining.getAndUpdate { (it - 1).coerceAtLeast(0) } > 0) return
-
-            stage = "request"
-            val request = input.readHttpHeaders()
-            // For a failed TLS setup the probe closes the already accepted SOCKS
-            // connection; no HTTP response should be sent to that socket.
-            if (request.isEmpty()) return
-            requestText = request
-            stage = "response"
-            val responseBody = body.toByteArray(StandardCharsets.US_ASCII)
-            output.write(
-                "$version $statusCode $reason\r\nContent-Length: ${responseBody.size}\r\nConnection: close\r\n\r\n"
-                    .toByteArray(StandardCharsets.US_ASCII),
-            )
-            output.write(responseBody)
-            output.flush()
-        }
-
-        override fun close() {
-            runCatching { server.close() }
-            runCatching { worker.join(1_000) }
-            if (fixtureFailure != null || probeDiagnostic != null) {
-                System.err.println("Synthetic SOCKS fixture: stage=$stage error=$fixtureFailure probe=$probeDiagnostic")
-            }
-        }
-
-        private companion object {
-            private const val HTTPS_PORT = 443
-        }
-    }
-
-    private class TestSslSocketFactory(
-        private val handshakeCalled: AtomicBoolean,
-        private val failure: Throwable? = null,
-    ) : SSLSocketFactory() {
-        override fun getDefaultCipherSuites(): Array<String> = emptyArray()
-        override fun getSupportedCipherSuites(): Array<String> = emptyArray()
-
-        override fun createSocket(socket: Socket, host: String, port: Int, autoClose: Boolean): Socket {
-            failure?.let { throw it }
-            return TestSslSocket(socket, handshakeCalled)
-        }
-
-        override fun createSocket(host: String, port: Int): Socket = error("unused")
-        override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
-            error("unused")
-        override fun createSocket(host: InetAddress, port: Int): Socket = error("unused")
-        override fun createSocket(
-            address: InetAddress,
-            port: Int,
-            localAddress: InetAddress,
-            localPort: Int,
-        ): Socket = error("unused")
-    }
-
-    private class TestSslSocket(
-        private val delegate: Socket,
-        private val handshakeCalled: AtomicBoolean,
-    ) : SSLSocket() {
-        override fun startHandshake() = handshakeCalled.set(true)
-        override fun getSession(): SSLSession = javax.net.ssl.SSLContext.getDefault().createSSLEngine().session
-        override fun getInputStream() = delegate.getInputStream()
-        override fun getOutputStream() = delegate.getOutputStream()
-        override fun close() = delegate.close()
-        override fun setSoTimeout(timeout: Int) {
-            delegate.soTimeout = timeout
-        }
-        override fun getSoTimeout(): Int = delegate.soTimeout
-        override fun getSupportedCipherSuites(): Array<String> = emptyArray()
-        override fun getEnabledCipherSuites(): Array<String> = emptyArray()
-        override fun setEnabledCipherSuites(suites: Array<out String>) = Unit
-        override fun getSupportedProtocols(): Array<String> = emptyArray()
-        override fun getEnabledProtocols(): Array<String> = emptyArray()
-        override fun setEnabledProtocols(protocols: Array<out String>) = Unit
-        override fun addHandshakeCompletedListener(listener: HandshakeCompletedListener) = Unit
-        override fun removeHandshakeCompletedListener(listener: HandshakeCompletedListener) = Unit
-        override fun setUseClientMode(mode: Boolean) = Unit
-        override fun getUseClientMode(): Boolean = true
-        override fun setNeedClientAuth(need: Boolean) = Unit
-        override fun getNeedClientAuth(): Boolean = false
-        override fun setWantClientAuth(want: Boolean) = Unit
-        override fun getWantClientAuth(): Boolean = false
-        override fun setEnableSessionCreation(flag: Boolean) = Unit
-        override fun getEnableSessionCreation(): Boolean = true
-    }
-
-    private class DirectHttpServer : AutoCloseable {
-        private val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
-        private val acceptedRef = AtomicBoolean(false)
-        private val worker = thread(start = true, isDaemon = true) {
+    @Volatile private var probeDiagnostic: String? = null
+    private val worker = thread(start = true, isDaemon = true) {
+        while (!server.isClosed) {
+            stage = "accept"
             runCatching {
                 server.accept().use { socket ->
-                    acceptedRef.set(true)
-                    socket.getOutputStream().write(
-                        "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                            .toByteArray(StandardCharsets.US_ASCII),
-                    )
+                    socket.soTimeout = 5_000
+                    handle(socket)
                 }
+            }.onFailure { failure ->
+                if (!server.isClosed) fixtureFailure = "$stage:${failure.javaClass.simpleName}"
             }
         }
+    }
 
-        val port: Int = server.localPort
-        val accepted: Boolean
-            get() = acceptedRef.get()
+    @Volatile
+    var requestText: String = ""
 
-        override fun close() {
-            runCatching { server.close() }
-            runCatching { worker.join(1_000) }
+    val destinationPorts = mutableListOf<Int>()
+
+    val port: Int = server.localPort
+
+    fun recordProbeDiagnostic(message: String, warning: Boolean) {
+        probeDiagnostic = if (warning) "warning: $message" else message
+    }
+
+    private fun handle(socket: Socket) {
+        stage = "greeting"
+        val input = DataInputStream(socket.getInputStream())
+        val output = socket.getOutputStream()
+        val socksVersion = input.read()
+        // The readiness socket closes without sending a greeting.
+        if (socksVersion < 0) return
+        assertEquals(5, socksVersion)
+        val methods = input.readUnsignedByte()
+        repeat(methods) { input.readUnsignedByte() }
+        output.write(byteArrayOf(5, 0))
+        output.flush()
+
+        stage = "connect"
+        assertEquals(5, input.readUnsignedByte())
+        assertEquals(1, input.readUnsignedByte())
+        input.readUnsignedByte()
+        when (input.readUnsignedByte()) {
+            1 -> input.skipNBytesCompat(4)
+            3 -> input.skipNBytesCompat(input.readUnsignedByte().toLong())
+            4 -> input.skipNBytesCompat(16)
+            else -> error("unsupported address type")
         }
+        val destinationPort = input.readUnsignedShort()
+        synchronized(destinationPorts) { destinationPorts += destinationPort }
+        output.write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 0))
+        output.flush()
+        if (destinationPort == HTTPS_PORT && !acceptPlainHttps) return
+        if (failuresRemaining.getAndUpdate { (it - 1).coerceAtLeast(0) } > 0) return
+
+        stage = "request"
+        val request = input.readHttpHeaders()
+        // For a failed TLS setup the probe closes the already accepted SOCKS
+        // connection; no HTTP response should be sent to that socket.
+        if (request.isEmpty()) return
+        requestText = request
+        stage = "response"
+        val responseBody = body.toByteArray(StandardCharsets.US_ASCII)
+        output.write(
+            "$version $statusCode $reason\r\nContent-Length: ${responseBody.size}\r\nConnection: close\r\n\r\n"
+                .toByteArray(StandardCharsets.US_ASCII),
+        )
+        output.write(responseBody)
+        output.flush()
+    }
+
+    override fun close() {
+        runCatching { server.close() }
+        runCatching { worker.join(1_000) }
+        if (fixtureFailure != null || probeDiagnostic != null) {
+            System.err.println("Synthetic SOCKS fixture: stage=$stage error=$fixtureFailure probe=$probeDiagnostic")
+        }
+    }
+
+    private companion object {
+        private const val HTTPS_PORT = 443
+    }
+}
+
+private class TestSslSocketFactory(
+    private val handshakeCalled: AtomicBoolean,
+    private val failure: Throwable? = null,
+) : SSLSocketFactory() {
+    override fun getDefaultCipherSuites(): Array<String> = emptyArray()
+    override fun getSupportedCipherSuites(): Array<String> = emptyArray()
+
+    override fun createSocket(socket: Socket, host: String, port: Int, autoClose: Boolean): Socket {
+        failure?.let { throw it }
+        return TestSslSocket(socket, handshakeCalled)
+    }
+
+    override fun createSocket(host: String, port: Int): Socket = error("unused")
+    override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+        error("unused")
+    override fun createSocket(host: InetAddress, port: Int): Socket = error("unused")
+    override fun createSocket(
+        address: InetAddress,
+        port: Int,
+        localAddress: InetAddress,
+        localPort: Int,
+    ): Socket = error("unused")
+}
+
+private class TestSslSocket(
+    private val delegate: Socket,
+    private val handshakeCalled: AtomicBoolean,
+) : SSLSocket() {
+    override fun startHandshake() = handshakeCalled.set(true)
+    override fun getSession(): SSLSession = javax.net.ssl.SSLContext.getDefault().createSSLEngine().session
+    override fun getInputStream() = delegate.getInputStream()
+    override fun getOutputStream() = delegate.getOutputStream()
+    override fun close() = delegate.close()
+    override fun setSoTimeout(timeout: Int) {
+        delegate.soTimeout = timeout
+    }
+    override fun getSoTimeout(): Int = delegate.soTimeout
+    override fun getSupportedCipherSuites(): Array<String> = emptyArray()
+    override fun getEnabledCipherSuites(): Array<String> = emptyArray()
+    override fun setEnabledCipherSuites(suites: Array<out String>) = Unit
+    override fun getSupportedProtocols(): Array<String> = emptyArray()
+    override fun getEnabledProtocols(): Array<String> = emptyArray()
+    override fun setEnabledProtocols(protocols: Array<out String>) = Unit
+    override fun addHandshakeCompletedListener(listener: HandshakeCompletedListener) = Unit
+    override fun removeHandshakeCompletedListener(listener: HandshakeCompletedListener) = Unit
+    override fun setUseClientMode(mode: Boolean) = Unit
+    override fun getUseClientMode(): Boolean = true
+    override fun setNeedClientAuth(need: Boolean) = Unit
+    override fun getNeedClientAuth(): Boolean = false
+    override fun setWantClientAuth(want: Boolean) = Unit
+    override fun getWantClientAuth(): Boolean = false
+    override fun setEnableSessionCreation(flag: Boolean) = Unit
+    override fun getEnableSessionCreation(): Boolean = true
+}
+
+private class DirectHttpServer : AutoCloseable {
+    private val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+    private val acceptedRef = AtomicBoolean(false)
+    private val worker = thread(start = true, isDaemon = true) {
+        runCatching {
+            server.accept().use { socket ->
+                acceptedRef.set(true)
+                socket.getOutputStream().write(
+                    "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .toByteArray(StandardCharsets.US_ASCII),
+                )
+            }
+        }
+    }
+
+    val port: Int = server.localPort
+    val accepted: Boolean
+        get() = acceptedRef.get()
+
+    override fun close() {
+        runCatching { server.close() }
+        runCatching { worker.join(1_000) }
     }
 }
 

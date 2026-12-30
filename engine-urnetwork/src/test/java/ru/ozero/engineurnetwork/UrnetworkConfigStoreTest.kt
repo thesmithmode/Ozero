@@ -18,11 +18,6 @@ import kotlin.test.assertTrue
 
 class UrnetworkConfigStoreTest {
 
-    private fun newStore(): Pair<DataStoreUrnetworkConfigStore, FakePreferencesDataStore> {
-        val ds = FakePreferencesDataStore()
-        return DataStoreUrnetworkConfigStore(ds) to ds
-    }
-
     @Test
     fun `walletAddress по умолчанию равен PRESET_WALLET если override null`() = runTest {
         val (store, _) = newStore()
@@ -162,7 +157,9 @@ class UrnetworkConfigStoreTest {
         assertEquals("p", store.devicePubkey().first())
         assertEquals("n", store.deviceNetworkName().first())
     }
+}
 
+class UrnetworkConfigStoreProvideTest {
     @Test
     fun `provide state defaults to always on`() = runTest {
         val (store, _) = newStore()
@@ -188,7 +185,9 @@ class UrnetworkConfigStoreTest {
         assertEquals(true, snap.provideEnabled)
         assertEquals(UrnetworkProvideControlMode.ALWAYS, snap.provideControlMode)
     }
+}
 
+class UrnetworkConfigStoreLocationTest {
     @Test
     fun `selectedLocation по умолчанию EMPTY`() = runTest {
         val (store, _) = newStore()
@@ -423,7 +422,9 @@ class UrnetworkConfigStoreTest {
             UrnetworkLocationSelection(null, null, null).summary(),
         )
     }
+}
 
+class UrnetworkConfigStoreReloadTest {
     @Test
     fun `persisted enum and boolean values reload through readConfig`() = runTest {
         val (store, ds) = newStore()
@@ -692,37 +693,42 @@ class UrnetworkConfigStoreTest {
         assertEquals(UrnetworkProvideControlMode.ALWAYS, snap.provideControlMode)
         assertEquals(UrnetworkProvideNetworkMode.WIFI, snap.provideNetworkMode)
     }
+}
 
-    private class FakePreferencesDataStore : DataStore<Preferences> {
-        private val state = MutableStateFlow<Preferences>(emptyPreferences())
-        override val data: Flow<Preferences> get() = state
+private fun newStore(): Pair<DataStoreUrnetworkConfigStore, FakePreferencesDataStore> {
+    val ds = FakePreferencesDataStore()
+    return DataStoreUrnetworkConfigStore(ds) to ds
+}
 
-        suspend fun editRaw(vararg values: Pair<String, String>) {
-            updateData { prefs ->
-                mutablePreferencesOf(
-                    *prefs.asMap()
-                        .mapNotNull { (key, value) -> (value as? String)?.let { key.name to it } }
-                        .plus(values)
-                        .map { (key, value) -> stringPreferencesKey(key) to value }
-                        .toTypedArray(),
-                ).apply {
-                    values.forEach { (key, value) ->
-                        this[stringPreferencesKey(key)] = value
-                    }
+private class FakePreferencesDataStore : DataStore<Preferences> {
+    private val state = MutableStateFlow<Preferences>(emptyPreferences())
+    override val data: Flow<Preferences> get() = state
+
+    suspend fun editRaw(vararg values: Pair<String, String>) {
+        updateData { prefs ->
+            mutablePreferencesOf(
+                *prefs.asMap()
+                    .mapNotNull { (key, value) -> (value as? String)?.let { key.name to it } }
+                    .plus(values)
+                    .map { (key, value) -> stringPreferencesKey(key) to value }
+                    .toTypedArray(),
+            ).apply {
+                values.forEach { (key, value) ->
+                    this[stringPreferencesKey(key)] = value
                 }
             }
         }
+    }
 
-        suspend fun editBooleanRaw(key: String, value: Boolean) {
-            updateData { mutablePreferencesOf(booleanPreferencesKey(key) to value) }
-        }
+    suspend fun editBooleanRaw(key: String, value: Boolean) {
+        updateData { mutablePreferencesOf(booleanPreferencesKey(key) to value) }
+    }
 
-        override suspend fun updateData(
-            transform: suspend (t: Preferences) -> Preferences,
-        ): Preferences {
-            val updated = transform(state.value)
-            state.value = updated
-            return updated
-        }
+    override suspend fun updateData(
+        transform: suspend (t: Preferences) -> Preferences,
+    ): Preferences {
+        val updated = transform(state.value)
+        state.value = updated
+        return updated
     }
 }
