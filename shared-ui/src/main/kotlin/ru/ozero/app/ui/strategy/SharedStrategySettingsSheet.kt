@@ -99,34 +99,26 @@ fun SharedStrategySettingsSheet(
             style = MaterialTheme.typography.titleMedium,
         )
         StrategyNumberField(
-            value = requestsPerDomainDraft, onValueChange = {
-                requestsPerDomainDraft = it
-                requestsError = it.isBlank()
-            },
+            value = requestsPerDomainDraft, onValueChange = { requestsPerDomainDraft = it },
+            onErrorChange = { requestsError = it },
             error = requestsError, enabled = enabled, label = labels.requestsPerDomain, empty = labels.empty,
             tag = "settings_requests_per_domain",
         )
         StrategyNumberField(
-            value = concurrentLimitDraft, onValueChange = {
-                concurrentLimitDraft = it
-                concurrentError = it.isBlank()
-            },
+            value = concurrentLimitDraft, onValueChange = { concurrentLimitDraft = it },
+            onErrorChange = { concurrentError = it },
             error = concurrentError, enabled = enabled, label = labels.concurrentLimit, empty = labels.empty,
             tag = "settings_concurrent_limit",
         )
         StrategyNumberField(
-            value = timeoutSecondsDraft, onValueChange = {
-                timeoutSecondsDraft = it
-                timeoutError = it.isBlank()
-            },
+            value = timeoutSecondsDraft, onValueChange = { timeoutSecondsDraft = it },
+            onErrorChange = { timeoutError = it },
             error = timeoutError, enabled = enabled, label = labels.timeout, empty = labels.empty,
             tag = "settings_timeout",
         )
         StrategyNumberField(
-            value = delayBetweenMsDraft, onValueChange = {
-                delayBetweenMsDraft = it
-                delayError = it.isBlank()
-            },
+            value = delayBetweenMsDraft, onValueChange = { delayBetweenMsDraft = it },
+            onErrorChange = { delayError = it },
             error = delayError, enabled = enabled, label = labels.delay, empty = labels.empty,
             tag = "settings_delay",
         )
@@ -147,14 +139,7 @@ fun SharedStrategySettingsSheet(
                 delayError = delay == null
                 val allFieldsValid = requests != null && concurrent != null && timeout != null && delay != null
                 if (allFieldsValid) {
-                    onSettingsChange(
-                        settings.copy(
-                            requestsPerDomain = requests,
-                            concurrentLimit = concurrent,
-                            timeoutSeconds = timeout,
-                            delayBetweenMs = delay,
-                        ),
-                    )
+                    onSettingsChange(settings.withNumbers(requests, concurrent, timeout, delay))
                 }
             },
             enabled = enabled,
@@ -162,6 +147,13 @@ fun SharedStrategySettingsSheet(
         )
     }
 }
+
+private fun StrategyTestSettings.withNumbers(requests: Int, concurrent: Int, timeout: Int, delay: Long) = copy(
+    requestsPerDomain = requests,
+    concurrentLimit = concurrent,
+    timeoutSeconds = timeout,
+    delayBetweenMs = delay,
+)
 
 @Composable
 private fun StrategySettingsSaveButton(onClick: () -> Unit, enabled: Boolean, label: String) {
@@ -176,12 +168,15 @@ private fun StrategySettingsSaveButton(onClick: () -> Unit, enabled: Boolean, la
 
 @Composable
 private fun StrategyNumberField(
-    value: String, onValueChange: (String) -> Unit, error: Boolean, enabled: Boolean,
+    value: String, onValueChange: (String) -> Unit, onErrorChange: (Boolean) -> Unit, error: Boolean, enabled: Boolean,
     label: String, empty: String, tag: String,
 ) {
     OutlinedTextField(
         value = value,
-        onValueChange = onValueChange,
+        onValueChange = {
+            onValueChange(it)
+            onErrorChange(it.isBlank())
+        },
         enabled = enabled,
         isError = error,
         supportingText = if (error) {
