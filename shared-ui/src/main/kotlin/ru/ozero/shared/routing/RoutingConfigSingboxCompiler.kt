@@ -105,43 +105,10 @@ object RoutingConfigSingboxCompiler {
         }
         val finalTarget = target(config.finalAction)
         val probeOverride = canOverrideProbe(config, probeHosts, directAllowed)
-        val bridgeUsed =
-            compiledGroups.any { it.target.isBridge } ||
-                finalTarget.isBridge ||
-                (probeOverride && activeEngine.isBridge)
-        val routeRules = JSONArray()
-        // FakeIP is restored to a domain before routing. Resolve it before IP predicates
-        // (including IP rule-sets) so those predicates can inspect real addresses.
-        val hasIpSelectors = hasIpSelectors(compiledGroups, ruleSetKinds)
-        val needsIpResolution = !android && ((config.privateDirect && directAllowed) || hasIpSelectors)
-        if (bridgeUsed || needsIpResolution) {
-            require(resolveServerTag != null && RoutingEngineOutbound.isValidTag(resolveServerTag)) {
-                "IP and bridge routing require a valid DNS server tag that resolves FakeIP addresses to real records"
-            }
-            routeRules.put(JSONObject().put("action", "resolve").put("server", resolveServerTag))
-        }
-        compiledGroups.forEach { compiled ->
-            if (compiled.group.matchAll) {
-                routeRules.put(route(allMatch(compiled.predicates), compiled.target))
-            } else {
-                compiled.predicates.forEach { (key, value) ->
-                    routeRules.put(route(JSONObject().put(key, value), compiled.target))
-                }
-            }
-        }
-        if (config.privateDirect && directAllowed) {
-            routeRules.put(
-                route(JSONObject().put("ip_is_private", true), RoutingEngineOutbound(directOutboundTag)),
-            )
-        }
-        // A probe may use the active engine only when no user rule or private-network rule matched.
-        if (probeOverride) {
-            routeRules.put(route(JSONObject().put("domain", JSONArray(probeHosts)), activeEngine))
-        }
-        routeRules.put(route(JSONObject(), finalTarget))
-        require(routeRules.length() <= MAX_ROUTE_RULES) {
-            "Routing groups expand beyond the Linux policy router rule limit"
-        }
+        val routeRules = buildRouteRules(
+            config, compiledGroups, ruleSetKinds, finalTarget, activeEngine, probeHosts,
+            RouteEnvironment(directAllowed, directOutboundTag, android, resolveServerTag),
+        )
 
         val dns = buildDnsRules(
             compiledGroups,
@@ -170,6 +137,62 @@ object RoutingConfigSingboxCompiler {
             missingRuleSets = missing.toList(),
         )
     }
+
+    private fun buildRouteRules(
+        config: RoutingConfig,
+        compiledGroups: List<CompiledGroup>,
+        ruleSetKinds: Map<String, RuleSetKind>,
+        finalTarget: RoutingEngineOutbound,
+        activeEngine: RoutingEngineOutbound,
+        probeHosts: List<String>,
+        environment: RouteEnvironment,
+    ): JSONArray {
+        val probeOverride = canOverrideProbe(config, probeHosts, environment.directAllowed)
+        val bridgeUsed = compiledGroups.any { it.target.isBridge } || finalTarget.isBridge ||
+            (probeOverride && activeEngine.isBridge)
+        val routeRules = JSONArray()
+        // FakeIP is restored to a domain before routing. Resolve it before IP predicates
+        // (including IP rule-sets) so those predicates can inspect real addresses.
+        val hasIpSelectors = hasIpSelectors(compiledGroups, ruleSetKinds)
+        val needsIpResolution = !environment.android && ((config.privateDirect && environment.directAllowed) || hasIpSelectors)
+        if (bridgeUsed || needsIpResolution) {
+            require(environment.resolveServerTag != null && RoutingEngineOutbound.isValidTag(environment.resolveServerTag)) {
+                "IP and bridge routing require a valid DNS server tag that resolves FakeIP addresses to real records"
+            }
+            routeRules.put(JSONObject().put("action", "resolve").put("server", environment.resolveServerTag))
+        }
+        compiledGroups.forEach { compiled ->
+            if (compiled.group.matchAll) {
+                routeRules.put(route(allMatch(compiled.predicates), compiled.target))
+            } else {
+                compiled.predicates.forEach { (key, value) ->
+                    routeRules.put(route(JSONObject().put(key, value), compiled.target))
+                }
+            }
+        }
+        if (config.privateDirect && environment.directAllowed) {
+            routeRules.put(
+                route(JSONObject().put("ip_is_private", true), RoutingEngineOutbound(environment.directOutboundTag)),
+            )
+        }
+        // A probe may use the active engine only when no user rule or private-network rule matched.
+        if (probeOverride) {
+            routeRules.put(route(JSONObject().put("domain", JSONArray(probeHosts)), activeEngine))
+        }
+        routeRules.put(route(JSONObject(), finalTarget))
+        require(routeRules.length() <= MAX_ROUTE_RULES) {
+            "Routing groups expand beyond the Linux policy router rule limit"
+        }
+
+        return routeRules
+    }
+
+    private data class RouteEnvironment(
+        val directAllowed: Boolean,
+        val directOutboundTag: String,
+        val android: Boolean,
+        val resolveServerTag: String?,
+    )
 
     private fun resolveRuleSetTags(
         group: RoutingGroup,
@@ -216,35 +239,14 @@ object RoutingConfigSingboxCompiler {
         kinds[tag] = kind
     }
 
-    /** sing-box combines domain/IP fields and port/range fields with OR in a default rule. */
-    private fun allMatch(predicates: List<Pair<String, JSONArray>>): JSONObject {
-        val portFields = predicates.filter { it.first == "port" || it.first == "port_range" }
-        val rules = predicates.filterNot { it in portFields }
-            .map { (key, value) -> JSONObject().put(key, value) }.toMutableList()
-        if (portFields.isNotEmpty()) {
-            rules += JSONObject().apply {
-                portFields.forEach { (key, value) -> put(key, value) }
-            }
-        }
-        return if (rules.size == 1) {
-            rules.single()
-        } else {
-            JSONObject().put("type", "logical").put("mode", "and").put("rules", JSONArray(rules))
-        }
-    }
-
     const val DIRECT_UNAVAILABLE =
         "Direct routing is unavailable on Windows while the full-tunnel kill switch is active. Remove Direct rules or use a tunnel action."
-
-    private val DOMAIN_FIELDS = setOf("domain", "domain_suffix", "domain_keyword", "domain_regex")
 
     private data class CompiledGroup(
         val group: RoutingGroup,
         val predicates: List<Pair<String, JSONArray>>,
         val target: RoutingEngineOutbound,
     )
-
-    private data class DnsRulesResult(val rules: JSONArray, val usesDirectDns: Boolean)
 
     private fun canOverrideProbe(config: RoutingConfig, probeHosts: List<String>, directAllowed: Boolean) =
         probeHosts.isNotEmpty() && config.finalAction.kind == RoutingGroupActionKind.DIRECT && directAllowed
@@ -262,6 +264,9 @@ object RoutingConfigSingboxCompiler {
                         )
             }
         }
+
+    private val DOMAIN_FIELDS = setOf("domain", "domain_suffix", "domain_keyword", "domain_regex")
+    private data class DnsRulesResult(val rules: JSONArray, val usesDirectDns: Boolean)
 
     // User-supplied binary lists are syntax-validated only; their declared kind is not verified.
     private fun isKnownDomainRuleSet(tag: String, kinds: Map<String, RuleSetKind>): Boolean =
@@ -353,23 +358,37 @@ object RoutingConfigSingboxCompiler {
             }
         }
         val finalDirect = allEarlierGroupsDecidable &&
-            config.finalAction.kind == RoutingGroupActionKind.DIRECT &&
-            directAllowed
+            config.finalAction.kind == RoutingGroupActionKind.DIRECT && directAllowed
+        return finishDnsRules(
+            dnsRules, finalDirect, probeHosts,
+            fakeipServerTag, directDnsServerTag, usesDirectDns, usesExplicitTunnelDns,
+        )
+    }
+
+    private fun finishDnsRules(
+        dnsRules: JSONArray,
+        finalDirect: Boolean,
+        probeHosts: List<String>,
+        fakeipServerTag: String,
+        directDnsServerTag: String,
+        usesDirectDns: Boolean,
+        usesExplicitTunnelDns: Boolean,
+    ): DnsRulesResult {
         if (finalDirect && probeHosts.isNotEmpty()) {
             dnsRules.put(
                 JSONObject().put("domain", JSONArray(probeHosts)).put("action", "route").put("server", fakeipServerTag),
             )
         }
-        usesDirectDns = usesDirectDns || finalDirect
+        val directDnsUsed = usesDirectDns || finalDirect
         dnsRules.put(
             JSONObject().put("action", "route").put("server", if (finalDirect) directDnsServerTag else fakeipServerTag),
         )
-        if (!usesDirectDns && !usesExplicitTunnelDns) {
+        if (!directDnsUsed && !usesExplicitTunnelDns) {
             while (dnsRules.length() > 1) dnsRules.remove(0)
         }
         require(dnsRules.length() <= MAX_ROUTE_RULES) { "DNS rules exceed the policy router limit" }
 
-        return DnsRulesResult(dnsRules, usesDirectDns)
+        return DnsRulesResult(dnsRules, directDnsUsed)
     }
 
     private fun route(match: JSONObject, target: RoutingEngineOutbound): JSONObject {
@@ -407,5 +426,22 @@ object RoutingConfigSingboxCompiler {
             if (s.processPaths.isNotEmpty()) add("process_path" to JSONArray(s.processPaths))
             if (s.userIds.isNotEmpty()) add("user_id" to JSONArray(s.userIds))
         }
+    }
+}
+
+/** sing-box combines domain/IP fields and port/range fields with OR in a default rule. */
+private fun allMatch(predicates: List<Pair<String, JSONArray>>): JSONObject {
+    val portFields = predicates.filter { it.first == "port" || it.first == "port_range" }
+    val rules = predicates.filterNot { it in portFields }
+        .map { (key, value) -> JSONObject().put(key, value) }.toMutableList()
+    if (portFields.isNotEmpty()) {
+        rules += JSONObject().apply {
+            portFields.forEach { (key, value) -> put(key, value) }
+        }
+    }
+    return if (rules.size == 1) {
+        rules.single()
+    } else {
+        JSONObject().put("type", "logical").put("mode", "and").put("rules", JSONArray(rules))
     }
 }

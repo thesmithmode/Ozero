@@ -27,18 +27,25 @@ object SingboxPolicyDnsRules {
     /** Checks the exact generated prefix. An IPv4-only guard, when present, precedes it. */
     fun requireQueryTypeGuards(rules: JSONArray, realDnsTag: String, offset: Int = 0) {
         require(offset >= 0 && rules.length() >= offset + 2) { "Policy DNS query guards are missing." }
-        val hints = rules.optJSONObject(offset)
-        val other = rules.optJSONObject(offset + 1)
+        require(validHints(rules.optJSONObject(offset)) && validOther(rules.optJSONObject(offset + 1), realDnsTag)) {
+            "Policy DNS query guards are invalid."
+        }
+    }
+
+    private fun validHints(hints: JSONObject?): Boolean {
         val hintTypes = hints?.optJSONArray("query_type")
-        val addressTypes = other?.optJSONArray("query_type")
-        val validHints = hints != null &&
+        return hints != null &&
             hints.keys().asSequence().toSet() == setOf("query_type", "action", "rcode") &&
             hints.opt("action") == "predefined" &&
             hints.opt("rcode") == "NOERROR" &&
             hintTypes?.length() == 2 &&
             hintTypes.opt(0) == 65 &&
             hintTypes.opt(1) == 64
-        val validOther = other != null &&
+    }
+
+    private fun validOther(other: JSONObject?, realDnsTag: String): Boolean {
+        val addressTypes = other?.optJSONArray("query_type")
+        return other != null &&
             other.keys().asSequence().toSet() == setOf("query_type", "invert", "action", "server") &&
             other.opt("invert") == true &&
             other.opt("action") == "route" &&
@@ -46,6 +53,5 @@ object SingboxPolicyDnsRules {
             addressTypes?.length() == 2 &&
             addressTypes.opt(0) == "A" &&
             addressTypes.opt(1) == "AAAA"
-        require(validHints && validOther) { "Policy DNS query guards are invalid." }
     }
 }
