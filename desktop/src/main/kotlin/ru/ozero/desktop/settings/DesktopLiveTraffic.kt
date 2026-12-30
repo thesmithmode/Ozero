@@ -1,8 +1,7 @@
 package ru.ozero.desktop.settings
 
-import java.util.Locale
-import kotlin.math.abs
 import ru.ozero.app.ui.components.bucketizeTrafficSamples
+import ru.ozero.commonvpn.BytesFormatter
 
 /** One speed measurement; mirrors the Android SpeedSample used by the home traffic chart. */
 data class DesktopSpeedSample(val tsMs: Long, val rxBps: Float, val txBps: Float)
@@ -138,38 +137,12 @@ fun bucketizeTimeAligned(
     DesktopSpeedSample::txBps,
 )
 
-private val BYTE_UNITS = arrayOf("B", "KB", "MB", "GB", "TB")
-
-fun formatTrafficTotal(bytes: Long): String {
-    if (bytes == 0L) return "0 B"
-    val absBytes = abs(bytes.toDouble())
-    if (absBytes < 1024.0) return "$bytes B"
-    var value = absBytes
-    var unit = 0
-    while (value >= 1024.0 && unit < BYTE_UNITS.size - 1) {
-        value /= 1024.0
-        unit++
-    }
-    return String.format(Locale.US, "%.1f %s", if (bytes < 0) -value else value, BYTE_UNITS[unit])
+fun formatTrafficTotal(bytes: Long): String = if (bytes == Long.MIN_VALUE) {
+    "-${BytesFormatter.humanReadable(Long.MAX_VALUE)}"
+} else {
+    BytesFormatter.humanReadable(bytes)
 }
 
-fun formatTrafficSpeed(bytesPerSec: Double): String {
-    if (bytesPerSec <= 0.0) return "0 B/s"
-    if (bytesPerSec < 1024.0) return String.format(Locale.US, "%.0f B/s", bytesPerSec)
-    var value = bytesPerSec
-    var unit = 0
-    while (value >= 1024.0 && unit < BYTE_UNITS.size - 1) {
-        value /= 1024.0
-        unit++
-    }
-    return String.format(Locale.US, "%.1f %s/s", value, BYTE_UNITS[unit])
-}
+fun formatTrafficSpeed(bytesPerSec: Double): String = BytesFormatter.humanReadablePerSec(bytesPerSec)
 
-fun formatSessionDuration(ms: Long): String {
-    if (ms <= 0L) return "00:00"
-    val totalSec = ms / 1000
-    val h = totalSec / 3600
-    val m = (totalSec % 3600) / 60
-    val s = totalSec % 60
-    return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, s) else String.format(Locale.US, "%02d:%02d", m, s)
-}
+fun formatSessionDuration(ms: Long): String = BytesFormatter.durationHms(ms)

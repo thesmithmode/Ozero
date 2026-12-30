@@ -2,6 +2,8 @@ package ru.ozero.desktop.settings
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import ru.ozero.app.ui.components.chartNiceMax
+import ru.ozero.commonvpn.BytesFormatter
 
 class DesktopTrafficScaleTest {
     @Test
@@ -14,26 +16,27 @@ class DesktopTrafficScaleTest {
     }
 
     @Test
-    fun `empty axes stay empty and positive maxima round up on the decimal scale`() {
+    fun `empty axes stay empty and maxima use Android chart scaling`() {
         DesktopTrafficTimeframe.entries.forEach {
             assertEquals(emptyList<String>(), chartLabels(emptyList(), it))
         }
-        assertEquals(0.0, niceMaximum(-1.0))
-        assertEquals(0.0, niceMaximum(0.0))
-        assertEquals(10.0, niceMaximum(10.0))
-        assertEquals(20.0, niceMaximum(10.1))
-        assertEquals(50.0, niceMaximum(20.1))
-        assertEquals(100.0, niceMaximum(50.1))
+        assertEquals(10_240f, chartNiceMax(-1f))
+        assertEquals(10_240f, chartNiceMax(0f))
+        assertEquals(10f * 1.05f, chartNiceMax(10f))
+        assertEquals(10.1f * 1.05f, chartNiceMax(10.1f))
+        assertEquals(20.1f * 1.05f, chartNiceMax(20.1f))
+        assertEquals(50.1f * 1.05f, chartNiceMax(50.1f))
     }
 
     @Test
-    fun `byte units change at binary boundaries and stay in PiB for large counters`() {
-        assertEquals("1023 B", formatTrafficBytes(1023))
-        listOf("KiB", "MiB", "GiB", "TiB", "PiB").forEachIndexed { index, unit ->
+    fun `byte units change at binary boundaries and stay in TB for large counters`() {
+        assertEquals("1023 B", BytesFormatter.humanReadable(1023))
+        listOf("KB", "MB", "GB", "TB", "TB").forEachIndexed { index, unit ->
             val power = 1L shl (10 * (index + 1))
-            assertEquals("1.0 $unit", formatTrafficBytes(power))
-            assertEquals("1.5 $unit", formatTrafficBytes(power + power / 2))
+            val amount = if (index == 4) 1024 else 1
+            assertEquals("$amount.0 $unit", BytesFormatter.humanReadable(power))
+            assertEquals("${amount * 1.5} $unit", BytesFormatter.humanReadable(power + power / 2))
         }
-        assertEquals("8192.0 PiB", formatTrafficBytes(Long.MAX_VALUE))
+        assertEquals("8388608.0 TB", BytesFormatter.humanReadable(Long.MAX_VALUE))
     }
 }

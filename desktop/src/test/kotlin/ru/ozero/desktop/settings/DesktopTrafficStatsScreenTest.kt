@@ -25,6 +25,9 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -88,8 +91,8 @@ class DesktopTrafficStatsScreenTest {
             }
         }
 
-        val received = onNodeWithText("↓ 3.0 MiB").fetchSemanticsNode().boundsInRoot
-        val sent = onNodeWithText("↑ 512.0 KiB").fetchSemanticsNode().boundsInRoot
+        val received = onNodeWithText("↓ 3.0 MB").fetchSemanticsNode().boundsInRoot
+        val sent = onNodeWithText("↑ 512.0 KB").fetchSemanticsNode().boundsInRoot
         assertTrue(received.bottom <= sent.top)
         assertEquals(received.left, sent.left)
     }
@@ -188,6 +191,21 @@ class DesktopTrafficStatsScreenTest {
     }
 
     @Test
+    fun `history displays one hour without a leading zero`() = runComposeUiTest {
+        val row = session("one-hour", "WARP", hour, 0, 0, hour)
+        val date = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(row.startedAt))
+        setContent {
+            Box(Modifier.size(900.dp, 1800.dp)) {
+                OzeroDesktopTheme { DesktopTrafficStatsScreen(sessions = listOf(row)) }
+            }
+        }
+        onNodeWithTag("sessions_toggle").performClick()
+        onNodeWithTag(DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG)
+            .performScrollToNode(hasTestTag("desktop-traffic-session-delete-one-hour"))
+        onNodeWithText("$date · WARP · 1:00:00").assertExists()
+    }
+
+    @Test
     fun `traffic totals count only completed sessions with both counters`() = runComposeUiTest {
         val history = listOf(
             session("measured", "WARP", hour, 1536, 20, 30_000),
@@ -198,7 +216,7 @@ class DesktopTrafficStatsScreenTest {
             OzeroDesktopTheme { DesktopTrafficStatsScreen(sessions = history) }
         }
         onNodeWithText("2 сессий").assertExists()
-        onNodeWithText("↓ 1.5 KiB").assertExists()
+        onNodeWithText("↓ 1.5 KB").assertExists()
         onNodeWithText("↑ 20 B").assertExists()
         onNodeWithText("Текущий WARP-сеанс").assertDoesNotExist()
     }
@@ -248,7 +266,7 @@ class DesktopTrafficStatsScreenTest {
         waitForIdle()
         scrollToStart(listState)
         onNodeWithText("1 сессий").assertExists()
-        onNodeWithText("↓ 3.0 MiB").assertExists()
+        onNodeWithText("↓ 3.0 MB").assertExists()
         onNodeWithText("Сбросить фильтры").assertDoesNotExist()
     }
 
@@ -307,12 +325,12 @@ class DesktopTrafficStatsScreenTest {
         waitForIdle()
 
         onNodeWithText("Не удалось загрузить историю").assertDoesNotExist()
-        onNodeWithText("↓ 1.0 KiB").assertExists()
+        onNodeWithText("↓ 1.0 KB").assertExists()
         onNodeWithText("1 сессий").assertExists()
 
         onNodeWithText("Всё").performClick()
         onNodeWithText("2 сессий").assertExists()
-        onNodeWithText("↓ 1.0 KiB").assertExists()
+        onNodeWithText("↓ 1.0 KB").assertExists()
         onNodeWithText("↑ 512 B").assertExists()
 
         onNode(hasText("MASQUE") and hasClickAction()).performClick()
@@ -333,13 +351,13 @@ class DesktopTrafficStatsScreenTest {
             OzeroDesktopTheme { DesktopTrafficStatsScreen(sessions = listOf(row)) }
         }
         onNodeWithText("0 сессий").assertExists()
-        onNodeWithText("↓ 4.0 KiB").assertDoesNotExist()
-        onNodeWithText("↑ 2.0 KiB").assertDoesNotExist()
+        onNodeWithText("↓ 4.0 KB").assertDoesNotExist()
+        onNodeWithText("↑ 2.0 KB").assertDoesNotExist()
         row = finished
         waitForIdle()
         onNodeWithText("1 сессий").assertExists()
-        onNodeWithText("↓ 4.0 KiB").assertExists()
-        onNodeWithText("↑ 2.0 KiB").assertExists()
+        onNodeWithText("↓ 4.0 KB").assertExists()
+        onNodeWithText("↑ 2.0 KB").assertExists()
     }
 
     @Test
@@ -413,12 +431,12 @@ class DesktopTrafficStatsScreenTest {
         onNodeWithText("↑ —").assertExists()
         history = listOf(row.copy(txBytes = 37))
         waitForIdle()
-        onNodeWithText("↓ 8192.0 PiB").assertExists()
+        onNodeWithText("↓ 8388608.0 TB").assertExists()
         onNodeWithText("↑ 37 B").assertExists()
         history = emptyList()
         waitForIdle()
         onNodeWithText("0 сессий").assertExists()
-        onNodeWithText("↓ 8192.0 PiB").assertDoesNotExist()
+        onNodeWithText("↓ 8388608.0 TB").assertDoesNotExist()
         onNodeWithText("↑ 37 B").assertDoesNotExist()
     }
 

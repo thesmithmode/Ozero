@@ -34,6 +34,21 @@ class DesktopTrafficStatsChartBranchMatrixTest {
     )
 
     @Test
+    fun `chart uses Android scale and byte labels for 3072 bytes`() = runComposeUiTest {
+        setContent {
+            Box(Modifier.size(360.dp, 640.dp)) {
+                OzeroDesktopTheme {
+                    DesktopTrafficStatsScreen(sessions = listOf(session("warp", "WARP", hour, 3072)))
+                }
+            }
+        }
+
+        onNodeWithText("3.2 KB").assertExists()
+        onNodeWithText("645 B").assertExists()
+        onNodeWithText("4.9 KB").assertDoesNotExist()
+    }
+
+    @Test
     fun `one missing WARP counter uses the unavailable-counter fallback`() = runComposeUiTest {
         setContent {
             Box(Modifier.size(900.dp, 1600.dp)) {
@@ -53,7 +68,7 @@ class DesktopTrafficStatsChartBranchMatrixTest {
     }
 
     @Test
-    fun `chart scaling covers all nice maximum ranges and single-engine legend`() = runComposeUiTest {
+    fun `chart scaling follows Android values and single-engine legend`() = runComposeUiTest {
         val sessions = listOf(
             session("warp", "WARP", day + hour, 100),
             session("byedpi", "BYEDPI", 2 * day + hour, 150),
@@ -71,21 +86,21 @@ class DesktopTrafficStatsChartBranchMatrixTest {
         onNodeWithTag("traffic_chart_y_axis").assertExists()
         onNodeWithTag("traffic_chart_plot").assertExists()
         onNodeWithTag("traffic_chart_x_axis").assertExists()
-        onNodeWithText("1000 B").assertExists()
+        onNodeWithText("840 B").assertExists()
         onNodeWithText("Все").assertExists()
 
         onNode(hasText("WARP") and hasClickAction()).performClick()
-        onNodeWithText("100 B").assertExists() // scaled <= 1
+        onNodeWithText("105 B").assertExists()
         onNodeWithText("Все").assertDoesNotExist() // one engine line hides the all-engines legend
 
         onNode(hasText("BYEDPI") and hasClickAction()).performClick()
-        onNodeWithText("200 B").assertExists() // scaled <= 2
+        onNodeWithText("158 B").assertExists()
 
         onNode(hasText("SINGBOX") and hasClickAction()).performClick()
-        onNodeWithText("500 B").assertExists() // scaled <= 5
+        onNodeWithText("315 B").assertExists()
 
         onNode(hasText("FPTN") and hasClickAction()).performClick()
-        onNodeWithText("1000 B").assertExists() // scaled > 5
+        onNodeWithText("840 B").assertExists()
         onNodeWithText("Сбросить фильтры").performClick()
         onNodeWithText("Все").assertExists()
     }

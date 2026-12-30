@@ -16,11 +16,14 @@ import androidx.compose.ui.platform.LocalDensity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import ru.ozero.app.ui.components.chartAxisLabels
+import ru.ozero.app.ui.components.chartNiceMax
 import ru.ozero.app.ui.stats.SharedTrafficStatsScreen
 import ru.ozero.app.ui.stats.StatsChartData
 import ru.ozero.app.ui.stats.TrafficStatsEngineItem
 import ru.ozero.app.ui.stats.TrafficStatsLabels
 import ru.ozero.app.ui.stats.TrafficStatsSessionItem
+import ru.ozero.commonvpn.BytesFormatter
 import ru.ozero.desktop.OzeroDesktopPalette
 
 private val ENGINE_ORDER =
@@ -76,12 +79,14 @@ internal fun DesktopTrafficStatsScreen(
         engines = stats.availableEngines, selectedEngines = engineFilter,
         onEngine = { engineFilter = toggleEngineFilter(engineFilter, it) },
         onClearEngines = { engineFilter = emptySet() }, colorForEngine = { engineColor(it, engineColors) },
-        received = if (countersUnavailable) "—" else formatTrafficBytes(stats.totalRxBytes),
-        sent = if (countersUnavailable) "—" else formatTrafficBytes(stats.totalTxBytes),
+        received = if (countersUnavailable) "—" else BytesFormatter.humanReadable(stats.totalRxBytes),
+        sent = if (countersUnavailable) "—" else BytesFormatter.humanReadable(stats.totalTxBytes),
         sessionCountText = "${stats.sessionCount} ${labels.sessions}",
         chart = if (stats.chartBuckets.size >= 2) desktopChartData(stats, timeframe, engineColors) else null,
         engineSummaries = stats.engineSummaries.map {
-            TrafficStatsEngineItem(it.engineId, formatTrafficBytes(it.rxBytes), formatTrafficBytes(it.txBytes))
+            TrafficStatsEngineItem(
+                it.engineId, BytesFormatter.humanReadable(it.rxBytes), BytesFormatter.humanReadable(it.txBytes),
+            )
         },
         sessions = sessionItems,
         sessionsExpanded = sessionsExpanded,
@@ -107,9 +112,9 @@ private fun desktopSessionItems(
     TrafficStatsSessionItem(
         id = session.id,
         title = "${dateFormat.format(Date(session.startedAt))} · ${session.engineId} · " +
-            formatDuration(session.durationMs),
+            BytesFormatter.durationHms(session.durationMs),
         traffic = if (rx != null && tx != null) {
-            "↓ ${formatTrafficBytes(rx)}   ↑ ${formatTrafficBytes(tx)}"
+            "↓ ${BytesFormatter.humanReadable(rx)}   ↑ ${BytesFormatter.humanReadable(tx)}"
         } else {
             desktopString("desktop_stats_no_session_counters")
         },
@@ -142,12 +147,12 @@ private fun desktopChartData(
     timeframe: DesktopTrafficTimeframe,
     engineColors: List<Color>,
 ): StatsChartData {
-    val niceMax = niceMaximum(stats.chartLines.values.flatten().maxOrNull()?.toDouble() ?: 0.0)
+    val niceMax = chartNiceMax(stats.chartLines.values.flatten().maxOrNull()?.toFloat() ?: 0f)
     val largeText = LocalDensity.current.fontScale > 1f
     val axes = if (largeText) 3 else 5
     return StatsChartData(
-        bucketCount = stats.chartBuckets.size, lines = stats.chartLines, maximum = niceMax.toFloat(),
-        axisSteps = axes, axisLabels = (axes downTo 0).map { formatTrafficBytes((niceMax * it / axes).toLong()) },
+        bucketCount = stats.chartBuckets.size, lines = stats.chartLines, maximum = niceMax,
+        axisSteps = axes, axisLabels = chartAxisLabels(niceMax, axes).map(BytesFormatter::humanReadable),
         bucketLabels = visibleChartLabels(chartLabels(stats.chartBuckets, timeframe), largeText),
         colors = stats.chartLines.keys.associateWith { engine ->
             if (engine == DesktopTrafficStatsModel.ALL_ENGINES) {
@@ -178,50 +183,12 @@ internal fun chartLabels(buckets: List<Long>, timeframe: DesktopTrafficTimeframe
     return indices.map { format.format(Date(buckets[it])) }
 }
 
-internal fun niceMaximum(value: Double): Double {
-    if (value <= 0.0) return 0.0
-    val power = Math.pow(10.0, kotlin.math.floor(kotlin.math.log10(value)))
-    val scaled = value / power
-    val step = when {
-        scaled <= 1.0 -> 1.0
-        scaled <= 2.0 -> 2.0
-        scaled <= 5.0 -> 5.0
-        else -> 10.0
-    }
-    return step * power
-}
-
 @Composable
 private fun sortLabel(sort: DesktopSessionSort): String = when (sort) {
     DesktopSessionSort.TIME_DESC -> desktopString("stats_history_sort_time_desc")
     DesktopSessionSort.TIME_ASC -> desktopString("stats_history_sort_time_asc")
     DesktopSessionSort.TRAFFIC_DESC -> desktopString("stats_history_sort_traffic_desc")
     DesktopSessionSort.DURATION_DESC -> desktopString("stats_history_sort_duration_desc")
-}
-
-internal fun formatTrafficBytes(value: Long): String {
-    if (value < 1024L) return "$value B"
-    val units = listOf("KiB", "MiB", "GiB", "TiB")
-    var amount = value.toDouble()
-    for (unit in units) {
-        amount /= 1024.0
-        if (amount < 1024.0) return "%.1f %s".format(Locale.ROOT, amount, unit)
-    }
-    return "%.1f PiB".format(Locale.ROOT, amount / 1024.0)
-}
-
-private fun formatDuration(valueMs: Long): String {
-    val seconds = valueMs.coerceAtLeast(0L) / 1_000L
-    val hours = seconds / 3_600L
-    val minutes = (seconds % 3_600L) / 60L
-    val remainder = seconds % 60L
-    return if (hours >
-        0L
-    ) {
-        "%02d:%02d:%02d".format(hours, minutes, remainder)
-    } else {
-        "%02d:%02d".format(minutes, remainder)
-    }
 }
 
 private fun toggleEngineFilter(current: Set<String>, engine: String): Set<String> =
