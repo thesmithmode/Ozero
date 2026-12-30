@@ -604,6 +604,21 @@ def inspect_lifecycle_window(window, application, submitted):
     return True
 
 
+def wait_lifecycle(application, submitted):
+    deadline = time.monotonic() + 250
+    while application.poll() is None:
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Authentic Polkit VPN lifecycle did not finish")
+        windows = output_windows()
+        if windows:
+            if not inspect_lifecycle_window(windows[0], application, submitted):
+                continue
+        time.sleep(.1)
+    result = application.returncode
+    stage("OZERO_POLKIT_LIFECYCLE_PROCESS_EXIT=" + str(result))
+    return result
+
+
 def run_lifecycle(launcher, password, namespace):
     require_private_network(namespace)
     require_active_session()
@@ -622,17 +637,7 @@ def run_lifecycle(launcher, password, namespace):
         ) as application:
             submitted = {}
             try:
-                deadline = time.monotonic() + 250
-                while application.poll() is None:
-                    if time.monotonic() >= deadline:
-                        raise RuntimeError("Authentic Polkit VPN lifecycle did not finish")
-                    windows = output_windows()
-                    if windows:
-                        if not inspect_lifecycle_window(windows[0], application, submitted):
-                            continue
-                    time.sleep(.1)
-                result = application.returncode
-                stage("OZERO_POLKIT_LIFECYCLE_PROCESS_EXIT=" + str(result))
+                result = wait_lifecycle(application, submitted)
             finally:
                 retire_process(application)
                 markers = relay_markers(log)
@@ -1007,7 +1012,75 @@ def retire_fixture_namespace(namespace, namespace_path, state, service_unit, log
     stage("OZERO_POLKIT_PRIVATE_NAMESPACE_RETIRED")
 
 
-def installed_fixture(launcher, menu_script):
+def run_fixture_login(user, namespace, namespace_path, target_sysfs, root, vt, script, menu, launcher,
+                      login_unit, service_unit):
+    password = secrets.token_urlsafe(24)
+    run(["chpasswd"], input=f"{user}:{password}\n", text=True, timeout=45,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    print("OZERO_POLKIT_FIXTURE_PASSWORD_SET", flush=True)
+    command = ["systemd-run", "--quiet", "--collect", "--wait", "--pipe", "--uid", user,
+               "--property=NetworkNamespacePath=" + namespace_path,
+               bind_private_net_sysfs(target_sysfs)]
+    login_log = root / "session.log"
+    with os.fdopen(os.open(login_log, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as output, subprocess.Popen(
+        [*command, "--unit", login_unit, "--property=PAMName=login",
+         "--setenv=XDG_SESSION_TYPE=x11", "--setenv=XDG_SESSION_CLASS=user",
+         "--setenv=XDG_SEAT=seat0", f"--setenv=XDG_VTNR={vt}",
+         sys.executable, "-I", "-B", str(script), "--worker", "session",
+         namespace, launcher, str(menu)],
+        stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT,
+    ) as login:
+        try:
+            deadline = time.monotonic() + 20
+            while READY not in log_markers(login_log):
+                if login.poll() is not None or time.monotonic() >= deadline:
+                    raise RuntimeError("The synthetic actual login did not become active")
+                time.sleep(.1)
+            print(READY, flush=True)
+            # Same UID and an active real PAM login, but separate service
+            # cgroup and no XDG_SESSION_ID, matching the reported context.
+            service = subprocess.run(
+                [*command, "--unit", service_unit,
+                 sys.executable, "-I", "-B", str(script), "--worker", "service",
+                 namespace, launcher, str(menu)],
+                stdin=subprocess.DEVNULL, check=False, timeout=100, capture_output=True, text=True,
+            )
+            for marker in fixed_markers(service.stdout):
+                stage(marker)
+            observed = SERVICE_MARKERS.intersection(service.stdout.splitlines())
+            if service.returncode != 0 or len(observed) != 1:
+                raise RuntimeError("Service context authorization outcome was not observed")
+            # Only the active login receives the synthetic credential,
+            # through systemd-run --pipe. Never create a password file.
+            login.stdin.write(b"go\n" + password.encode("ascii") + b"\n")
+            login.stdin.close()
+            del password
+            result = login.wait(timeout=450)
+            if result != 0 or not {MENU_READY, AUTH_CANCELLED, AUTH_READY, LIFECYCLE_READY} <= set(log_markers(login_log)):
+                raise RuntimeError("Missing actual seat/menu/authentication/VPN acceptance evidence")
+        finally:
+            try:
+                retire_login(login, login_unit)
+            finally:
+                relay_markers(login_log)
+
+
+def cleanup_installed_fixture(user, service_unit, login_unit, home, expected_gid, target_sysfs,
+                              namespace, namespace_path, state):
+    try:
+        cleanup_account(user, service_unit, login_unit, home, expected_gid)
+    finally:
+        try:
+            # Retire only our temporary mount, after the units with
+            # the private bind views have been retired.
+            if target_sysfs.is_mount():
+                run(["/usr/bin/umount", str(target_sysfs)])
+                stage("OZERO_POLKIT_TARGET_SYSFS_RETIRED")
+        finally:
+            retire_fixture_namespace(namespace, namespace_path, state, service_unit, login_unit)
+
+
+def prepare_installed_fixture(launcher, menu_script):
     if os.geteuid() != 0 or os.environ.get("GITHUB_ACTIONS") != "true" or Path("/proc/1/comm").read_text().strip() != "systemd":
         raise RuntimeError("This fixture may only run on a disposable GitHub systemd runner")
     launcher = str(Path(launcher).resolve(strict=True))
@@ -1028,6 +1101,11 @@ def installed_fixture(launcher, menu_script):
     expected_gid = fixture_primary_gid(inspect_tun_device(), default_gid, fixture_runner_gid())
     stage("OZERO_POLKIT_FIXTURE_TUN_PRIMARY_GROUP_MATCH" if expected_gid != default_gid
           else "OZERO_POLKIT_FIXTURE_DEFAULT_PRIMARY_GROUP")
+    return launcher, menu_script, state, vt, expected_gid
+
+
+def installed_fixture(launcher, menu_script):
+    launcher, menu_script, state, vt, expected_gid = prepare_installed_fixture(launcher, menu_script)
     suffix = secrets.token_hex(5)
     namespace = NETNS_PREFIX + suffix
     namespace_path = "/run/netns/" + namespace
@@ -1067,67 +1145,11 @@ def installed_fixture(launcher, menu_script):
                 raise RuntimeError("Account creation did not create the exact synthetic row")
             os.chown(home, account.pw_uid, account.pw_gid)
             print("OZERO_POLKIT_FIXTURE_ACCOUNT_READY", flush=True)
-            password = secrets.token_urlsafe(24)
-            run(["chpasswd"], input=f"{user}:{password}\n", text=True, timeout=45,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            print("OZERO_POLKIT_FIXTURE_PASSWORD_SET", flush=True)
-            command = ["systemd-run", "--quiet", "--collect", "--wait", "--pipe", "--uid", user,
-                       "--property=NetworkNamespacePath=" + namespace_path,
-                       bind_private_net_sysfs(target_sysfs)]
-            login_log = root / "session.log"
-            with os.fdopen(os.open(login_log, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as output, subprocess.Popen(
-                [*command, "--unit", login_unit, "--property=PAMName=login",
-                 "--setenv=XDG_SESSION_TYPE=x11", "--setenv=XDG_SESSION_CLASS=user",
-                 "--setenv=XDG_SEAT=seat0", f"--setenv=XDG_VTNR={vt}",
-                 sys.executable, "-I", "-B", str(script), "--worker", "session",
-                 namespace, launcher, str(menu)],
-                stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT,
-            ) as login:
-                try:
-                    deadline = time.monotonic() + 20
-                    while READY not in log_markers(login_log):
-                        if login.poll() is not None or time.monotonic() >= deadline:
-                            raise RuntimeError("The synthetic actual login did not become active")
-                        time.sleep(.1)
-                    print(READY, flush=True)
-                    # Same UID and an active real PAM login, but separate service
-                    # cgroup and no XDG_SESSION_ID, matching the reported context.
-                    service = subprocess.run(
-                        [*command, "--unit", service_unit,
-                         sys.executable, "-I", "-B", str(script), "--worker", "service",
-                         namespace, launcher, str(menu)],
-                        stdin=subprocess.DEVNULL, check=False, timeout=100, capture_output=True, text=True,
-                    )
-                    for marker in fixed_markers(service.stdout):
-                        stage(marker)
-                    observed = SERVICE_MARKERS.intersection(service.stdout.splitlines())
-                    if service.returncode != 0 or len(observed) != 1:
-                        raise RuntimeError("Service context authorization outcome was not observed")
-                    # Only the active login receives the synthetic credential,
-                    # through systemd-run --pipe. Never create a password file.
-                    login.stdin.write(b"go\n" + password.encode("ascii") + b"\n")
-                    login.stdin.close()
-                    del password
-                    result = login.wait(timeout=450)
-                    if result != 0 or not {MENU_READY, AUTH_CANCELLED, AUTH_READY, LIFECYCLE_READY} <= set(log_markers(login_log)):
-                        raise RuntimeError("Missing actual seat/menu/authentication/VPN acceptance evidence")
-                finally:
-                    try:
-                        retire_login(login, login_unit)
-                    finally:
-                        relay_markers(login_log)
+            run_fixture_login(user, namespace, namespace_path, target_sysfs, root, vt, script, menu, launcher,
+                              login_unit, service_unit)
         finally:
-            try:
-                cleanup_account(user, service_unit, login_unit, home, expected_gid)
-            finally:
-                try:
-                    # Retire only our temporary mount, after the units with
-                    # the private bind views have been retired.
-                    if target_sysfs.is_mount():
-                        run(["/usr/bin/umount", str(target_sysfs)])
-                        stage("OZERO_POLKIT_TARGET_SYSFS_RETIRED")
-                finally:
-                    retire_fixture_namespace(namespace, namespace_path, state, service_unit, login_unit)
+            cleanup_installed_fixture(user, service_unit, login_unit, home, expected_gid, target_sysfs,
+                                      namespace, namespace_path, state)
 
 
 def main(args):
