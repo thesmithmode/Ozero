@@ -253,6 +253,10 @@ def require_unprivileged_attachment(process, runner, namespace, user):
             or Path(os.readlink(f"/proc/{pid}/exe")).resolve() != Path(runner).resolve()
             or os.stat(f"/proc/{pid}/ns/net").st_ino != os.stat(f"/run/netns/{namespace}").st_ino):
         raise RuntimeError("The real FPTN runner was not the expected unprivileged peer process")
+    require_tun_descriptor(pid)
+
+
+def require_tun_descriptor(pid):
     descriptors = []
     for path in Path(f"/proc/{pid}/fd").iterdir():
         try:
@@ -267,7 +271,7 @@ def require_unprivileged_attachment(process, runner, namespace, user):
         raise RuntimeError("The FPTN runner did not attach its precreated named TUN")
 
 
-def handshake_failure(event, server_process):
+def handshake_failure(event, server_process, elapsed=None):
     code = event.get("code")
     if event.get("event") != "ERROR" or type(code) is not int or code not in range(1, 11):
         code = "unknown"
@@ -279,6 +283,8 @@ def handshake_failure(event, server_process):
     }
     stage = stages.get(detail) if code == 7 and isinstance(detail, str) else None
     suffix = f"; {stage}" if stage else ""
+    if elapsed is not None:
+        suffix += f"; elapsed {int(elapsed)}s"
     return f"FPTN handshake failed (code {code}; upstream {upstream}{suffix})"
 
 
@@ -286,10 +292,11 @@ def run_session(namespace, runner, user, username, password, fingerprint, expect
     index = prepare_owned_tun(namespace, user)
     process = None
     try:
+        started = time.monotonic()
         process = start_unprivileged_runner(namespace, runner, user, username, password, fingerprint, processes)
         ready = event(process)
         if ready.get("event") != "READY" or ready.get("interfaceName") != TUN:
-            raise RuntimeError(handshake_failure(ready, server_process))
+            raise RuntimeError(handshake_failure(ready, server_process, time.monotonic() - started))
         if ready.get("version") != 1:
             raise RuntimeError("Unexpected FPTN route plan version")
         require_unprivileged_attachment(process, runner, namespace, user)
