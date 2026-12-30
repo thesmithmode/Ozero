@@ -43,26 +43,29 @@ class HelperExternalTunStartTest(unittest.TestCase):
     def test_native_cleanup_requires_original_link_and_keeps_replacement_untouched(self):
         for mode, name in (("fptn-tun", "ozero-fptn"), ("urnetwork-tun", "ozero-urnet")):
             for known, current in ((None, None), (None, 99), (42, None), (42, 99), (42, 42)):
-                state = {"mode": mode, "interfaceName": name, "nativeIdentityRequired": True}
-                if known is not None:
-                    state["linkIndex"] = known
-                with self.subTest(mode=mode, known=known, current=current), \
-                        mock.patch.object(helper, "tunnel_link_matches",
-                                          side_effect=lambda _, index: index == current), \
-                        mock.patch.object(helper, "legacy_link_exists", return_value=current is not None), \
-                        mock.patch.object(helper, "remove_persistent_tun") as remove:
-                    if current is not None and known != current:
-                        with self.assertRaisesRegex(helper.HelperError, "identity changed"):
-                            helper.remove_owned_native_tun(state)
-                    else:
-                        helper.remove_owned_native_tun(state)
-                    if known == current == 42:
-                        remove.assert_called_once_with(name)
-                    else:
-                        remove.assert_not_called()
+                self.assert_native_cleanup_respects_link_identity(mode, name, known, current)
             with mock.patch.object(helper, "remove_persistent_tun") as remove:
                 helper.remove_owned_native_tun({"mode": mode, "interfaceName": name})
             remove.assert_called_once_with(name)
+
+    def assert_native_cleanup_respects_link_identity(self, mode, name, known, current):
+        state = {"mode": mode, "interfaceName": name, "nativeIdentityRequired": True}
+        if known is not None:
+            state["linkIndex"] = known
+        with self.subTest(mode=mode, known=known, current=current), \
+                mock.patch.object(helper, "tunnel_link_matches",
+                                  side_effect=lambda _, index: index == current), \
+                mock.patch.object(helper, "legacy_link_exists", return_value=current is not None), \
+                mock.patch.object(helper, "remove_persistent_tun") as remove:
+            if current is not None and known != current:
+                with self.assertRaisesRegex(helper.HelperError, "identity changed"):
+                    helper.remove_owned_native_tun(state)
+            else:
+                helper.remove_owned_native_tun(state)
+            if known == current == 42:
+                remove.assert_called_once_with(name)
+            else:
+                remove.assert_not_called()
 
     def test_fptn_start_configures_fixed_owned_link_before_active(self):
         events = []

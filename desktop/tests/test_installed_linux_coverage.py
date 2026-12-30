@@ -26,6 +26,13 @@ def exec_data(session, class_id, name, probes=True):
 
 
 class InstalledLinuxCoverageTest(unittest.TestCase):
+    def write_handover(self, output, scenario, attempt):
+        engine = scenario.removesuffix("-handover")
+        output.write(f"OZERO_FIXTURE_HANDOVER_OWNER_REJECTED engine={engine} "
+                     "attempt=22345678-1234-4234-8234-123456789abc\n")
+        for stage in ("RELEASED", "HTTPS_OK", "RESTORED", "CLEANUP"):
+            output.write(f"OZERO_FIXTURE_HANDOVER_{stage} engine={engine} attempt={attempt}\n")
+
     def test_extended_scenarios_match_the_workflow_scope_and_require_ordered_handover(self):
         with patch.dict(os.environ, {}, clear=True):
             self.assertEqual(set(cov.required_scenarios()), cov.BASE_SCENARIOS)
@@ -78,11 +85,7 @@ class InstalledLinuxCoverageTest(unittest.TestCase):
                     if scenario.startswith("fptn-"):
                         output.write("OZERO_INSTALLED_FPTN_NATIVE_TUN_FIXTURE_HTTPS_OK\n")
                     if scenario.endswith("-handover"):
-                        engine = scenario.removesuffix("-handover")
-                        output.write(f"OZERO_FIXTURE_HANDOVER_OWNER_REJECTED engine={engine} "
-                                     "attempt=22345678-1234-4234-8234-123456789abc\n")
-                        for stage in ("RELEASED", "HTTPS_OK", "RESTORED", "CLEANUP"):
-                            output.write(f"OZERO_FIXTURE_HANDOVER_{stage} engine={engine} attempt={attempt}\n")
+                        self.write_handover(output, scenario, attempt)
             with (logs / cov.POLICY_LOG).open("a") as output:
                 output.write("OZERO_INSTALLED_LINUX_POLICY_LAB_OK\n" * 3)
             cov.write_json(receipt / "classes.json", manifest)
@@ -322,23 +325,28 @@ class InstalledLinuxCoverageTest(unittest.TestCase):
                                      digest)
                 for variant in ("missing", "foreign_origin", "class_bytes", "false_workload"):
                     with self.subTest(variant=variant):
-                        # Restore exact receipt before each independent failure.
-                        cov.write_json(receipt / "origin.json", {**origin, "package_sha256": "c" * 64})
-                        cov.write_json(receipt / "classes.json", manifest)
-                        cov.write_json(receipt / "completed.json", completed)
-                        if variant == "missing":
-                            cov.write_json(receipt / "completed.json", {k: v for k, v in completed.items() if k != "fptn"})
-                        elif variant == "foreign_origin":
-                            cov.write_json(receipt / "origin.json", {**origin, "run_id": "2", "package_sha256": "c" * 64})
-                        elif variant == "class_bytes":
-                            first = next(iter(manifest))
-                            cov.write_json(receipt / "classes.json", {**manifest, first: {"sha256": "0" * 64}})
-                        else:
-                            cov.write_json(receipt / "completed.json", {**completed, "fptn": "0" * 64})
-                        destination = base / variant
-                        with self.assertRaises(RuntimeError):
-                            cov.verify(receipt, destination, [classes])
-                        self.assertFalse(destination.exists())
+                        self.prepare_invalid_receipt(receipt, variant, origin, manifest, completed)
+                        self.assert_rejected_receipt(base, variant, receipt, classes)
+
+    def prepare_invalid_receipt(self, receipt, variant, origin, manifest, completed):
+        cov.write_json(receipt / "origin.json", {**origin, "package_sha256": "c" * 64})
+        cov.write_json(receipt / "classes.json", manifest)
+        cov.write_json(receipt / "completed.json", completed)
+        if variant == "missing":
+            cov.write_json(receipt / "completed.json", {k: v for k, v in completed.items() if k != "fptn"})
+        elif variant == "foreign_origin":
+            cov.write_json(receipt / "origin.json", {**origin, "run_id": "2", "package_sha256": "c" * 64})
+        elif variant == "class_bytes":
+            first = next(iter(manifest))
+            cov.write_json(receipt / "classes.json", {**manifest, first: {"sha256": "0" * 64}})
+        else:
+            cov.write_json(receipt / "completed.json", {**completed, "fptn": "0" * 64})
+
+    def assert_rejected_receipt(self, base, variant, receipt, classes):
+        destination = base / variant
+        with self.assertRaises(RuntimeError):
+            cov.verify(receipt, destination, [classes])
+        self.assertFalse(destination.exists())
 
 
 if __name__ == "__main__":

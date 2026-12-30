@@ -68,12 +68,60 @@ class ResponseOutput(io.StringIO):
         return event.wait(timeout)
 
 
-class HelperSessionBrokerTest(unittest.TestCase):
+class SessionBrokerFixture(unittest.TestCase):
     def setUp(self):
         patch = mock.patch.object(helper, "broker_admission_lock", side_effect=contextlib.nullcontext)
         patch.start()
         self.addCleanup(patch.stop)
 
+    def run_broker(self, input_fd, output, start_handler, stop_handler, error_output=None, start_validator=None):
+        broker = helper.SessionBroker(
+            uid=1000,
+            gid=1000,
+            input_fd=input_fd,
+            output=output,
+            error_output=error_output if error_output is not None else io.StringIO(),
+            start_handler=start_handler,
+            stop_handler=stop_handler,
+            start_validator=start_validator or (lambda payload, _uid: payload),
+            persistent_recovery=False,
+        )
+        return broker.run()
+
+    def run_until_reply(self, operation, payload, start_handler, stop_handler):
+        # EOF is a request to clean up the session, not a flush for asynchronous replies.
+        read_fd, write_fd = os.pipe()
+        output = ResponseOutput()
+        errors = io.StringIO()
+        results = []
+        broker = helper.SessionBroker(
+            1000, 1000, read_fd, output, error_output=errors,
+            start_handler=start_handler, stop_handler=stop_handler,
+            start_validator=lambda value, _uid: value, persistent_recovery=False,
+        )
+        thread = threading.Thread(target=lambda: results.append(broker.run()), daemon=True)
+        thread.start()
+        try:
+            os.write(write_fd, frame(REQUEST_A, operation, LEASE_A, payload).encode())
+            self.assertTrue(output.wait_for(REQUEST_A, timeout=3), errors.getvalue())
+        finally:
+            os.close(write_fd)
+            thread.join(3)
+            os.close(read_fd)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual([0], results, errors.getvalue())
+        response = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_A)
+        return broker, response, errors.getvalue()
+
+    @staticmethod
+    def pipe_for(data):
+        read_fd, write_fd = os.pipe()
+        os.write(write_fd, data.encode("utf-8"))
+        os.close(write_fd)
+        return read_fd
+
+
+class HelperBrokerPackageMaintenanceTest(SessionBrokerFixture):
     def test_package_shutdown_stops_brokers_before_recovering_orphaned_leases(self):
         manifests = [
             {"pid": 4321, "uid": 1000, "startTicks": 77, "leaseIds": [LEASE_A]},
@@ -255,6 +303,8 @@ class HelperSessionBrokerTest(unittest.TestCase):
         self.assertEqual(1, result)
         self.assertIn("could not be started", errors.getvalue().lower())
 
+
+class HelperBrokerStartupRecoveryTest(SessionBrokerFixture):
     def test_structured_failure_codes_only_include_whitelisted_parameters(self):
         self.assertEqual(
             ("ROUTE_CONFLICT", {}),
@@ -431,52 +481,6 @@ class HelperSessionBrokerTest(unittest.TestCase):
             frames,
         )
         validate_installation.assert_called_once_with()
-
-    def run_broker(self, input_fd, output, start_handler, stop_handler, error_output=None, start_validator=None):
-        broker = helper.SessionBroker(
-            uid=1000,
-            gid=1000,
-            input_fd=input_fd,
-            output=output,
-            error_output=error_output if error_output is not None else io.StringIO(),
-            start_handler=start_handler,
-            stop_handler=stop_handler,
-            start_validator=start_validator or (lambda payload, _uid: payload),
-            persistent_recovery=False,
-        )
-        return broker.run()
-
-    def run_until_reply(self, operation, payload, start_handler, stop_handler):
-        # EOF is a request to clean up the session, not a flush for asynchronous replies.
-        read_fd, write_fd = os.pipe()
-        output = ResponseOutput()
-        errors = io.StringIO()
-        results = []
-        broker = helper.SessionBroker(
-            1000, 1000, read_fd, output, error_output=errors,
-            start_handler=start_handler, stop_handler=stop_handler,
-            start_validator=lambda value, _uid: value, persistent_recovery=False,
-        )
-        thread = threading.Thread(target=lambda: results.append(broker.run()), daemon=True)
-        thread.start()
-        try:
-            os.write(write_fd, frame(REQUEST_A, operation, LEASE_A, payload).encode())
-            self.assertTrue(output.wait_for(REQUEST_A, timeout=3), errors.getvalue())
-        finally:
-            os.close(write_fd)
-            thread.join(3)
-            os.close(read_fd)
-        self.assertFalse(thread.is_alive())
-        self.assertEqual([0], results, errors.getvalue())
-        response = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_A)
-        return broker, response, errors.getvalue()
-
-    @staticmethod
-    def pipe_for(data):
-        read_fd, write_fd = os.pipe()
-        os.write(write_fd, data.encode("utf-8"))
-        os.close(write_fd)
-        return read_fd
 
     def test_failed_hev_start_stops_its_child_after_lease_record_disappears_and_allows_retry(self):
         class FakeChild:
@@ -659,6 +663,8 @@ class HelperSessionBrokerTest(unittest.TestCase):
         terminate_foreign.assert_not_called()
         remove_state.assert_not_called()
 
+
+class HelperSessionBrokerTest(SessionBrokerFixture):
     def test_ready_event_start_stop_and_eof_cleanup_share_session_owner(self):
         output = ResponseOutput()
         calls = []
@@ -1016,6 +1022,8 @@ class HelperSessionBrokerTest(unittest.TestCase):
         self.assertEqual("Start cancelled", by_id[REQUEST_A]["error"])
         self.assertEqual({"requestId": REQUEST_B, "ok": True, "result": {}}, by_id[REQUEST_B])
 
+
+class HelperBrokerMonitoredLeaseTest(SessionBrokerFixture):
     def test_classifier_restart_preserves_lease_and_rejects_stale_exit(self):
         output = ResponseOutput()
         cleanup = mock.Mock()
@@ -1341,6 +1349,8 @@ class HelperSessionBrokerTest(unittest.TestCase):
 
         self.assertEqual([LEASE_B, LEASE_A], calls)
 
+
+class HelperBrokerRequestHandlingTest(SessionBrokerFixture):
     def test_start_payload_is_strictly_validated_and_unknown_modes_fail_closed(self):
         with self.assertRaises(helper.HelperError):
             helper.validate_session_start_payload(
@@ -1545,6 +1555,8 @@ class HelperSessionBrokerTest(unittest.TestCase):
         self.assertEqual({}, failure["error_params"])
         self.assertTrue(error_output.getvalue().startswith('{"event":"diagnostic"'))
 
+
+class HelperBrokerDiagnosticsTest(SessionBrokerFixture):
     def test_worker_failure_emits_bounded_sanitized_cause_and_stack_to_stderr(self):
         output = io.StringIO()
         error_output = io.StringIO()

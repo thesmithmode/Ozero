@@ -31,7 +31,7 @@ def response(payload, status=200):
     return io.BytesIO(f"HTTP/1.1 {status} Result\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
 
 
-class LinuxPolicyProbeTest(unittest.TestCase):
+class LinuxPolicyProbeFixture(unittest.TestCase):
     def setUp(self):
         self.alias = ALIAS
         self.resolv = "nameserver 127.0.0.53\n"
@@ -93,6 +93,8 @@ class LinuxPolicyProbeTest(unittest.TestCase):
             self.assertEqual(data, {})
         return data
 
+
+class LinuxPolicyProbeTest(LinuxPolicyProbeFixture):
     def test_failure_categories_are_bounded_and_do_not_change_probe_status(self):
         self.lookup.side_effect = socket.gaierror(socket.EAI_AGAIN, "private.example")
         self.probe("unavailable")
@@ -193,6 +195,8 @@ class LinuxPolicyProbeTest(unittest.TestCase):
             self.probe("unavailable")
         self.lookup.assert_not_called()
 
+
+class LinuxPolicyStaticDnsAndServiceTest(LinuxPolicyProbeFixture):
     def static_dns_reply(self, _size):
         packet = self.raw.send.call_args.args[0]
         transaction = struct.unpack_from("!H", packet)[0]

@@ -79,14 +79,13 @@ class HelperStateStorageTest(unittest.TestCase):
                 st_size=helper.MAX_STATE_BYTES + 1,
             ),
         ):
-            with self.subTest(info=info):
-                with tempfile.TemporaryDirectory() as directory:
-                    path = Path(directory) / f"{self.lease_id}.json"
-                    path.write_text("{}")
-                    with mock.patch.object(helper, "STATE_DIRECTORY", directory), \
-                            mock.patch.object(helper.os, "fstat", return_value=info):
-                        with self.assertRaisesRegex(helper.HelperError, "not trusted"):
-                            helper.read_state(self.lease_id)
+            with self.subTest(info=info), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / f"{self.lease_id}.json"
+                path.write_text("{}")
+                with mock.patch.object(helper, "STATE_DIRECTORY", directory), \
+                        mock.patch.object(helper.os, "fstat", return_value=info):
+                    with self.assertRaisesRegex(helper.HelperError, "not trusted"):
+                        helper.read_state(self.lease_id)
 
     def test_lease_lock_releases_the_advisory_lock_after_use(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -209,11 +209,14 @@ class RoutingV3ValidationTest(unittest.TestCase):
                         {"action": "route", "server": "ozero-fakeip"},
                     ]
                 with self.subTest(validator=validator.__name__, split=split):
-                    validator.validate_singbox_policy_config(config)
-                    for invalid in (False, 1, "true", None):
-                        config["dns"]["reverse_mapping"] = invalid
-                        with self.assertRaisesRegex(validator.HelperError, "reverse mapping is invalid"):
-                            validator.validate_singbox_policy_config(config)
+                    self.assert_reverse_mapping_validation(validator, config)
+
+    def assert_reverse_mapping_validation(self, validator, config):
+        validator.validate_singbox_policy_config(config)
+        for invalid in (False, 1, "true", None):
+            config["dns"]["reverse_mapping"] = invalid
+            with self.assertRaisesRegex(validator.HelperError, "reverse mapping is invalid"):
+                validator.validate_singbox_policy_config(config)
 
     def test_rejects_unsafe_rule_sets(self):
         rs = lambda c: c["route"]["rule_set"]

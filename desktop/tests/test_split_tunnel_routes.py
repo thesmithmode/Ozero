@@ -15,10 +15,32 @@ helper = importlib.util.module_from_spec(spec)
 loader.exec_module(helper)
 
 
-class SplitTunnelRouteTest(unittest.TestCase):
+class SplitTunnelRouteFixture(unittest.TestCase):
     def setUp(self):
         pin_tunnel_link_index(self, helper)
 
+    def bridge_route_plan(self, **overrides):
+        plan = {
+            "version": helper.PLAN_VERSION,
+            "mode": "routes",
+            "interfaceName": helper.POLICY_TUN_INTERFACE,
+            "addresses": ["10.89.0.1/30", "fd89::1/126"],
+            "mtu": helper.POLICY_TUN_MTU,
+            "fwmark": helper.FWMARK,
+            "tunnelRoutes": ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"],
+            "bypassRoutes": [],
+            "externalTunnel": True,
+            "bridgeRouteTables": [helper.BRIDGE_TABLE_INDEX_BASE],
+        }
+        plan.update(overrides)
+        if plan.get("consentHandover") is True and "handoverIdentity" not in plan:
+            plan["handoverIdentity"] = {
+                "interfaceName": "tun0", "interfaceIndex": 7, "manager": "systemd-wg-quick",
+            }
+        return plan
+
+
+class SplitTunnelRouteTest(SplitTunnelRouteFixture):
     def test_route_plan_handover_consent_defaults_to_false_and_accepts_only_booleans(self):
         self.assertFalse(helper.validate_routes_request(self.bridge_route_plan())["consentHandover"])
         consented = helper.validate_routes_request(self.bridge_route_plan(consentHandover=True))
@@ -581,6 +603,8 @@ class SplitTunnelRouteTest(unittest.TestCase):
         self.assertIn("could not disconnect it safely", raised.exception.safe_message)
         run_ip.assert_not_called()
 
+
+class SplitTunnelRoutePreflightTest(SplitTunnelRouteFixture):
     def test_standard_non_tunnel_rule_does_not_inspect_owner(self):
         standard_rules = [
             {"priority": 0, "src": "all", "table": "local"},
@@ -882,26 +906,8 @@ Link 7 (vpn0)
             ):
                 helper.validate_route_network_state(helper.POLICY_TUN_INTERFACE)
 
-    def bridge_route_plan(self, **overrides):
-        plan = {
-            "version": helper.PLAN_VERSION,
-            "mode": "routes",
-            "interfaceName": helper.POLICY_TUN_INTERFACE,
-            "addresses": ["10.89.0.1/30", "fd89::1/126"],
-            "mtu": helper.POLICY_TUN_MTU,
-            "fwmark": helper.FWMARK,
-            "tunnelRoutes": ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"],
-            "bypassRoutes": [],
-            "externalTunnel": True,
-            "bridgeRouteTables": [helper.BRIDGE_TABLE_INDEX_BASE],
-        }
-        plan.update(overrides)
-        if plan.get("consentHandover") is True and "handoverIdentity" not in plan:
-            plan["handoverIdentity"] = {
-                "interfaceName": "tun0", "interfaceIndex": 7, "manager": "systemd-wg-quick",
-            }
-        return plan
 
+class SplitTunnelBridgeRouteTest(SplitTunnelRouteFixture):
     def test_bridge_route_table_is_bound_to_singbox_external_tun_and_reserved_index(self):
         plan = helper.validate_routes_request(self.bridge_route_plan())
         operations = helper.planned_route_operations(plan)
@@ -1258,6 +1264,8 @@ Link 7 (vpn0)
         write_state.assert_not_called()
         validate_routes.assert_not_called()
 
+
+class SplitTunnelRouteRollbackTest(SplitTunnelRouteFixture):
     def test_cancel_during_route_preflight_does_not_disconnect_foreign_vpn(self):
         import threading
 

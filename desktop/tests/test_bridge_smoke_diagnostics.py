@@ -326,6 +326,8 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
                 "ozero-peer",
             )
         )
+
+    def test_bridge_route_lookup_requires_all_nexthops_to_use_expected_egress(self):
         self.assertTrue(
             SMOKE.bridge_route_selects_egress(
                 [{
@@ -459,6 +461,8 @@ class BridgeSmokeDiagnosticsTest(unittest.TestCase):
         self.assertEqual(run.call_count, 24)
         packet_trace.assert_called_once_with(context)
 
+
+class BridgeSmokeFirewallAndPlatformDiagnosticsTest(unittest.TestCase):
     def test_forward_allowance_is_scoped_to_bridge_and_peer_link(self):
         commands = []
 

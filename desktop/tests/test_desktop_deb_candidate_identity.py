@@ -12,6 +12,12 @@ import zipfile
 SCRIPT = Path(__file__).resolve().parents[2] / ".github/scripts/unpack-desktop-acceptance.py"
 
 
+def write_duplicate_manifest(out):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        out.writestr("SHA256SUMS", b"duplicate")
+
+
 class DebianCandidateIdentity(unittest.TestCase):
     def test_old_and_current_artifacts_and_rejections(self):
         sha = "1" * 40
@@ -35,9 +41,7 @@ class DebianCandidateIdentity(unittest.TestCase):
                     for name, data in files.items():
                         out.writestr(name, data)
                     if case == "duplicate":
-                        with warnings.catch_warnings():
-                            warnings.simplefilter("ignore", UserWarning)
-                            out.writestr("SHA256SUMS", b"duplicate")
+                        write_duplicate_manifest(out)
                 target = root / "candidate.deb"
                 proc = subprocess.run(
                     [sys.executable, "-I", "-B", str(SCRIPT), str(archive), str(target)],

@@ -92,7 +92,7 @@ class KernelGate:
         raise AssertionError("unexpected nft operation: " + repr(args))
 
 
-class StartupGuardTest(unittest.TestCase):
+class StartupGuardFixture(unittest.TestCase):
     def setUp(self):
         functions = runpy.run_path(str(HELPER))
         self.h = functions["start_startup_guard"].__globals__
@@ -150,6 +150,8 @@ class StartupGuardTest(unittest.TestCase):
         self.assertIsNotNone(self.kernel.table)
         self.h["require_startup_guard_blocked"](GUARD, UID)
 
+
+class StartupGuardTest(StartupGuardFixture):
     def test_wal_precedes_install_and_full_deny_only_kernel_readback(self):
         self.start()
         self.preflight.assert_called_once_with(None, before_tunnel=True, early_capture=True)
@@ -343,6 +345,8 @@ class StartupGuardTest(unittest.TestCase):
         self.h["stop_startup_guard"](self.state[GUARD])
         self.assertFalse(self.state)
 
+
+class StartupGuardRouteHandoffTest(StartupGuardFixture):
     def test_handoff_requires_actual_route_proof_before_table_delete(self):
         self.start()
         self.route_proof.side_effect = self.error("missing route guard")
@@ -606,6 +610,8 @@ class StartupGuardTest(unittest.TestCase):
                 self.original_route_proof(route)
             self.assertEqual(full.call_count, 2)
 
+
+class StartupGuardBrokerTest(StartupGuardFixture):
     def broker(self, stop_handler=None):
         return self.h["SessionBroker"](UID, UID, -1, io.StringIO(), error_output=io.StringIO(),
                                        stop_handler=stop_handler, persistent_recovery=False)

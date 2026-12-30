@@ -278,17 +278,20 @@ class ClassifierAuxiliaryRouteTest(unittest.TestCase):
                         mock.patch.object(helper, "prepare_classifier_auxiliary_cleanup", return_value=([], [])), \
                         mock.patch.object(helper, "query_ip_json", side_effect=query), \
                         mock.patch.object(helper, "run_ip", side_effect=add):
-                    if scenario == "repair":
-                        helper.require_retained_classifier_guard(state, 1000)
-                        self.assertEqual([expected_command], added)
-                        self.assertEqual([guard, tunnel], v4_routes)
-                        self.assertEqual(2, dns.call_count)
-                    else:
-                        with self.assertRaises(helper.HelperError):
-                            helper.require_retained_classifier_guard(state, 1000)
-                        self.assertEqual([expected_command] if scenario == "add-fails" else [], added)
-                        if scenario == "add-fails":
-                            self.assertEqual([guard], v4_routes)
+                    self.check_address_loss_scenario(scenario, state, expected_command, added, guard, tunnel, v4_routes, dns)
+
+    def check_address_loss_scenario(self, scenario, state, expected_command, added, guard, tunnel, v4_routes, dns):
+        if scenario == "repair":
+            helper.require_retained_classifier_guard(state, 1000)
+            self.assertEqual([expected_command], added)
+            self.assertEqual([guard, tunnel], v4_routes)
+            self.assertEqual(2, dns.call_count)
+        else:
+            with self.assertRaises(helper.HelperError):
+                helper.require_retained_classifier_guard(state, 1000)
+            self.assertEqual([expected_command] if scenario == "add-fails" else [], added)
+            if scenario == "add-fails":
+                self.assertEqual([guard], v4_routes)
 
     def test_guard_allows_only_the_journaled_oif_rule_before_retirement_then_rechecks(self):
         state = policy_state()

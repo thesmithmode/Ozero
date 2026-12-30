@@ -52,10 +52,7 @@ class StageLinuxFptnRuntimeTest(unittest.TestCase):
                 if variant == "changed-source":
                     (source / stage.RUNNER).write_bytes(b"changed")
                 elif variant == "wrong-bundled":
-                    with zipfile.ZipFile(jar, "w") as replacement:
-                        for name in stage.FILES | {stage.MANIFEST, stage.PROVENANCE}:
-                            payload = b"changed" if name == stage.LIBRARY else (source / name).read_bytes()
-                            replacement.writestr(stage.PREFIX + name, payload)
+                    self.write_wrong_bundle(source, jar)
                 elif variant == "duplicate-manifest":
                     manifest = source / stage.MANIFEST
                     manifest.write_text(manifest.read_text() + manifest.read_text().splitlines()[0] + "\n")
@@ -68,6 +65,12 @@ class StageLinuxFptnRuntimeTest(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     stage.stage(source, package)
                 self.assertFalse((package / "usr/libexec/ozero/fptn").exists())
+
+    def write_wrong_bundle(self, source, jar):
+        with zipfile.ZipFile(jar, "w") as replacement:
+            for name in stage.FILES | {stage.MANIFEST, stage.PROVENANCE}:
+                payload = b"changed" if name == stage.LIBRARY else (source / name).read_bytes()
+                replacement.writestr(stage.PREFIX + name, payload)
 
     def test_existing_destination_symlink_is_never_followed(self):
         with tempfile.TemporaryDirectory() as temporary:

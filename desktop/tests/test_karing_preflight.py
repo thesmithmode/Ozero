@@ -150,10 +150,13 @@ class KaringPreflightTest(unittest.TestCase):
                     command = [*options, "-6", "route", "get", address]
                     with self.assertRaises(helper.UnreachableIpv6Observation):
                         helper.run_ip([*command, "uid", "1000"])
-                    for tail in (["mark", "0x2023", "uid", "1000"], ["uid", "-1"], ["oif", "tun0"]):
-                        with self.assertRaises(helper.HelperError) as failure:
-                            helper.run_ip([*command, *tail])
-                        self.assertNotIsInstance(failure.exception, helper.UnreachableIpv6Observation)
+                    self.assert_invalid_ipv6_probe_tails(command)
+
+    def assert_invalid_ipv6_probe_tails(self, command):
+        for tail in (["mark", "0x2023", "uid", "1000"], ["uid", "-1"], ["oif", "tun0"]):
+            with self.assertRaises(helper.HelperError) as failure:
+                helper.run_ip([*command, *tail])
+            self.assertNotIsInstance(failure.exception, helper.UnreachableIpv6Observation)
 
     def test_executable_identity_is_required(self):
         owner = (123, 1000, "karingService", 42)

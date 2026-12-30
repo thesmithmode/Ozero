@@ -24,11 +24,13 @@ lease_state_source = LEASE_STATE_PATH.read_text(encoding="utf-8")
 exec(compile(lease_state_source, str(LEASE_STATE_PATH), "exec"), vars(source_helper))
 
 
-class HelperStateValidationTest(unittest.TestCase):
+class StateValidationFixture(unittest.TestCase):
     helper = helper
     lease_id = "12345678-1234-1234-1234-123456789abc"
     interface_name = "ozero123456789"
 
+
+class HelperStateValidationTest(StateValidationFixture):
     def test_dispatches_each_known_lease_mode_and_rejects_unknown_modes(self):
         validators = {
             "routes": "validate_route_state",
@@ -116,15 +118,7 @@ class HelperStateValidationTest(unittest.TestCase):
                 self.assertEqual(guard, result["dnsResolvedGuard"])
                 self.assertEqual(result, validator(result, self.lease_id))
                 self.assertEqual(result, self.helper.validate_state(value, self.lease_id))
-                for phase in ("starting", "active", "stopping"):
-                    malformed = {key: field for key, field in value.items() if key != "linkIndex"}
-                    malformed["phase"] = phase
-                    for bad_index in (None, True, 0, 2147483648):
-                        bad = malformed if bad_index is None else dict(malformed, linkIndex=bad_index)
-                        with self.subTest(phase=phase, bad_index=bad_index), self.assertRaisesRegex(
-                            self.helper.HelperError, "resolver guard link identity"
-                        ):
-                            self.helper.validate_state(bad, self.lease_id)
+                self.assert_resolver_guard_requires_link_identity(value)
                 starting = dict(value, phase="starting", dnsResolvedGuard={"uid": 992})
                 self.assertEqual({"uid": 992}, validator(starting, self.lease_id)["dnsResolvedGuard"])
                 for bad in (
@@ -144,6 +138,17 @@ class HelperStateValidationTest(unittest.TestCase):
         self.assertEqual(guard, self.helper.validate_warp_state(
             dict(warp, phase="stopping", dnsApplied=False, applied=[]), self.lease_id
         )["dnsResolvedGuard"])
+
+    def assert_resolver_guard_requires_link_identity(self, value):
+        for phase in ("starting", "active", "stopping"):
+            malformed = {key: field for key, field in value.items() if key != "linkIndex"}
+            malformed["phase"] = phase
+            for bad_index in (None, True, 0, 2147483648):
+                bad = malformed if bad_index is None else dict(malformed, linkIndex=bad_index)
+                with self.subTest(phase=phase, bad_index=bad_index), self.assertRaisesRegex(
+                    self.helper.HelperError, "resolver guard link identity"
+                ):
+                    self.helper.validate_state(bad, self.lease_id)
 
     def test_validates_starting_and_active_warp_lease_states(self):
         plan = self.warp_plan()
@@ -421,6 +426,37 @@ class HelperStateValidationTest(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(self.helper.HelperError):
                 self.helper.validate_state(invalid, self.lease_id)
 
+    def warp_plan(self):
+        return {
+            "version": self.helper.PLAN_VERSION,
+            "mode": "routes",
+            "interfaceName": self.interface_name,
+            "addresses": ["10.64.0.2/32"],
+            "mtu": 1280,
+            "fwmark": self.helper.FWMARK,
+            "tunnelRoutes": ["0.0.0.0/1", "128.0.0.0/1"],
+            "bypassRoutes": ["198.51.100.8/32"],
+        }
+
+    def warp_state(self, plan):
+        return {
+            "version": self.helper.STATE_VERSION,
+            "uuid": self.lease_id,
+            "uid": 1000,
+            "mode": "warp",
+            "phase": "starting",
+            "interfaceName": self.interface_name,
+            "socketName": self.interface_name + ".sock",
+            "pid": None,
+            "startTicks": None,
+            "plan": copy.deepcopy(plan),
+            "dnsServers": ["1.1.1.1"],
+            "dnsApplied": False,
+            "applied": [],
+        }
+
+
+class HelperRouteAndTunnelStateValidationTest(StateValidationFixture):
     def test_route_lease_state_accepts_legacy_shape_and_rejects_invalid_journal_progress(self):
         plan = self.helper.validate_routes_request(policy_request(False))
         tunnel_uuid = "87654321-4321-4321-4321-cba987654321"
@@ -722,37 +758,12 @@ class HelperStateValidationTest(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(self.helper.HelperError):
                 self.helper.validate_singbox_tun_state(invalid, self.lease_id)
 
-    def warp_plan(self):
-        return {
-            "version": self.helper.PLAN_VERSION,
-            "mode": "routes",
-            "interfaceName": self.interface_name,
-            "addresses": ["10.64.0.2/32"],
-            "mtu": 1280,
-            "fwmark": self.helper.FWMARK,
-            "tunnelRoutes": ["0.0.0.0/1", "128.0.0.0/1"],
-            "bypassRoutes": ["198.51.100.8/32"],
-        }
-
-    def warp_state(self, plan):
-        return {
-            "version": self.helper.STATE_VERSION,
-            "uuid": self.lease_id,
-            "uid": 1000,
-            "mode": "warp",
-            "phase": "starting",
-            "interfaceName": self.interface_name,
-            "socketName": self.interface_name + ".sock",
-            "pid": None,
-            "startTicks": None,
-            "plan": copy.deepcopy(plan),
-            "dnsServers": ["1.1.1.1"],
-            "dnsApplied": False,
-            "applied": [],
-        }
-
 
 class ExtractedHelperStateValidationTest(HelperStateValidationTest):
+    helper = source_helper
+
+
+class ExtractedHelperRouteAndTunnelStateValidationTest(HelperRouteAndTunnelStateValidationTest):
     helper = source_helper
 
 

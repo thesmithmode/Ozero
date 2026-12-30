@@ -987,6 +987,8 @@ class SingboxRunLeaseTest(unittest.TestCase):
                 self.assertRaisesRegex(helper.HelperError, "settings changed"):
             helper.require_retained_dns_guard(resolved)
 
+
+class SingboxRunProcessTest(unittest.TestCase):
     def test_changed_fingerprint_rejects_before_process_launch_and_closes_prepared_descriptors(self):
         descriptor = os.memfd_create("synthetic-rules", os.MFD_CLOEXEC)
         def materialize(_config, _uid, fingerprints):

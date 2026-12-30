@@ -175,19 +175,18 @@ class LinuxPolicyPeerTest(unittest.TestCase):
             listener.listen()
             endpoint = listener.getsockname()
             for address, expected in destinations:
-                with self.subTest(marker=expected):
-                    requester, client = socket.socketpair()
-                    with requester, client:
-                        requester.settimeout(1)
-                        requester.sendall(b"\x05\x01\x00\x05\x01\x00" + address + (18080).to_bytes(2, "big")
-                                          + b"GET /ozero-vpn-smoke HTTP/1.1\r\nHost: ozero.test\r\n\r\n")
-                        self.peer.serve_marker(listener, client, remaining, resolved={"203.0.113.10"})
-                        client.shutdown(socket.SHUT_WR)
-                        with requester.makefile("rb") as stream:
-                            response = stream.read()
-                        self.assertTrue(response.startswith(b"\x05\x00\x05\x00"))
-                        self.assertTrue(response.endswith(b"\r\n\r\n" + expected))
-                        self.assertEqual(listener.fileno() == -1, not remaining)
+                requester, client = socket.socketpair()
+                with self.subTest(marker=expected), requester, client:
+                    requester.settimeout(1)
+                    requester.sendall(b"\x05\x01\x00\x05\x01\x00" + address + (18080).to_bytes(2, "big")
+                                      + b"GET /ozero-vpn-smoke HTTP/1.1\r\nHost: ozero.test\r\n\r\n")
+                    self.peer.serve_marker(listener, client, remaining, resolved={"203.0.113.10"})
+                    client.shutdown(socket.SHUT_WR)
+                    with requester.makefile("rb") as stream:
+                        response = stream.read()
+                    self.assertTrue(response.startswith(b"\x05\x00\x05\x00"))
+                    self.assertTrue(response.endswith(b"\r\n\r\n" + expected))
+                    self.assertEqual(listener.fileno() == -1, not remaining)
         self.assertEqual({}, remaining)
         with socket.socket() as probe:
             with self.assertRaises(ConnectionRefusedError):

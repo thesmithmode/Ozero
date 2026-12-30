@@ -93,13 +93,15 @@ class PolicyFakeIpTest(unittest.TestCase):
             with self.subTest(dual=dual):
                 request = helper.validate_warp_request(warp_request(dual))
                 operations = helper.planned_route_operations(request["plan"])
-                for family in (4, 6):
+                for family, expected in (
+                    (4, ["0.0.0.0/1", "128.0.0.0/1"]),
+                    (6, ["::/1", "8000::/1"] if dual else []),
+                ):
                     family_ops = [op for op in operations if op.get("family") == family]
                     self.assertEqual("guard_route", family_ops[0]["kind"])
                     self.assertEqual("tunnel_rule", family_ops[-1]["kind"])
                     self.assertFalse(any(op["kind"] == "bypass_rule" for op in family_ops))
                     tunnels = [op["value"] for op in family_ops if op["kind"] == "tunnel_route"]
-                    expected = ["0.0.0.0/1", "128.0.0.0/1"] if family == 4 else ["::/1", "8000::/1"] if dual else []
                     self.assertEqual(expected, tunnels)
                 egress = helper.validate_warp_request(warp_request(dual, egress_only=True))
                 self.assertEqual([], helper.planned_route_operations(egress["plan"]))

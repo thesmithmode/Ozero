@@ -108,6 +108,9 @@ class LinuxPackageUiSmokeContractTest(unittest.TestCase):
         self.assertIn("exit: (Int) -> Nothing = { kotlin.system.exitProcess(it) }", main)
         self.assertLess(package_smoke_dispatch.index("linuxPackage()"), package_smoke_dispatch.index("exit(0)"))
         self.assertIn("DesktopCliCommand.WINDOWS_NETWORK_SERVICE ->", main_entry)
+        self.assert_bye_dpi_render_contract(bye_dpi_screen, smoke, workflow)
+
+    def assert_bye_dpi_render_contract(self, bye_dpi_screen, smoke, workflow):
         self.assertIn("internal fun ByeDpiDesktopSettingsScreen(", bye_dpi_screen)
         self.assertIn("ByeDpiDesktopSettingsScreen(", smoke)
         self.assertIn("OzeroDesktopTheme", smoke)

@@ -242,14 +242,17 @@ class LiveVpnRestoreTest(unittest.TestCase):
                     mock.patch.object(helper, "write_state") as write,
                 ):
                     if identity is None:
-                        with self.assertRaisesRegex(helper.HelperError, "blocked by an active tunnel"):
-                            helper.restore_managed_vpns(state)
-                        self.assertEqual([connection], state["handoffConnections"])
-                        write.assert_not_called()
+                        self.assert_restore_blocked(state, connection, write)
                     else:
                         helper.restore_managed_vpns(state)
                         self.assertEqual([], state["handoffConnections"])
                         write.assert_called_once_with(state)
+
+    def assert_restore_blocked(self, state, connection, write):
+        with self.assertRaisesRegex(helper.HelperError, "blocked by an active tunnel"):
+            helper.restore_managed_vpns(state)
+        self.assertEqual([connection], state["handoffConnections"])
+        write.assert_not_called()
 
     def test_interrupted_legacy_rollback_retries_without_discarding_handoff(self):
         state = {"uuid": "lease", "uid": 1000, "phase": "stopping", "applied": [],

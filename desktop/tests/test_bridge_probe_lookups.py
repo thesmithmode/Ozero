@@ -72,34 +72,40 @@ class FakeKernel:
         if add:
             journal = next(item for item in self.journal["bridgeProbeLookups"] if item["slot"] == entry["slot"])
         if args[1] == "route":
-            guard = args[3] == "unreachable"
-            kind = "guard" if guard else "local"
-            assert args == helper.bridge_probe_route_command(entry, kind, args[2])
-            row = {"type": "unreachable" if guard else "local", "dst": "2000::",
-                   "dev": "lo" if guard else entry["interfaceName"], "protocol": "243",
-                   "metric": helper.ROUTE_GUARD_METRIC if guard else helper.BRIDGE_PROBE_METRIC,
-                   "pref": "medium"}
-            rows = self.routes.setdefault((table, 6), [])
-            if add:
-                assert journal["applied"] == (1 if guard else 2)
-                rows.append(row)
-            else:
-                existing = next(item for item in rows if item.get("type") == row["type"])
-                assert {k: v for k, v in existing.items() if k != "flags"} == row
-                rows.remove(existing)
+            self.run_route(args, table, entry, add, journal if add else None)
         else:
-            assert args == helper.bridge_probe_rule_command(entry, args[2])
-            rule = {"priority": helper.bridge_probe_priority(entry), "src": "all", "dst": "2000::",
-                    "table": str(table), "protocol": "243", "iif": "lo", "oif": entry["interfaceName"]}
-            if add:
-                assert journal["applied"] == 3
-                self.rules[6].append(rule)
-            else:
-                current = next(row for row in self.rules[6] if row.get("priority") == rule["priority"])
-                assert {k: v for k, v in current.items() if k != "oif_detached"} == rule
-                self.rules[6].remove(current)
+            self.run_rule(args, table, entry, add, journal if add else None)
         if self.fail_on == len(self.commands) and self.fail_after:
             raise helper.HelperError("injected operation failure")
+
+    def run_route(self, args, table, entry, add, journal):
+        guard = args[3] == "unreachable"
+        kind = "guard" if guard else "local"
+        assert args == helper.bridge_probe_route_command(entry, kind, args[2])
+        row = {"type": "unreachable" if guard else "local", "dst": "2000::",
+               "dev": "lo" if guard else entry["interfaceName"], "protocol": "243",
+               "metric": helper.ROUTE_GUARD_METRIC if guard else helper.BRIDGE_PROBE_METRIC,
+               "pref": "medium"}
+        rows = self.routes.setdefault((table, 6), [])
+        if add:
+            assert journal["applied"] == (1 if guard else 2)
+            rows.append(row)
+        else:
+            existing = next(item for item in rows if item.get("type") == row["type"])
+            assert {k: v for k, v in existing.items() if k != "flags"} == row
+            rows.remove(existing)
+
+    def run_rule(self, args, table, entry, add, journal):
+        assert args == helper.bridge_probe_rule_command(entry, args[2])
+        rule = {"priority": helper.bridge_probe_priority(entry), "src": "all", "dst": "2000::",
+                "table": str(table), "protocol": "243", "iif": "lo", "oif": entry["interfaceName"]}
+        if add:
+            assert journal["applied"] == 3
+            self.rules[6].append(rule)
+        else:
+            current = next(row for row in self.rules[6] if row.get("priority") == rule["priority"])
+            assert {k: v for k, v in current.items() if k != "oif_detached"} == rule
+            self.rules[6].remove(current)
 
     def patches(self):
         stack = contextlib.ExitStack()
@@ -165,23 +171,22 @@ class BridgeProbeLookupTest(unittest.TestCase):
         self.assertEqual(expected, [cmd for cmd in kernel.commands if cmd[1:3] == ["rule", "del"]])
 
     def test_partial_journal_rollback_before_or_after_each_actual_kernel_change(self):
-        for step in (1, 2, 3):
-            for after in (False, True):
-                with self.subTest(step=step, after=after):
-                    kernel = FakeKernel()
-                    kernel.fail_on, kernel.fail_after = step, after
-                    state = route_state()
-                    with kernel.patches():
-                        with self.assertRaisesRegex(helper.HelperError, "injected"):
-                            helper.prepare_bridge_probe_lookups(state, {}, INTERFACE)
-                        self.assertEqual(step, state["bridgeProbeLookups"][0]["applied"])
-                        self.assertEqual(state, helper.validate_route_state(state, ROUTE))
-                        kernel.fail_on = None
-                        helper.cleanup_bridge_probe_lookups(state)
-                        helper.cleanup_bridge_probe_lookups(state)
-                    self.assertFalse(any(kernel.routes.values()))
-                    self.assertEqual([], kernel.rules[6])
-                    self.assertNotIn("bridgeProbeLookups", state)
+        for step, after in ((step, after) for step in (1, 2, 3) for after in (False, True)):
+            with self.subTest(step=step, after=after):
+                kernel = FakeKernel()
+                kernel.fail_on, kernel.fail_after = step, after
+                state = route_state()
+                with kernel.patches():
+                    with self.assertRaisesRegex(helper.HelperError, "injected"):
+                        helper.prepare_bridge_probe_lookups(state, {}, INTERFACE)
+                    self.assertEqual(step, state["bridgeProbeLookups"][0]["applied"])
+                    self.assertEqual(state, helper.validate_route_state(state, ROUTE))
+                    kernel.fail_on = None
+                    helper.cleanup_bridge_probe_lookups(state)
+                    helper.cleanup_bridge_probe_lookups(state)
+                self.assertFalse(any(kernel.routes.values()))
+                self.assertEqual([], kernel.rules[6])
+                self.assertNotIn("bridgeProbeLookups", state)
 
     def test_foreign_preflight_and_changed_rule_or_route_fail_closed_without_mutation(self):
         for foreign in ("route", "ipv4", "priority", "table"):

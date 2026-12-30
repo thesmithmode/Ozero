@@ -228,9 +228,9 @@ class HelperTunnelFdOwnerTest(unittest.TestCase):
                         mock.patch("builtins.open", side_effect=changed_open):
                     if change == "closed":
                         self.assertEqual([], list(helper.tunnel_fd_owners("tun0", root)))
-                    else:
-                        with self.assertRaises(helper.HelperError):
-                            list(helper.tunnel_fd_owners("tun0", root))
+                        continue
+                    with self.assertRaises(helper.HelperError):
+                        list(helper.tunnel_fd_owners("tun0", root))
 
 
 if __name__ == "__main__":
