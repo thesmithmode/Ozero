@@ -25,54 +25,15 @@ import kotlin.test.fail
 
 class EngineWarpContractTest {
 
-    private val sampleConfig = WarpConfig(
-        privateKey = "p",
-        publicKey = "P",
-        peerPublicKey = "PP",
-        peerEndpoint = "162.159.192.1:2408",
-        interfaceAddressV4 = "172.16.0.2/32",
-        interfaceAddressV6 = "2606:4700::1/128",
-        accountLicense = "L",
-    )
-
-    private fun engine(
-        activeConfig: WarpConfig? = null,
-        activeRawIni: String? = null,
-        autoConfigResult: Result<RegisteredWarpConfig> = Result.success(
-            RegisteredWarpConfig(sampleConfig, "[Interface]\n[Peer]\n"),
-        ),
-        bridge: FakeWarpSdkBridge = FakeWarpSdkBridge(),
-        uapiPath: String = "/data/data/ru.ozero.app",
-        ipv6Enabled: Boolean = true,
-        handshakeChecker: (String, String) -> Boolean = { _, _ -> true },
-        warpReadyTimeoutMs: Long = 500L,
-        warpReadyPollMs: Long = 50L,
-    ): Triple<EngineWarp, FakeWarpAutoConfig, FakeWarpConfigSlotStore> {
-        val store = FakeWarpConfigSlotStore(activeConfig = activeConfig, activeRawIni = activeRawIni)
-        val auto = FakeWarpAutoConfig(autoConfigResult)
-        val e = EngineWarp(
-            autoConfig = auto,
-            configStore = store,
-            sdkBridge = bridge,
-            uapiPathProvider = { uapiPath },
-            socketProtector = ru.ozero.enginescore.VpnSocketProtector { true },
-            ipv6EnabledProvider = { ipv6Enabled },
-            handshakeChecker = handshakeChecker,
-            warpReadyTimeoutMs = warpReadyTimeoutMs,
-            warpReadyPollMs = warpReadyPollMs,
-        )
-        return Triple(e, auto, store)
-    }
-
     @Test
     fun `id равен WARP`() {
-        val (e, _, _) = engine()
+        val (e, _, _) = warpContractEngine()
         assertEquals(EngineId.WARP, e.id)
     }
 
     @Test
     fun `preflight before start uses fallback target`() = runTest {
-        val (e, _, _) = engine()
+        val (e, _, _) = warpContractEngine()
         val (host, port) = (e.preflight() as WarpPreflight).resolveTarget()
         assertEquals("1.1.1.1", host)
         assertEquals(443, port)
@@ -80,7 +41,7 @@ class EngineWarpContractTest {
 
     @Test
     fun `EngineWarp implements TunFdAcceptor`() {
-        val (e, _, _) = engine()
+        val (e, _, _) = warpContractEngine()
         assertTrue(e is TunFdAcceptor)
     }
 
@@ -99,13 +60,13 @@ class EngineWarpContractTest {
             Endpoint = 162.159.192.1:4500
             PersistentKeepalive = 25
         """.trimIndent()
-        val staleSlotConfig = sampleConfig.copy(
+        val staleSlotConfig = warpContractSampleConfig.copy(
             interfaceAddressV4 = "10.10.10.10/32",
             interfaceAddressV6 = "2001:db8::1/128",
             dnsServers = listOf("1.1.1.1"),
             allowedIps = listOf("0.0.0.0/0", "::/0"),
         )
-        val (e, _, _) = engine(activeConfig = staleSlotConfig, activeRawIni = raw, ipv6Enabled = true)
+        val (e, _, _) = warpContractEngine(activeConfig = staleSlotConfig, activeRawIni = raw, ipv6Enabled = true)
 
         val spec = e.tunSpec()!!
 
@@ -123,16 +84,16 @@ class EngineWarpContractTest {
 
     @Test
     fun `start без active config регистрирует и кеширует ini`() = runTest {
-        val (e, auto, store) = engine(activeConfig = null)
+        val (e, auto, store) = warpContractEngine(activeConfig = null)
         val r = e.start(EngineConfig.Warp, Upstream.None)
         assertIs<StartResult.Success>(r)
         assertEquals(1, auto.registerCalls)
-        assertEquals(sampleConfig, store.lastAdded?.config)
+        assertEquals(warpContractSampleConfig, store.lastAdded?.config)
     }
 
     @Test
     fun `preflight after start resolves configured peer endpoint`() = runTest {
-        val (e, _, _) = engine(activeConfig = sampleConfig)
+        val (e, _, _) = warpContractEngine(activeConfig = warpContractSampleConfig)
         val startResult = e.start(EngineConfig.Warp, Upstream.None)
         assertIs<StartResult.Success>(startResult)
         val (host, port) = (e.preflight() as WarpPreflight).resolveTarget()
@@ -142,7 +103,7 @@ class EngineWarpContractTest {
 
     @Test
     fun `start с active config пропускает register`() = runTest {
-        val (e, auto, _) = engine(activeConfig = sampleConfig)
+        val (e, auto, _) = warpContractEngine(activeConfig = warpContractSampleConfig)
         val r = e.start(EngineConfig.Warp, Upstream.None)
         assertIs<StartResult.Success>(r)
         assertEquals(0, auto.registerCalls)
@@ -150,9 +111,9 @@ class EngineWarpContractTest {
 
     @Test
     fun `start without cached config resolves fresh and cached start skips auto register`() = runTest {
-        val (e, auto, store) = engine(
+        val (e, auto, store) = warpContractEngine(
             activeConfig = null,
-            autoConfigResult = Result.success(RegisteredWarpConfig(sampleConfig, "[Interface]\n[Peer]\n")),
+            autoConfigResult = Result.success(RegisteredWarpConfig(warpContractSampleConfig, "[Interface]\n[Peer]\n")),
         )
 
         val first = e.start(EngineConfig.Warp, Upstream.None)
@@ -166,7 +127,7 @@ class EngineWarpContractTest {
 
     @Test
     fun `start после tunSpec не вызывает resolveActive повторно — register не более 1 раза`() = runTest {
-        val (e, auto, _) = engine(activeConfig = null)
+        val (e, auto, _) = warpContractEngine(activeConfig = null)
         e.tunSpec()
         val registerAfterTunSpec = auto.registerCalls
         e.start(EngineConfig.Warp, Upstream.None)
@@ -179,7 +140,7 @@ class EngineWarpContractTest {
 
     @Test
     fun `register failure → StartResult Failure`() = runTest {
-        val (e, _, _) = engine(
+        val (e, _, _) = warpContractEngine(
             activeConfig = null,
             autoConfigResult = Result.failure<RegisteredWarpConfig>(java.io.IOException("net down")),
         )
@@ -190,14 +151,14 @@ class EngineWarpContractTest {
     @Test
     fun `start не зовёт bridge attachTun — это делает VpnService`() = runTest {
         val bridge = FakeWarpSdkBridge()
-        val (e, _, _) = engine(activeConfig = sampleConfig, bridge = bridge)
+        val (e, _, _) = warpContractEngine(activeConfig = warpContractSampleConfig, bridge = bridge)
         e.start(EngineConfig.Warp, Upstream.None)
         assertEquals(0, bridge.attachCalls, "start не должен звать attachTun — fd ещё не известен")
     }
 
     @Test
     fun `attachTun без start → Failure`() = runTest {
-        val (e, _, _) = engine(activeConfig = sampleConfig)
+        val (e, _, _) = warpContractEngine(activeConfig = warpContractSampleConfig)
         val r = e.attachTun(tunFd = 42)
         assertIs<TunAttachResult.Failure>(r)
     }
@@ -205,8 +166,8 @@ class EngineWarpContractTest {
     @Test
     fun `attachTun после start вызывает bridge attachTun с ini и uapiPath`() = runTest {
         val bridge = FakeWarpSdkBridge()
-        val (e, _, _) = engine(
-            activeConfig = sampleConfig,
+        val (e, _, _) = warpContractEngine(
+            activeConfig = warpContractSampleConfig,
             bridge = bridge,
             uapiPath = "/data/data/test",
         )
@@ -217,8 +178,8 @@ class EngineWarpContractTest {
         assertEquals(7, bridge.lastFd)
         assertEquals("/data/data/test", bridge.lastUapi)
         assertNotNull(bridge.lastIni)
-        assertTrue(bridge.lastIni!!.contains("PrivateKey = ${sampleConfig.privateKey}"))
-        assertTrue(bridge.lastIni!!.contains("Endpoint = ${sampleConfig.peerEndpoint}"))
+        assertTrue(bridge.lastIni!!.contains("PrivateKey = ${warpContractSampleConfig.privateKey}"))
+        assertTrue(bridge.lastIni!!.contains("Endpoint = ${warpContractSampleConfig.peerEndpoint}"))
     }
 
     @Test
@@ -226,7 +187,7 @@ class EngineWarpContractTest {
         val bridge = FakeWarpSdkBridge(
             attachResult = WarpSdkBridge.AttachResult.Failed("awgTurnOn handle=-1"),
         )
-        val (e, _, _) = engine(activeConfig = sampleConfig, bridge = bridge)
+        val (e, _, _) = warpContractEngine(activeConfig = warpContractSampleConfig, bridge = bridge)
         e.start(EngineConfig.Warp, Upstream.None)
         val r = e.attachTun(tunFd = 7)
         val f = assertIs<TunAttachResult.Failure>(r)
@@ -236,7 +197,7 @@ class EngineWarpContractTest {
     @Test
     fun `stop вызывает bridge detachTun`() = runTest {
         val bridge = FakeWarpSdkBridge()
-        val (e, _, _) = engine(activeConfig = sampleConfig, bridge = bridge)
+        val (e, _, _) = warpContractEngine(activeConfig = warpContractSampleConfig, bridge = bridge)
         e.start(EngineConfig.Warp, Upstream.None)
         e.stop()
         assertEquals(1, bridge.detachCalls)
@@ -244,14 +205,14 @@ class EngineWarpContractTest {
 
     @Test
     fun `ipProbeRoute до start возвращает Unavailable — WARP не подключён`() = runTest {
-        val (e, _, _) = engine(activeConfig = sampleConfig)
+        val (e, _, _) = warpContractEngine(activeConfig = warpContractSampleConfig)
         val route = e.ipProbeRoute(socksPort = 0)
         assertIs<IpProbeRoute.Unavailable>(route)
     }
 
     @Test
     fun `ipProbeRoute после start возвращает StaticLocation Cloudflare WARP`() = runTest {
-        val (e, _, _) = engine(activeConfig = sampleConfig)
+        val (e, _, _) = warpContractEngine(activeConfig = warpContractSampleConfig)
         e.start(EngineConfig.Warp, Upstream.None)
         val route = e.ipProbeRoute(socksPort = 0)
         val loc = assertIs<IpProbeRoute.StaticLocation>(route)
@@ -261,7 +222,7 @@ class EngineWarpContractTest {
 
     @Test
     fun `exitNodeStrategy after start returns ProviderLabel and not DirectHttp`() = runTest {
-        val (e, _, _) = engine(activeConfig = sampleConfig)
+        val (e, _, _) = warpContractEngine(activeConfig = warpContractSampleConfig)
         e.start(EngineConfig.Warp, Upstream.None)
         val strategy = e.exitNodeStrategy(socksPort = 0)
         val label = assertIs<ExitNodeStrategy.ProviderLabel>(strategy)
@@ -272,7 +233,7 @@ class EngineWarpContractTest {
     @Test
     fun `exitNodeStrategy in proxy mode returns ViaSocks for real exit IP probe`() = runTest {
         val bridge = FakeWarpSdkBridge(proxyResult = WarpSdkBridge.ProxyResult.Success)
-        val (e, _, _) = engine(activeConfig = sampleConfig, bridge = bridge)
+        val (e, _, _) = warpContractEngine(activeConfig = warpContractSampleConfig, bridge = bridge)
         val result = e.start(EngineConfig.WarpProxy(socksPort = 10991), Upstream.None)
 
         assertIs<StartResult.Success>(result)
@@ -285,7 +246,7 @@ class EngineWarpContractTest {
 
     @Test
     fun `ipProbeRoute не возвращает Default — иначе fetch покажет реальный IP вместо WARP`() = runTest {
-        val (e, _, _) = engine(activeConfig = sampleConfig)
+        val (e, _, _) = warpContractEngine(activeConfig = warpContractSampleConfig)
         e.start(EngineConfig.Warp, Upstream.None)
         val route = e.ipProbeRoute(socksPort = 0)
         assertFalse(
@@ -296,459 +257,4 @@ class EngineWarpContractTest {
         )
     }
 
-    @Test
-    fun `tunSpec без active config регистрирует через autoConfig`() = runTest {
-        val (e, auto, _) = engine(activeConfig = null)
-        val spec = e.tunSpec()
-        assertNotNull(spec)
-        assertEquals(1, auto.registerCalls)
-    }
-
-    @Test
-    fun `tunSpec возвращает корректные параметры из WarpConfig`() = runTest {
-        val (e, _, _) = engine(activeConfig = sampleConfig)
-        val spec = e.tunSpec()!!
-        assertEquals("WARP", spec.sessionName)
-        assertEquals(sampleConfig.mtu, spec.mtu)
-        assertEquals("172.16.0.2", spec.ipv4Address)
-        assertEquals(32, spec.ipv4PrefixLength)
-        assertEquals("2606:4700::1", spec.ipv6Address)
-        assertEquals(128, spec.ipv6PrefixLength)
-        assertEquals(sampleConfig.dnsServers, spec.dnsServers)
-        assertTrue(spec.allowFamilyV4)
-        assertTrue(spec.allowFamilyV6)
-        assertTrue(spec.routeAllV4)
-    }
-
-    @Test
-    fun `tunSpec selective AllowedIPs добавляет только peer routes`() = runTest {
-        val selective = sampleConfig.copy(allowedIps = listOf("1.1.1.0/24", "8.8.8.8/32"))
-        val (e, _, _) = engine(activeConfig = selective)
-        val spec = e.tunSpec()!!
-        assertEquals(false, spec.routeAllV4)
-        assertEquals(listOf("1.1.1.0/24", "8.8.8.8/32"), spec.routeCidrsV4)
-    }
-
-    @Test
-    fun `tunSpec rawIni selective AllowedIPs переопределяет legacy config default`() = runTest {
-        val raw = """
-            [Interface]
-            PrivateKey = p
-            Address = 172.16.0.2/32, 2606:4700::1/128
-            DNS = 1.1.1.1
-            MTU = 1280
-
-            [Peer]
-            PublicKey = PP
-            AllowedIPs = 1.1.1.0/24, 8.8.8.8/32
-            Endpoint = 162.159.192.1:2408
-            PersistentKeepalive = 25
-        """.trimIndent()
-        val (e, _, _) = engine(activeConfig = sampleConfig, activeRawIni = raw)
-        val spec = e.tunSpec()!!
-        assertEquals(false, spec.routeAllV4)
-        assertEquals(listOf("1.1.1.0/24", "8.8.8.8/32"), spec.routeCidrsV4)
-    }
-
-    @Test
-    fun `tunSpec без IPv6 → IPv6 blackhole route без AWG IPv6`() = runTest {
-        val noV6 = sampleConfig.copy(interfaceAddressV6 = "")
-        val (e, _, _) = engine(activeConfig = noV6)
-        val spec = e.tunSpec()!!
-        assertTrue(spec.allowFamilyV6)
-        assertEquals(EngineWarp.WARP_IPV6_BLACKHOLE_ADDRESS, spec.ipv6Address)
-        assertEquals(EngineWarp.WARP_IPV6_BLACKHOLE_PREFIX, spec.ipv6PrefixLength)
-        assertTrue(spec.routeAllV6)
-    }
-
-    @Test
-    fun `tunSpec при register failure → null`() = runTest {
-        val (e, _, _) = engine(
-            activeConfig = null,
-            autoConfigResult = Result.failure<RegisteredWarpConfig>(java.io.IOException("net")),
-        )
-        assertNull(e.tunSpec())
-    }
-
-    @Test
-    fun `attachTun с rawIniOverride в slot — bridge получает raw INI без модификаций (passthrough)`() = runTest {
-        val rawIni = """
-            [Interface]
-            PrivateKey = ${sampleConfig.privateKey}
-            Address = 172.16.0.2/32
-            Jc = 5
-            I1 = <b 0xdeadbeef>
-
-            [Peer]
-            PublicKey = ${sampleConfig.peerPublicKey}
-            Endpoint = ${sampleConfig.peerEndpoint}
-        """.trimIndent()
-        val bridge = FakeWarpSdkBridge()
-        val (e, _, _) = engine(activeConfig = sampleConfig, activeRawIni = rawIni, bridge = bridge)
-        e.start(EngineConfig.Warp, Upstream.None)
-        e.attachTun(tunFd = 7)
-        assertTrue(
-            bridge.lastIni!!.contains("I1 = <b 0xdeadbeef>"),
-            "rawIni passthrough — I1 должен передаться в bridge",
-        )
-    }
-
-    @Test
-    fun `auto-register сохраняет rawIni в slot (для passthrough при следующем start)`() = runTest {
-        val raw = "[Interface]\nPrivateKey = abc\n[Peer]\nPublicKey = def\nEndpoint = h:1\n"
-        val (e, _, store) = engine(
-            activeConfig = null,
-            autoConfigResult = Result.success(RegisteredWarpConfig(sampleConfig, raw)),
-        )
-        e.start(EngineConfig.Warp, Upstream.None)
-        assertEquals(raw, store.lastAdded?.rawIni, "auto-config rawIni сохраняется в slot")
-    }
-
-    @Test
-    fun `start требует Upstream None`() = runTest {
-        val (e, _, _) = engine(activeConfig = sampleConfig)
-        runCatching { e.start(EngineConfig.Warp, Upstream.Socks5("127.0.0.1", 1080)) }
-            .fold(
-                onSuccess = { assertIs<StartResult.Failure>(it) },
-                onFailure = { assertTrue(it is IllegalArgumentException) },
-            )
-    }
-
-    @Test
-    fun `tunSpec — конфиг без IPv6 → IPv6 fail-closed blackhole`() = runTest {
-        val noV6Config = sampleConfig.copy(interfaceAddressV6 = "")
-        val (e, _, _) = engineIpv6(ipv6Enabled = false, activeConfig = noV6Config)
-        e.start(EngineConfig.Warp, Upstream.None)
-        val spec = e.tunSpec() ?: error("tunSpec null")
-        assertTrue(spec.allowFamilyV6, "allowFamilyV6 must stay enabled so Android routes IPv6 into WARP TUN")
-        assertEquals(EngineWarp.WARP_IPV6_BLACKHOLE_ADDRESS, spec.ipv6Address)
-        assertEquals(EngineWarp.WARP_IPV6_BLACKHOLE_PREFIX, spec.ipv6PrefixLength)
-        assertTrue(spec.routeAllV6, "IPv6 must fail closed instead of bypassing WARP on dual-stack networks")
-    }
-
-    @Test
-    fun `tunSpec — конфиг с IPv6 и ipv6Enabled=false → IPv6 fail-closed blackhole`() = runTest {
-        val (e, _, _) = engineIpv6(ipv6Enabled = false)
-        e.start(EngineConfig.Warp, Upstream.None)
-        val spec = e.tunSpec() ?: error("tunSpec null")
-        assertTrue(spec.allowFamilyV6, "allowFamilyV6 must stay enabled so Android cannot bypass WARP over IPv6")
-        assertEquals(EngineWarp.WARP_IPV6_BLACKHOLE_ADDRESS, spec.ipv6Address)
-        assertEquals(EngineWarp.WARP_IPV6_BLACKHOLE_PREFIX, spec.ipv6PrefixLength)
-        assertTrue(spec.routeAllV6, "Disabled WARP IPv6 must become a TUN blackhole, not direct network bypass")
-    }
-
-    @Test
-    fun `tunSpec — конфиг с IPv6 и ipv6Enabled=true → IPv6 из config`() = runTest {
-        val (e, _, _) = engineIpv6(ipv6Enabled = true)
-        e.start(EngineConfig.Warp, Upstream.None)
-        val spec = e.tunSpec() ?: error("tunSpec null")
-        assertTrue(spec.allowFamilyV6)
-        assertEquals("2606:4700::1", spec.ipv6Address)
-    }
-
-    @Test
-    fun `attachTun — конфиг без IPv6 → ini без IPv6 строк`() = runTest {
-        val raw = """
-            [Interface]
-            PrivateKey = abc
-            Address = 172.16.0.2/32
-            DNS = 1.1.1.1
-            MTU = 1280
-
-            [Peer]
-            PublicKey = X
-            AllowedIPs = 0.0.0.0/0
-            Endpoint = 162.159.192.1:2408
-        """.trimIndent()
-        val noV6Config = sampleConfig.copy(interfaceAddressV6 = "")
-        val bridge = FakeWarpSdkBridge()
-        val (e, _, _) = engineIpv6(ipv6Enabled = false, activeConfig = noV6Config, activeRawIni = raw, bridge = bridge)
-        e.start(EngineConfig.Warp, Upstream.None)
-        e.attachTun(tunFd = 42)
-        val ini = bridge.lastIni ?: error("ini missing")
-        assertFalse(ini.contains("::/0"), "::/0 absent — config has no IPv6. INI:\n$ini")
-        assertTrue(ini.contains("0.0.0.0/0"), "IPv4 routing preserved. INI:\n$ini")
-        assertTrue(ini.contains("172.16.0.2"), "IPv4 address preserved. INI:\n$ini")
-    }
-
-    @Test
-    fun `attachTun — конфиг с IPv6 при ipv6Enabled=false → ipv6 route stripped из INI`() = runTest {
-        val raw = """
-            [Interface]
-            PrivateKey = abc
-            Address = 172.16.0.2/32, 2606:4700::1/128
-            DNS = 1.1.1.1, 2606:4700::1
-            MTU = 1280
-
-            [Peer]
-            PublicKey = X
-            AllowedIPs = 0.0.0.0/0, ::/0
-            Endpoint = 162.159.192.1:2408
-        """.trimIndent()
-        val bridge = FakeWarpSdkBridge()
-        val (e, _, _) = engineIpv6(ipv6Enabled = false, activeRawIni = raw, bridge = bridge)
-        e.start(EngineConfig.Warp, Upstream.None)
-        e.attachTun(tunFd = 42)
-        val ini = bridge.lastIni ?: error("ini missing")
-        assertFalse(ini.contains("::/0"), "::/0 must be stripped — user disabled IPv6. INI:\n$ini")
-        assertTrue(ini.contains("0.0.0.0/0"), "IPv4 routing preserved. INI:\n$ini")
-    }
-
-    @Test
-    fun `attachTun ini С IPv6 при ipv6Enabled=true`() = runTest {
-        val raw = """
-            [Interface]
-            PrivateKey = abc
-            Address = 172.16.0.2/32, 2606:4700::1/128
-
-            [Peer]
-            PublicKey = X
-            AllowedIPs = 0.0.0.0/0, ::/0
-            Endpoint = 162.159.192.1:2408
-        """.trimIndent()
-        val bridge = FakeWarpSdkBridge()
-        val (e, _, _) = engineIpv6(ipv6Enabled = true, activeRawIni = raw, bridge = bridge)
-        e.start(EngineConfig.Warp, Upstream.None)
-        e.attachTun(tunFd = 42)
-        val ini = bridge.lastIni ?: error("ini missing")
-        assertTrue(ini.contains("::/0"), "::/0 preserved. INI:\n$ini")
-        assertTrue(ini.contains("2606:4700::1"), "IPv6 address preserved. INI:\n$ini")
-    }
-
-    private fun engineIpv6(
-        ipv6Enabled: Boolean,
-        activeConfig: WarpConfig = sampleConfig,
-        activeRawIni: String? = null,
-        bridge: FakeWarpSdkBridge = FakeWarpSdkBridge(),
-    ): Triple<EngineWarp, FakeWarpAutoConfig, FakeWarpConfigSlotStore> {
-        val store = FakeWarpConfigSlotStore(activeConfig = activeConfig, activeRawIni = activeRawIni)
-        val auto = FakeWarpAutoConfig(
-            Result.success(RegisteredWarpConfig(activeConfig, activeRawIni ?: "")),
-        )
-        val e = EngineWarp(
-            autoConfig = auto,
-            configStore = store,
-            sdkBridge = bridge,
-            uapiPathProvider = { "/tmp" },
-            socketProtector = ru.ozero.enginescore.VpnSocketProtector { true },
-            ipv6EnabledProvider = { ipv6Enabled },
-            handshakeChecker = { _, _ -> true },
-        )
-        return Triple(e, auto, store)
-    }
-
-    @Test
-    fun `awaitReady возвращает Ready немедленно когда handshake уже выполнен`() = runTest {
-        val calls = AtomicInteger(0)
-        val (e, _, _) = engine(
-            activeConfig = sampleConfig,
-            handshakeChecker = { _, _ ->
-                calls.incrementAndGet()
-                true
-            },
-        )
-        e.start(EngineConfig.Warp, Upstream.None)
-        val result = e.awaitReady()
-        assertEquals(EnginePlugin.ReadyResult.Ready, result, "handshake ok → Ready")
-        assertTrue(calls.get() >= 1, "handshakeChecker должен быть вызван хотя бы раз")
-    }
-
-    @Test
-    fun `awaitReady Ready устанавливает activeConnections=1 — без amber flash`() = runTest {
-        val (e, _, _) = engine(
-            activeConfig = sampleConfig,
-            handshakeChecker = { _, _ -> true },
-        )
-        e.start(EngineConfig.Warp, Upstream.None)
-        assertEquals(0, e.stats().first().activeConnections, "до awaitReady connections=0")
-        val result = e.awaitReady()
-        assertEquals(EnginePlugin.ReadyResult.Ready, result)
-        assertEquals(
-            1,
-            e.stats().first().activeConnections,
-            "awaitReady Ready обязан ставить activeConnections=1 сразу — " +
-                "без этого UI кратковременно показывает amber dot (0 connections) до первого stats poll. " +
-                "Регрессия 2026-05-26: WARP amber flash fix.",
-        )
-    }
-
-    @Test
-    fun `awaitReady Timeout не устанавливает activeConnections`() = runTest {
-        val (e, _, _) = engine(
-            activeConfig = sampleConfig,
-            handshakeChecker = { _, _ -> false },
-            warpReadyTimeoutMs = 200L,
-            warpReadyPollMs = 50L,
-        )
-        e.start(EngineConfig.Warp, Upstream.None)
-        e.awaitReady()
-        assertEquals(
-            0,
-            e.stats().first().activeConnections,
-            "при Timeout activeConnections остаётся 0 — handshake не состоялся",
-        )
-    }
-
-    @Test
-    fun `awaitReady возвращает Ready после ожидания пока handshake не завершится`() = runTest {
-        val calls = AtomicInteger(0)
-        val (e, _, _) = engine(
-            activeConfig = sampleConfig,
-            handshakeChecker = { _, _ -> calls.incrementAndGet() >= 3 },
-            warpReadyTimeoutMs = 5_000L,
-            warpReadyPollMs = 50L,
-        )
-        e.start(EngineConfig.Warp, Upstream.None)
-        val result = e.awaitReady()
-        assertEquals(EnginePlugin.ReadyResult.Ready, result, "eventual handshake → Ready")
-        assertTrue(calls.get() >= 3, "awaitReady должен опросить хотя бы 3 раза, calls=${calls.get()}")
-    }
-
-    @Test
-    fun `awaitReady возвращает Timeout по истечении срока — не маскирует как Ready`() = runTest {
-        val (e, _, _) = engine(
-            activeConfig = sampleConfig,
-            handshakeChecker = { _, _ -> false },
-            warpReadyTimeoutMs = 300L,
-            warpReadyPollMs = 50L,
-        )
-        e.start(EngineConfig.Warp, Upstream.None)
-        val result = try {
-            e.awaitReady()
-        } catch (_: Throwable) {
-            fail("awaitReady не должен бросать исключение при таймауте")
-        }
-        val timeout = assertIs<EnginePlugin.ReadyResult.Timeout>(
-            result,
-            "timeout обязан вернуть Timeout (root fix #59)",
-        )
-        assertTrue(
-            timeout.reason.contains("WARP"),
-            "reason должен содержать имя движка, было: ${timeout.reason}",
-        )
-        assertTrue(
-            timeout.reason.contains("300"),
-            "reason должен содержать timeout ms, было: ${timeout.reason}",
-        )
-    }
-
-    @Test
-    fun `awaitReady возвращает Timeout если handshakeChecker всегда кидает исключение`() = runTest {
-        val (e, _, _) = engine(
-            activeConfig = sampleConfig,
-            handshakeChecker = { _, _ -> throw IllegalStateException("uapi unavailable") },
-            warpReadyTimeoutMs = 300L,
-            warpReadyPollMs = 50L,
-        )
-        e.start(EngineConfig.Warp, Upstream.None)
-        val result = try {
-            e.awaitReady()
-        } catch (_: Throwable) {
-            fail("awaitReady не должен пробрасывать исключения из handshakeChecker")
-        }
-        assertIs<EnginePlugin.ReadyResult.Timeout>(
-            result,
-            "handshake throw → Timeout (root fix #59)",
-        )
-    }
-
-    private class FakeWarpAutoConfig(
-        private val result: Result<RegisteredWarpConfig>,
-    ) : WarpAutoConfig {
-        var registerCalls: Int = 0
-        override suspend fun register(onProgress: ((String) -> Unit)?): Result<RegisteredWarpConfig> {
-            registerCalls++
-            return result
-        }
-    }
-
-    data class AddedSlot(val name: String, val config: WarpConfig, val rawIni: String?)
-
-    private class FakeWarpConfigSlotStore(
-        activeConfig: WarpConfig?,
-        activeRawIni: String? = null,
-    ) : WarpConfigSlotStore {
-        private val activeFlow = MutableStateFlow(activeConfig)
-        private val slotsList = MutableStateFlow<List<WarpConfigSlot>>(emptyList())
-        var lastAdded: AddedSlot? = null
-            private set
-
-        init {
-            if (activeConfig != null) {
-                slotsList.value = listOf(
-                    WarpConfigSlot(
-                        id = "init",
-                        name = "Init",
-                        config = activeConfig,
-                        isActive = true,
-                        rawIniOverride = activeRawIni,
-                    ),
-                )
-            }
-        }
-
-        override fun slots(): Flow<List<WarpConfigSlot>> = slotsList
-        override fun activeSlot(): Flow<WarpConfigSlot?> = MutableStateFlow(slotsList.value.firstOrNull { it.isActive })
-        override fun activeConfig(): Flow<WarpConfig?> = activeFlow
-
-        override suspend fun addSlot(
-            name: String,
-            config: WarpConfig,
-            rawIni: String?,
-            endpointList: List<String>,
-        ): String {
-            lastAdded = AddedSlot(name, config, rawIni)
-            val id = "fake-${slotsList.value.size}"
-            slotsList.value = slotsList.value +
-                WarpConfigSlot(
-                    id = id,
-                    name = name,
-                    config = config,
-                    isActive = slotsList.value.isEmpty(),
-                    rawIniOverride = rawIni,
-                    endpointList = endpointList,
-                )
-            activeFlow.value = config
-            return id
-        }
-
-        override suspend fun setActive(id: String) {
-            slotsList.value = slotsList.value.map { it.copy(isActive = it.id == id) }
-            activeFlow.value = slotsList.value.firstOrNull { it.id == id }?.config
-        }
-
-        override suspend fun rename(id: String, name: String) {
-            slotsList.value = slotsList.value.map { if (it.id == id) it.copy(name = name) else it }
-        }
-
-        override suspend fun updateSlot(
-            id: String,
-            name: String,
-            config: WarpConfig,
-            rawIni: String?,
-            endpointList: List<String>,
-        ) {
-            slotsList.value = slotsList.value.map {
-                if (it.id == id) {
-                    it.copy(name = name, config = config, rawIniOverride = rawIni, endpointList = endpointList)
-                } else {
-                    it
-                }
-            }
-        }
-
-        override suspend fun delete(id: String) {
-            slotsList.value = slotsList.value.filter { it.id != id }
-        }
-
-        override suspend fun clear() {
-            slotsList.value = emptyList()
-            activeFlow.value = null
-        }
-
-        override suspend fun replaceAll(slots: List<WarpConfigSlot>) {
-            slotsList.value = slots
-            activeFlow.value = slots.firstOrNull { it.isActive }?.config
-        }
-    }
 }
