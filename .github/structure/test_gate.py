@@ -127,6 +127,45 @@ class GitComparison(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             gate.ci_bases(event)
 
+    def test_new_pc_branches_compare_from_pc_fork_and_fail_closed(self):
+        self.git('update-ref', 'refs/remotes/origin/main', self.base)
+        self.path.write_text(self.path.read_text() + '    pass\n')
+        self.git('commit', '-qam', 'existing PC debt')
+        pc = self.git('rev-parse', 'HEAD')
+        self.git('update-ref', 'refs/remotes/origin/PC', pc)
+        self.git('commit', '--allow-empty', '-qm', 'branch from PC')
+        event = {'before': '0' * 40, 'ref': 'refs/heads/pc/example',
+                 'repository': {'default_branch': 'main'}}
+        self.assertEqual(gate.ci_bases(event), [pc])
+        self.assertFalse(list(gate.compare(pc)))
+        self.path.write_text(self.path.read_text() + '    pass\n')
+        self.git('commit', '-qam', 'new regression')
+        self.assertEqual(list(gate.compare(gate.ci_bases(event)[0])),
+                         [('old name.py', 'run', 1, 'function_lines', 83, 84, 80)])
+        self.git('checkout', '-q', '-b', 'from-main', self.base)
+        self.path.write_text(self.path.read_text() + '    pass\n')
+        self.git('commit', '-qam', 'regression from main')
+        self.assertEqual(gate.ci_bases(event), [self.base])
+        self.assertEqual(list(gate.compare(self.base)),
+                         [('old name.py', 'run', 1, 'function_lines', 82, 83, 80)])
+        self.git('update-ref', '-d', 'refs/remotes/origin/PC')
+        with self.assertRaises(subprocess.CalledProcessError):
+            gate.ci_bases(event)
+
+    def test_new_pc_branch_from_diverged_main_rejects_main_regression(self):
+        self.git('commit', '--allow-empty', '-qm', 'PC diverges')
+        self.git('update-ref', 'refs/remotes/origin/PC', 'HEAD')
+        self.git('checkout', '-q', '-b', 'diverged-main', self.base)
+        self.path.write_text(self.path.read_text() + '    pass\n')
+        self.git('commit', '-qam', 'regression on main')
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        self.git('checkout', '-q', '-b', 'pc/from-main')
+        event = {'before': '0' * 40, 'ref': 'refs/heads/pc/from-main',
+                 'repository': {'default_branch': 'main'}}
+        self.assertEqual(gate.ci_bases(event), [self.base])
+        self.assertEqual(list(gate.compare(gate.ci_bases(event)[0])),
+                         [('old name.py', 'run', 1, 'function_lines', 82, 83, 80)])
+
     def test_other_events_keep_their_original_base(self):
         for event in ({'before': self.base, 'ref': 'refs/heads/other'},
                       {'pull_request': {'base': {'sha': self.base}},

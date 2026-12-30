@@ -48,12 +48,15 @@ def event_base(event):
 
 
 def ci_bases(event):
-    bases = [event_base(event)]
     if 'pull_request' not in event and event.get('ref', '').startswith('refs/heads/pc/'):
         branch_base = git('merge-base', 'HEAD', 'refs/remotes/origin/PC').decode().strip()
+        if event['before'] == '0' * 40:
+            return [branch_base]
+        bases = [event_base(event)]
         if branch_base not in bases:
             bases.append(branch_base)
-    return bases
+        return bases
+    return [event_base(event)]
 
 
 def changes(base, staged):
