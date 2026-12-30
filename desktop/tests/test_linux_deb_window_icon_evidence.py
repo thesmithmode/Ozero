@@ -71,6 +71,9 @@ class InstalledWindowIconEvidenceTest(unittest.TestCase):
 
     def test_exact_reference_checks_every_pixel_and_dimensions(self):
         pixels = grey_reflection(64)
+        for y in range(64 // 5, 64 // 2):
+            for x in (64 // 5, 64 * 2 // 5, 64 * 3 // 5, 64 * 4 // 5):
+                pixels[y * 64 + x + 1] = 0xffffffff
         digest = hashlib.sha256(b''.join(pixel.to_bytes(4, 'big') for pixel in pixels)).hexdigest()
         references = icon["ozero_icon_matches"].__globals__["OZERO_ICON_SHA256"]
         with patch.dict(references, {64: digest}):

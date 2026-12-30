@@ -84,7 +84,9 @@ internal class MainKaringFixtureEngineSafetyTest : MainDesktopActionFixture() {
         private val owner = AtomicReference<DesktopVpnRouteOwner?>(karing)
         val commands = CopyOnWriteArrayList<Boolean>()
         val emptyObservations = AtomicInteger()
-        fun userStartsKaring() { owner.set(karing) }
+        fun userStartsKaring() {
+            owner.set(karing)
+        }
         fun snapshot(): Set<DesktopVpnRouteOwner> = owner.get()?.let(::setOf) ?: emptySet<DesktopVpnRouteOwner>().also {
             emptyObservations.incrementAndGet()
         }

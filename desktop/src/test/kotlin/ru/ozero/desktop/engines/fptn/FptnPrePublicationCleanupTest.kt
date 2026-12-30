@@ -607,6 +607,7 @@ private class ExitingHost(
     private val exitOnDestroy: Boolean = true,
 ) : Process() {
     @Volatile var waits = 0
+
     @Volatile var alive = true
     private val control = ByteArrayOutputStream()
     fun request(): JSONObject = JSONObject(control.toString(Charsets.UTF_8).substringBefore('\n'))
@@ -629,6 +630,7 @@ private class ExitingHost(
     override fun getErrorStream(): InputStream = InputStream.nullInputStream()
     override fun onExit() = exit
     override fun waitFor() = 1
+
     @Synchronized override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
         assertEquals(10L, unit.toSeconds(timeout))
         if (++waits <= waitFailures) return false

@@ -18,7 +18,9 @@ internal fun saveSingboxStateScreenshot(node: SemanticsNodeInteraction, name: St
     val rootBounds = node.fetchSemanticsNode().boundsInWindow
     val content = node.onChild().assertIsDisplayed()
     val bounds = content.fetchSemanticsNode().boundsInWindow
-    assertTrue(bounds.width > 0 && bounds.height > 0 && bounds.width < rootBounds.width && bounds.height < rootBounds.height)
+    assertTrue(
+        bounds.width > 0 && bounds.height > 0 && bounds.width < rootBounds.width && bounds.height < rootBounds.height,
+    )
     val image = content.captureToImage()
     assertEquals(bounds.right.toInt() - bounds.left.toInt(), image.width, "Screenshot width: $name")
     assertEquals(bounds.bottom.toInt() - bounds.top.toInt(), image.height, "Screenshot height: $name")
