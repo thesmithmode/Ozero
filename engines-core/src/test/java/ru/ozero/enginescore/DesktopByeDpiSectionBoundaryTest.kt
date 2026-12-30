@@ -111,7 +111,9 @@ class DesktopByeDpiSectionBoundaryTest {
             DesktopByeDpiSection.portableJson(DesktopByeDpiPortableSettings(hostsMode = "WHITELIST"))
         }
         listOf("01.2.3.4", "256.1.1.1", "1.1.1", "example.com").forEach { server ->
-            assertThrows(IllegalArgumentException::class.java) { DesktopByeDpiSection.validateDnsServers(listOf(server)) }
+            assertThrows(IllegalArgumentException::class.java) {
+                DesktopByeDpiSection.validateDnsServers(listOf(server))
+            }
         }
         assertThrows(IllegalArgumentException::class.java) {
             DesktopByeDpiSection.validateDnsServers(List(DesktopByeDpiSection.MAX_DNS_SERVERS + 1) { "1.1.1.1" })
