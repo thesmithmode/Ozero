@@ -9,6 +9,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import ru.ozero.desktop.InstalledLinuxVpnLifecycleSmoke.CommandResult
+import ru.ozero.desktop.InstalledLinuxVpnLifecycleSmoke.LifecycleSession
+import ru.ozero.desktop.InstalledLinuxVpnLifecycleSmoke.RunDependencies
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopLogStore
@@ -21,14 +23,14 @@ import ru.ozero.desktop.vpn.linux.linuxLocalAuthorizationErrorCodes
 
 private const val TEST_DESTINATION = "203.0.113.7"
 private const val TEST_DESTINATION_IPV6 = "2001:db8::7"
+private const val HTTP_MARKER = "OZERO_INSTALLED_VPN_TUNNEL_MARKER"
+private const val DIRECT_MARKER = "OZERO_INSTALLED_VPN_DIRECT_MARKER"
 
 /** Installed HEV smoke uses only loopback. Policy TUN needs an isolated, non-loopback peer. */
 internal object InstalledLinuxVpnLifecycleSmoke {
     private const val HELPER_PATH = "/usr/libexec/ozero/ozero-net-helper"
     private const val TEST_PORT = 18_080
     private const val CONNECTION_CYCLES = 2
-    private const val HTTP_MARKER = "OZERO_INSTALLED_VPN_TUNNEL_MARKER"
-    private const val DIRECT_MARKER = "OZERO_INSTALLED_VPN_DIRECT_MARKER"
 
     fun run() {
         val dependencies = RealRunDependencies()
@@ -137,56 +139,13 @@ internal object InstalledLinuxVpnLifecycleSmoke {
                 }
 
                 val tunnelInterface = session.activeTunnelInterface()
-                val activeRoute = dependencies.ip("-4", "route", "get", TEST_DESTINATION)
-                check(routeUsesInterface(activeRoute, tunnelInterface)) {
-                    "The controlled profile destination is not routed through the HEV tunnel"
-                }
-                reportStage("tunnel-route-verified")
-                val activeRouteIpv6 = dependencies.ip("-6", "route", "get", TEST_DESTINATION_IPV6)
-                check(routeUsesInterface(activeRouteIpv6, tunnelInterface)) {
-                    "The controlled IPv6 profile destination is not routed through the HEV tunnel"
-                }
-                reportStage("ipv6-tunnel-route-verified")
-                reportStage("ipv4-marker-request-started")
-                val tunneledResponse = session.requestThroughTunnel(TEST_DESTINATION, "ipv4")
-                check(tunneledResponse.contains(HTTP_MARKER)) {
-                    "The marker response did not return through the installed HEV tunnel"
-                }
-                reportStage("ipv4-marker-response-verified")
-                reportStage("ipv6-marker-request-started")
-                val tunneledIpv6Response = session.requestThroughTunnel(TEST_DESTINATION_IPV6, "ipv6")
-                check(tunneledIpv6Response.contains(HTTP_MARKER)) {
-                    "The IPv6 marker response did not return through the installed HEV tunnel"
-                }
-                reportStage("ipv6-marker-response-verified")
+                verifyTunnelTraffic(dependencies, session, tunnelInterface)
 
-                reportStage("marker-traffic-through-tunnel-verified")
-                reportStage("dns-request-started")
-                session.verifyDns(TEST_DESTINATION)
-                reportStage("dns-tcp-through-tunnel-verified")
                 session.disconnect()
                 session.awaitDisconnected()
                 connected = false
                 reportStage("disconnect-completed")
-                val restoredNetwork = networkSnapshot(dependencies::ip)
-                reportNetworkMismatch(initialNetwork, restoredNetwork)
-                check(restoredNetwork == initialNetwork) {
-                    "Disconnect did not restore the isolated network: " +
-                        networkSnapshotDifference(initialNetwork, restoredNetwork)
-                }
-                check(dependencies.ip("-4", "route", "get", TEST_DESTINATION).exitCode != 0) {
-                    "The VPN destination remained routed after disconnect"
-                }
-                check(dependencies.ip("-6", "route", "get", TEST_DESTINATION_IPV6).exitCode != 0) {
-                    "The IPv6 VPN destination remained routed after disconnect"
-                }
-                check(dependencies.ip("link", "show", "dev", tunnelInterface).exitCode != 0) {
-                    "The HEV tunnel interface remained after disconnect"
-                }
-                check(session.directProbeRequest() == DIRECT_MARKER) {
-                    "Ordinary loopback network was not available after VPN disconnect"
-                }
-                reportStage("network-restoration-verified")
+                verifyNetworkRestoration(dependencies, session, initialNetwork, tunnelInterface)
             }
             session.awaitRequests()
             reportStage("reconnect-and-cleanup-verified")
@@ -523,6 +482,63 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     }
 
     internal data class CommandResult(val exitCode: Int, val stdout: String)
+}
+
+private fun verifyTunnelTraffic(dependencies: RunDependencies, session: LifecycleSession, tunnelInterface: String) {
+    val activeRoute = dependencies.ip("-4", "route", "get", TEST_DESTINATION)
+    check(InstalledLinuxVpnLifecycleSmoke.routeUsesInterface(activeRoute, tunnelInterface)) {
+        "The controlled profile destination is not routed through the HEV tunnel"
+    }
+    reportStage("tunnel-route-verified")
+    val activeRouteIpv6 = dependencies.ip("-6", "route", "get", TEST_DESTINATION_IPV6)
+    check(InstalledLinuxVpnLifecycleSmoke.routeUsesInterface(activeRouteIpv6, tunnelInterface)) {
+        "The controlled IPv6 profile destination is not routed through the HEV tunnel"
+    }
+    reportStage("ipv6-tunnel-route-verified")
+    reportStage("ipv4-marker-request-started")
+    val tunneledResponse = session.requestThroughTunnel(TEST_DESTINATION, "ipv4")
+    check(tunneledResponse.contains(HTTP_MARKER)) {
+        "The marker response did not return through the installed HEV tunnel"
+    }
+    reportStage("ipv4-marker-response-verified")
+    reportStage("ipv6-marker-request-started")
+    val tunneledIpv6Response = session.requestThroughTunnel(TEST_DESTINATION_IPV6, "ipv6")
+    check(tunneledIpv6Response.contains(HTTP_MARKER)) {
+        "The IPv6 marker response did not return through the installed HEV tunnel"
+    }
+    reportStage("ipv6-marker-response-verified")
+
+    reportStage("marker-traffic-through-tunnel-verified")
+    reportStage("dns-request-started")
+    session.verifyDns(TEST_DESTINATION)
+    reportStage("dns-tcp-through-tunnel-verified")
+}
+
+private fun verifyNetworkRestoration(
+    dependencies: RunDependencies,
+    session: LifecycleSession,
+    initialNetwork: List<String>,
+    tunnelInterface: String,
+) {
+    val restoredNetwork = networkSnapshot(dependencies::ip)
+    reportNetworkMismatch(initialNetwork, restoredNetwork)
+    check(restoredNetwork == initialNetwork) {
+        "Disconnect did not restore the isolated network: " +
+            networkSnapshotDifference(initialNetwork, restoredNetwork)
+    }
+    check(dependencies.ip("-4", "route", "get", TEST_DESTINATION).exitCode != 0) {
+        "The VPN destination remained routed after disconnect"
+    }
+    check(dependencies.ip("-6", "route", "get", TEST_DESTINATION_IPV6).exitCode != 0) {
+        "The IPv6 VPN destination remained routed after disconnect"
+    }
+    check(dependencies.ip("link", "show", "dev", tunnelInterface).exitCode != 0) {
+        "The HEV tunnel interface remained after disconnect"
+    }
+    check(session.directProbeRequest() == DIRECT_MARKER) {
+        "Ordinary loopback network was not available after VPN disconnect"
+    }
+    reportStage("network-restoration-verified")
 }
 
 private fun failureCodeMarker(errorCode: String?): String? {

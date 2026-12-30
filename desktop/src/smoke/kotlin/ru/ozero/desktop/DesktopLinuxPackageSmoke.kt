@@ -173,21 +173,7 @@ internal object DesktopLinuxPackageSmoke {
             driver.stop(unknownLeaseId)
             driver.verifyUnknownStopDidNotLaunch()
 
-            val first = driver.start(newLeaseId(), byeDpiRequest(uid))
-            try {
-                val second = driver.start(newLeaseId(), byeDpiRequest(uid))
-                try {
-                    val firstPid = requireLiveByeDpiLease(first)
-                    check(requireLiveByeDpiLease(second) != firstPid)
-                    first.stop()
-                    driver.stop(first.leaseId)
-                    second.stop()
-                } finally {
-                    second.ready.token?.fill(0)
-                }
-            } finally {
-                first.ready.token?.fill(0)
-            }
+            verifyLiveByeDpiLeases(driver, uid)
             reportPhase("installed-helper-leases-cleaned")
 
             check(driver.cancelPendingSmokeStart(uid)) {
@@ -196,44 +182,10 @@ internal object DesktopLinuxPackageSmoke {
             reportPhase("installed-helper-cancel-complete")
             driver.verifySingleProductionLaunch(helperPath)
 
-            val rejectedLeaseId = newLeaseId()
-            val rejectedStartFailure = driver.startInvalidRequest(rejectedLeaseId)
-            check(rejectedStartFailure != null) {
-                "Installed helper accepted an invalid engine start request"
-            }
-            driver.stop(rejectedLeaseId)
-            driver.stop(rejectedLeaseId)
-            driver.verifySingleProductionLaunch(helperPath)
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-            var logEntries = store.readRecent()
-            while (System.nanoTime() < deadline && !hasInstalledHelperRequestStackDiagnostic(logEntries)) {
-                Thread.sleep(25)
-                logEntries = store.readRecent()
-            }
-            check(hasInstalledHelperRequestDiagnostic(logEntries)) {
-                "Installed helper rejection details and request ID were not persisted"
-            }
-            check(logEntries.any { it.contains("validate_session_start_payload") }) {
-                "Installed helper diagnostic stack was not persisted"
-            }
-            check(logEntries.none { it.contains("PKEXEC_UID=$uid") }) {
-                "Helper diagnostics exposed the smoke caller identity"
-            }
+            verifyRejectedHelperRequest(store, driver, uid, helperPath)
             reportPhase("installed-helper-invalid-request-logged")
 
-            driver.startInvalidRoutesRequest()
-            val routeValidationDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-            logEntries = store.readRecent()
-            while (System.nanoTime() < routeValidationDeadline && !hasRouteValidationDiagnostic(logEntries)) {
-                Thread.sleep(25)
-                logEntries = store.readRecent()
-            }
-            check(logEntries.any { it.contains("Route plan schema is invalid") }) {
-                "Installed helper did not dispatch routes requests through production validation"
-            }
-            check(logEntries.any { it.contains("validate_routes_request") }) {
-                "Installed helper route validation stack was not persisted"
-            }
+            verifyHelperRouteValidation(store, driver)
             reportPhase("installed-helper-route-validation-logged")
             driver.verifyAuthorizationCleanup(uid)
             driver.verifyPkexecCancellation(helperPath, uid)
@@ -556,31 +508,104 @@ internal object DesktopLinuxPackageSmoke {
         }
     }
 
-    private fun requireLiveByeDpiLease(lease: LinuxHelperSessionLease): Long {
-        val pid = checkNotNull(lease.ready.pid)
-        check(pid > 0 && lease.ready.ready == "READY $pid" && !lease.exitSignal.isDone)
-        check(lease.ready.port == null && lease.ready.token == null)
-        return pid
-    }
-
-    private fun byeDpiRequest(uid: Long): JSONObject {
-        require(uid > 0)
-        val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
-        return JSONObject(LinuxByeDpiProcessLauncher.serializeRequest(port, emptyList()))
-    }
-
-    private fun newLeaseId(): String = UUID.randomUUID().toString()
-
-    private fun reportPhase(phase: String) {
-        System.out.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=$phase")
-        System.out.flush()
-    }
-
     private val INSTALLED_HELPER_REQUEST_DIAGNOSTIC = Regex(
         "Remote helper request(?: mode=[a-z0-9-]+)? " +
             "requestId=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} " +
             "failed: HelperError: Request mode is unsupported",
     )
+}
+
+private fun verifyLiveByeDpiLeases(driver: DesktopLinuxPackageSmoke.InstalledHelperSmokeDriver, uid: Long) {
+    val first = driver.start(newLeaseId(), byeDpiRequest(uid))
+    try {
+        val second = driver.start(newLeaseId(), byeDpiRequest(uid))
+        try {
+            val firstPid = requireLiveByeDpiLease(first)
+            check(requireLiveByeDpiLease(second) != firstPid)
+            first.stop()
+            driver.stop(first.leaseId)
+            second.stop()
+        } finally {
+            second.ready.token?.fill(0)
+        }
+    } finally {
+        first.ready.token?.fill(0)
+    }
+}
+
+private fun verifyRejectedHelperRequest(
+    store: DesktopLogStore,
+    driver: DesktopLinuxPackageSmoke.InstalledHelperSmokeDriver,
+    uid: Long,
+    helperPath: Path,
+) {
+    val rejectedLeaseId = newLeaseId()
+    val rejectedStartFailure = driver.startInvalidRequest(rejectedLeaseId)
+    check(rejectedStartFailure != null) {
+        "Installed helper accepted an invalid engine start request"
+    }
+    driver.stop(rejectedLeaseId)
+    driver.stop(rejectedLeaseId)
+    driver.verifySingleProductionLaunch(helperPath)
+    val logEntries = awaitInstalledHelperDiagnostics(
+        store, DesktopLinuxPackageSmoke::hasInstalledHelperRequestStackDiagnostic,
+    )
+    check(DesktopLinuxPackageSmoke.hasInstalledHelperRequestDiagnostic(logEntries)) {
+        "Installed helper rejection details and request ID were not persisted"
+    }
+    check(logEntries.any { it.contains("validate_session_start_payload") }) {
+        "Installed helper diagnostic stack was not persisted"
+    }
+    check(logEntries.none { it.contains("PKEXEC_UID=$uid") }) {
+        "Helper diagnostics exposed the smoke caller identity"
+    }
+}
+
+private fun verifyHelperRouteValidation(
+    store: DesktopLogStore,
+    driver: DesktopLinuxPackageSmoke.InstalledHelperSmokeDriver,
+) {
+    driver.startInvalidRoutesRequest()
+    val logEntries = awaitInstalledHelperDiagnostics(store, DesktopLinuxPackageSmoke::hasRouteValidationDiagnostic)
+    check(logEntries.any { it.contains("Route plan schema is invalid") }) {
+        "Installed helper did not dispatch routes requests through production validation"
+    }
+    check(logEntries.any { it.contains("validate_routes_request") }) {
+        "Installed helper route validation stack was not persisted"
+    }
+}
+
+private fun awaitInstalledHelperDiagnostics(
+    store: DesktopLogStore,
+    matches: (List<String>) -> Boolean,
+): List<String> {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+    var logEntries = store.readRecent()
+    while (System.nanoTime() < deadline && !matches(logEntries)) {
+        Thread.sleep(25)
+        logEntries = store.readRecent()
+    }
+    return logEntries
+}
+
+private fun requireLiveByeDpiLease(lease: LinuxHelperSessionLease): Long {
+    val pid = checkNotNull(lease.ready.pid)
+    check(pid > 0 && lease.ready.ready == "READY $pid" && !lease.exitSignal.isDone)
+    check(lease.ready.port == null && lease.ready.token == null)
+    return pid
+}
+
+private fun byeDpiRequest(uid: Long): JSONObject {
+    require(uid > 0)
+    val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+    return JSONObject(LinuxByeDpiProcessLauncher.serializeRequest(port, emptyList()))
+}
+
+private fun newLeaseId(): String = UUID.randomUUID().toString()
+
+private fun reportPhase(phase: String) {
+    System.out.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=$phase")
+    System.out.flush()
 }
 
 internal object WarpReadinessDiagnostics {

@@ -3,6 +3,7 @@ package ru.ozero.desktop
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ProtocolException
@@ -71,46 +72,10 @@ internal class ControlledSocksUpstream(
             client.soTimeout = clientTimeoutMillis
             val input = client.getInputStream()
             val output = client.getOutputStream()
-            val greeting = readExact(input, 2)
-            check(greeting[0].toInt() == 5 && greeting[1].toInt() in 1..8) {
-                "sing-box did not use the controlled SOCKS upstream"
-            }
-            val methods = readExact(input, greeting[1].toInt())
-            report("socks-methods-received")
-            check(methods.any { it.toInt() == 0 }) {
-                "The controlled SOCKS upstream did not receive no-auth negotiation"
-            }
-            output.write(byteArrayOf(5, 0))
-            report("socks-no-auth-response-sent")
-            val header = try {
-                readExact(input, 4)
-            } catch (_: SocketTimeoutException) {
-                report("client-idle-timeout")
-                return
-            } catch (_: IOException) {
-                report("client-idle-closed")
-                return
-            }
-            check(header[0].toInt() == 5 && header[2].toInt() == 0) {
-                "The controlled SOCKS upstream received an invalid request header"
-            }
-            if (header[1].toInt() != 1) {
-                report("socks-command-unsupported")
-                output.write(byteArrayOf(5, 7, 0, 1, 127, 0, 0, 1, 0, 0))
-                output.flush()
-                report("socks-command-rejected")
-                return
-            }
-            report("socks-command-connect")
-            val hostBytes = when (header[3].toInt()) {
-                1 -> readExact(input, 4)
-                3 -> error("The numeric SOCKS fixture does not accept domain destinations")
-                4 -> readExact(input, 16)
-                else -> error("sing-box used an unsupported SOCKS address type")
-            }
-            val portBytes = readExact(input, 2)
-            report("socks-connect-received")
-            val port = (portBytes[0].toInt() and 0xff) shl 8 or (portBytes[1].toInt() and 0xff)
+            negotiateNoAuth(input, output)
+            val connect = readConnectDestination(input, output) ?: return
+            val hostBytes = connect.hostBytes
+            val port = connect.port
             if (port == InstalledDnsProbe.PORT) {
                 check(hostBytes.contentEquals(numericAddressBytes(destination))) {
                     "The installed VPN routed an unexpected DNS destination through the controlled upstream"
@@ -164,6 +129,55 @@ internal class ControlledSocksUpstream(
             runCatching(client::close)
         }
     }
+
+    private fun negotiateNoAuth(input: InputStream, output: OutputStream) {
+        val greeting = readExact(input, 2)
+        check(greeting[0].toInt() == 5 && greeting[1].toInt() in 1..8) {
+            "sing-box did not use the controlled SOCKS upstream"
+        }
+        val methods = readExact(input, greeting[1].toInt())
+        report("socks-methods-received")
+        check(methods.any { it.toInt() == 0 }) {
+            "The controlled SOCKS upstream did not receive no-auth negotiation"
+        }
+        output.write(byteArrayOf(5, 0))
+        report("socks-no-auth-response-sent")
+    }
+
+    private fun readConnectDestination(input: InputStream, output: OutputStream): ConnectDestination? {
+        val header = try {
+            readExact(input, 4)
+        } catch (_: SocketTimeoutException) {
+            report("client-idle-timeout")
+            return null
+        } catch (_: IOException) {
+            report("client-idle-closed")
+            return null
+        }
+        check(header[0].toInt() == 5 && header[2].toInt() == 0) {
+            "The controlled SOCKS upstream received an invalid request header"
+        }
+        if (header[1].toInt() != 1) {
+            report("socks-command-unsupported")
+            output.write(byteArrayOf(5, 7, 0, 1, 127, 0, 0, 1, 0, 0))
+            output.flush()
+            report("socks-command-rejected")
+            return null
+        }
+        report("socks-command-connect")
+        val hostBytes = when (header[3].toInt()) {
+            1 -> readExact(input, 4)
+            3 -> error("The numeric SOCKS fixture does not accept domain destinations")
+            4 -> readExact(input, 16)
+            else -> error("sing-box used an unsupported SOCKS address type")
+        }
+        val portBytes = readExact(input, 2)
+        report("socks-connect-received")
+        val port = (portBytes[0].toInt() and 0xff) shl 8 or (portBytes[1].toInt() and 0xff)
+        return ConnectDestination(hostBytes, port)
+    }
+
+    private class ConnectDestination(val hostBytes: ByteArray, val port: Int)
 
     private fun report(stage: String) {
         runCatching { reportProgress(stage) }
