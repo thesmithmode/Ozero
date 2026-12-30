@@ -169,6 +169,39 @@ class RoutingRulePreviewTest {
     }
 
     @Test
+    fun `uncertain reasons retain selector order in first eligible group`() {
+        val skipped = group("skipped", RoutingGroupSources(domains = listOf("other.org")))
+        val uncertain = group(
+            "uncertain",
+            RoutingGroupSources(
+                ruleSets = listOf("geosite:telegram"),
+                domains = listOf("example.org"),
+                domainSuffixes = listOf("example.org"),
+                domainKeywords = listOf("example"),
+                domainRegexes = listOf("^example"),
+                ipCidrs = listOf("192.0.2.0/24"),
+                ports = listOf(443),
+                networks = listOf(RoutingNetwork.TCP),
+                protocols = listOf("tls"),
+                processNames = listOf("browser"),
+                userIds = listOf(1000),
+            ),
+            matchAll = true,
+        )
+        val later = group("later", RoutingGroupSources(domains = listOf("example.org")))
+        assertEquals(
+            RoutingRulePreviewResult.Uncertain(
+                uncertain, 2,
+                listOf(
+                    "списки GeoSite/GeoIP или SRS", "регулярное выражение", "IP-адрес", "порт",
+                    "сеть TCP/UDP", "протокол", "приложение", "пользователь",
+                ),
+            ),
+            RoutingRulePreview.check(config(skipped, uncertain, later), "example.org") { _, _ -> null },
+        )
+    }
+
+    @Test
     fun `range and executable path alone still require connection context`() {
         val cases = listOf(
             RoutingGroupSources(portRanges = listOf("1000:2000")) to "порт",

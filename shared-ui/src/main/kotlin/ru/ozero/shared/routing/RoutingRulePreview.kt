@@ -76,6 +76,16 @@ object RoutingRulePreview {
         domain: String,
         matchRuleSets: ((RoutingGroupSources, String) -> Boolean?)?,
     ): List<Pair<String, Verdict>> = buildList {
+        addRuleSetCondition(sources, domain, matchRuleSets)
+        addDomainConditions(sources, domain)
+        addContextConditions(sources)
+    }
+
+    private fun MutableList<Pair<String, Verdict>>.addRuleSetCondition(
+        sources: RoutingGroupSources,
+        domain: String,
+        matchRuleSets: ((RoutingGroupSources, String) -> Boolean?)?,
+    ) {
         val domainSets = sources.ruleSets.filter { RuleSetCatalog.find(it)?.kind == RuleSetKind.DOMAIN }
         val remoteDomains = sources.remoteRuleSets.filter { it.kind == RuleSetKind.DOMAIN }
         if (sources.ruleSets.isNotEmpty() || sources.remoteRuleSets.isNotEmpty()) {
@@ -99,6 +109,9 @@ object RoutingRulePreview {
                 },
             )
         }
+    }
+
+    private fun MutableList<Pair<String, Verdict>>.addDomainConditions(sources: RoutingGroupSources, domain: String) {
         if (sources.domains.isNotEmpty()) add("домен" to verdict(domain in sources.domains))
         if (sources.domainSuffixes.isNotEmpty()) {
             add("суффикс" to verdict(sources.domainSuffixes.any { domain == it || domain.endsWith(".$it") }))
@@ -107,6 +120,9 @@ object RoutingRulePreview {
             add("ключевое слово" to verdict(sources.domainKeywords.any { it in domain }))
         }
         if (sources.domainRegexes.isNotEmpty()) add("регулярное выражение" to Verdict.UNKNOWN)
+    }
+
+    private fun MutableList<Pair<String, Verdict>>.addContextConditions(sources: RoutingGroupSources) {
         if (sources.ipCidrs.isNotEmpty()) add("IP-адрес" to Verdict.UNKNOWN)
         if (sources.ports.isNotEmpty() || sources.portRanges.isNotEmpty()) add("порт" to Verdict.UNKNOWN)
         if (sources.networks.isNotEmpty()) add("сеть TCP/UDP" to Verdict.UNKNOWN)
