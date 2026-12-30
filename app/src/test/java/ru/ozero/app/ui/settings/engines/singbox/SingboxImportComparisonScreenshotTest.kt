@@ -241,6 +241,7 @@ class SingboxImportComparisonScreenshotTest {
     @OptIn(ExperimentalComposeUiApi::class)
     private fun finishDialogLayout(label: String) {
         compose.runOnUiThread {
+            drainReadyDialogTasks(label)
             val dialog = requireNotNull(ShadowDialog.getLatestDialog())
             val window = requireNotNull(dialog.window)
             val decor = window.decorView
