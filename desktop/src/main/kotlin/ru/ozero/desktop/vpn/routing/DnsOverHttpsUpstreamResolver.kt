@@ -237,22 +237,7 @@ internal object DnsMessage {
             "Secure upstream DNS response has an invalid size"
         }
         val reader = Reader(packet)
-        val id = reader.u16(0)
-        val flags = reader.u16(2)
-        require(
-            id == expectedId &&
-                (flags and QR_FLAG) != 0 &&
-                (flags and OPCODE_MASK) == 0 &&
-                (flags and TRUNCATED_FLAG) == 0
-        ) { "Secure upstream DNS response does not match the query" }
-        require((flags and RCODE_MASK) == 0) { "Secure upstream DNS returned a DNS error" }
-        val questionCount = reader.u16(4)
-        val answerCount = reader.u16(6)
-        val authorityCount = reader.u16(8)
-        val additionalCount = reader.u16(10)
-        require(questionCount == 1 && answerCount + authorityCount + additionalCount <= MAX_RECORDS) {
-            "Secure upstream DNS response has an invalid record count"
-        }
+        val (answerCount, totalRecords) = recordCounts(reader, expectedId)
 
         var offset = DNS_HEADER_SIZE
         val questionName = reader.name(offset)
@@ -270,7 +255,7 @@ internal object DnsMessage {
 
         val aliases = mutableMapOf<String, MutableSet<String>>()
         val addresses = mutableListOf<AddressRecord>()
-        repeat(answerCount + authorityCount + additionalCount) { index ->
+        repeat(totalRecords) { index ->
             val owner = reader.name(offset)
             offset = owner.nextOffset
             val type = reader.u16(offset)
@@ -301,18 +286,7 @@ internal object DnsMessage {
         }
         require(offset == packet.size) { "Secure upstream DNS response has trailing data" }
 
-        var current = questionName.value
-        val visited = mutableSetOf(current)
-        while (true) {
-            val targets = aliases[current] ?: break
-            require(targets.size == 1 && addresses.none { it.owner == current }) {
-                "Secure upstream DNS returned ambiguous alias records"
-            }
-            current = targets.single()
-            require(current.isNotEmpty() && visited.size <= MAX_CNAME_DEPTH && visited.add(current)) {
-                "Secure upstream DNS returned an invalid or excessive alias chain"
-            }
-        }
+        val current = resolveAlias(questionName.value, aliases, addresses)
 
         return addresses.asSequence()
             .filter { it.type == expectedType && it.owner == current }
@@ -325,6 +299,48 @@ internal object DnsMessage {
             }
             .distinctBy { it.hostAddress }
             .toList()
+    }
+
+    private fun recordCounts(reader: Reader, expectedId: Int): Pair<Int, Int> {
+        val id = reader.u16(0)
+        val flags = reader.u16(2)
+        require(
+            id == expectedId &&
+                (flags and QR_FLAG) != 0 &&
+                (flags and OPCODE_MASK) == 0 &&
+                (flags and TRUNCATED_FLAG) == 0
+        ) { "Secure upstream DNS response does not match the query" }
+        require((flags and RCODE_MASK) == 0) { "Secure upstream DNS returned a DNS error" }
+        val questionCount = reader.u16(4)
+        val answerCount = reader.u16(6)
+        val authorityCount = reader.u16(8)
+        val additionalCount = reader.u16(10)
+        require(questionCount == 1 && answerCount + authorityCount + additionalCount <= MAX_RECORDS) {
+            "Secure upstream DNS response has an invalid record count"
+        }
+
+        return answerCount to (answerCount + authorityCount + additionalCount)
+    }
+
+    private fun resolveAlias(
+        questionName: String,
+        aliases: Map<String, Set<String>>,
+        addresses: List<AddressRecord>,
+    ): String {
+        var current = questionName
+        val visited = mutableSetOf(current)
+        while (true) {
+            val targets = aliases[current] ?: break
+            require(targets.size == 1 && addresses.none { it.owner == current }) {
+                "Secure upstream DNS returned ambiguous alias records"
+            }
+            current = targets.single()
+            require(current.isNotEmpty() && visited.size <= MAX_CNAME_DEPTH && visited.add(current)) {
+                "Secure upstream DNS returned an invalid or excessive alias chain"
+            }
+        }
+
+        return current
     }
 
     private fun normalizeName(name: String): String = name.removeSuffix(".").lowercase(Locale.ROOT)

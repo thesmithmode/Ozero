@@ -79,19 +79,7 @@ object DesktopWarpRoutePlanFactory {
                 "WARP egress targets require complete peer routes for IPv4 or IPv6"
             }
         }
-        val routes = if (egressOnly) {
-            emptyList()
-        } else if (bypassLan && !linux) {
-            // Complete peer coverage was checked before substituting the public-unicast routes.
-            DesktopLanRoutePolicy.tunnelRoutes(configuredRoutes.any { ':' in it })
-        } else if (bypassLan) {
-            val ipv4Full = configuredRoutes.containsAll(listOf("0.0.0.0/1", "128.0.0.0/1"))
-            val ipv6Full = configuredRoutes.containsAll(listOf("::/1", "8000::/1"))
-            require(ipv4Full) { "LAN bypass requires a WARP profile with a full IPv4 route." }
-            DesktopLanRoutePolicy.tunnelRoutes(ipv6Full)
-        } else {
-            configuredRoutes
-        }
+        val routes = tunnelRoutes(configuredRoutes, linux, bypassLan, egressOnly)
         require(routes.isNotEmpty() || egressOnly) { "The WARP profile has no allowed routes." }
 
         // Match the 14-character Wintun alias limit enforced by the Windows route backend.
@@ -119,6 +107,27 @@ object DesktopWarpRoutePlanFactory {
             },
             peerEndpointCandidates = peerCandidates(linux, peerHost, peerPort, bypassRoutes),
         )
+    }
+
+    private fun tunnelRoutes(
+        configuredRoutes: List<String>,
+        linux: Boolean,
+        bypassLan: Boolean,
+        egressOnly: Boolean,
+    ): List<String> {
+        return if (egressOnly) {
+            emptyList()
+        } else if (bypassLan && !linux) {
+            // Complete peer coverage was checked before substituting the public-unicast routes.
+            DesktopLanRoutePolicy.tunnelRoutes(configuredRoutes.any { ':' in it })
+        } else if (bypassLan) {
+            val ipv4Full = configuredRoutes.containsAll(listOf("0.0.0.0/1", "128.0.0.0/1"))
+            val ipv6Full = configuredRoutes.containsAll(listOf("::/1", "8000::/1"))
+            require(ipv4Full) { "LAN bypass requires a WARP profile with a full IPv4 route." }
+            DesktopLanRoutePolicy.tunnelRoutes(ipv6Full)
+        } else {
+            configuredRoutes
+        }
     }
 
     private fun peerCandidates(linux: Boolean, host: String, port: Int, routes: List<String>): List<String> {
