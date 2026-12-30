@@ -309,6 +309,82 @@ internal class MainSingboxProbeActionsTest : MainDesktopActionFixture() {
         }
     }
 
+    @Test
+    fun `idle callback clears cleanup failure when retained process stops`() = assertIdleCleanup(null)
+
+    @Test
+    fun `idle callback preserves a newer error while cleaning up`() = assertIdleCleanup("new failure")
+
+    private fun assertIdleCleanup(newError: String?) = withRetainedProbe { runtime, blocker, controller ->
+        with(desktop) {
+            awaitUi { !singboxProbeRunning && singboxProbeCleanupPending }
+            SwingUtilities.invokeAndWait {
+                assertNotNull(singboxProbeError)
+                if (newError != null) singboxProbeError = newError
+                blocker.allowStop.set(true)
+                assertTrue(controller.retryCleanup())
+            }
+            awaitUi { !singboxProbeRunning && singboxProbeReservation == null }
+            SwingUtilities.invokeAndWait {
+                assertEquals(newError, singboxProbeError)
+                assertFalse(singboxProbeBlocksConnection)
+                assertFalse(Files.exists(runtime))
+            }
+        }
+    }
+
+    @Test
+    fun `cleanup before first finish clears only the stop failure`() {
+        val cleanedBeforeFinish = AtomicBoolean()
+        withRetainedProbe(onStarted = { blocker, controller ->
+            checkNotNull(desktop.singboxProbeJob).invokeOnCompletion {
+                val beforeFinish = !desktop.singboxProbeCleanupPending && desktop.singboxProbeError != null
+                blocker.allowStop.set(true)
+                cleanedBeforeFinish.set(beforeFinish && controller.retryCleanup())
+            }
+        }) { runtime, _, _ ->
+            with(desktop) {
+                awaitUi { !singboxProbeRunning && singboxProbeReservation == null }
+                SwingUtilities.invokeAndWait {
+                    assertTrue(cleanedBeforeFinish.get())
+                    assertNull(singboxProbeError)
+                    assertFalse(singboxProbeBlocksConnection)
+                    assertFalse(Files.exists(runtime))
+                }
+            }
+        }
+    }
+
+    private fun withRetainedProbe(
+        onStarted: (RetainedValidationProcess, DesktopSingboxServerProbe) -> Unit = { _, _ -> },
+        run: (java.nio.file.Path, RetainedValidationProcess, DesktopSingboxServerProbe) -> Unit,
+    ) {
+        val runtime = Files.createDirectory(home.resolve("idle-cleanup-runtime"))
+        val executable = Files.createFile(runtime.resolve("sing-box"))
+        if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+            assertTrue(executable.toFile().setExecutable(true))
+        }
+        val blocker = RetainedValidationProcess()
+        val controller = DesktopSingboxServerProbe(
+            extract = { BundledSingboxRuntime(executable, runtime) },
+            createProcess = { DesktopSingboxProcess(executable, processStarter = { blocker }) },
+        )
+        try {
+            with(desktop) {
+                SwingUtilities.invokeAndWait {
+                    ui = DesktopAppUiOverrides(singboxServerProbe = controller)
+                    subscriptionGroups = listOf(autoSubscription("valid.example"))
+                    startSingboxServerProbe()
+                    onStarted(blocker, controller)
+                }
+            }
+            run(runtime, blocker, controller)
+        } finally {
+            blocker.allowStop.set(true)
+            assertTrue(controller.stopAndClose())
+        }
+    }
+
     private class RetainedValidationProcess : Process() {
         val allowStop = AtomicBoolean()
         private val alive = AtomicBoolean(true)

@@ -92,6 +92,7 @@ private fun DesktopAppState.finishSingboxProbe(generation: Long, reservation: Au
     if (!singboxProbeCleanupPending) {
         reservation.close()
         singboxProbeReservation = null
+        singboxProbeErrorMessage.clearResource("desktop_operation_singbox_stop_failed")
     } else {
         singboxServerProbe.whenIdle {
             SwingUtilities.invokeLater { finishSingboxProbe(generation, reservation) }
@@ -123,7 +124,6 @@ internal fun DesktopAppState.stopSingboxServerProbe() {
             SwingUtilities.invokeLater {
                 if (generation == singboxProbeGeneration && singboxProbeReservation === reservation) {
                     finishSingboxProbe(generation, reservation)
-                    if (!singboxProbeCleanupPending) singboxProbeError = null
                 }
             }
         }
