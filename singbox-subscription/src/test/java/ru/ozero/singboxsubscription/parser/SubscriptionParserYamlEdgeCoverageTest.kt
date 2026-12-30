@@ -85,12 +85,7 @@ class SubscriptionParserYamlEdgeCoverageTest {
         assertEquals("mode=cfb,rounds=2", (result[3] as ShadowsocksBean).method)
     }
 
-    @Test
-    fun `clash parser covers yaml coercion bool aliases and transport direct fields`() {
-        assertTrue(ClashYamlParser.parse("proxies:\n  - plain-item\n  - 7\n").isEmpty())
-        assertTrue(ClashYamlParser.parse("proxies: []\n---\nscalar").isEmpty())
-
-        val yaml = """
+    private fun coercionAndTransportYaml(): String = """
             proxies:
               - name:
                   label: mapped-name
@@ -141,7 +136,11 @@ class SubscriptionParserYamlEdgeCoverageTest {
                 skip-cert-verify: yes
         """.trimIndent()
 
-        val result = ClashYamlParser.parse(yaml)
+    @Test
+    fun `clash parser covers yaml coercion bool aliases and transport direct fields`() {
+        assertTrue(ClashYamlParser.parse("proxies:\n  - plain-item\n  - 7\n").isEmpty())
+        assertTrue(ClashYamlParser.parse("proxies: []\n---\nscalar").isEmpty())
+        val result = ClashYamlParser.parse(coercionAndTransportYaml())
 
         assertEquals(5, result.size)
         val mappedName = result[0] as VLESSBean

@@ -169,9 +169,7 @@ class RawShareLinksParserEdgeTest {
         assertEquals("valid.example.com", result.single().serverAddress)
     }
 
-    @Test
-    fun `should parse valid sing-box outbounds and skip unknown type`() {
-        val json = """
+    private fun outboundVariantsJson(): String = """
             {
               "outbounds": [
                 "not-an-object",
@@ -238,7 +236,9 @@ class RawShareLinksParserEdgeTest {
             }
         """.trimIndent()
 
-        val result = RawShareLinksParser.parse(json)
+    @Test
+    fun `should parse valid sing-box outbounds and skip unknown type`() {
+        val result = RawShareLinksParser.parse(outboundVariantsJson())
 
         assertEquals(4, result.size)
         assertEquals("VLESSBean", result[0]::class.simpleName)
