@@ -200,7 +200,7 @@ private fun desktopEngineLinks(
         ) { onNavigate(SettingsDestination.Urnetwork) },
         warp = EngineSettingsLink(
             desktopString("settings_warp_title"),
-            "WARP · MASQUE",
+            desktopString("settings_warp_summary"),
         ) { onNavigate(SettingsDestination.Warp) },
         masque = null,
         fptn = EngineSettingsLink(

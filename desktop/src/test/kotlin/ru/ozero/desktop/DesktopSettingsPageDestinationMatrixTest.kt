@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -9,6 +10,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -17,6 +19,7 @@ import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.settings.DesktopStrings
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopSettingsPageDestinationMatrixTest {
@@ -24,8 +27,9 @@ class DesktopSettingsPageDestinationMatrixTest {
     fun `settings navigation rows dispatch every destination`() = runComposeUiTest {
         val destinations = mutableStateListOf<SettingsDestination>()
         val settingsScrollState = LazyListState()
+        val language = mutableStateOf("ru")
         setContent {
-            OzeroDesktopTheme {
+            OzeroDesktopTheme(languageTag = language.value) {
                 SettingsPage(
                     scrollState = settingsScrollState,
                     appearance = DesktopSettingsAppearance(),
@@ -44,6 +48,16 @@ class DesktopSettingsPageDestinationMatrixTest {
             }
         }
 
+        val warpRow = scrollToTarget(
+            settingsScrollState,
+            DesktopSettingsNavTestTags.SCROLL_CONTAINER,
+            onNodeWithTag("settings_warp_row"),
+        )
+        DesktopStrings.SUPPORTED_TAGS.filter(String::isNotEmpty).forEach { tag ->
+            runOnIdle { language.value = tag }
+            warpRow.assert(hasText(DesktopStrings.getExact("settings_warp_summary", tag)))
+        }
+        runOnIdle { language.value = "ru" }
         onNodeWithText("Цепочка sing-box").assertDoesNotExist()
         scrollToTarget(
             settingsScrollState,
