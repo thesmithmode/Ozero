@@ -642,11 +642,11 @@ private fun rememberGfVpnBrowser(
 ): (() -> Unit)? {
     if (actions.onLoadCyberportalPacks == null) return null
     val packs = catalog.packs.filterNot { it.url in settings.subscriptionUrls }
-    var open by remember(catalog.packs) { mutableStateOf(packs.isNotEmpty()) }
-    if (open && enabled && packs.isNotEmpty()) {
+    var pickerOpen by remember(catalog.packs) { mutableStateOf(packs.isNotEmpty()) }
+    if (pickerOpen && enabled && packs.isNotEmpty()) {
         GfVpnCyberportalPicker(
             packs = packs,
-            dismiss = { open = false },
+            dismiss = { pickerOpen = false },
             quickStart = actions.onQuickStart.takeIf { runtimeSupported && settings.allowsQuickStart() },
             onSelectPack = { pack ->
                 val retained = settings.withEditedSources(
@@ -656,7 +656,7 @@ private fun rememberGfVpnBrowser(
             },
         )
     }
-    return { if (packs.isEmpty()) requestConsent() else open = true }
+    return { if (packs.isEmpty()) requestConsent() else pickerOpen = true }
 }
 
 @Composable

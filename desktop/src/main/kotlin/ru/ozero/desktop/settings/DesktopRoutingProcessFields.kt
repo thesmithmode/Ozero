@@ -52,12 +52,12 @@ private fun ProcessPicker(
     runningProcesses: () -> List<DesktopRunningProcess>,
     onDraftChange: (DesktopRoutingGroupDraft) -> Unit,
 ) {
-    var open by remember(draft.original.id) { mutableStateOf(false) }
+    var pickerOpen by remember(draft.original.id) { mutableStateOf(false) }
     var processes by remember(draft.original.id) { mutableStateOf<List<DesktopRunningProcess>?>(null) }
     var failed by remember(draft.original.id) { mutableStateOf(false) }
     var processQuery by remember(draft.original.id) { mutableStateOf("") }
-    LaunchedEffect(draft.original.id, open) {
-        if (open) {
+    LaunchedEffect(draft.original.id, pickerOpen) {
+        if (pickerOpen) {
             try {
                 processes = runInterruptible(Dispatchers.IO) { runningProcesses() }
             } catch (cancelled: CancellationException) {
@@ -71,11 +71,11 @@ private fun ProcessPicker(
     TextButton(onClick = {
         processes = null
         failed = false
-        open = !open
+        pickerOpen = !pickerOpen
     }) {
-        Text(desktopString(if (open) "desktop_process_hide" else "desktop_process_pick"))
+        Text(desktopString(if (pickerOpen) "desktop_process_hide" else "desktop_process_pick"))
     }
-    if (open && processes == null) {
+    if (pickerOpen && processes == null) {
         Text(desktopString(if (failed) "desktop_process_load_failed" else "a11y_loading"))
     }
     processes?.let { list ->
