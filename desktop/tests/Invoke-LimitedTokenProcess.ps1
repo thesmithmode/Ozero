@@ -70,6 +70,7 @@ namespace Ozero.Ci
 
                 String parentSid = ReadUserSid(parentToken);
                 Int32 parentSession = ReadSessionId(parentToken);
+                RecordStage("package:pipe-runner-token-dacl-" + ReadDefaultDaclCategory(parentToken));
                 UInt32 activeSession = WTSGetActiveConsoleSessionId();
                 if (activeSession == 0xFFFFFFFF || parentSession < 0 || (UInt32)parentSession != activeSession)
                 {
@@ -91,6 +92,7 @@ namespace Ozero.Ci
                 }
 
                 VerifyLimitedToken(restrictedToken, parentSid, parentSession, "restricted runner token");
+                RecordStage("package:pipe-restricted-token-dacl-" + ReadDefaultDaclCategory(restrictedToken));
 
                 STARTUPINFO startupInfo = new STARTUPINFO();
                 startupInfo.cb = Marshal.SizeOf(typeof(STARTUPINFO));

@@ -111,7 +111,7 @@ function Get-SafeSmokeStages {
         'hev-upstream-dns-response-sent'
     )
     $packagePatterns = @(
-        '^pipe-early-token-dacl-(user-allow-present|user-allow-absent|null|unavailable)$',
+        '^pipe-(early|runner|restricted)-token-dacl-(user-allow-present|user-allow-absent|null|unavailable)$',
         '^pipe-(early|late)-(inherited|noninherited)-pipe-probe-(ok|access-denied|other-error|invalid-handles|close-failed|unavailable)$',
         '^warp-rollback-phase-(profile-and-route-plan|initial-route-snapshot|start-and-inject-failure|active-lease-route-snapshot|stop-failed-start-lease|stopped-state-check|restored-route-snapshot|tunnel-service-absence|final-cleanup-failed)$',
         '^warp-rollback-failure-(NONE|ROUTE_CONFIGURATION|SECURITY|ILLEGAL_ARGUMENT|ILLEGAL_STATE|IO|UNSUPPORTED|NATIVE_LINKAGE|OTHER)$',
@@ -170,8 +170,8 @@ function Get-SafeSmokeStages {
         if ($null -ne $safeStage) {
             if ($safeStage -cmatch '^package:pipe-early-(inherited|noninherited)-pipe-probe-(ok|access-denied|other-error|invalid-handles|close-failed|unavailable)$') {
                 $earlyPipeStages[$Matches[1]] = $safeStage
-            } elseif ($safeStage -cmatch '^package:pipe-early-token-dacl-(user-allow-present|user-allow-absent|null|unavailable)$') {
-                $earlyPipeStages['token-dacl'] = $safeStage
+            } elseif ($safeStage -cmatch '^package:pipe-(early|runner|restricted)-token-dacl-(user-allow-present|user-allow-absent|null|unavailable)$') {
+                $earlyPipeStages["$($Matches[1])-token-dacl"] = $safeStage
             } else {
                 $safeStages.Add($safeStage)
                 if ($safeStages.Count -gt 40) { $safeStages.RemoveAt(0) }

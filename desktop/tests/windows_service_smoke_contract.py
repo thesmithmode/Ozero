@@ -348,9 +348,12 @@ if ([Ozero.Ci.RestrictedTokenProcess]::DescribeDefaultDacl($null, $userSid) -cne
                 "package:pipe-early-inherited-pipe-probe-access-denied",
                 "package:pipe-early-noninherited-pipe-probe-ok",
                 "package:pipe-early-token-dacl-user-allow-absent",
+                "package:pipe-runner-token-dacl-user-allow-present",
+                "package:pipe-restricted-token-dacl-user-allow-absent",
                 *(["package:hev-started"] * 50),
                 "package:pipe-late-inherited-pipe-probe-access-denied",
                 "package:pipe-early-token-dacl-user-allow-absent-private-secret",
+                "package:pipe-runner-token-dacl-user-allow-present-private-secret",
             ]), encoding="utf-8")
             path = str(fixture).replace("'", "''")
             result = subprocess.run(
@@ -362,6 +365,8 @@ if ([Ozero.Ci.RestrictedTokenProcess]::DescribeDefaultDacl($null, $userSid) -cne
         self.assertIn("package:pipe-early-inherited-pipe-probe-access-denied", result.stdout)
         self.assertIn("package:pipe-early-noninherited-pipe-probe-ok", result.stdout)
         self.assertIn("package:pipe-early-token-dacl-user-allow-absent", result.stdout)
+        self.assertIn("package:pipe-runner-token-dacl-user-allow-present", result.stdout)
+        self.assertIn("package:pipe-restricted-token-dacl-user-allow-absent", result.stdout)
         self.assertNotIn("private-secret", result.stdout)
         self.assertIn("package:pipe-late-inherited-pipe-probe-access-denied", result.stdout)
 
