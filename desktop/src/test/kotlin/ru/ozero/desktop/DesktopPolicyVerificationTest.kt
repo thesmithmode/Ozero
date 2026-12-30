@@ -270,7 +270,9 @@ internal class DesktopPolicyVerificationTest : MainOrchestrationFixture() {
             val cleanupResult = CompletableDeferred<Result<Boolean>>()
             val pending = async {
                 finalizeDesktopPolicyStart(
-                    runtime, "singbox", DesktopPolicyProbe {
+                    runtime,
+                    "singbox",
+                    DesktopPolicyProbe {
                         probing.complete(Unit)
                         awaitCancellation()
                     },

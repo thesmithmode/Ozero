@@ -155,12 +155,8 @@ object RoutingConfigSingboxCompiler {
         // FakeIP is restored to a domain before routing. Resolve it before IP predicates
         // (including IP rule-sets) so those predicates can inspect real addresses.
         val hasIpSelectors = hasIpSelectors(compiledGroups, ruleSetKinds)
-        val needsIpResolution =
-            !environment.android &&
-                (
-                    (config.privateDirect && environment.directAllowed) ||
-                        hasIpSelectors
-                )
+        val needsIpResolution = !environment.android &&
+            ((config.privateDirect && environment.directAllowed) || hasIpSelectors)
         if (bridgeUsed || needsIpResolution) {
             require(
                 environment.resolveServerTag != null &&

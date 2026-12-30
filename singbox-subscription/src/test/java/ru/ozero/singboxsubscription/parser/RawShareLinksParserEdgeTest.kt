@@ -169,7 +169,8 @@ class RawShareLinksParserEdgeTest {
         assertEquals("valid.example.com", result.single().serverAddress)
     }
 
-    private fun outboundVariantsJson(): String = """
+    private fun outboundVariantsJson(): String {
+        return """
             {
               "outbounds": [
                 "not-an-object",
@@ -234,7 +235,8 @@ class RawShareLinksParserEdgeTest {
                 }
               ]
             }
-            """.trimIndent()
+        """.trimIndent()
+    }
 
     @Test
     fun `should parse valid sing-box outbounds and skip unknown type`() {
