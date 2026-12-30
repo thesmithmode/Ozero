@@ -7,6 +7,20 @@ import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 
 internal class DesktopSingboxAutomaticRetryTest {
     @Test
+    fun `route conflict and denied authorization preserve the failure without trying another candidate`() {
+        for (code in listOf("ROUTE_CONFLICT", "POLKIT_CANCELLED")) {
+            val failure = DesktopEngineStartOutcome.Failed(true, "failure for $code", errorCode = code)
+            val attempted = mutableListOf<Int>()
+            val result = startSingboxAutomaticCandidates(listOf(1, 2), { false }) { candidate ->
+                attempted += candidate
+                CompletableFuture.completedFuture(if (candidate == 1) failure else DesktopEngineStartOutcome.Started)
+            }.join()
+            assertEquals(failure, result)
+            assertEquals(listOf(1), attempted)
+        }
+    }
+
+    @Test
     fun `clean failure tries the next candidate in order`() {
         val attempted = mutableListOf<Int>()
         val result = startSingboxAutomaticCandidates(listOf(1, 2), { false }) { candidate ->

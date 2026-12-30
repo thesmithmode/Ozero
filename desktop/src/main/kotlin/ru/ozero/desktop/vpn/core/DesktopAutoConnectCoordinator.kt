@@ -308,11 +308,6 @@ internal class DesktopAutoConnectCoordinator(
         return EngineDecision.Finished(Result.Cancelled)
     }
 
-    private fun isRetryableFailure(outcome: DesktopEngineStartOutcome): Boolean =
-        outcome is DesktopEngineStartOutcome.Failed &&
-            outcome.cleanupComplete &&
-            outcome.errorCode !in NON_RETRYABLE_START_ERROR_CODES
-
     private fun handleEngineOutcome(
         attempt: Attempt,
         engineId: String,
@@ -418,6 +413,11 @@ internal class DesktopAutoConnectCoordinator(
     }
 
     companion object {
+        internal fun isRetryableFailure(outcome: DesktopEngineStartOutcome): Boolean =
+            outcome is DesktopEngineStartOutcome.Failed &&
+                outcome.cleanupComplete &&
+                outcome.errorCode !in NON_RETRYABLE_START_ERROR_CODES
+
         fun noEligibleEngineMessage(
             priority: List<String>,
             manualEngineId: String?,

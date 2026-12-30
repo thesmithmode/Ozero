@@ -4,6 +4,7 @@ import java.util.concurrent.CompletableFuture
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.engines.singbox.DesktopSingboxAutomaticTarget
 import ru.ozero.desktop.settings.DesktopStrings
+import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 
 internal fun DesktopAppState.automaticXhttpPreflightPlan() = singboxAutomaticPlan(order = { candidates, _ ->
@@ -129,7 +130,7 @@ internal fun <T> startSingboxAutomaticCandidates(
                     CompletableFuture.completedFuture(result)
                 cancelled() -> CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
                 result is DesktopEngineStartOutcome.Failed &&
-                    result.cleanupComplete &&
+                    DesktopAutoConnectCoordinator.isRetryableFailure(result) &&
                     result.reason == null &&
                     mayRetry() &&
                     index + 1 < candidates.size -> attempt(index + 1)
