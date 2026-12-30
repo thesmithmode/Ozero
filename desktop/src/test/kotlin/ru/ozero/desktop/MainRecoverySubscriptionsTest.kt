@@ -14,6 +14,7 @@ import com.sun.net.httpserver.HttpServer
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.util.Base64
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -37,6 +38,7 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
     private val store by lazy { DesktopSubscriptionStore() }
     private val preferences by lazy { DesktopPreferencesStore() }
     private val requests = AtomicInteger()
+    private val requestHeaders = CopyOnWriteArrayList<Pair<String, String>>()
     private val entered = CountDownLatch(1)
     private val release = CountDownLatch(1)
     private val responseAttempted = CountDownLatch(1)
@@ -51,6 +53,7 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
         server.createContext("/") { exchange ->
             exchange.use {
                 requests.incrementAndGet()
+                requestHeaders += exchange.requestURI.path to exchange.requestHeaders.getFirst("Cache-Control").orEmpty()
                 if (exchange.requestURI.path == "/wait") {
                     entered.countDown()
                     check(release.await(30, TimeUnit.SECONDS))
@@ -112,7 +115,9 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
             assertEquals(second.profiles, failed.profiles)
             assertEquals("http", failed.lastRefreshErrorCode)
             assertEquals(if (retain) before else before.copy(singboxSelectionId = null), preferences.load())
-            assertEquals(4, requests.get())
+            assertEquals(6, requests.get())
+            assertEquals(listOf("", "no-cache", "", "no-cache"), requestHeaders.filter { it.first == "/fresh" }.map { it.second })
+            assertEquals(listOf("", ""), requestHeaders.filter { it.first == "/fail" }.map { it.second })
         }
     }
 
@@ -194,7 +199,9 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
             profileAction(fresh, fresh.profiles.single(), "Replacement").assertExists()
             assertEquals(unrelated, store.load().last())
             assertEquals(before.copy(singboxSelectionId = null), preferences.load())
-            assertEquals(2, requests.get())
+            assertEquals(4, requests.get())
+            assertEquals(listOf("", "no-cache", "", "no-cache"), requestHeaders.map { it.second })
+            assertTrue(requestHeaders.all { it.first == "/fresh" })
         }
     }
 
@@ -235,7 +242,9 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
             profileAction(fresh, fresh.profiles.single(), "Replacement").assertExists()
             assertTrue(fresh.allowInsecureTls)
             assertNull(fresh.lastRefreshErrorCode)
-            assertEquals(1, requests.get())
+            assertEquals(2, requests.get())
+            assertEquals(listOf("", "no-cache"), requestHeaders.map { it.second })
+            assertTrue(requestHeaders.all { it.first == "/fresh" })
             openGroupDetails(fresh)
             onNodeWithText(review).assertDoesNotExist()
             click("Отмена")

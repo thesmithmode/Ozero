@@ -129,6 +129,7 @@ internal class MainSubscriptionPinnedSelectionRefreshTest : MainSubscriptionRefr
             assertEquals(server.id, selectedSubscriptionProfileId)
             assertEquals(saved, preferencesStore.load())
             assertEquals(listOf(source.url, source.url), requests.toList())
+            assertEquals(listOf("", ""), requestCacheControls.toList())
         }
     }
 }
