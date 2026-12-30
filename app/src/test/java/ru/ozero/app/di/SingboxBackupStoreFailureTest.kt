@@ -16,6 +16,7 @@ import ru.ozero.app.ui.settings.engines.singbox.SingboxProbeService
 import ru.ozero.corebackup.BackupSingbox
 import ru.ozero.singboxfmt.KryoSerializer
 import ru.ozero.singboxfmt.ShadowsocksBean
+import ru.ozero.singboxfmt.TrojanBean
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.SubscriptionGroup
@@ -24,6 +25,40 @@ import java.io.IOException
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class)
 class SingboxBackupStoreFailureTest : SingboxBackupStoreTestFixture() {
+    @Test
+    fun legacyGroupsWithoutIdsKeepSelectedProfileAndChain() = runBlocking {
+        val source = database()
+        val firstGroup = source.subscriptionGroupDao().insert(SubscriptionGroup(name = "First"))
+        val secondGroup = source.subscriptionGroupDao().insert(SubscriptionGroup(name = "Second"))
+        val first = source.proxyProfileDao().insert(row(firstGroup, "First profile"))
+        val second = source.proxyProfileDao().insert(row(secondGroup, "Selected profile"))
+        source.proxyChainDao().replace(listOf(second, first))
+        val sourcePrefs = Prefs()
+        sourcePrefs.edit { it[SingboxProbeService.SELECTED_PROFILE_KEY] = second }
+        val archive = JSONObject(requireNotNull(SingboxBackupStore(source, sourcePrefs, context).export()).json)
+        val groups = archive.getJSONArray("groups")
+        for (index in 0 until groups.length()) groups.getJSONObject(index).remove("id")
+
+        val target = database()
+        val oldGroup = target.subscriptionGroupDao().insert(SubscriptionGroup(id = 100, name = "Old"))
+        target.proxyProfileDao().insert(row(oldGroup, "Old profile").copy(id = 100))
+        val prefs = Prefs()
+        SingboxBackupStore(target, prefs, context).restore(BackupSingbox(archive.toString()))
+
+        val restoredGroups = target.subscriptionGroupDao().getAll()
+        val restoredFirst = target.proxyProfileDao()
+            .getByGroupId(restoredGroups.single { it.name == "First" }.id).single()
+        val restoredSecond = target.proxyProfileDao()
+            .getByGroupId(restoredGroups.single { it.name == "Second" }.id).single()
+        assertEquals(setOf("First", "Second"), restoredGroups.map { it.name }.toSet())
+        assertEquals("First profile", restoredFirst.name)
+        assertEquals("Selected profile", restoredSecond.name)
+        assertEquals("synthetic-fixture", KryoSerializer.deserialize<TrojanBean>(restoredSecond.beanBlob).password)
+        assertEquals(listOf(restoredSecond.id, restoredFirst.id), target.proxyChainDao().getAll().map { it.profileId })
+        assertEquals(restoredSecond.id, prefs.data.first()[SingboxProbeService.SELECTED_PROFILE_KEY])
+        assertTrue(restoredSecond.beanBlob.contentEquals(prefs.data.first()[SingboxProbeService.BEAN_KEY]))
+    }
+
     @Test
     fun partialProfileWriteRollsBackDatabaseAndLeavesSelectionIntact() = runBlocking {
         val source = database()
