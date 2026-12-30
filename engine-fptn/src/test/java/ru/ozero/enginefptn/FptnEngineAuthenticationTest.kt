@@ -1,6 +1,5 @@
 package ru.ozero.enginefptn
 
-import io.mockk.every
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs

@@ -172,5 +172,4 @@ class FptnEngineTest : FptnEngineTestFixture() {
         val failure = assertIs<StartResult.Failure>(result)
         assertEquals(FptnEngine.FPTN_NO_SERVER_AVAILABLE, failure.reason)
     }
-
 }

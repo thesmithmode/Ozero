@@ -19,8 +19,10 @@ class ByeDpiUiArgsBuilderTest {
             tcpFastOpen = true, dropSack = true, desyncUdp = true, udpFakeCount = 3,
         )
         assertEquals(
-            listOf("-c12", "-b34", "-Kt,h", "-g5", "-N", "-f7+h", "-t8", "-nexample.com", "-O-2",
-                "-Mh,d,r", "-r9+s", "-F", "-Y", "-An", "-Ku", "-a3", "-An"),
+            listOf(
+                "-c12", "-b34", "-Kt,h", "-g5", "-N", "-f7+h", "-t8", "-nexample.com", "-O-2",
+                "-Mh,d,r", "-r9+s", "-F", "-Y", "-An", "-Ku", "-a3", "-An",
+            ),
             ByeDpiUiArgsBuilder.buildArgsOnly(settings),
         )
     }

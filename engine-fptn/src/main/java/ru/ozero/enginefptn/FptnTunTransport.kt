@@ -19,6 +19,7 @@ import ru.ozero.enginescore.EngineStats
 import ru.ozero.enginescore.PersistentLoggers
 import ru.ozero.enginescore.TunAttachResult
 import ru.ozero.enginescore.VpnSocketProtectorHolder
+import java.io.InputStream
 
 /** Owns the native client and TUN streams. Mutations are serialized by FptnEngine. */
 internal class FptnTunTransport(
@@ -151,19 +152,23 @@ internal class FptnTunTransport(
         tun.input.use { fis ->
             val buf = ByteArray(65535)
             try {
-                while (isActive) {
-                    val n = fis.read(buf)
-                    if (n < 0) break
-                    if (n > 0 && isActive && _nativeHandle == handle) {
-                        wsClient.nativeSend(handle, buf.copyOf(n), n.toLong())
-                    }
-                }
+                forwardTunPackets(fis, buf, handle)
             } catch (e: Exception) {
                 if (isActive && _nativeHandle == handle) {
                     PersistentLoggers.error(TAG, "TUN read loop terminated: ${e.javaClass.simpleName}")
                 } else {
                     Log.d(TAG, "TUN read loop stopped: ${e.javaClass.simpleName}")
                 }
+            }
+        }
+    }
+
+    private fun CoroutineScope.forwardTunPackets(input: InputStream, buffer: ByteArray, handle: Long) {
+        while (isActive) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            if (n > 0 && isActive && _nativeHandle == handle) {
+                wsClient.nativeSend(handle, buffer.copyOf(n), n.toLong())
             }
         }
     }

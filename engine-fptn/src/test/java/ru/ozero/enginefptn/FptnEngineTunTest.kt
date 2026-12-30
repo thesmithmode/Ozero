@@ -337,5 +337,4 @@ class FptnEngineTunTest : FptnEngineTestFixture() {
         assertIs<StartResult.Success>(engine.start(config, Upstream.None))
         assertEquals(listOf(11L, 11L, 11L, 11L), ws.destroyedHandles)
     }
-
 }

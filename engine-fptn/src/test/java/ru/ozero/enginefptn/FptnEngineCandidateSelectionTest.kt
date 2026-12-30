@@ -1,7 +1,5 @@
 package ru.ozero.enginefptn
 
-import io.mockk.every
-import kotlinx.coroutines.flow.first
 import org.junit.jupiter.api.Test
 import ru.ozero.enginescore.EngineConfig
 import java.io.ByteArrayInputStream

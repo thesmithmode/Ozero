@@ -1,6 +1,5 @@
 package ru.ozero.enginefptn
 
-import kotlinx.coroutines.CancellationException
 import org.junit.jupiter.api.Test
 import ru.ozero.enginescore.ExitNodeStrategy
 import java.io.File
