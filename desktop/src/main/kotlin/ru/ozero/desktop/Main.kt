@@ -755,7 +755,7 @@ private fun DesktopAppState.DesktopSession() {
 }
 
 @Composable
-internal fun DesktopAppState.MonitorDesktopConnections() {
+internal fun DesktopAppState.MonitorDesktopConnections(publishProxySnapshot: () -> Boolean = { true }) {
     MonitorDesktopBackgroundTasks()
     LaunchedEffect(connectionMonitor) {
         val warpNetworkObserver = DesktopWarpNetworkObserver(
@@ -819,7 +819,7 @@ internal fun DesktopAppState.MonitorDesktopConnections() {
             manualProxySnapshot = manualProxyOwner.snapshot()
             connectionSnapshot = tick.snapshots.singbox
             warpConnectionSnapshot = tick.snapshots.warp
-            proxyConnectionSnapshot = tick.snapshots.proxy
+            if (publishProxySnapshot()) proxyConnectionSnapshot = tick.snapshots.proxy
             byeDpiState = tick.snapshots.byeDpiState
             byeDpiFailure = tick.snapshots.byeDpiFailure
             fptnSnapshot = tick.snapshots.fptn

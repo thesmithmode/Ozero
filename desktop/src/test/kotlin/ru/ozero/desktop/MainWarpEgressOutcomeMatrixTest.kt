@@ -15,6 +15,8 @@ import androidx.compose.ui.test.runComposeUiTest
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
@@ -315,7 +317,7 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
         DesktopWarpProfileStore().save(listOf(slot))
         policy.saveConfig(policy.loadConfig().copy(privateDirect = true))
         DesktopAppTestFixture(home, policy, warpConnection = connection, policyRuntime = runtime).use { fixture ->
-            // Render before the next connection monitor tick publishes the policy owner.
+            val publishProxy = AtomicBoolean(false)
             val state = fixture.contentState().apply {
                 warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)
                 userPreferences = userPreferences.copy(
@@ -331,7 +333,7 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
                 mainClock.autoAdvance = false
                 setContent {
                     state.coroutineScope = rememberCoroutineScope()
-                    state.MonitorDesktopConnections()
+                    state.MonitorDesktopConnections { publishProxy.get() }
                     state.DesktopAppContent()
                 }
                 settle()
@@ -360,6 +362,7 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
                 }
                 click(onNodeWithContentDescription("Отключить VPN"))
                 assertNull(runtime.currentPolicySession)
+                publishProxy.set(true)
                 awaitState { runtime.snapshot().state == DesktopVpnController.State.STOPPED }
                 awaitState { connection.snapshot().state == DesktopWarpConnection.State.STOPPED }
                 assertEquals(DesktopWarpConnection.State.STOPPED, connection.snapshot().state)
@@ -392,9 +395,10 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
                 assertFalse(fixture.logStore.readRecent().any { "Доступ в интернет проверен." in it })
                 return@withWarp
             }
-            awaitMessage(
-                "Подключение было остановлено до завершения запуска. Проверьте журнал и повторите подключение.",
-            )
+            val reason = "Подключение было остановлено до завершения запуска. Проверьте журнал и повторите подключение."
+            awaitState { !appState.autoConnectPending && appState.profileError == "Не удалось подключиться: $reason" }
+            awaitMessage("Ошибка")
+            onNodeWithText("Ошибка").assertIsDisplayed()
             assertEquals(DesktopWarpConnection.State.STOPPED, connection.snapshot().state)
             assertNull(runtime.currentPolicySession)
             assertTrue(fixture.logStore.readRecent().any { "Active VPN session verification failed" in it })
@@ -410,7 +414,16 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
         withWarp { fixture ->
             click(onNodeWithContentDescription("Подключить VPN"))
             val reason = "Протокол не запустился: состояние сеанса изменилось."
-            awaitState { !appState.autoConnectPending && appState.profileError == reason }
+            try {
+                awaitState { !appState.autoConnectPending && appState.profileError == reason }
+            } catch (failure: TimeoutException) {
+                throw AssertionError(
+                    "pending=${appState.autoConnectPending}, errorPresent=${appState.profileError != null}, " +
+                        "matchesExpected=${appState.profileError == reason}, " +
+                        "warp=${connection.snapshot().state}, policy=${runtime.snapshot().state}",
+                    failure,
+                )
+            }
             awaitState { fixture.logStore.readRecent().any { reason in it } }
             awaitMessage("Ошибка")
             onNodeWithText("Ошибка").assertIsDisplayed()
