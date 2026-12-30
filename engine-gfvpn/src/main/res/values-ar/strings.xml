@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gfvpn_verification_channel">التحقق من gfVPN</string>
+    <string name="gfvpn_verification_notification_title">يتطلب gfVPN التحقق</string>
+    <string name="gfvpn_verification_notification_body">افتح Ozero لإكمال التحقق اليدوي.</string>
+</resources>

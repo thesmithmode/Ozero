@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gfvpn_verification_channel">Vérification de gfVPN</string>
+    <string name="gfvpn_verification_notification_title">gfVPN nécessite une vérification</string>
+    <string name="gfvpn_verification_notification_body">Ouvrez Ozero pour terminer la vérification manuelle.</string>
+</resources>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gfvpn_verification_channel">gfVPN の確認</string>
+    <string name="gfvpn_verification_notification_title">gfVPN の確認が必要です</string>
+    <string name="gfvpn_verification_notification_body">Ozero を開いて手動確認を完了してください。</string>
+</resources>
