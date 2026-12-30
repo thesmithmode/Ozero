@@ -215,6 +215,32 @@ class UrnetworkDesktopSdkSessionTest {
     }
 
     @Test
+    fun `failed provide disable allows route cleanup and retains SDK ownership until retry`() {
+        val calls = mutableListOf<String>()
+        val failure = IllegalStateException("provide disable")
+        val api = nativeApi(calls) { name, args ->
+            if (name == "urnet_ozero_set_providing") {
+                assertEquals(listOf<Any>(3L, 0.toByte()), args.toList())
+                throw failure
+            }
+            null
+        }
+        val bridge = UrnetworkPacketTunnelBridge(TestTunnel(), TestPacketPort())
+        var sdkCloses = 0
+        val session = newSession(
+            api, bootstrap(), bridge, calls, bridge.start(), sdkLease = AutoCloseable { sdkCloses++ },
+        )
+
+        assertSame(failure, assertThrows(IllegalStateException::class.java) { session.close() }.cause)
+        assertEquals(listOf("urnet_free_memory", "route.close"), calls.takeLast(2))
+        assertEquals(0, sdkCloses)
+
+        session.close()
+        assertEquals(1, sdkCloses)
+        assertEquals(1, calls.count { it == "route.close" })
+    }
+
+    @Test
     fun `ready session closes native handles before releasing route lease and is idempotent`() {
         val calls = mutableListOf<String>()
         val api = nativeApi(calls)

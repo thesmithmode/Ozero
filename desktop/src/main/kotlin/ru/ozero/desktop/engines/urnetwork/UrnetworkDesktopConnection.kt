@@ -104,12 +104,11 @@ internal class UrnetworkDesktopConnection(
         try {
             check(started.isReady()) { "URnetwork packet bridge is not ready" }
         } catch (failure: Throwable) {
-            try {
-                cleanupAfterCancellation { started.close() }
-            } catch (cleanupFailure: Throwable) {
-                session = started
-                if (cleanupFailure !== failure) failure.addSuppressed(cleanupFailure)
-            }
+            runCatching { cleanupAfterCancellation { started.close() } }
+                .onFailure { cleanupFailure ->
+                    session = started
+                    if (cleanupFailure !== failure) failure.addSuppressed(cleanupFailure)
+                }
             throw failure
         }
     }
@@ -205,14 +204,7 @@ internal class UrnetworkDesktopConnection(
     fun snapshot(): Snapshot {
         val egress = egressTarget
         val active = session
-        val targetState = when (egress?.currentState) {
-            UrnetworkDesktopEgressTarget.State.PREPARED,
-            UrnetworkDesktopEgressTarget.State.STARTING -> State.STARTING
-            UrnetworkDesktopEgressTarget.State.READY -> State.CONNECTED
-            UrnetworkDesktopEgressTarget.State.FAILED -> State.FAILED
-            UrnetworkDesktopEgressTarget.State.STOPPING -> State.STOPPING
-            UrnetworkDesktopEgressTarget.State.STOPPED, null -> state.get()
-        }
+        val targetState = snapshotState(egress)
         val exitFailure = if (egress == null && active != null && targetState == State.CONNECTED) {
             sessionExitFailure(active).takeIf { session === active && state.get() == State.CONNECTED }
         } else {
@@ -229,6 +221,15 @@ internal class UrnetworkDesktopConnection(
             diagnosticFailure = exitFailure ?: diagnosticFailure,
             cleanupPending = session != null || egress != null || startupCleanupPending(),
         )
+    }
+
+    private fun snapshotState(egress: UrnetworkDesktopEgressTarget?): State = when (egress?.currentState) {
+        UrnetworkDesktopEgressTarget.State.PREPARED,
+        UrnetworkDesktopEgressTarget.State.STARTING -> State.STARTING
+        UrnetworkDesktopEgressTarget.State.READY -> State.CONNECTED
+        UrnetworkDesktopEgressTarget.State.FAILED -> State.FAILED
+        UrnetworkDesktopEgressTarget.State.STOPPING -> State.STOPPING
+        UrnetworkDesktopEgressTarget.State.STOPPED, null -> state.get()
     }
 
     private fun sessionExitFailure(active: UrnetworkDesktopRuntimeSession): Throwable? = try {

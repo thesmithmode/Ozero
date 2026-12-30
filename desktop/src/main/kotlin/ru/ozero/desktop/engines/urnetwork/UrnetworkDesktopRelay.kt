@@ -73,19 +73,18 @@ internal class UrnetworkDesktopRelay(
     private fun run() {
         while (true) {
             val now = System.nanoTime()
-            if (!isWanted()) {
-                closeResources()
-                if (stopping.get() && resourcesClosed()) {
-                    closeObserver()
-                    return
+            when {
+                !isWanted() -> {
+                    closeResources()
+                    if (stopping.get() && resourcesClosed()) {
+                        closeObserver()
+                        return
+                    }
+                    preempted.set(false)
                 }
-                preempted.set(false)
-            } else if (closing || cleanup != null) {
-                closeResources()
-            } else if (device == null && (retryAt == 0L || now - retryAt >= 0)) {
-                openRelay()
-            } else if (device != null) {
-                updateProviding(now)
+                closing || cleanup != null -> closeResources()
+                device == null && (retryAt == 0L || now - retryAt >= 0) -> openRelay()
+                device != null -> updateProviding(now)
             }
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(pollMillis))
         }

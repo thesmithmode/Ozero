@@ -102,10 +102,10 @@ internal class UrnetworkDesktopSdkSession private constructor(
     }
 
     private fun closeOwnedResources() {
-        var provideFailure: Throwable? = null
-        if (deviceHandle != 0L && deviceHandle !in nativeClosedHandles) {
-            runCatching { setUrnetworkProviding(nativeApi, deviceHandle, false) }
-                .onFailure { provideFailure = it }
+        val provideFailure = if (deviceHandle != 0L && deviceHandle !in nativeClosedHandles) {
+            runCatching { setUrnetworkProviding(nativeApi, deviceHandle, false) }.exceptionOrNull()
+        } else {
+            null
         }
         val bridgeCloseFailure = runCatching { packetBridge.close() }.exceptionOrNull()
         if (bridgeCloseFailure != null) {
@@ -116,6 +116,23 @@ internal class UrnetworkDesktopSdkSession private constructor(
         // controller cannot be released so a later Stop can retry safely.
         serviceReader?.close()
         serviceReader = null
+        var failure = closeNativeHandles()
+        if (failure == null) {
+            failure = runCatching {
+                nativeApi.urnet_free_memory()
+                routeLease?.close()
+                routeLease = null
+            }.exceptionOrNull()
+        }
+        if (provideFailure != null) failure = failure.withCleanupFailure(provideFailure)
+        if (failure == null) {
+            failure = runCatching { sdkLease.close() }.exceptionOrNull()
+        }
+        if (failure != null) throw IllegalStateException("URnetwork session cleanup failed", failure)
+        closed.set(true)
+    }
+
+    private fun closeNativeHandles(): Throwable? {
         var failure: Throwable? = null
         if (connectController != 0L) {
             if (connectController !in nativeClosedHandles) {
@@ -145,21 +162,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
                 .onSuccess { managerHandle = 0L }
                 .onFailure { next -> failure = failure.withCleanupFailure(next) }
         }
-        if (failure == null) {
-            runCatching { nativeApi.urnet_free_memory() }
-                .onFailure { failure = it }
-        }
-        if (failure == null) {
-            runCatching { routeLease?.close() }
-                .onSuccess { routeLease = null }
-                .onFailure { failure = it }
-        }
-        if (provideFailure != null) failure = failure.withCleanupFailure(provideFailure!!)
-        if (failure == null) {
-            runCatching { sdkLease.close() }.onFailure { failure = it }
-        }
-        if (failure == null) closed.set(true)
-        if (failure != null) throw IllegalStateException("URnetwork session cleanup failed", failure)
+        return failure
     }
 
     private fun monitorSession() {

@@ -16,77 +16,12 @@ import ru.ozero.desktop.settings.DesktopExecutableWorkspace
 
 // JNA entry points mirror the pinned C symbols; snake_case names are part of that ABI.
 @Suppress("ktlint:standard:function-naming", "FunctionNaming")
-internal interface UrnetworkNativeApi : Library {
+internal interface UrnetworkNativeApi : Library, UrnetworkNativeBootstrapApi, UrnetworkNativeTunnelApi,
+    UrnetworkNativeServiceApi {
     fun urnet_abi_version(): Int
     fun urnet_version(): Pointer?
     fun urnet_free_string(value: Pointer?)
     fun urnet_set_log_dir(path: String, error: PointerByReference): Byte
-    fun urnet_new_network_space_manager(storagePath: String): Long
-    fun urnet_ozero_new_pinned_network_space_manager(storagePath: String, pinsJson: String): Long
-    fun urnet_network_space_manager_update_network_space_values(
-        manager: Long,
-        keyJson: String,
-        valuesJson: String,
-    ): Long
-    fun urnet_network_space_manager_set_active_network_space(manager: Long, space: Long)
-    fun urnet_network_space_manager_close(manager: Long)
-    fun urnet_ozero_set_control_pins(space: Long, pinsJson: String): Byte
-    fun urnet_network_space_get_api(space: Long): Long
-    fun urnet_network_space_close(space: Long)
-    fun urnet_new_id(): Pointer?
-    fun urnet_api_auth_wallet_challenge(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?)
-    fun urnet_api_auth_login(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?)
-    fun urnet_api_network_create(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?)
-    fun urnet_api_set_by_jwt(api: Long, byJwt: String)
-    fun urnet_api_auth_network_client(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?)
-    fun urnet_ozero_registration_endpoint(api: Long, error: PointerByReference): Pointer?
-    fun urnet_ozero_register_client(
-        api: Long, argsJson: String, timeoutMillis: Long, error: PointerByReference,
-    ): Pointer?
-    fun urnet_new_device_local_with_defaults(
-        space: Long,
-        clientJwt: String,
-        deviceDescription: String,
-        deviceSpec: String,
-        appVersion: String,
-        instanceId: String,
-        enableRpc: Byte,
-        error: PointerByReference,
-    ): Long
-    fun urnet_default_performance_profile(): Pointer?
-    fun urnet_device_get_api(device: Long): Long
-    fun urnet_api_get_transfer_stats(api: Long, callback: TransferStatsCallback, userData: Pointer?)
-    fun urnet_device_get_performance_profile(device: Long): Pointer?
-    fun urnet_device_set_performance_profile(device: Long, profileJson: String)
-    fun urnet_device_local_open_connect_view_controller(device: Long): Long
-    fun urnet_connect_view_controller_connect_best_available(controller: Long)
-    fun urnet_connect_view_controller_connect(controller: Long, locationJson: String)
-    fun urnet_connect_view_controller_get_selected_location(controller: Long): Pointer?
-    fun urnet_device_local_open_locations_view_controller(device: Long): Long
-    fun urnet_locations_view_controller_filter_locations(controller: Long, query: String)
-    fun urnet_locations_view_controller_get_filtered_location_state(controller: Long): Pointer?
-    fun urnet_locations_view_controller_get_filtered_locations(controller: Long): Pointer?
-    fun urnet_device_local_close_locations_view_controller(device: Long, controller: Long)
-    fun urnet_device_local_open_subscription_balance_view_controller(device: Long): Long
-    fun urnet_subscription_balance_view_controller_start(controller: Long)
-    fun urnet_subscription_balance_view_controller_get_is_loaded(controller: Long): Byte
-    fun urnet_subscription_balance_view_controller_get_last_fetch_error(controller: Long): Pointer?
-    fun urnet_subscription_balance_view_controller_get_subscription_balance_result(controller: Long): Pointer?
-    fun urnet_subscription_balance_view_controller_close(controller: Long)
-    fun urnet_connect_view_controller_get_connected(controller: Long): Byte
-    fun urnet_connect_view_controller_get_connection_status(controller: Long): Pointer?
-    fun urnet_ozero_provider_ready(controller: Long, expectedJson: String): Byte
-    fun urnet_ozero_set_providing(device: Long, enabled: Byte): Byte
-    fun urnet_connect_view_controller_disconnect(controller: Long)
-    fun urnet_connect_view_controller_close(controller: Long)
-    fun urnet_device_local_add_receive_packet_batch(
-        device: Long,
-        callback: PacketBatchCallback,
-        userData: Pointer?,
-    ): Long
-    fun urnet_device_local_send_packet_batch(device: Long, bytes: Pointer, length: Int): Long
-    fun urnet_sub_close(subscription: Long)
-    fun urnet_device_close(device: Long)
     fun urnet_release(handle: Long): Byte
     fun urnet_free_memory()
 
@@ -101,6 +36,94 @@ internal interface UrnetworkNativeApi : Library {
     fun interface PacketBatchCallback : Callback {
         fun invoke(userData: Pointer?, bytes: Pointer?, length: Int)
     }
+}
+
+@Suppress("ktlint:standard:function-naming", "FunctionNaming")
+internal interface UrnetworkNativeBootstrapApi {
+    fun urnet_new_network_space_manager(storagePath: String): Long
+    fun urnet_ozero_new_pinned_network_space_manager(storagePath: String, pinsJson: String): Long
+    fun urnet_network_space_manager_update_network_space_values(
+        manager: Long,
+        keyJson: String,
+        valuesJson: String,
+    ): Long
+    fun urnet_network_space_manager_set_active_network_space(manager: Long, space: Long)
+    fun urnet_network_space_manager_close(manager: Long)
+    fun urnet_ozero_set_control_pins(space: Long, pinsJson: String): Byte
+    fun urnet_network_space_get_api(space: Long): Long
+    fun urnet_network_space_close(space: Long)
+    fun urnet_new_id(): Pointer?
+    fun urnet_api_auth_wallet_challenge(
+        api: Long, argsJson: String, callback: UrnetworkNativeApi.AuthCallback, userData: Pointer?,
+    )
+    fun urnet_api_auth_login(
+        api: Long, argsJson: String, callback: UrnetworkNativeApi.AuthCallback, userData: Pointer?,
+    )
+    fun urnet_api_network_create(
+        api: Long, argsJson: String, callback: UrnetworkNativeApi.AuthCallback, userData: Pointer?,
+    )
+    fun urnet_api_set_by_jwt(api: Long, byJwt: String)
+    fun urnet_api_auth_network_client(
+        api: Long, argsJson: String, callback: UrnetworkNativeApi.AuthCallback, userData: Pointer?,
+    )
+    fun urnet_ozero_registration_endpoint(api: Long, error: PointerByReference): Pointer?
+    fun urnet_ozero_register_client(
+        api: Long, argsJson: String, timeoutMillis: Long, error: PointerByReference,
+    ): Pointer?
+}
+
+@Suppress("ktlint:standard:function-naming", "FunctionNaming")
+internal interface UrnetworkNativeTunnelApi {
+    fun urnet_new_device_local_with_defaults(
+        space: Long,
+        clientJwt: String,
+        deviceDescription: String,
+        deviceSpec: String,
+        appVersion: String,
+        instanceId: String,
+        enableRpc: Byte,
+        error: PointerByReference,
+    ): Long
+    fun urnet_device_local_open_connect_view_controller(device: Long): Long
+    fun urnet_connect_view_controller_connect_best_available(controller: Long)
+    fun urnet_connect_view_controller_connect(controller: Long, locationJson: String)
+    fun urnet_connect_view_controller_get_selected_location(controller: Long): Pointer?
+    fun urnet_connect_view_controller_get_connected(controller: Long): Byte
+    fun urnet_connect_view_controller_get_connection_status(controller: Long): Pointer?
+    fun urnet_ozero_provider_ready(controller: Long, expectedJson: String): Byte
+    fun urnet_ozero_set_providing(device: Long, enabled: Byte): Byte
+    fun urnet_connect_view_controller_disconnect(controller: Long)
+    fun urnet_connect_view_controller_close(controller: Long)
+    fun urnet_device_local_add_receive_packet_batch(
+        device: Long,
+        callback: UrnetworkNativeApi.PacketBatchCallback,
+        userData: Pointer?,
+    ): Long
+    fun urnet_device_local_send_packet_batch(device: Long, bytes: Pointer, length: Int): Long
+    fun urnet_sub_close(subscription: Long)
+    fun urnet_device_close(device: Long)
+}
+
+@Suppress("ktlint:standard:function-naming", "FunctionNaming")
+internal interface UrnetworkNativeServiceApi {
+    fun urnet_default_performance_profile(): Pointer?
+    fun urnet_device_get_api(device: Long): Long
+    fun urnet_api_get_transfer_stats(
+        api: Long, callback: UrnetworkNativeApi.TransferStatsCallback, userData: Pointer?,
+    )
+    fun urnet_device_get_performance_profile(device: Long): Pointer?
+    fun urnet_device_set_performance_profile(device: Long, profileJson: String)
+    fun urnet_device_local_open_locations_view_controller(device: Long): Long
+    fun urnet_locations_view_controller_filter_locations(controller: Long, query: String)
+    fun urnet_locations_view_controller_get_filtered_location_state(controller: Long): Pointer?
+    fun urnet_locations_view_controller_get_filtered_locations(controller: Long): Pointer?
+    fun urnet_device_local_close_locations_view_controller(device: Long, controller: Long)
+    fun urnet_device_local_open_subscription_balance_view_controller(device: Long): Long
+    fun urnet_subscription_balance_view_controller_start(controller: Long)
+    fun urnet_subscription_balance_view_controller_get_is_loaded(controller: Long): Byte
+    fun urnet_subscription_balance_view_controller_get_last_fetch_error(controller: Long): Pointer?
+    fun urnet_subscription_balance_view_controller_get_subscription_balance_result(controller: Long): Pointer?
+    fun urnet_subscription_balance_view_controller_close(controller: Long)
 }
 
 internal object UrnetworkNativeLibrary {
