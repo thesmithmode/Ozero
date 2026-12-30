@@ -168,6 +168,14 @@ check(request, "terminal_before_wait", 7)
 check(request, "terminal_before_wait_stop_fail", 8)
 
 
+def check_json_failure(result, output, events, failed, invalid, context):
+    assert not result.stderr and result.returncode == 1, context
+    assert output and output[-1] in (failed, invalid), context
+    prefix = output[:-1]
+    assert prefix == list(events[:len(prefix)]), context
+    assert not prefix or output[-1] == failed, context
+
+
 def check_json_failures(payload, scenario="", events=(), *, strings=False):
     data = payload if isinstance(payload, str) else json.dumps(payload)
     environment = dict(os.environ, FPTN_TEST_CASE=scenario)
@@ -191,11 +199,7 @@ def check_json_failures(payload, scenario="", events=(), *, strings=False):
         if result.stderr == "fallback unavailable\n":
             assert not data and not result.stdout and result.returncode == 1, context
             continue
-        assert not result.stderr and result.returncode == 1, context
-        assert output and output[-1] in (failed, invalid), context
-        prefix = output[:-1]
-        assert prefix == list(events[:len(prefix)]), context
-        assert not prefix or output[-1] == failed, context
+        check_json_failure(result, output, events, failed, invalid, context)
     raise AssertionError("JSON allocation sweep never completed")
 
 

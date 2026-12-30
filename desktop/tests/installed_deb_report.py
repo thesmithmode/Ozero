@@ -11,6 +11,7 @@ ENGINES = ("BYEDPI", "FPTN", "MASQUE", "WARP", "OPERA", "SINGBOX",
            "URNETWORK", "GFVPN", "AUTO")
 FIELDS = ("installation", "localTraffic", "controlledTraffic", "liveTraffic")
 MAX_BYTES = 1024 * 1024
+EVIDENCE_ERRORS = (OSError, ValueError, UnicodeError, RecursionError)
 LOCAL_STEPS = (
     "installed-client", "ipv4-marker-response-verified", "ipv6-marker-response-verified",
     "dns-tcp-through-tunnel-verified", "network-restoration-verified", "local-traffic",
@@ -52,6 +53,17 @@ def passed_steps(steps, expected):
                and step.get("status") == "passed" for step, name in zip(steps, expected))
 
 
+def local_scenario_name(scenario, expected):
+    if not isinstance(scenario, dict):
+        raise ValueError("invalid local scenario")
+    name = scenario.get("name")
+    if (not isinstance(name, str) or name not in expected
+            or scenario.get("engine") != "sing-box" or scenario.get("status") != "passed"
+            or not passed_steps(scenario.get("steps"), expected[name])):
+        raise ValueError("invalid local scenario")
+    return name
+
+
 def local_evidence(data):
     if data.get("mode") != "installed-deb" or data.get("status") != "passed":
         raise ValueError("invalid local result")
@@ -68,13 +80,7 @@ def local_evidence(data):
         "sing-box-retry-ipv6": RETRY_STEPS,
     }
     for scenario in scenarios:
-        if not isinstance(scenario, dict):
-            raise ValueError("invalid local scenario")
-        name = scenario.get("name")
-        if (not isinstance(name, str) or name not in expected
-                or scenario.get("engine") != "sing-box" or scenario.get("status") != "passed"
-                or not passed_steps(scenario.get("steps"), expected[name])):
-            raise ValueError("invalid local scenario")
+        name = local_scenario_name(scenario, expected)
         if name == "sing-box-lifecycle":
             iteration = scenario.get("iteration")
             if type(iteration) is not int or iteration < 1 or iteration in iterations:
@@ -87,87 +93,98 @@ def local_evidence(data):
         raise ValueError("incomplete local scenarios")
 
 
+def local_acceptance_status(path, sha):
+    local_status = "not-run"
+    try:
+        local = read_evidence(path, sha)
+        if local.get("mode") == "installed-deb" and local.get("status") == "failed":
+            local_status = "failed"
+        local_evidence(local)
+        return "passed"
+    except EVIDENCE_ERRORS:
+        if local_status != "failed" and path.exists():
+            return "invalid"
+        return local_status
+
+
+def validate_native_cycles(cycles, status):
+    if (type(cycles) is not int or not 0 <= cycles <= 2
+            or (status == "passed" and cycles != 2)):
+        raise ValueError("invalid native cycles")
+
+
+def live_statuses(live):
+    scenarios = live.get("scenarios")
+    if not isinstance(scenarios, list) or len(scenarios) != 3:
+        raise ValueError("invalid live scenarios")
+    levels = {"byedpi": ("BYEDPI", "installed-helper-native"),
+              "sing-box": ("SINGBOX", "installed-native-socks"),
+              "gfvpn": ("GFVPN", "installed-vless-tcp-peer")}
+    statuses = {}
+    for scenario in scenarios:
+        if not isinstance(scenario, dict):
+            raise ValueError("invalid live evidence")
+        engine = scenario.get("engine")
+        if not isinstance(engine, str) or engine not in levels or engine in statuses:
+            raise ValueError("invalid live engine")
+        row, level = levels[engine]
+        status = scenario.get("status")
+        if scenario.get("level") != level or status not in ("passed", "failed"):
+            raise ValueError("invalid live evidence")
+        if engine in ("sing-box", "gfvpn"):
+            validate_native_cycles(scenario.get("cycles"), status)
+        statuses[engine] = (row, status)
+    return statuses
+
+
+def record_live_evidence(path, sha, required, rows):
+    if not path.exists():
+        return not required
+    try:
+        statuses = live_statuses(read_evidence(path, sha))
+        for engine, (row, status) in statuses.items():
+            if engine == "gfvpn":
+                rows[row]["controlledTraffic"] = status
+                if status == "passed":
+                    rows[row]["installation"] = "passed"
+            else:
+                rows[row]["liveTraffic"] = status
+        return all(status == "passed" for _, status in statuses.values())
+    except EVIDENCE_ERRORS:
+        return False
+
+
+def record_handover_evidence(path, sha, required, handover):
+    if not path.exists():
+        return not required
+    try:
+        data = read_evidence(path, sha)
+        competitor = data.get("competitor")
+        status = data.get("status")
+        if (data.get("scenario") != "vpn-handover" or competitor not in ("fixture", "karing")
+                or status not in ("passed", "failed", "unsupported")):
+            raise ValueError("invalid handover")
+        if status == "passed" and not passed_steps(data.get("stages"), HANDOVER_STAGES):
+            raise ValueError("incomplete handover")
+        handover[competitor] = status
+        return status != "failed" and (not required or status == "passed")
+    except EVIDENCE_ERRORS:
+        return False
+
+
 def aggregate(directory, sha, require_live=False, require_handover=False):
     rows = {engine: dict.fromkeys(FIELDS, "not-run") for engine in ENGINES}
     handover = {"fixture": "not-run", "karing": "not-run"}
     valid_sha = isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha) is not None
-    invalid = not valid_sha
-    local_status = "not-run"
-    errors = (OSError, ValueError, UnicodeError, RecursionError)
-    try:
-        local = read_evidence(directory / "linux-deb-acceptance.json", sha)
-        if local.get("mode") == "installed-deb" and local.get("status") == "failed":
-            local_status = "failed"
-        local_evidence(local)
-        local_status = "passed"
+    local_status = local_acceptance_status(directory / "linux-deb-acceptance.json", sha)
+    if local_status == "passed":
         rows["SINGBOX"]["installation"] = "passed"
         rows["SINGBOX"]["localTraffic"] = "passed"
-    except errors:
-        invalid = True
-        if local_status != "failed" and (directory / "linux-deb-acceptance.json").exists():
-            local_status = "invalid"
-
-    live_path = directory / "live.json"
-    if live_path.exists():
-        try:
-            live = read_evidence(live_path, sha)
-            scenarios = live.get("scenarios")
-            if not isinstance(scenarios, list) or len(scenarios) != 3:
-                raise ValueError("invalid live scenarios")
-            levels = {"byedpi": ("BYEDPI", "installed-helper-native"),
-                      "sing-box": ("SINGBOX", "installed-native-socks"),
-                      "gfvpn": ("GFVPN", "installed-vless-tcp-peer")}
-            statuses = {}
-            for scenario in scenarios:
-                if not isinstance(scenario, dict):
-                    raise ValueError("invalid live evidence")
-                engine = scenario.get("engine")
-                if not isinstance(engine, str) or engine not in levels or engine in statuses:
-                    raise ValueError("invalid live engine")
-                row, level = levels[engine]
-                status = scenario.get("status")
-                if scenario.get("level") != level or status not in ("passed", "failed"):
-                    raise ValueError("invalid live evidence")
-                if engine in ("sing-box", "gfvpn"):
-                    cycles = scenario.get("cycles")
-                    if (type(cycles) is not int or not 0 <= cycles <= 2
-                            or (status == "passed" and cycles != 2)):
-                        raise ValueError("invalid native cycles")
-                statuses[engine] = (row, status)
-            for engine, (row, status) in statuses.items():
-                if engine == "gfvpn":
-                    rows[row]["controlledTraffic"] = status
-                    if status == "passed":
-                        rows[row]["installation"] = "passed"
-                else:
-                    rows[row]["liveTraffic"] = status
-                if status != "passed":
-                    invalid = True
-        except errors:
-            invalid = True
-    elif require_live:
-        invalid = True
-
-    handover_path = directory / "handover.json"
-    if handover_path.exists():
-        try:
-            data = read_evidence(handover_path, sha)
-            competitor = data.get("competitor")
-            status = data.get("status")
-            if (data.get("scenario") != "vpn-handover" or competitor not in ("fixture", "karing")
-                    or status not in ("passed", "failed", "unsupported")):
-                raise ValueError("invalid handover")
-            if status == "passed" and not passed_steps(data.get("stages"), HANDOVER_STAGES):
-                raise ValueError("incomplete handover")
-            handover[competitor] = status
-            if status == "failed" or (require_handover and status != "passed"):
-                invalid = True
-        except errors:
-            invalid = True
-    elif require_handover:
-        invalid = True
+    live_valid = record_live_evidence(directory / "live.json", sha, require_live, rows)
+    handover_valid = record_handover_evidence(directory / "handover.json", sha, require_handover, handover)
     return {"schemaVersion": 1, "sha": sha if valid_sha else "invalid", "mode": "installed-deb",
-            "evidenceValid": not invalid, "localAcceptance": local_status,
+            "evidenceValid": valid_sha and local_status == "passed" and live_valid and handover_valid,
+            "localAcceptance": local_status,
             "engines": rows, "handover": handover}
 
 

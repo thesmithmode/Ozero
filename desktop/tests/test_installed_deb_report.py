@@ -112,6 +112,34 @@ class InstalledDebReportTest(unittest.TestCase):
                 self.assertFalse(result["evidenceValid"])
                 self.assertNotIn("private-token", json.dumps(result))
 
+    def test_local_iterations_are_contiguous_and_invalid_live_evidence_publishes_no_rows(self):
+        local = local_result()
+        local["scenarios"].insert(0, dict(local["scenarios"][0], iteration=2))
+        filename = "linux-deb-acceptance.json"
+        self.write(filename, local)
+        result = report.aggregate(self.directory, SHA)
+        self.assertTrue(result["evidenceValid"])
+        self.assertEqual(result["localAcceptance"], "passed")
+
+        local["scenarios"][0]["iteration"] = 3
+        self.write(filename, local)
+        result = report.aggregate(self.directory, SHA)
+        self.assertFalse(result["evidenceValid"])
+        self.assertEqual(result["localAcceptance"], "invalid")
+
+        local["status"] = "failed"
+        self.write(filename, local)
+        live = live_result()
+        live["scenarios"][2]["cycles"] = 1
+        self.write("live.json", live)
+        self.write("handover.json", handover_result())
+        result = report.aggregate(self.directory, SHA)
+        self.assertFalse(result["evidenceValid"])
+        self.assertEqual(result["localAcceptance"], "failed")
+        self.assertEqual(result["engines"]["BYEDPI"]["liveTraffic"], "not-run")
+        self.assertEqual(result["engines"]["SINGBOX"]["liveTraffic"], "not-run")
+        self.assertEqual(result["handover"]["fixture"], "passed")
+
     def test_live_requires_correct_engine_level_status_and_unique_scenario(self):
         for change in ({"engine": "sing-box"}, {"level": "offline"},
                        {"status": "not-run"}, {"status": "no-profile"}, {"status": "failed"}):

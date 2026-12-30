@@ -32,6 +32,17 @@ LIFECYCLE_STAGES = frozenset((
     "network-mismatch-links", "network-mismatch-ipv4-routes", "network-mismatch-ipv6-routes",
     "network-mismatch-ipv4-rules", "network-mismatch-ipv6-rules",
 ))
+LIFECYCLE_CODES = frozenset((
+    "ROUTING_POLICY_UNVERIFIED", "SESSION_ACTIVE", "STALE_SESSION", "INSTALLATION_INVALID",
+    "ENGINE_START_FAILED", "VPN_HANDOVER_FAILED", "ROUTE_SETUP_FAILED", "TUN_UNAVAILABLE",
+    "FPTN_TUN_ADDRESS_CONFLICT",
+    "ROUTES_UNAVAILABLE", "STATE_UNAVAILABLE", "DNS_SETUP_FAILED", "START_CANCELLED",
+    "ROUTE_CONFLICT", "RESOLVER_ACCESS_DENIED", "RESOLVER_UNAVAILABLE", "TOOL_UNSUPPORTED",
+    "WORKER_START_FAILED", "DNS_REVERSE_MAPPING_INVALID", "SYSTEM_DIRECTORY_UNAVAILABLE",
+    "SYSTEM_COMPONENT_UNTRUSTED", "SYSTEM_COMPONENT_UNAVAILABLE", "ROUTE_TABLE_IN_USE",
+    "PORT_IN_USE", "DEPENDENCY_MISSING", "DNS_REDIRECT_FAILED", "HELPER_FAILED", "WARP_HANDSHAKE_TIMEOUT",
+))
+STOP_KINDS = frozenset(("unavailable", "io", "state", "interrupted", "other"))
 
 
 def resolver_diagnostic_label(output):
@@ -78,34 +89,23 @@ def resolver_failed_operation(output):
     return None
 
 
+def last_reported_label(lines, prefix, allowed):
+    for line in reversed(lines):
+        if line.startswith(prefix) and line[len(prefix):] in allowed:
+            return line[len(prefix):]
+    return "unavailable"
+
+
 def lifecycle_failure_diagnostics(status, output):
-    prefix = "OZERO_INSTALLED_LINUX_VPN_STAGE="
-    stages = [line[len(prefix):] for line in output.splitlines()
-              if line.startswith(prefix) and line[len(prefix):] in LIFECYCLE_STAGES]
-    marker = "present" if replay.VPN_MARKER in output.splitlines() else "missing"
-    codes = frozenset((
-        "ROUTING_POLICY_UNVERIFIED", "SESSION_ACTIVE", "STALE_SESSION", "INSTALLATION_INVALID",
-        "ENGINE_START_FAILED", "VPN_HANDOVER_FAILED", "ROUTE_SETUP_FAILED", "TUN_UNAVAILABLE",
-        "FPTN_TUN_ADDRESS_CONFLICT",
-        "ROUTES_UNAVAILABLE", "STATE_UNAVAILABLE", "DNS_SETUP_FAILED", "START_CANCELLED",
-        "ROUTE_CONFLICT", "RESOLVER_ACCESS_DENIED", "RESOLVER_UNAVAILABLE", "TOOL_UNSUPPORTED",
-        "WORKER_START_FAILED", "DNS_REVERSE_MAPPING_INVALID", "SYSTEM_DIRECTORY_UNAVAILABLE",
-        "SYSTEM_COMPONENT_UNTRUSTED", "SYSTEM_COMPONENT_UNAVAILABLE", "ROUTE_TABLE_IN_USE",
-        "PORT_IN_USE", "DEPENDENCY_MISSING", "DNS_REDIRECT_FAILED", "HELPER_FAILED", "WARP_HANDSHAKE_TIMEOUT",
-    ))
-    prefix = "OZERO_INSTALLED_VPN_CODE "
-    reported_codes = [line[len(prefix):] for line in output.splitlines()
-                      if line.startswith(prefix) and line[len(prefix):] in codes]
-    code = reported_codes[-1] if reported_codes else "unavailable"
+    lines = output.splitlines()
+    stage = last_reported_label(lines, "OZERO_INSTALLED_LINUX_VPN_STAGE=", LIFECYCLE_STAGES)
+    marker = "present" if replay.VPN_MARKER in lines else "missing"
+    code = last_reported_label(lines, "OZERO_INSTALLED_VPN_CODE ", LIFECYCLE_CODES)
     summary = "exit={} marker={} stage={} code={}".format(
-        "zero" if status == 0 else "nonzero", marker, stages[-1] if stages else "unavailable", code,
+        "zero" if status == 0 else "nonzero", marker, stage, code,
     )
-    if stages and stages[-1] == "disconnect-failed":
-        kinds = {"unavailable", "io", "state", "interrupted", "other"}
-        prefix = "OZERO_INSTALLED_VPN_STOP_KIND "
-        reported_kinds = [line[len(prefix):] for line in output.splitlines()
-                          if line.startswith(prefix) and line[len(prefix):] in kinds]
-        summary += " stop-kind=" + (reported_kinds[-1] if reported_kinds else "unavailable")
+    if stage == "disconnect-failed":
+        summary += " stop-kind=" + last_reported_label(lines, "OZERO_INSTALLED_VPN_STOP_KIND ", STOP_KINDS)
     if code == "RESOLVER_UNAVAILABLE":
         summary += " resolver=" + resolver_diagnostic_label(output)
         operation = resolver_failed_operation(output)
@@ -346,6 +346,37 @@ def exercise(launcher, owner, root, fixture, steps, retry_steps, progress):
             raise
 
 
+def run_scenario(launcher, owner, root, index, name, fixture, retry_name):
+    result = {"name": name, "engine": "sing-box", "status": "failed", "steps": []}
+    if name == "sing-box-lifecycle":
+        result["iteration"] = index + 1
+    retry = None
+    if retry_name:
+        retry = {"name": retry_name, "engine": "sing-box", "status": "failed", "steps": []}
+    stage = root / str(index)
+    stage.mkdir(mode=0o755)
+    progress = {"phase": "preflight"}
+    try:
+        exercise(launcher, owner, stage, fixture, result["steps"], retry["steps"] if retry else None, progress)
+        result["status"] = "passed"
+        if retry:
+            retry["status"] = "passed"
+    except Exception as error:
+        phase = progress["phase"]
+        reason = failure_reason(error)
+        if phase == "resolver-setup" and reason == "other":
+            reason = "resolver-setup-failed"
+        failure = {"name": "scenario-failure", "status": "failed", "phase": phase, "reason": reason}
+        failed = result
+        if retry and phase in ("retry-lifecycle", "retry-restore"):
+            result["status"] = "passed"
+            failed = retry
+        failed["steps"].append(failure)
+        print(failed["name"] + ": " + phase + "/" + reason, flush=True)
+    print(name + ": " + result["status"], flush=True)
+    return [result, retry] if retry else [result]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--launcher", type=Path, required=True)
@@ -372,36 +403,7 @@ def main():
         root = Path(temporary)
         root.chmod(0o755)
         for index, (name, fixture, retry_name) in enumerate(cases):
-            result = {"name": name, "engine": "sing-box", "status": "failed", "steps": []}
-            if name == "sing-box-lifecycle":
-                result["iteration"] = index + 1
-            retry = {"name": retry_name, "engine": "sing-box", "status": "failed", "steps": []} if retry_name else None
-            stage = root / str(index)
-            stage.mkdir(mode=0o755)
-            progress = {"phase": "preflight"}
-            try:
-                exercise(launcher, owner, stage, fixture, result["steps"], retry["steps"] if retry else None, progress)
-                result["status"] = "passed"
-                if retry:
-                    retry["status"] = "passed"
-            except Exception as error:
-                reason = failure_reason(error)
-                if progress["phase"] == "resolver-setup" and reason == "other":
-                    reason = "resolver-setup-failed"
-                failure = {"name": "scenario-failure", "status": "failed",
-                           "phase": progress["phase"], "reason": reason}
-                if retry and progress["phase"] in ("retry-lifecycle", "retry-restore"):
-                    result["status"] = "passed"
-                    retry["steps"].append(failure)
-                    failed_name = retry_name
-                else:
-                    result["steps"].append(failure)
-                    failed_name = name
-                print(failed_name + ": " + failure["phase"] + "/" + failure["reason"], flush=True)
-            scenarios.append(result)
-            if retry:
-                scenarios.append(retry)
-            print(name + ": " + result["status"], flush=True)
+            scenarios.extend(run_scenario(launcher, owner, root, index, name, fixture, retry_name))
     passed = all(item["status"] == "passed" for item in scenarios)
     report = {"schemaVersion": 1, "sha": args.sha,
               "mode": "installed-deb", "status": "passed" if passed else "failed",

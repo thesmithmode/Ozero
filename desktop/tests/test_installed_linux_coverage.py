@@ -3,8 +3,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import struct
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -116,6 +118,51 @@ class InstalledLinuxCoverageTest(unittest.TestCase):
                 (Path(directory) / "data/fptn.exec").touch()
                 with self.assertRaisesRegex(RuntimeError, "reuse"):
                     cov.java_environment(1001, "fptn")
+
+    def test_workspace_requires_trusted_paths_ownership_modes_and_agent_digest(self):
+        root = Path("/var/tmp/ozero-installed-coverage.a1B2c3")
+        agent = root / "agent.jar"
+        data = root / "data"
+        overlay = root / "overlay"
+        private_uid = 1001
+        trusted = {
+            root: dict(st_mode=stat.S_IFDIR | 0o755, st_uid=0),
+            agent: dict(st_mode=stat.S_IFREG | 0o444, st_uid=0, st_nlink=1),
+            data: dict(st_mode=stat.S_IFDIR | 0o700, st_uid=private_uid),
+            overlay: dict(st_mode=stat.S_IFDIR | 0o755, st_uid=0),
+        }
+        entries = trusted.copy()
+        with patch.object(Path, "resolve", autospec=True, return_value=root) as resolve, \
+                patch.object(Path, "lstat", autospec=True,
+                             side_effect=lambda path: SimpleNamespace(**entries[path])) as lstat, \
+                patch.object(cov, "sha256", return_value=cov.AGENT_SHA256) as digest:
+            self.assertEqual(cov.validated_root(root, private_uid), root)
+            resolve.assert_called_once_with(root, strict=True)
+            digest.assert_called_once_with(agent)
+            lstat.reset_mock()
+            resolve.return_value = root.with_name("ozero-installed-coverage.z9Y8x7")
+            with self.assertRaisesRegex(RuntimeError, "Unexpected installed coverage workspace"):
+                cov.validated_root(root, private_uid)
+            lstat.assert_not_called()
+            resolve.return_value = root
+            for path, replacement in ((root, {"st_uid": 1}),
+                                      (agent, {"st_nlink": 2}),
+                                      (agent, {"st_mode": stat.S_IFLNK | 0o444}),
+                                      (data, {"st_mode": stat.S_IFDIR | 0o755})):
+                with self.subTest(path=path, replacement=replacement):
+                    entries[path] = dict(trusted[path], **replacement)
+                    digest.reset_mock()
+                    with self.assertRaisesRegex(RuntimeError, "private output workspace is not trusted"):
+                        cov.validated_root(root, private_uid)
+                    digest.assert_not_called()
+                    entries[path] = trusted[path]
+            digest.return_value = "wrong"
+            with self.assertRaisesRegex(RuntimeError, "private output workspace is not trusted"):
+                cov.validated_root(root, private_uid)
+            digest.return_value = cov.AGENT_SHA256
+            entries[overlay] = dict(trusted[overlay], st_mode=stat.S_IFDIR | 0o777)
+            with self.assertRaisesRegex(RuntimeError, "overlay is not trusted"):
+                cov.validated_root(root, private_uid)
 
     def test_offline_overlay_preserves_exact_resources_and_entry_identities(self):
         with tempfile.TemporaryDirectory() as temporary:

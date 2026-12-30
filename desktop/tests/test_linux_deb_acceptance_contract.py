@@ -44,6 +44,51 @@ class AcceptanceContractTest(unittest.TestCase):
             with self.assertRaises(argparse.ArgumentTypeError):
                 acceptance.sha_argument(value)
 
+    def test_cli_reports_retry_and_resolver_failures_on_the_affected_scenarios(self):
+        def exercise(_launcher, _owner, _root, fixture, _steps, _retry_steps, progress):
+            if fixture == "effective-ipv4":
+                progress["phase"] = "retry-restore"
+                raise RuntimeError("private detail")
+            if fixture == "effective-ipv6":
+                progress["phase"] = "resolver-setup"
+                raise RuntimeError("private detail")
+
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            root = Path(directory)
+            launcher = root / "launcher"
+            launcher.touch(mode=0o700)
+            sha = "a" * 40
+            argv = ["acceptance", "--launcher", str(launcher), "--output-dir", str(root),
+                    "--sha", sha, "--cycles", "4"]
+            stack.enter_context(patch.object(acceptance.sys, "argv", argv))
+            stack.enter_context(patch.object(acceptance.shutil, "which", return_value="/tool"))
+            stack.enter_context(patch.object(acceptance, "package_owner", return_value=object()))
+            stack.enter_context(patch.object(acceptance, "exercise", side_effect=exercise))
+            printed = stack.enter_context(patch("builtins.print"))
+            self.assertEqual(acceptance.main(), 1)
+            report = json.loads((root / "linux-deb-acceptance.json").read_text())
+
+        self.assertEqual((report["schemaVersion"], report["sha"], report["mode"], report["status"]),
+                         (1, sha, "installed-deb", "failed"))
+        scenarios = report["scenarios"]
+        self.assertEqual([(item["name"], item["status"]) for item in scenarios], [
+            ("sing-box-lifecycle", "passed"), ("sing-box-lifecycle", "passed"),
+            ("ipv4-policy-refusal", "passed"), ("sing-box-retry-ipv4", "failed"),
+            ("ipv6-policy-refusal", "failed"), ("sing-box-retry-ipv6", "failed"),
+        ])
+        self.assertEqual([item.get("iteration") for item in scenarios], [1, 2, None, None, None, None])
+        self.assertEqual(scenarios[3]["steps"], [
+            {"name": "scenario-failure", "status": "failed", "phase": "retry-restore", "reason": "other"},
+        ])
+        self.assertEqual(scenarios[4]["steps"], [
+            {"name": "scenario-failure", "status": "failed", "phase": "resolver-setup",
+             "reason": "resolver-setup-failed"},
+        ])
+        self.assertEqual(scenarios[5]["steps"], [])
+        self.assertIn(call("sing-box-retry-ipv4: retry-restore/other", flush=True), printed.call_args_list)
+        self.assertIn(call("ipv6-policy-refusal: resolver-setup/resolver-setup-failed", flush=True),
+                      printed.call_args_list)
+
     def test_refusal_and_retry_share_namespace_and_home(self):
         owner = SimpleNamespace(pw_name="runner")
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:

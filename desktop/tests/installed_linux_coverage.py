@@ -125,21 +125,26 @@ def coverage_child_environment():
     return {ROOT_ENV: root} if root else {}
 
 
+def trusted_root_directory(info):
+    return stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o755
+
+
+def trusted_coverage_agent(info):
+    return (stat.S_ISREG(info.st_mode) and info.st_uid == 0
+            and stat.S_IMODE(info.st_mode) == 0o444 and info.st_nlink == 1)
+
+
 def validated_root(root, uid):
     path = Path(root)
     require(path.parent == Path("/var/tmp") and re.fullmatch(r"ozero-installed-coverage\.[a-zA-Z0-9]{6}", path.name)
             and path.resolve(strict=True) == path, "Unexpected installed coverage workspace")
     root_info, agent_info, data_info = (item.lstat() for item in (path, path / "agent.jar", path / "data"))
-    require(stat.S_ISDIR(root_info.st_mode) and root_info.st_uid == 0 and stat.S_IMODE(root_info.st_mode) == 0o755
-            and stat.S_ISREG(agent_info.st_mode) and agent_info.st_uid == 0
-            and stat.S_IMODE(agent_info.st_mode) == 0o444 and agent_info.st_nlink == 1
+    require(trusted_root_directory(root_info) and trusted_coverage_agent(agent_info)
             and stat.S_ISDIR(data_info.st_mode) and uid > 0 and data_info.st_uid == uid
             and stat.S_IMODE(data_info.st_mode) == 0o700
             and sha256(path / "agent.jar") == AGENT_SHA256,
             "Installed coverage agent or private output workspace is not trusted")
-    overlay = path / "overlay"
-    info = overlay.lstat()
-    require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o755,
+    require(trusted_root_directory((path / "overlay").lstat()),
             "Installed coverage overlay is not trusted")
     return path
 
