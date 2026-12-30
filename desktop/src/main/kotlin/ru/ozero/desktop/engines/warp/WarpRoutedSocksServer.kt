@@ -32,6 +32,21 @@ import ru.ozero.desktop.vpn.routing.DnsOverHttpsUpstreamResolver
 import ru.ozero.desktop.vpn.routing.UpstreamDnsCancellation
 
 private const val MAX_SOCKS_CREDENTIAL_BYTES = 255
+private const val SOCKS_ADDRESS_UNSUPPORTED = 8
+
+private fun scopedUdpAssociate(
+    client: Socket,
+    input: DataInputStream,
+    output: java.io.OutputStream,
+    request: WarpSocksRequest,
+    owner: ScopedWarpUdpOwner,
+) {
+    if (!validUdpClientRequest(client, request)) {
+        reply(output, SOCKS_ADDRESS_UNSUPPORTED)
+        return
+    }
+    relayScopedWarpUdpAssociation(client, input, request.port, owner)
+}
 
 private fun secureHostnameResolver(ipv4Only: Boolean): WarpRoutedSocksServer.OwnedHostnameResolver {
     val resolver = DnsOverHttpsUpstreamResolver(ipv4Only = ipv4Only)
@@ -240,7 +255,7 @@ internal class WarpRoutedSocksServer(
                     when {
                         warpTargetSocketConnector == null -> udpAssociate(client, input, output, request)
                         warpTargetSocketConnector.supportsFullFallback -> {
-                            scopedUdpAssociate(client, input, output, request)
+                            scopedUdpAssociate(client, input, output, request, scopedUdpOwner)
                         }
                         else -> reply(output, SOCKS_COMMAND_UNSUPPORTED)
                     }
@@ -328,19 +343,6 @@ internal class WarpRoutedSocksServer(
         warpConnections[connection.socket] = connection
         clients += connection.socket
         connection
-    }
-
-    private fun scopedUdpAssociate(
-        client: Socket,
-        input: DataInputStream,
-        output: java.io.OutputStream,
-        request: WarpSocksRequest,
-    ) {
-        if (!validUdpClientRequest(client, request)) {
-            reply(output, SOCKS_ADDRESS_UNSUPPORTED)
-            return
-        }
-        relayScopedWarpUdpAssociation(client, input, request.port, scopedUdpOwner)
     }
 
     private val scopedUdpOwner = object : ScopedWarpUdpOwner {
@@ -589,7 +591,6 @@ internal class WarpRoutedSocksServer(
         private const val SOCKS_OK = 0
         private const val SOCKS_GENERAL_FAILURE = 1
         private const val SOCKS_COMMAND_UNSUPPORTED = 7
-        private const val SOCKS_ADDRESS_UNSUPPORTED = 8
         private const val SOCKS_HOST_UNREACHABLE = 4
         private const val MAX_CLIENTS = 64
         private const val MAX_UDP_DESTINATIONS = 256
