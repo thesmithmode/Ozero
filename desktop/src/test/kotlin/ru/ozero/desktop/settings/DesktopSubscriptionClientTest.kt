@@ -1,14 +1,172 @@
 package ru.ozero.desktop.settings
 
 import java.util.Base64
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 
 class DesktopSubscriptionClientTest {
+    @Test
+    fun `cancellation during confirmation preserves the working profiles`() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val links = ('a'..'c').map { node ->
+                "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node$node.example:443?encryption=none"
+            }
+            server.enqueue(MockResponse().setBody(links.joinToString("\n")))
+            server.enqueue(MockResponse().setBody(links.take(2).joinToString("\n")))
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            val group = DesktopSubscriptionGroup(id = "sub-a", name = "Test", url = server.url("/sub").toString())
+            val client = DesktopSubscriptionClient()
+            val initial = client.refresh(group)
+            val originalIds = initial.profiles.map { it.id }
+            val refresh = async(Dispatchers.IO) { client.refreshCandidatePool(initial, System.currentTimeMillis()) }
+            try {
+                val requests = withContext(Dispatchers.IO) {
+                    List(3) { assertNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
+                }
+                refresh.cancel()
+                assertFailsWith<CancellationException> { refresh.await() }
+                assertEquals(listOf(null, null, "no-cache"), requests.map { it.getHeader("Cache-Control") })
+                assertEquals(originalIds, initial.profiles.map { it.id })
+            } finally {
+                refresh.cancel()
+            }
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `confirmation rejects changed SNI in the repeated response`() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val links = (0 until 3).map { index ->
+                "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node$index.example:443" +
+                    "?encryption=none&security=tls&sni=old.example"
+            }
+            val first = links.take(2).map { it.replace("old.example", "first.example") }
+            val second = first.map { it.replace("first.example", "second.example") }
+            listOf(links, first, second).forEach {
+                server.enqueue(MockResponse().setBody(it.joinToString("\n")))
+            }
+            val group = DesktopSubscriptionGroup(id = "sub-a", name = "Test", url = server.url("/sub").toString())
+            val client = DesktopSubscriptionClient()
+            val initial = client.refresh(group)
+            assertThrows(DesktopSubscriptionRefreshException::class.java) { client.refresh(initial) }
+            assertEquals(3, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `short prefix with changed SNI requires a matching confirmation`() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val links = (0 until 3).map { index ->
+                "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node$index.example:443" +
+                    "?encryption=none&security=tls&sni=old.example"
+            }
+            val prefix = links.take(2).map { it.replace("old.example", "new.example") }
+            listOf(links, prefix, prefix.take(1)).forEach {
+                server.enqueue(MockResponse().setBody(it.joinToString("\n")))
+            }
+            val group = DesktopSubscriptionGroup(id = "sub-a", name = "Test", url = server.url("/sub").toString())
+            val client = DesktopSubscriptionClient()
+            val initial = client.refresh(group)
+            assertThrows(DesktopSubscriptionRefreshException::class.java) { client.refresh(initial) }
+            assertEquals(3, server.requestCount)
+            assertEquals(3, initial.profiles.size)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `expired subscription clears profiles even with empty or unsupported response`() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val valid = "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node.example:443?encryption=none"
+            val unsupported = valid.replace("encryption=none", "encryption=custom")
+            val group = DesktopSubscriptionGroup(id = "sub-a", name = "Test", url = server.url("/sub").toString())
+            val client = DesktopSubscriptionClient()
+            listOf("", unsupported, "x".repeat(8 * 1024 * 1024 + 1)).forEach { body ->
+                server.enqueue(MockResponse().setBody(valid))
+                server.enqueue(MockResponse().addHeader("Subscription-Userinfo", "expire=1").setBody(body))
+                val initial = client.refresh(group, now = 2_000)
+                val expired = client.refresh(initial, now = 2_000)
+                assertEquals(0, expired.profiles.size)
+                assertEquals(1L, expired.expiryDate)
+            }
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `expiration in confirmation takes precedence over a differing snapshot`() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val links = (0 until 3).map { index ->
+                "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node$index.example:443?encryption=none"
+            }
+            server.enqueue(MockResponse().setBody(links.joinToString("\n")))
+            server.enqueue(MockResponse().setBody(links.take(2).joinToString("\n")))
+            server.enqueue(
+                MockResponse().addHeader("Subscription-Userinfo", "expire=1").setBody(links.first()),
+            )
+            val group = DesktopSubscriptionGroup(id = "sub-a", name = "Test", url = server.url("/sub").toString())
+            val client = DesktopSubscriptionClient()
+            val initial = client.refresh(group, now = 2_000)
+            assertEquals(0, client.refresh(initial, now = 2_000).profiles.size)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `short prefix requires a matching independent response before replacement`() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val links = (0 until 772).map { index ->
+                "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node$index.example:443?encryption=none#Node$index"
+            }
+            listOf(links, links.take(12), links.take(11), links.take(12), links.take(12), links.take(12)).forEach {
+                server.enqueue(MockResponse().setBody(it.joinToString("\n")))
+            }
+            val group = DesktopSubscriptionGroup(id = "sub-a", name = "Test", url = server.url("/sub").toString())
+            val client = DesktopSubscriptionClient()
+            val initial = client.refresh(group)
+            assertEquals(50, initial.profiles.size)
+            assertThrows(DesktopSubscriptionRefreshException::class.java) { client.refresh(initial) }
+            val confirmed = client.refresh(initial)
+            assertEquals(12, confirmed.profiles.size)
+            assertEquals(12, client.refresh(confirmed).profiles.size)
+            assertEquals(6, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
     @Test
     fun `refresh finds a supported profile after unsupported entries`() {
         val server = MockWebServer()

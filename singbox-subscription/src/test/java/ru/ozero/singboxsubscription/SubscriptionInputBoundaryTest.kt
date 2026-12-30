@@ -1,8 +1,13 @@
 package ru.ozero.singboxsubscription
 
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.CountDownLatch
 import javax.net.ssl.SSLHandshakeException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
@@ -17,11 +22,215 @@ import ru.ozero.singboxroom.entity.SubscriptionGroup
 import ru.ozero.singboxsubscription.parser.ClashYamlParser
 import ru.ozero.singboxsubscription.parser.RawShareLinksParser
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class SubscriptionInputBoundaryTest {
+    @Test
+    fun `cancellation during confirmation preserves the working profiles`() = runBlocking {
+        val links = ('a'..'c').map { node ->
+            "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node$node.example:443?encryption=none"
+        }
+        val confirmationStarted = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val headers = mutableListOf<String?>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            headers.add(chain.request().header("Cache-Control"))
+            val requestIndex = headers.size
+            if (requestIndex == 3) {
+                confirmationStarted.complete(Unit)
+                release.await()
+            }
+            val body = if (requestIndex == 1) links else links.take(2)
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(body.joinToString("\n").toResponseBody()).build()
+        }.build()
+        val group = SubscriptionGroup(id = 1, name = "Test", subscriptionUrl = "https://edge.example/list")
+        val groups = FakeSubscriptionGroupDao().apply { insert(group) }
+        val profiles = FakeProxyProfileDao()
+        val updater = RawUpdater(client, groups, profiles)
+        assertEquals(3, updater.refresh(group).getOrThrow())
+        val originalIds = profiles.profiles.map { it.id }
+        val refresh = async { updater.refresh(group) }
+        try {
+            withTimeout(5_000) { confirmationStarted.await() }
+            refresh.cancel()
+        } finally {
+            release.countDown()
+        }
+        assertFailsWith<CancellationException> { refresh.await() }
+        assertEquals(listOf(null, null, "no-cache"), headers)
+        assertEquals(originalIds, profiles.profiles.map { it.id })
+    }
+
+    @Test
+    fun `confirmation rejects changed packet encoding`() = runBlocking {
+        fun snapshot(nodes: String, encoding: String): String = nodes.map { node ->
+            """{"type":"vless","server":"node$node.example","server_port":443,""" +
+                """"uuid":"aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa","packet_encoding":"$encoding"}"""
+        }.joinToString(",", "{\"outbounds\":[", "]}")
+        val responses = ArrayDeque(listOf(snapshot("abc", "none"), snapshot("ab", "none"), snapshot("ab", "xudp")))
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(responses.removeFirst().toResponseBody()).build()
+        }.build()
+        val group = SubscriptionGroup(id = 1, name = "Test", subscriptionUrl = "https://edge.example/list")
+        val groups = FakeSubscriptionGroupDao().apply { insert(group) }
+        val profiles = FakeProxyProfileDao()
+        val updater = RawUpdater(client, groups, profiles)
+        assertEquals(3, updater.refresh(group).getOrThrow())
+        assertTrue(updater.refresh(group).isFailure)
+        assertEquals(3, profiles.profiles.size)
+        assertTrue(responses.isEmpty())
+    }
+
+    @Test
+    fun `expired subscription clears profiles even with empty or unsupported response`() = runBlocking {
+        val valid = "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node.example:443?encryption=none"
+        val unsupported = valid.replace("encryption=none", "encryption=custom")
+        for (body in listOf("", unsupported, "x".repeat(16 * 1024 * 1024 + 1))) {
+            val responses = ArrayDeque(listOf(valid, body))
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                val response = responses.removeFirst()
+                val builder = Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("OK").body(response.toResponseBody())
+                if (responses.isEmpty()) builder.header("Subscription-Userinfo", "expire=1")
+                builder.build()
+            }.build()
+            val group = SubscriptionGroup(id = 1, name = "Test", subscriptionUrl = "https://edge.example/list")
+            val groups = FakeSubscriptionGroupDao().apply { insert(group) }
+            val profiles = FakeProxyProfileDao()
+            var reconciliations = 0
+            val updater = RawUpdater(client, groups, profiles, reconcileCommittedSelections = { reconciliations++ })
+            assertEquals(1, updater.refresh(group).getOrThrow())
+            assertEquals(0, updater.refresh(group).getOrThrow())
+            assertTrue(profiles.profiles.isEmpty())
+            assertEquals(1L, groups.getById(group.id)?.expiryDate)
+            assertEquals(2, reconciliations)
+        }
+    }
+
+    @Test
+    fun `confirmation rejects changed runtime settings with the same stable ids`() = runBlocking {
+        val links = ('a'..'c').map { node ->
+            "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node$node.example:443" +
+                "?encryption=none&security=tls&sni=old.example"
+        }
+        val prefix = links.take(2).map { it.replace("old.example", "first.example") }
+        val changed = prefix.map { it.replace("first.example", "second.example") }
+        val responses = ArrayDeque(listOf(links, prefix, changed))
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val body = responses.removeFirst().joinToString("\n")
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(body.toResponseBody()).build()
+        }.build()
+        val group = SubscriptionGroup(id = 1, name = "Test", subscriptionUrl = "https://edge.example/list")
+        val groups = FakeSubscriptionGroupDao().apply { insert(group) }
+        val profiles = FakeProxyProfileDao()
+        val updater = RawUpdater(client, groups, profiles)
+        assertEquals(3, updater.refresh(group).getOrThrow())
+        assertTrue(updater.refresh(group).isFailure)
+        assertEquals(3, profiles.profiles.size)
+        assertTrue(responses.isEmpty())
+    }
+
+    @Test
+    fun `short prefix with changed runtime settings still requires confirmation`() = runBlocking {
+        val links = ('a'..'c').map { node ->
+            "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node$node.example:443" +
+                "?encryption=none&security=tls&sni=old.example"
+        }
+        val prefix = links.take(2).map { it.replace("old.example", "new.example") }
+        val responses = ArrayDeque(listOf(links, prefix, prefix.take(1)))
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val body = responses.removeFirst().joinToString("\n")
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(body.toResponseBody()).build()
+        }.build()
+        val group = SubscriptionGroup(id = 1, name = "Test", subscriptionUrl = "https://edge.example/list")
+        val groups = FakeSubscriptionGroupDao().apply { insert(group) }
+        val profiles = FakeProxyProfileDao()
+        val updater = RawUpdater(client, groups, profiles)
+        assertEquals(3, updater.refresh(group).getOrThrow())
+        assertTrue(updater.refresh(group).isFailure)
+        assertEquals(3, profiles.profiles.size)
+        assertTrue(responses.isEmpty())
+    }
+
+    @Test
+    fun `duplicate entries do not disable confirmation of a short prefix`() = runBlocking {
+        val links = ('a'..'c').map { node ->
+            "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node$node.example:443?encryption=none"
+        }
+        val responses = ArrayDeque(
+            listOf(listOf(links[0], links[0], links[1], links[2]), links.take(2), links.take(1)),
+        )
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val body = responses.removeFirst().joinToString("\n")
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(body.toResponseBody()).build()
+        }.build()
+        val group = SubscriptionGroup(id = 1, name = "Test", subscriptionUrl = "https://edge.example/list")
+        val groups = FakeSubscriptionGroupDao().apply { insert(group) }
+        val profiles = FakeProxyProfileDao()
+        val updater = RawUpdater(client, groups, profiles)
+        assertEquals(3, updater.refresh(group).getOrThrow())
+        assertEquals(listOf(0, 2, 3), profiles.profiles.map { it.userOrder })
+        assertTrue(updater.refresh(group).isFailure)
+        assertEquals(3, profiles.profiles.size)
+        assertTrue(responses.isEmpty())
+    }
+
+    @Test
+    fun `expiration in confirmation takes precedence over a differing snapshot`() = runBlocking {
+        val links = (0 until 3).map { index ->
+            "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node$index.example:443?encryption=none"
+        }
+        val responses = ArrayDeque(listOf(links, links.take(2), links.take(1)))
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val body = responses.removeFirst().joinToString("\n")
+            val builder = Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(body.toResponseBody())
+            if (responses.isEmpty()) builder.header("Subscription-Userinfo", "expire=1")
+            builder.build()
+        }.build()
+        val group = SubscriptionGroup(id = 1, name = "Test", subscriptionUrl = "https://edge.example/list")
+        val groups = FakeSubscriptionGroupDao().apply { insert(group) }
+        val updater = RawUpdater(client, groups, FakeProxyProfileDao())
+        assertEquals(3, updater.refresh(group).getOrThrow())
+        assertEquals(0, updater.refresh(group).getOrThrow())
+        assertTrue(responses.isEmpty())
+    }
+
+    @Test
+    fun `short prefix requires a matching independent response before replacement`() = runBlocking {
+        val links = (0 until 772).map { index ->
+            "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node$index.example:443?encryption=none#Node$index"
+        }
+        val responses = ArrayDeque(
+            listOf(links, links.take(12), links.take(11), links.take(12), links.take(12), links.take(12)),
+        )
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val body = responses.removeFirst().joinToString("\n")
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(body.toResponseBody()).build()
+        }.build()
+        val group = SubscriptionGroup(id = 1, name = "Test", subscriptionUrl = "https://edge.example/list")
+        val groups = FakeSubscriptionGroupDao().apply { insert(group) }
+        val profiles = FakeProxyProfileDao()
+        val updater = RawUpdater(client, groups, profiles)
+        assertEquals(772, updater.refresh(group).getOrThrow())
+        assertTrue(updater.refresh(group).isFailure)
+        assertEquals(772, profiles.profiles.size)
+        assertEquals(12, updater.refresh(group).getOrThrow())
+        assertEquals(12, profiles.profiles.size)
+        assertEquals(12, updater.refresh(group).getOrThrow())
+        assertEquals(12, profiles.profiles.size)
+        assertTrue(responses.isEmpty())
+    }
+
     @Test
     fun `refresh preserves supported profiles beyond unsupported entries`() = runBlocking {
         val unsupported = (0..2_000).map { index ->

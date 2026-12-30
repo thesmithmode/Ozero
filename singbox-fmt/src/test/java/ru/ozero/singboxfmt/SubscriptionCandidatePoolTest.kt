@@ -8,6 +8,32 @@ import org.junit.jupiter.api.Test
 
 class SubscriptionCandidatePoolTest {
     @Test
+    fun `confirmation accepts the same complete snapshot or an explicit expiration`() {
+        val first = listOf("a", "b")
+        assertTrue(isSubscriptionConfirmationAccepted(first, listOf("a", "b"), false, false))
+        assertFalse(isSubscriptionConfirmationAccepted(first, listOf("a"), false, false))
+        assertFalse(isSubscriptionConfirmationAccepted(first, listOf("b", "a"), false, false))
+        assertFalse(isSubscriptionConfirmationAccepted(first, first, true, false))
+        assertTrue(isSubscriptionConfirmationAccepted(first, listOf("a"), false, true))
+        assertTrue(isSubscriptionExpired(1, 2_000))
+        assertFalse(isSubscriptionExpired(0, 2_000))
+        assertFalse(isSubscriptionExpired(3, 2_000))
+    }
+
+    @Test
+    fun `any known reduction requires confirmation`() {
+        val previous = listOf("a", "b", "c", "d")
+        assertTrue(requiresSubscriptionConfirmation(previous, listOf("a", "b"), false))
+        assertFalse(requiresSubscriptionConfirmation(previous, listOf("a", "b"), true))
+        assertFalse(requiresSubscriptionConfirmation(previous, listOf("a", "b", "c", "d"), false))
+        assertTrue(requiresSubscriptionConfirmation(previous, listOf("a", "c"), false))
+        assertTrue(requiresSubscriptionConfirmation(previous, listOf("b", "a"), false))
+        assertTrue(requiresSubscriptionConfirmation(previous, listOf("a", "x"), false))
+        assertFalse(requiresSubscriptionConfirmation(previous, emptyList(), false))
+        assertFalse(requiresSubscriptionConfirmation(previous, listOf("a", "b"), false, expired = true))
+    }
+
+    @Test
     fun `deduplicates in order and finds cached candidates beyond the limit`() {
         val converted = mutableListOf<String>()
         val result = collectSubscriptionCandidates(

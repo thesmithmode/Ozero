@@ -22,6 +22,9 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.singboxfmt.AbstractBean
 import ru.ozero.singboxfmt.ManualProfileBean
 import ru.ozero.singboxfmt.collectSubscriptionCandidates
+import ru.ozero.singboxfmt.isSubscriptionConfirmationAccepted
+import ru.ozero.singboxfmt.isSubscriptionExpired
+import ru.ozero.singboxfmt.requiresSubscriptionConfirmation
 import ru.ozero.singboxconfig.ConfigBuilder
 import ru.ozero.singboxsubscription.parser.Base64BundleParser
 import ru.ozero.singboxsubscription.parser.RawShareLinksParser
@@ -70,8 +73,40 @@ class DesktopSubscriptionClient(
         onCall: (Call) -> Unit = {},
     ): DesktopSubscriptionGroup {
         requireSupportedUrl(group.url)
-        val (responseBody, userInfo) = fetch(group, onCall)
-        val pool = convertProfiles(group, parseBeans(responseBody), retainCached)
+        var (responseBody, userInfo) = fetch(group, now, onCall)
+        val expiry = SubscriptionInfoParser.parseQuota(userInfo)?.expiryTimestamp ?: 0L
+        var pool = if (isSubscriptionExpired(expiry, now)) {
+            CandidatePool(emptyList(), false)
+        } else {
+            convertProfiles(group, parseBeans(responseBody), retainCached)
+        }
+        if (group.lastUpdated > 0 && requiresSubscriptionConfirmation(
+                group.profiles.map { it.id },
+                pool.profiles.map { it.id },
+                pool.truncated,
+                isSubscriptionExpired(expiry, now),
+            )
+        ) {
+            val firstIds = pool.profiles.map { it.id }
+            val confirmation = fetch(group, now, onCall, noCache = true)
+            responseBody = confirmation.first
+            userInfo = confirmation.second
+            val confirmedExpiry = SubscriptionInfoParser.parseQuota(userInfo)?.expiryTimestamp ?: 0L
+            pool = if (isSubscriptionExpired(confirmedExpiry, now)) {
+                CandidatePool(emptyList(), false)
+            } else {
+                convertProfiles(group, parseBeans(responseBody), retainCached)
+            }
+            if (!isSubscriptionConfirmationAccepted(
+                    firstIds,
+                    pool.profiles.map { it.id },
+                    pool.truncated,
+                    isSubscriptionExpired(confirmedExpiry, now),
+                )
+            ) {
+                throw DesktopSubscriptionRefreshException(ERROR_UNKNOWN, "Subscription confirmation did not match.")
+            }
+        }
         val info = SubscriptionInfoParser.parseQuota(userInfo)
         val usedBytes = info?.let {
             runCatching { Math.addExact(it.uploadBytes, it.downloadBytes) }.getOrDefault(Long.MAX_VALUE)
@@ -95,10 +130,15 @@ class DesktopSubscriptionClient(
     }
 
     /** Downloads the bounded subscription body and its Subscription-Userinfo header. */
-    private fun fetch(group: DesktopSubscriptionGroup, onCall: (Call) -> Unit): Pair<String, String?> {
+    private fun fetch(
+        group: DesktopSubscriptionGroup,
+        now: Long,
+        onCall: (Call) -> Unit,
+        noCache: Boolean = false,
+    ): Pair<String, String?> {
         var responseReceived = false
         try {
-            return fetchFollowingRedirects(group, onCall) { responseReceived = true }
+            return fetchFollowingRedirects(group, now, onCall, noCache) { responseReceived = true }
         } catch (failure: DesktopSubscriptionRefreshException) {
             throw failure
         } catch (failure: Exception) {
@@ -116,13 +156,16 @@ class DesktopSubscriptionClient(
 
     private fun fetchFollowingRedirects(
         group: DesktopSubscriptionGroup,
+        now: Long,
         onCall: (Call) -> Unit,
+        noCache: Boolean,
         onResponse: () -> Unit,
     ): Pair<String, String?> {
         var request = Request.Builder()
             .url(group.url.trim())
             .header("User-Agent", USER_AGENT)
             .header("Accept", "text/plain, application/json, application/yaml, text/yaml, */*")
+            .apply { if (noCache) header("Cache-Control", "no-cache") }
             .build()
         val allowInitialInsecure = group.allowInsecureTls && request.url.isHttps
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(CALL_TIMEOUT_SECONDS)
@@ -135,7 +178,16 @@ class DesktopSubscriptionClient(
             call.execute().use { response ->
                 onResponse()
                 val next = redirectRequest(request, response, redirects)
-                    ?: return readBoundedBody(response) to response.header("Subscription-Userinfo")
+                if (next == null) {
+                    val userInfo = response.header("Subscription-Userinfo")
+                    val expiry = SubscriptionInfoParser.parseQuota(userInfo)?.expiryTimestamp ?: 0L
+                    val body = if (response.isSuccessful && isSubscriptionExpired(expiry, now)) {
+                        ""
+                    } else {
+                        readBoundedBody(response)
+                    }
+                    return body to userInfo
+                }
                 redirects++
                 request = next
             }
@@ -161,10 +213,7 @@ class DesktopSubscriptionClient(
                 "Subscription server returned HTTP ${response.code}.",
             )
         }
-        val body = response.body ?: throw DesktopSubscriptionRefreshException(
-            ERROR_NO_PROFILES,
-            "Subscription response is empty.",
-        )
+        val body = response.body ?: return ""
         val bytes = if (body.contentLength() > MAX_BODY_BYTES) {
             null
         } else {

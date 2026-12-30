@@ -2,6 +2,24 @@ package ru.ozero.singboxfmt
 
 data class SubscriptionCandidatePool<T>(val candidates: List<T>, val truncated: Boolean)
 
+fun isSubscriptionExpired(expirySeconds: Long, nowMillis: Long): Boolean =
+    expirySeconds > 0 && expirySeconds <= nowMillis / 1_000
+
+fun <K> isSubscriptionConfirmationAccepted(
+    first: List<K>,
+    confirmed: List<K>,
+    truncated: Boolean,
+    expired: Boolean,
+): Boolean = expired || (!truncated && first == confirmed)
+
+fun <K> requiresSubscriptionConfirmation(
+    previous: List<K>,
+    candidate: List<K>,
+    truncated: Boolean,
+    expired: Boolean = false,
+): Boolean =
+    !expired && !truncated && candidate.isNotEmpty() && candidate.size < previous.size
+
 fun <I, K, V> collectSubscriptionCandidates(
     inputs: Iterable<I>,
     limit: Int,
