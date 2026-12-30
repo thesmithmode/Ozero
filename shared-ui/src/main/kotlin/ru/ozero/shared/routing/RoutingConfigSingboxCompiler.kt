@@ -154,9 +154,15 @@ object RoutingConfigSingboxCompiler {
         // FakeIP is restored to a domain before routing. Resolve it before IP predicates
         // (including IP rule-sets) so those predicates can inspect real addresses.
         val hasIpSelectors = hasIpSelectors(compiledGroups, ruleSetKinds)
-        val needsIpResolution = !environment.android && ((config.privateDirect && environment.directAllowed) || hasIpSelectors)
+        val needsIpResolution =
+            !environment.android &&
+                ((config.privateDirect && environment.directAllowed) ||
+                    hasIpSelectors)
         if (bridgeUsed || needsIpResolution) {
-            require(environment.resolveServerTag != null && RoutingEngineOutbound.isValidTag(environment.resolveServerTag)) {
+            require(
+                environment.resolveServerTag != null &&
+                    RoutingEngineOutbound.isValidTag(environment.resolveServerTag),
+            ) {
                 "IP and bridge routing require a valid DNS server tag that resolves FakeIP addresses to real records"
             }
             routeRules.put(JSONObject().put("action", "resolve").put("server", environment.resolveServerTag))
@@ -358,7 +364,8 @@ object RoutingConfigSingboxCompiler {
             }
         }
         val finalDirect = allEarlierGroupsDecidable &&
-            config.finalAction.kind == RoutingGroupActionKind.DIRECT && directAllowed
+            config.finalAction.kind == RoutingGroupActionKind.DIRECT &&
+            directAllowed
         return finishDnsRules(
             dnsRules, finalDirect, probeHosts,
             fakeipServerTag, directDnsServerTag, usesDirectDns, usesExplicitTunnelDns,
