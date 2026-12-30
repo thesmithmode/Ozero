@@ -1,5 +1,9 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="strategy_run_starting">रणनीतियाँ: 0/%1$d · साइटें: %2$d</string>
+    <string name="strategy_run_testing">परीक्षण %1$d/%2$d: %3$s</string>
+    <string name="strategy_run_generation">पीढ़ी %1$d/%2$d · उपलब्धता %3$d%%</string>
+    <string name="strategy_run_failed">परीक्षण विफल</string>
     <string name="app_name">Ozero</string>
 
     <string name="main_proxy_endpoint_title">लोकल SOCKS5 प्रॉक्सी चालू है</string>

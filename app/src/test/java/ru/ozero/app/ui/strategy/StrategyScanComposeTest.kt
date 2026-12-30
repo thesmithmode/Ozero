@@ -66,11 +66,11 @@ class StrategyScanComposeTest : StrategyScreenFixture() {
         click("strategy_test_start_btn")
         update {
             results.value = listOf(StrategyResult("candidate", currentProgress = 1, totalRequests = 4))
-            summary.value = "One probe completed"
+            summary.value = StrategyRunSummary.Testing(1, 2, "One probe completed")
         }
         restoration.emulateSavedInstanceStateRestore()
         tag("strategy_test_stop_btn").assertIsDisplayed()
-        compose.onNodeWithText("One probe completed").assertIsDisplayed()
+        text(R.string.strategy_run_testing, 1, 2, "One probe completed").assertIsDisplayed()
         assertProgress(0.25f)
         verify(exactly = 1) { model.onStart() }
 
@@ -135,14 +135,14 @@ class StrategyScanComposeTest : StrategyScreenFixture() {
 
         update {
             running.value = false
-            summary.value = "Two strategies evaluated"
+            summary.value = StrategyRunSummary.Testing(2, 2, "Two strategies evaluated")
             results.value = listOf(
                 probing.copy(successCount = 3, currentProgress = 4, isCompleted = true),
                 StrategyResult("second candidate", totalRequests = 3, currentProgress = 3, isCompleted = true),
             )
             saved.value = listOf(SavedStrategy("stored", probing.command))
         }
-        compose.onNodeWithText("Two strategies evaluated").assertIsDisplayed()
+        text(R.string.strategy_run_testing, 2, 2, "Two strategies evaluated").assertIsDisplayed()
         compose.onNodeWithText("3/4 · 75%").assertIsDisplayed()
         compose.onNodeWithText("0/3 · 0%").assertIsDisplayed()
         compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertDoesNotExist()

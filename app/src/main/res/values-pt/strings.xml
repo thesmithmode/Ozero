@@ -1,5 +1,9 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="strategy_run_starting">Estratégias: 0/%1$d · Sites: %2$d</string>
+    <string name="strategy_run_testing">Testando %1$d/%2$d: %3$s</string>
+    <string name="strategy_run_generation">Geração %1$d/%2$d · disponibilidade %3$d%%</string>
+    <string name="strategy_run_failed">Falha no teste</string>
     <string name="app_name">Ozero</string>
 
     <string name="main_proxy_endpoint_title">O proxy SOCKS5 local está ativo</string>

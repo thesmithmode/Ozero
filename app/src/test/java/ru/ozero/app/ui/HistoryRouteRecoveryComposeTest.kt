@@ -268,7 +268,9 @@ class HistoryRouteRecoveryComposeTest {
         every { model.domainListFailure } returns MutableStateFlow<DomainListFailureReceipt?>(null)
         every { model.savedStrategies } returns MutableStateFlow(listOf(SavedStrategy("a", "sample", "saved")))
         every { model.evolutionState } returns progress
-        every { model.runSummary } returns MutableStateFlow("phase one")
+        every { model.runSummary } returns MutableStateFlow(
+            ru.ozero.app.ui.strategy.StrategyRunSummary.Testing(1, 1, "phase one"),
+        )
         every { model.errorMessage } returns error
         every { model.settings } returns MutableStateFlow(StrategyTestSettings(evolutionMode = true))
         every { model.usageHistory } returns MutableStateFlow(emptyList())

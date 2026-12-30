@@ -1,5 +1,9 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="strategy_run_starting">الاستراتيجيات: 0/%1$d · المواقع: %2$d</string>
+    <string name="strategy_run_testing">اختبار %1$d/%2$d: %3$s</string>
+    <string name="strategy_run_generation">الجيل %1$d/%2$d · الإتاحة %3$d%%</string>
+    <string name="strategy_run_failed">فشل الاختبار</string>
     <string name="app_name">Ozero</string>
 
     <string name="main_proxy_endpoint_title">وكيل SOCKS5 المحلي يعمل</string>

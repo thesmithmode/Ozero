@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="strategy_run_starting">Strategies: 0/%1$d · Sites: %2$d</string>
+    <string name="strategy_run_testing">Testing %1$d/%2$d: %3$s</string>
+    <string name="strategy_run_generation">Gen %1$d/%2$d · availability %3$d%%</string>
+    <string name="strategy_run_failed">Scan failed</string>
     <!-- App -->
     <string name="app_name">Ozero</string>
 

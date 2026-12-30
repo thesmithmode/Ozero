@@ -1,5 +1,9 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="strategy_run_starting">戦略: 0/%1$d · サイト: %2$d</string>
+    <string name="strategy_run_testing">テスト中 %1$d/%2$d: %3$s</string>
+    <string name="strategy_run_generation">世代 %1$d/%2$d · 到達率 %3$d%%</string>
+    <string name="strategy_run_failed">テスト失敗</string>
     <string name="app_name">Ozero</string>
 
     <string name="main_proxy_endpoint_title">ローカル SOCKS5 プロキシが起動中</string>

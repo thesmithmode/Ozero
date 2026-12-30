@@ -260,7 +260,7 @@ internal class StrategyTestViewModelTest : StrategyViewModelFixture() {
         assertEquals(0.0, state.bestFitness)
         assertEquals(EvolutionUiPhase.Finished, state.phase)
         assertEquals(1, savedStore.failedWrites)
-        assertEquals("", vm.runSummary.value)
+        assertEquals(null, vm.runSummary.value)
         assertFalse(vm.isRunning.value)
     }
 }
@@ -751,7 +751,7 @@ internal class StrategyScanExecutionTest : StrategyViewModelFixture() {
         assertEquals(1.0, state.bestSuccessRate)
         assertEquals(2, savedStore.failedWrites)
         assertEquals(saved, vm.savedStrategies.value)
-        assertEquals("", vm.runSummary.value)
+        assertEquals(null, vm.runSummary.value)
         assertFalse(vm.isRunning.value)
     }
 }

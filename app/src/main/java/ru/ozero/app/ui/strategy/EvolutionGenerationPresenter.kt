@@ -7,7 +7,7 @@ import ru.ozero.enginebyedpi.strategy.toCommand
 
 internal class EvolutionGenerationPresenter(
     private val state: MutableStateFlow<EvolutionUiState?>,
-    private val summary: MutableStateFlow<String>,
+    private val summary: MutableStateFlow<StrategyRunSummary?>,
     private val maxGenerations: Int,
     private val populationSize: Int,
 ) {
@@ -31,6 +31,6 @@ internal class EvolutionGenerationPresenter(
             )
         }
         val successPct = (result.bestSuccessRate * 100).toInt()
-        summary.value = "Gen ${result.generation}/$maxGenerations · доступность $successPct%"
+        summary.value = StrategyRunSummary.Generation(result.generation, maxGenerations, successPct)
     }
 }

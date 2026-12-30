@@ -145,7 +145,7 @@ class StrategySheetUpdatesComposeTest : StrategyScreenFixture() {
         tag(fields.last()).performTextClearance()
         update {
             running.value = true
-            summary.value = "Started"
+            summary.value = StrategyRunSummary.Testing(1, 1, "Started")
             options.value = original.copy(customStrategies = "replacement", evolutionEliteCount = 5)
         }
         val controls = listOf("settings_save_btn", "settings_use_custom_toggle", "settings_custom_strategies")

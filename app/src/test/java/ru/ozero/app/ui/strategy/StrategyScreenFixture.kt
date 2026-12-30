@@ -23,7 +23,7 @@ abstract class StrategyScreenFixture {
     protected val domains = MutableStateFlow<List<DomainList>>(emptyList())
     protected val saved = MutableStateFlow<List<SavedStrategy>>(emptyList())
     protected val evolution = MutableStateFlow<EvolutionUiState?>(null)
-    protected val summary = MutableStateFlow("")
+    protected val summary = MutableStateFlow<StrategyRunSummary?>(null)
     protected val error = MutableStateFlow<StrategyTestError?>(null)
     protected val options = MutableStateFlow(StrategyTestSettings(evolutionMode = false))
     protected val history = MutableStateFlow<List<UsageEntry>>(emptyList())

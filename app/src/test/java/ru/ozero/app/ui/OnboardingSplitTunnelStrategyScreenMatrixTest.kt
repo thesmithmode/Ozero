@@ -162,7 +162,7 @@ class OnboardingSplitTunnelStrategyScreenMatrixTest {
         every { viewModel.domainListFailure } returns MutableStateFlow<DomainListFailureReceipt?>(null)
         every { viewModel.savedStrategies } returns MutableStateFlow(emptyList())
         every { viewModel.evolutionState } returns MutableStateFlow<EvolutionUiState?>(null)
-        every { viewModel.runSummary } returns MutableStateFlow("")
+        every { viewModel.runSummary } returns MutableStateFlow(null)
         every { viewModel.errorMessage } returns MutableStateFlow(null)
         every { viewModel.settings } returns MutableStateFlow(StrategyTestSettings(evolutionMode = false))
         every { viewModel.usageHistory } returns MutableStateFlow(emptyList())

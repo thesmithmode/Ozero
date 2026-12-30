@@ -1,11 +1,11 @@
 package ru.ozero.app.ui.strategy
 
+import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -29,16 +29,8 @@ fun StrategyTestScreen(
     viewModel: StrategyTestViewModel = hiltViewModel(),
 ) {
     val isRunning by viewModel.isRunning.collectAsStateWithLifecycle()
-    val strategies by viewModel.strategies.collectAsStateWithLifecycle()
-    val domainLists by viewModel.domainLists.collectAsStateWithLifecycle()
-    val domainListFailure = viewModel.domainListFailure.collectAsStateWithLifecycle().value
-    val savedStrategies by viewModel.savedStrategies.collectAsStateWithLifecycle()
-    val evolutionState by viewModel.evolutionState.collectAsStateWithLifecycle()
-    val runSummary by viewModel.runSummary.collectAsStateWithLifecycle()
-    val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
+    val state = strategyScreenContent(viewModel)
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val usageHistory by viewModel.usageHistory.collectAsStateWithLifecycle()
-    val currentNetworkId by viewModel.currentNetworkId.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     var showSettings by rememberSaveable { mutableStateOf(false) }
@@ -46,30 +38,41 @@ fun StrategyTestScreen(
     var showSaved by rememberSaveable { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    BackHandler {
-        if (isRunning) viewModel.onStop() else onBack()
-    }
-
-    StrategyErrorDialog(viewModel, errorMessage, domainListFailure)
+    StrategyScreenFeedback(viewModel, isRunning, onBack)
     if (showSettings) {
-        StrategySettingsSheet(settings, !isRunning, sheetState, viewModel::onSettingsChange) {
-            showSettings = false
+        ModalBottomSheet(
+            onDismissRequest = { showSettings = false },
+            sheetState = sheetState,
+            modifier = Modifier.testTag("strategy_settings_sheet"),
+        ) {
+            SharedStrategySettingsSheet(
+                settings = settings,
+                onSettingsChange = viewModel::onSettingsChange,
+                enabled = !isRunning,
+                labels = strategySettingsLabels(),
+            )
         }
     }
     if (showDomainLists) {
-        StrategyDomainListsSheet(domainLists, !isRunning, viewModel) { showDomainLists = false }
+        SharedStrategyDomainListsSheet(
+            onDismiss = { showDomainLists = false },
+            labels = strategyDomainListLabels(),
+            lists = state.domainLists,
+            onToggle = viewModel::onToggleDomainList,
+            onAdd = viewModel::onAddDomainList,
+            onDelete = viewModel::onDeleteDomainList,
+            onReset = viewModel::onResetDomainLists,
+            enabled = !isRunning,
+        )
     }
     if (showSaved) {
         SharedSavedStrategiesSheet(
             onDismiss = { showSaved = false },
             labels = strategySavedLabels(),
-            strategies = savedStrategies,
-            usageHistory = usageHistory,
-            currentNetworkId = currentNetworkId,
-            onApply = { cmd ->
-                viewModel.onApply(cmd)
-                Toast.makeText(context, R.string.strategy_test_applied_toast, Toast.LENGTH_SHORT).show()
-            },
+            strategies = state.savedStrategies,
+            usageHistory = state.usageHistory,
+            currentNetworkId = state.currentNetworkId,
+            onApply = { cmd -> applyStrategy(context, viewModel::onApply, cmd) },
             onDelete = viewModel::onDeleteSaved,
             onPin = { id, pin -> viewModel.onPinSaved(id, pin) },
             onEdit = viewModel::onEdit,
@@ -78,10 +81,10 @@ fun StrategyTestScreen(
     }
     StrategyTestScaffold(
         isRunning = isRunning,
-        strategies = strategies,
-        savedStrategies = savedStrategies,
-        evolutionState = evolutionState,
-        runSummary = runSummary,
+        strategies = state.strategies,
+        savedStrategies = state.savedStrategies,
+        evolutionState = state.evolutionState,
+        runSummary = strategyRunSummaryText(state.runSummary),
         settings = settings,
         onBack = onBack,
         onShowSheet = { target ->
@@ -100,23 +103,52 @@ fun StrategyTestScreen(
     )
 }
 
+private data class StrategyScreenContent(
+    val strategies: List<StrategyResult>,
+    val domainLists: List<DomainList>,
+    val savedStrategies: List<SavedStrategy>,
+    val evolutionState: EvolutionUiState?,
+    val runSummary: StrategyRunSummary?,
+    val usageHistory: List<UsageEntry>,
+    val currentNetworkId: String,
+)
+
 @Composable
-private fun StrategyDomainListsSheet(
-    lists: List<DomainList>,
-    enabled: Boolean,
-    viewModel: StrategyTestViewModel,
-    onDismiss: () -> Unit,
-) {
-    SharedStrategyDomainListsSheet(
-        onDismiss = onDismiss,
-        labels = strategyDomainListLabels(),
-        lists = lists,
-        onToggle = viewModel::onToggleDomainList,
-        onAdd = viewModel::onAddDomainList,
-        onDelete = viewModel::onDeleteDomainList,
-        onReset = viewModel::onResetDomainLists,
-        enabled = enabled,
-    )
+private fun strategyScreenContent(viewModel: StrategyTestViewModel): StrategyScreenContent = StrategyScreenContent(
+    strategies = viewModel.strategies.collectAsStateWithLifecycle().value,
+    domainLists = viewModel.domainLists.collectAsStateWithLifecycle().value,
+    savedStrategies = viewModel.savedStrategies.collectAsStateWithLifecycle().value,
+    evolutionState = viewModel.evolutionState.collectAsStateWithLifecycle().value,
+    runSummary = viewModel.runSummary.collectAsStateWithLifecycle().value,
+    usageHistory = viewModel.usageHistory.collectAsStateWithLifecycle().value,
+    currentNetworkId = viewModel.currentNetworkId.collectAsStateWithLifecycle().value,
+)
+
+@Composable
+private fun StrategyScreenFeedback(viewModel: StrategyTestViewModel, isRunning: Boolean, onBack: () -> Unit) {
+    val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
+    val domainListFailure by viewModel.domainListFailure.collectAsStateWithLifecycle()
+    BackHandler {
+        if (isRunning) viewModel.onStop() else onBack()
+    }
+    StrategyErrorDialog(viewModel, errorMessage, domainListFailure)
+}
+
+private fun applyStrategy(context: Context, onApply: (String) -> Unit, command: String) {
+    onApply(command)
+    Toast.makeText(context, R.string.strategy_test_applied_toast, Toast.LENGTH_SHORT).show()
+}
+
+@Composable
+private fun strategyRunSummaryText(summary: StrategyRunSummary?): String = when (summary) {
+    null -> ""
+    is StrategyRunSummary.Starting ->
+        stringResource(R.string.strategy_run_starting, summary.strategies, summary.sites)
+    is StrategyRunSummary.Testing ->
+        stringResource(R.string.strategy_run_testing, summary.current, summary.total, summary.command)
+    is StrategyRunSummary.Generation ->
+        stringResource(R.string.strategy_run_generation, summary.current, summary.total, summary.successPercent)
+    StrategyRunSummary.Failed -> stringResource(R.string.strategy_run_failed)
 }
 
 @Composable
@@ -142,29 +174,6 @@ private fun StrategyErrorDialog(
                     Text(stringResource(R.string.strategy_test_error_close))
                 }
             },
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun StrategySettingsSheet(
-    settings: StrategyTestSettings,
-    enabled: Boolean,
-    sheetState: SheetState,
-    onSettingsChange: (StrategyTestSettings) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        modifier = Modifier.testTag("strategy_settings_sheet"),
-    ) {
-        SharedStrategySettingsSheet(
-            settings = settings,
-            onSettingsChange = onSettingsChange,
-            enabled = enabled,
-            labels = strategySettingsLabels(),
         )
     }
 }

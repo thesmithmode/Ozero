@@ -115,17 +115,20 @@ class StrategyScanRecoveryPathsTest {
         vm.onErrorDismiss()
         assertEquals(null, vm.errorMessage.value)
         every { domains.getActiveDomains(any()) } returns listOf("a.example")
-        for (message in listOf(null, "unavailable")) {
+        for (message in listOf(null, "private exception details")) {
             coEvery { engine.start(any(), any()) } throws IllegalStateException(message)
             vm.onStart()
             advanceUntilIdle()
-            assertEquals("Scan failed: ${message ?: "unknown error"}", vm.runSummary.value)
+            assertEquals(StrategyRunSummary.Failed, vm.runSummary.value)
+            assertEquals(null, vm.errorMessage.value)
+            assertTrue(vm.strategies.value.isNotEmpty())
+            assertTrue(vm.strategies.value.all { it.lastError == null })
             assertFalse(vm.isRunning.value)
         }
         coEvery { engine.start(any(), any()) } returns StartResult.Failure("busy")
         vm.onStart()
         advanceUntilIdle()
-        assertEquals("", vm.runSummary.value)
+        assertEquals(null, vm.runSummary.value)
         verify(exactly = 4) { context.stopService(any()) }
     }
 

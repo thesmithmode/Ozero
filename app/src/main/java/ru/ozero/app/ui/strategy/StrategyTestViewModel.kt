@@ -84,8 +84,8 @@ class StrategyTestViewModel @Inject constructor(
     val domainLists: StateFlow<List<DomainList>> = _domainLists
     val domainListFailure: StateFlow<DomainListFailureReceipt?> = domainListOwner.failure
 
-    private val _runSummary = MutableStateFlow("")
-    val runSummary: StateFlow<String> = _runSummary.asStateFlow()
+    private val _runSummary = MutableStateFlow<StrategyRunSummary?>(null)
+    val runSummary: StateFlow<StrategyRunSummary?> = _runSummary.asStateFlow()
 
     private val _errorMessage = MutableStateFlow<StrategyTestError?>(null)
     val errorMessage: StateFlow<StrategyTestError?> = _errorMessage.asStateFlow()
@@ -211,7 +211,7 @@ class StrategyTestViewModel @Inject constructor(
                     lastError = null,
                 )
             }
-            _runSummary.value = "0/${_strategies.value.size} strategies, ${sites.size} sites"
+            _runSummary.value = StrategyRunSummary.Starting(_strategies.value.size, sites.size)
             val useEvolution = _settings.value.evolutionMode
             var scanFailed = false
             try {
@@ -224,8 +224,8 @@ class StrategyTestViewModel @Inject constructor(
                 throw e
             } catch (t: Throwable) {
                 scanFailed = true
-                PersistentLoggers.warn(TAG, "Strategy scan failed: ${t.message}")
-                _runSummary.value = "Scan failed: ${t.message ?: "unknown error"}"
+                PersistentLoggers.warn(TAG, "Strategy scan failed: ${ru.ozero.enginescore.LogSanitizer.sanitize(t.message.orEmpty())}")
+                _runSummary.value = StrategyRunSummary.Failed
             } finally {
                 withContext(NonCancellable) {
                     _evolutionState.update {
@@ -238,7 +238,7 @@ class StrategyTestViewModel @Inject constructor(
                     _strategies.value = _strategies.value.sortedForUi()
                     runCatching { byeDpiEngine.stop() }
                     runCatching { resultsStore.save(_strategies.value) }
-                    if (!scanFailed) _runSummary.value = ""
+                    if (!scanFailed) _runSummary.value = null
                     _isRunning.value = false
                     context.stopService(Intent(context, StrategyScanService::class.java))
                 }
@@ -425,7 +425,7 @@ class StrategyTestViewModel @Inject constructor(
         val commands = _strategies.value.map { it.command }
         for ((loopIdx, command) in commands.withIndex()) {
             if (!currentCoroutineContext().isActive) return@coroutineScope
-            _runSummary.value = "Testing ${loopIdx + 1}/${commands.size}: $command"
+            _runSummary.value = StrategyRunSummary.Testing(loopIdx + 1, commands.size, command)
             val started = withTimeoutOrNull(startTimeoutMs) {
                 byeDpiEngine.start(
                     config = EngineConfig.ByeDpi(args = command, socksPort = ByeDpiEngine.AUTO_ROTATE_PORT),

@@ -31,6 +31,21 @@ import ru.ozero.app.ui.theme.OzeroTheme
 @Config(sdk = [34], application = Application::class, qualifiers = "w600dp-h1200dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class StrategyLiveResultsComposeTest : StrategyScreenFixture() {
+    @Test
+    fun runSummariesUseLocalizedResourcesForEveryStatus() {
+        summary.value = StrategyRunSummary.Starting(4, 3)
+        render()
+        text(R.string.strategy_run_starting, 4, 3).assertIsDisplayed()
+        update { summary.value = StrategyRunSummary.Starting(1, 1) }
+        text(R.string.strategy_run_starting, 1, 1).assertIsDisplayed()
+        update { summary.value = StrategyRunSummary.Testing(2, 4, "-Ku") }
+        text(R.string.strategy_run_testing, 2, 4, "-Ku").assertIsDisplayed()
+        update { summary.value = StrategyRunSummary.Generation(3, 10, 75) }
+        text(R.string.strategy_run_generation, 3, 10, 75).assertIsDisplayed()
+        update { summary.value = StrategyRunSummary.Failed }
+        text(R.string.strategy_run_failed).assertIsDisplayed()
+    }
+
     private val first = StrategyResult("alpha", 1, 4, 2, lastSite = "one.example")
     private val second = StrategyResult("beta", 3, 3, 3, isCompleted = true)
     private val third = StrategyResult("gamma")
@@ -120,7 +135,7 @@ class StrategyLiveResultsComposeTest : StrategyScreenFixture() {
         click("strategy_save_1")
         update {
             saved.value = listOf(SavedStrategy("fav", "beta"))
-            summary.value = "Round one"
+            summary.value = StrategyRunSummary.Testing(1, 2, "Round one")
             val next = first.copy(currentProgress = 3, lastSite = null, lastError = "retry")
             results.value = listOf(next, second, third)
         }
@@ -132,10 +147,10 @@ class StrategyLiveResultsComposeTest : StrategyScreenFixture() {
         update {
             results.value = listOf(second, completed)
             running.value = false
-            summary.value = "   "
+            summary.value = null
         }
         tag("strategy_item_2").assertDoesNotExist()
-        compose.onNodeWithText("Round one").assertDoesNotExist()
+        text(R.string.strategy_run_testing, 1, 2, "Round one").assertDoesNotExist()
         row("strategy_item_0", "beta").assertIsDisplayed()
         row("strategy_item_1", "2/4 · 50%").assertIsDisplayed()
         click("strategy_save_0")
@@ -235,15 +250,15 @@ class StrategyLiveResultsComposeTest : StrategyScreenFixture() {
         val scenario = compose.activityRule.scenario
         scenario.moveToState(Lifecycle.State.CREATED)
         results.value = listOf(third)
-        summary.value = "Intermediate"
+        summary.value = StrategyRunSummary.Testing(1, 2, "Intermediate")
         results.value = listOf(second)
-        summary.value = "Completed offline"
+        summary.value = StrategyRunSummary.Testing(2, 2, "Completed offline")
         running.value = false
         scenario.moveToState(Lifecycle.State.RESUMED)
         compose.waitForIdle()
         tag("strategy_test_start_btn").assertIsDisplayed()
-        compose.onNodeWithText("Completed offline").assertIsDisplayed()
-        compose.onNodeWithText("Intermediate").assertDoesNotExist()
+        text(R.string.strategy_run_testing, 2, 2, "Completed offline").assertIsDisplayed()
+        text(R.string.strategy_run_testing, 1, 2, "Intermediate").assertDoesNotExist()
         row("strategy_item_0", "beta").assertIsDisplayed()
         click("strategy_apply_0")
         verify(exactly = 1) { model.onApply("beta") }
@@ -262,7 +277,7 @@ class StrategyLiveResultsComposeTest : StrategyScreenFixture() {
         update {
             error.value = StrategyTestError.VpnRunning
             results.value = listOf(second)
-            summary.value = "Updated"
+            summary.value = StrategyRunSummary.Testing(1, 1, "Updated")
         }
         text(R.string.strategy_test_no_sites).assertDoesNotExist()
         text(R.string.strategy_test_vpn_running_error).assertIsDisplayed()
@@ -278,7 +293,7 @@ class StrategyLiveResultsComposeTest : StrategyScreenFixture() {
         click("scan_mode_fast")
         tag("scan_mode_fast").assertIsSelected()
         row("strategy_item_0", "gamma").assertIsDisplayed()
-        compose.onNodeWithText("Updated").assertIsDisplayed()
+        text(R.string.strategy_run_testing, 1, 1, "Updated").assertIsDisplayed()
         verify(exactly = 1) { model.onErrorDismiss() }
         verify(exactly = 0) { model.onApply(any()) }
     }
