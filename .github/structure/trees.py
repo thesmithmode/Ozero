@@ -135,6 +135,15 @@ def _parse(extension, data, path):
     root = _parser(extension).parse(data).root_node
     if root.has_error:
         warnings.warn(f'{path!r}: partial parse, some declarations may be missing', RuntimeWarning)
+    if root.has_error and extension in {'.kt', '.kts'}:
+        stack = [root]
+        while stack:
+            node = stack.pop()
+            if node.type == 'ERROR' or node.is_missing:
+                kind = 'MISSING' if node.is_missing else 'ERROR'
+                row, column = node.start_point
+                warnings.warn(f'{path!r}:{row + 1}:{column + 1}: {kind}', RuntimeWarning)
+            stack.extend(reversed(node.children))
     return root
 
 
