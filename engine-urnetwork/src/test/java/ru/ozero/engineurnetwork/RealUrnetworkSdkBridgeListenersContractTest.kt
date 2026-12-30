@@ -13,6 +13,16 @@ class RealUrnetworkSdkBridgeListenersContractTest {
         f.readText()
     }
 
+    private val locationsSource by lazy {
+        File(System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeLocations.kt").readText()
+    }
+
+    private val stateSource by lazy {
+        File(System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeState.kt").readText()
+    }
+
     @Test
     fun `contractStatusListener attach в start path и detach в stopUnderLock`() {
         assertTrue(
@@ -27,8 +37,8 @@ class RealUrnetworkSdkBridgeListenersContractTest {
             "runStartOnMain обязан вызывать contractStatusListener.attach(device) после device init — " +
                 "иначе listener никогда не подпишется и insufficientBalance событие не дойдёт до Observer.",
         )
-        val stopBlock = source.substringAfter("private suspend fun stopUnderLock")
-            .substringBefore("private fun cleanupOnFailure")
+        val stopBlock = source.substringAfter("private suspend fun closeSessionUnderLock(")
+            .substringBefore("private fun closeDevice")
         assertTrue(
             stopBlock.contains("contractStatusListener.detach()"),
             "stopUnderLock обязан вызывать contractStatusListener.detach() — иначе listener " +
@@ -54,21 +64,21 @@ class RealUrnetworkSdkBridgeListenersContractTest {
         val startBlock = source.substringAfter("private suspend fun runStartOnMain")
             .substringBefore("override suspend fun stop")
         assertTrue(
-            source.contains("private val connectionStatusRef = AtomicReference<String?>"),
+            stateSource.contains("val connectionStatusRef = AtomicReference<String?>"),
             "Bridge must keep ConnectViewController.connectionStatus separately from grid.windowCurrentSize.",
         )
         assertTrue(
             startBlock.contains("attachConnectionStatusListener(cv)"),
             "runStartOnMain must subscribe to addConnectionStatusListener after openConnectViewController.",
         )
-        val listenerBlock = source.substringAfter("private fun attachConnectionStatusListener")
-            .substringBefore("private fun detachConnectionStatusListener")
+        val listenerBlock = locationsSource.substringAfter("fun attachConnectionStatusListener")
+            .substringBefore("fun detachConnectionStatusListener")
         assertTrue(
             listenerBlock.contains("bridgeScope.launch(Dispatchers.Main.immediate)"),
             "connectionStatus listener must marshal callback work onto the main thread.",
         )
-        val stopBlock = source.substringAfter("private suspend fun stopUnderLock")
-            .substringBefore("private fun cleanupOnFailure")
+        val stopBlock = source.substringAfter("private suspend fun closeSessionUnderLock(")
+            .substringBefore("private fun closeDevice")
         assertTrue(
             stopBlock.contains("detachConnectionStatusListener()"),
             "stopUnderLock must close connectionStatus Sub to prevent callbacks after teardown.",
@@ -80,14 +90,14 @@ class RealUrnetworkSdkBridgeListenersContractTest {
         val startBlock = source.substringAfter("private suspend fun runStartOnMain")
             .substringBefore("override suspend fun stop")
         assertTrue(
-            source.contains("private val selectedLocationSubRef = AtomicReference<Sub?>(null)"),
+            stateSource.contains("val selectedLocationSubRef = AtomicReference<Sub?>(null)"),
             "Bridge must keep SelectedLocation Sub so SDK-chosen Best Available country is persisted.",
         )
         assertTrue(
             startBlock.contains("attachSelectedLocationListener(cv)"),
             "runStartOnMain must subscribe to selectedLocation changes after openConnectViewController.",
         )
-        val listenerBlock = source.substringAfter("private fun attachSelectedLocationListener")
+        val listenerBlock = locationsSource.substringAfter("fun attachSelectedLocationListener")
             .substringBefore("private fun refreshConnectionStatus")
         assertTrue(
             listenerBlock.contains("bridgeScope.launch(Dispatchers.Main.immediate)"),
@@ -95,10 +105,13 @@ class RealUrnetworkSdkBridgeListenersContractTest {
         )
         assertTrue(
             listenerBlock.contains("addSelectedLocationListener") &&
-                listenerBlock.contains("persistObservedConnectLocation(location)"),
+                listenerBlock.contains("refreshSelectedLocation(cv)") &&
+                locationsSource.substringAfter("fun refreshSelectedLocation(")
+                    .substringBefore("private fun refreshConnectionStatus")
+                    .contains("persistObservedConnectLocation(location)"),
             "selectedLocation listener must persist actual SDK location, otherwise settings UI only sees <best>.",
         )
-        val observedBlock = source.substringAfter("private fun persistObservedConnectLocation")
+        val observedBlock = locationsSource.substringAfter("private fun persistObservedConnectLocation")
             .substringBefore("private fun persistLocalConnectLocation")
         assertTrue(
             observedBlock.contains("persistLocalConnectLocation(location)") &&
@@ -106,8 +119,8 @@ class RealUrnetworkSdkBridgeListenersContractTest {
                 !observedBlock.contains("device?.defaultLocation"),
             "SDK-selected location callback must not write back into DeviceLocal; it can re-enter selectedLocationChanged.",
         )
-        val stopBlock = source.substringAfter("private suspend fun stopUnderLock")
-            .substringBefore("private fun cleanupOnFailure")
+        val stopBlock = source.substringAfter("private suspend fun closeSessionUnderLock(")
+            .substringBefore("private fun closeDevice")
         assertTrue(
             stopBlock.contains("detachSelectedLocationListener()"),
             "stopUnderLock must close selectedLocation Sub to prevent callbacks after teardown.",
@@ -116,8 +129,8 @@ class RealUrnetworkSdkBridgeListenersContractTest {
 
     @Test
     fun `runtimeSnapshot exposes consumer readiness without relay state`() {
-        val body = source.substringAfter("override fun runtimeSnapshot()")
-            .substringBefore("override fun openLocationsViewController")
+        val body = locationsSource.substringAfter("override fun runtimeSnapshot()")
+            .substringBefore("private fun persistConnectLocation")
         assertTrue(
             body.contains("windowStatus") && body.contains("providerStateAdded"),
             "runtimeSnapshot must expose SDK windowStatus.providerStateAdded as consumer readiness signal.",
@@ -134,7 +147,7 @@ class RealUrnetworkSdkBridgeListenersContractTest {
 
     @Test
     fun `cleanupOnFailure closes device without throw sentinel`() {
-        val cleanupBlock = source.substringAfter("private fun cleanupOnFailure")
+        val cleanupBlock = source.substringAfter("private suspend fun cleanupOnFailure")
             .substringBefore("private companion object")
         assertTrue(cleanupBlock.contains("deviceRef.getAndSet(null)"))
         assertTrue(cleanupBlock.contains("runCatching"))
@@ -142,8 +155,11 @@ class RealUrnetworkSdkBridgeListenersContractTest {
 
     @Test
     fun `runStartOnMain addProvideSecretKeysListener регистрируется до initProvideSecretKeys sentinel`() {
-        val startBlock = source.substringAfter("private suspend fun runStartOnMain")
+        val runStartBlock = source.substringAfter("private suspend fun runStartOnMain")
             .substringBefore("override suspend fun stop")
+        assertTrue(runStartBlock.contains("initStartProvideKeys(d, localState, bridgeScope)"))
+        val startBlock = source.substringAfter("private fun initStartProvideKeys")
+            .substringBefore("private fun applyDeviceFields")
         val listenerIdx = startBlock.indexOf("addProvideSecretKeysListener")
         val initIdx = startBlock.indexOf("d.initProvideSecretKeys()")
         assertTrue(
@@ -160,8 +176,8 @@ class RealUrnetworkSdkBridgeListenersContractTest {
 
     @Test
     fun `runStartOnMain listener сохраняет сгенерированные ключи в localState`() {
-        val startBlock = source.substringAfter("private suspend fun runStartOnMain")
-            .substringBefore("override suspend fun stop")
+        val startBlock = source.substringAfter("private fun initStartProvideKeys")
+            .substringBefore("private fun applyDeviceFields")
         val listenerBody = startBlock.substringAfter("addProvideSecretKeysListener {")
             .substringBefore("d.initProvideSecretKeys()")
         assertTrue(
@@ -178,7 +194,7 @@ class RealUrnetworkSdkBridgeListenersContractTest {
     @Test
     fun `ensureDeviceOnMain addProvideSecretKeysListener регистрируется до initProvideSecretKeys sentinel`() {
         val ensureBlock = source.substringAfter("private suspend fun ensureDeviceOnMain")
-            .substringBefore("private fun applyDeviceFields")
+            .substringBefore("override fun applyPerformanceProfile")
         val listenerIdx = ensureBlock.indexOf("addProvideSecretKeysListener")
         val initIdx = ensureBlock.indexOf("device.initProvideSecretKeys()")
         assertTrue(
@@ -200,8 +216,8 @@ class RealUrnetworkSdkBridgeListenersContractTest {
 
     @Test
     fun `provideSecretKeys listener вызывает sub close после сохранения — one-shot listener`() {
-        val startBlock = source.substringAfter("private suspend fun runStartOnMain")
-            .substringBefore("override suspend fun stop")
+        val startBlock = source.substringAfter("private fun initStartProvideKeys")
+            .substringBefore("private fun applyDeviceFields")
         val listenerBody = startBlock.substringAfter("addProvideSecretKeysListener {")
             .substringBefore("d.initProvideSecretKeys()")
         assertTrue(

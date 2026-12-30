@@ -1,6 +1,7 @@
 package ru.ozero.engineurnetwork
 
 import com.bringyour.sdk.LocationsViewController
+import java.lang.reflect.Proxy
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
@@ -8,6 +9,31 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 
 class UrnetworkSdkBridgeDefaultsTest {
+
+    @Test
+    fun `performance profile retains its original JVM default argument entry point`() {
+        val bridgeType = UrnetworkSdkBridge::class.java
+        val method = bridgeType.getDeclaredMethod(
+            "applyPerformanceProfile", UrnetworkWindowType::class.java,
+            Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
+        )
+        assertEquals(Void.TYPE, method.returnType)
+        val defaults = Class.forName("${bridgeType.name}\$DefaultImpls")
+        val defaultMethod = defaults.getDeclaredMethod(
+            "applyPerformanceProfile\$default", bridgeType, UrnetworkWindowType::class.java,
+            Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType, Any::class.java,
+        )
+        var direct: Boolean? = null
+        val bridge = Proxy.newProxyInstance(bridgeType.classLoader, arrayOf(bridgeType)) { _, invoked, args ->
+            if (invoked.name == "applyPerformanceProfile") direct = args[2] as Boolean
+            null
+        }
+        defaultMethod.invoke(null, bridge, UrnetworkWindowType.SPEED, true, false, 4, null)
+        assertEquals(true, direct)
+        defaultMethod.invoke(null, bridge, UrnetworkWindowType.SPEED, true, false, 0, null)
+        assertEquals(false, direct)
+    }
 
     @Test
     fun `default methods expose conservative fallbacks`() = runTest {

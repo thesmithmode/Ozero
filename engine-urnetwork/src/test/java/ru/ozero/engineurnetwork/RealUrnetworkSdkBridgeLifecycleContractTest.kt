@@ -21,6 +21,51 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
         f.readText()
     }
 
+    private val locationsSource by lazy {
+        File(System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeLocations.kt").readText()
+    }
+
+    private val operationsSource by lazy {
+        File(System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeOperations.kt").readText()
+    }
+
+    private val stateSource by lazy {
+        File(System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeState.kt").readText()
+    }
+
+    private val callbackSource by lazy {
+        File(System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeIoLoopCallback.kt").readText()
+    }
+
+    private val walletSource by lazy {
+        File(System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeWalletSetup.kt").readText()
+    }
+
+    private fun boundedBlock(text: String, start: String, end: String): String {
+        val startIndex = text.indexOf(start)
+        check(startIndex >= 0 && text.indexOf(start, startIndex + start.length) < 0) {
+            "Expected exactly one start marker: $start"
+        }
+        val bodyStart = startIndex + start.length
+        val endIndex = text.indexOf(end, bodyStart)
+        check(endIndex >= 0) { "Missing end marker: $end" }
+        return text.substring(bodyStart, endIndex)
+    }
+
+    private fun performanceProfileBlock(): String {
+        val owner = boundedBlock(
+            operationsSource,
+            "internal class UrnetworkBridgeProvide",
+            "\n}\n\ninternal class UrnetworkBridgeTraffic",
+        )
+        return boundedBlock(owner, "    fun applyPerformanceProfile(", "\n    }")
+    }
+
     @Test
     fun `bridge использует UrnetworkRuntime ensure (один manager на процесс)`() {
         assertTrue(
@@ -41,7 +86,7 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
     @Test
     fun `attachTun валидирует fd и device state и double-attach`() {
         val attachBlock = source.substringAfter("override suspend fun attachTun")
-            .substringBefore("private fun cleanupOnFailure")
+            .substringBefore("private suspend fun cleanupOnFailure")
         assertTrue(attachBlock.contains("tunFd < 0") && attachBlock.contains("invalid fd"))
         assertTrue(attachBlock.contains("DeviceLocal not initialised"))
         assertTrue(attachBlock.contains("IoLoop already attached"))
@@ -51,7 +96,7 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
     @Test
     fun `attachTun setTunnelStarted true ПОСЛЕ newIoLoop`() {
         val attachBlock = source.substringAfter("override suspend fun attachTun")
-            .substringBefore("private fun cleanupOnFailure")
+            .substringBefore("private suspend fun cleanupOnFailure")
         val ioLoopIdx = attachBlock.indexOf("Sdk.newIoLoop")
         val tunnelStartedIdx = attachBlock.indexOf("setTunnelStarted(true)")
         assertTrue(ioLoopIdx >= 0 && tunnelStartedIdx >= 0)
@@ -68,10 +113,10 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
     @Test
     fun `attachTun регистрирует IoLoopDoneCallback который сбрасывает running через compareAndSet`() {
         val attachBlock = source.substringAfter("override suspend fun attachTun")
-            .substringBefore("private fun cleanupOnFailure")
-        assertTrue(attachBlock.contains("IoLoopDoneCallback"))
+            .substringBefore("private suspend fun cleanupOnFailure")
+        assertTrue(attachBlock.contains(".create(capturedDevice, ended)"))
         assertTrue(
-            attachBlock.contains("running.compareAndSet(true, false)"),
+            callbackSource.substringAfter("fun create(").contains("running.compareAndSet(true, false)"),
             "IoLoopDoneCallback обязан использовать compareAndSet чтобы отличить graceful stop " +
                 "(running уже false) от crash (running всё ещё true). Без этого нельзя различить " +
                 "ожидаемое завершение и SDK runtime crash (P32 audit).",
@@ -90,21 +135,22 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
     @Test
     fun `IoLoopDoneCallback вызывает onIoLoopDied только при wasRunning`() {
         val attachBlock = source.substringAfter("override suspend fun attachTun")
-            .substringBefore("private fun cleanupOnFailure")
-        val callbackStart = attachBlock.indexOf("IoLoopDoneCallback {")
+            .substringBefore("private suspend fun cleanupOnFailure")
+        assertTrue(attachBlock.contains(".create(capturedDevice, ended)"))
+        val callbackStart = callbackSource.indexOf("IoLoopDoneCallback {")
         assertTrue(callbackStart >= 0, "IoLoopDoneCallback обязан присутствовать в attachTun")
         val callbackBodyStart = callbackStart + "IoLoopDoneCallback {".length
         var depth = 1
         var callbackEnd = callbackBodyStart
-        while (callbackEnd < attachBlock.length && depth > 0) {
-            when (attachBlock[callbackEnd]) {
+        while (callbackEnd < callbackSource.length && depth > 0) {
+            when (callbackSource[callbackEnd]) {
                 '{' -> depth++
                 '}' -> depth--
             }
             callbackEnd++
         }
         assertEquals(0, depth, "Тело IoLoopDoneCallback должно быть закрыто")
-        val callbackBody = attachBlock.substring(callbackBodyStart, callbackEnd - 1)
+        val callbackBody = callbackSource.substring(callbackBodyStart, callbackEnd - 1)
         assertTrue(
             callbackBody.contains("if (wasRunning)"),
             "IoLoopDoneCallback обязан вызывать onIoLoopDied ТОЛЬКО если compareAndSet вернул true — " +
@@ -121,7 +167,7 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
         val startBlock = source.substringAfter("private suspend fun runStartOnMain")
             .substringBefore("override suspend fun stop")
         val attachBlock = source.substringAfter("override suspend fun attachTun")
-            .substringBefore("private fun cleanupOnFailure")
+            .substringBefore("private suspend fun cleanupOnFailure")
         assertTrue(
             startBlock.contains("openConnectViewController"),
             "ConnectViewController открывается в start() — нужен для location picker до подключения",
@@ -151,7 +197,7 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
     @Test
     fun `attachTun вызывает connectBestAvailable через существующий connectVcRef`() {
         val attachBlock = source.substringAfter("override suspend fun attachTun")
-            .substringBefore("private fun cleanupOnFailure")
+            .substringBefore("private suspend fun cleanupOnFailure")
         assertTrue(
             attachBlock.contains("connectBestAvailable"),
             "P2P соединение не установится без connectBestAvailable в attachTun",
@@ -169,7 +215,7 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
         val attachRelayEntry = source.substringAfter("override suspend fun attachRelayTun")
             .substringBefore("private suspend fun attachTun")
         val attachBlock = source.substringAfter("private suspend fun attachTun(")
-            .substringBefore("private fun cleanupOnFailure")
+            .substringBefore("private suspend fun cleanupOnFailure")
         assertTrue(
             attachTunEntry.contains("issueConsumerConnect = true"),
             "consumer attachTun должен сохранить connectBestAvailable для активного URnetwork engine.",
@@ -187,7 +233,7 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
 
     @Test
     fun `connect methods persist selected location only after successful connect`() {
-        val connectToBlock = source.substringAfter("override fun connectTo(")
+        val connectToBlock = locationsSource.substringAfter("override fun connectTo(")
             .substringBefore("override fun connectBestAvailable()")
         assertTrue(
             connectToBlock.contains("runCatching { cv.connect(sdkLoc) }"),
@@ -202,7 +248,7 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
             "connectTo must persist after connect succeeds.",
         )
 
-        val bestBlock = source.substringAfter("override fun connectBestAvailable()")
+        val bestBlock = locationsSource.substringAfter("override fun connectBestAvailable()")
             .substringBefore("override fun selectedLocation()")
         assertTrue(
             bestBlock.contains("runCatching { cv.connectBestAvailable() }"),
@@ -223,7 +269,7 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
 
     @Test
     fun `stop() не закрывает device пока IoLoop активен — SIGABRT guard`() {
-        val stopBlock = source.substringAfter("override suspend fun stop").substringBefore("override fun isRunning")
+        val stopBlock = source.substringAfter("private suspend fun closeSessionUnderLock(").substringBefore("private fun closeDevice")
         assertTrue(
             stopBlock.contains("hadLoop") || stopBlock.contains("IoLoop still running"),
             "device.close() в stop() при активном IoLoop = use-after-free → SIGABRT на Nubia/RedMagic",
@@ -232,17 +278,18 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
 
     @Test
     fun `IoLoopDoneCallback закрывает device после завершения IoLoop`() {
-        val attachBlock = source.substringAfter("override suspend fun attachTun")
-            .substringBefore("private fun cleanupOnFailure")
+        val attachBlock = source.substringAfter("private suspend fun attachTunUnderLock(")
+            .substringBefore("private suspend fun cleanupOnFailure")
+        assertTrue(attachBlock.contains("::closeDevice"))
         assertTrue(
-            attachBlock.contains("closeDevice"),
+            callbackSource.substringAfter("fun create(").contains("closeDevice"),
             "device должен закрываться в IoLoopDoneCallback, не в stop()",
         )
     }
 
     @Test
     fun `stop() освобождает connectVcRef с disconnect и close`() {
-        val stopBlock = source.substringAfter("override suspend fun stop").substringBefore("override fun isRunning")
+        val stopBlock = source.substringAfter("private suspend fun closeSessionUnderLock(").substringBefore("private fun closeDevice")
         assertTrue(stopBlock.contains("connectVcRef.getAndSet(null)"))
         assertTrue(stopBlock.contains("vc.disconnect()"))
         assertTrue(stopBlock.contains("vc.close()"))
@@ -250,7 +297,7 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
 
     @Test
     fun `stop() закрывает walletVcRef — SDK освобождает Sub listeners при close VC`() {
-        val stopBlock = source.substringAfter("override suspend fun stop").substringBefore("override fun isRunning")
+        val stopBlock = source.substringAfter("private suspend fun closeSessionUnderLock(").substringBefore("private fun closeDevice")
         assertTrue(
             stopBlock.contains("walletVcRef.getAndSet(null)"),
             "stopUnderLock обязан забирать walletVcRef.getAndSet(null) — иначе sticky ref + " +
@@ -261,8 +308,8 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
 
     @Test
     fun `stop() очищает ioLoop через runCatching`() {
-        val stopBlock = source.substringAfter("override suspend fun stop").substringBefore("override fun isRunning")
-        assertTrue(stopBlock.contains("running.set(false)"))
+        val stopBlock = source.substringAfter("private suspend fun closeSessionUnderLock(").substringBefore("private fun closeDevice")
+        assertTrue(source.substringAfter("override suspend fun stop()").substringBefore("private suspend fun stopUnderLock").contains("running.set(false)"))
         assertTrue(stopBlock.contains("ioLoopRef.getAndSet(null)"))
         val runCatchingCount = stopBlock.split("runCatching").size - 1
         assertTrue(runCatchingCount >= 2, "Каждый close() в runCatching, found=$runCatchingCount")
@@ -270,7 +317,7 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
 
     @Test
     fun `stop сохраняет владение SDK при отмене вызывающей корутины`() {
-        val stopBlock = source.substringAfter("override suspend fun stop").substringBefore("override fun isRunning")
+        val stopBlock = source.substringAfter("override suspend fun stop()").substringBefore("private suspend fun stopUnderLock")
         val nonCancellable = stopBlock.indexOf("withContext(NonCancellable)")
         val mutex = stopBlock.indexOf("lifecycleMutex.withLock")
         val cleanup = stopBlock.indexOf("stopUnderLock()")
@@ -279,7 +326,8 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
 
     @Test
     fun `stopUnderLock финально сбрасывает running после cleanup`() {
-        val stopUnderLockBlock = source.substringAfter("private suspend fun stopUnderLock()")
+        assertTrue(source.substringAfter("private suspend fun stopUnderLock()").substringBefore("private suspend fun closeSessionUnderLock").contains("closeSessionUnderLock(releaseRuntime = true)"))
+        val stopUnderLockBlock = source.substringAfter("private suspend fun closeSessionUnderLock(")
             .substringBefore("private fun closeDevice")
         val cleanupIdx = stopUnderLockBlock.indexOf("withTimeoutOrNull(STOP_TIMEOUT_MS)")
         val finallyIdx = stopUnderLockBlock.indexOf("finally")
@@ -301,12 +349,24 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
             "peerCount", "fetchTransferStats",
         )
         for (method in gatedMethods) {
-            val signature = "override (?:suspend )?fun $method"
-            val regex = Regex(signature)
-            val match = regex.find(source) ?: error("Не найден метод $method")
-            val body = source.substring(match.range.last + 1).take(400)
+            val owner = when (method) {
+                "openLocationsViewController" -> source
+                "applyPerformanceProfile", "fetchTransferStats" -> operationsSource
+                else -> locationsSource
+            }
+            val body = if (method == "applyPerformanceProfile") {
+                performanceProfileBlock()
+            } else {
+                boundedBlock(owner, "    override fun $method(", "\n    }")
+            }
+            val jniAccess = when (method) {
+                "openLocationsViewController" -> "?.openLocationsViewController()"
+                "applyPerformanceProfile" -> "deviceRef.get()"
+                "fetchTransferStats" -> "walletVcRef.get()"
+                else -> "connectVcRef.get()"
+            }
             assertTrue(
-                body.contains("running.get()") || body.contains("!running.get()"),
+                body.indexOf("running.get()") in 0 until body.indexOf(jniAccess),
                 "Метод $method обязан проверять running.get() ДО любого JNI вызова. " +
                     "Race window: UI VM polls bridge.$method во время engine teardown → " +
                     "JNI входит в Go-объект который тушит другой поток → SIGABRT в gcWriteBarrier. " +
@@ -317,32 +377,34 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
 
     @Test
     fun `provider operations delegate to the guarded owner with shared session state`() {
-        assertTrue(source.contains("UrnetworkProvideControl(deviceRef, running)"))
+        assertTrue(stateSource.contains("UrnetworkProvideControl(deviceRef, running)"))
         val methods = listOf(
             "setProvidePaused", "isProvidePaused", "setProvideControlMode", "setProvideNetworkMode",
         )
-        for (method in methods) {
-            val block = source.substringAfter("override fun $method(").substringBefore("override fun ")
+        for ((index, method) in methods.withIndex()) {
+            val nextMethod = methods.getOrNull(index + 1) ?: "relayDiagnostics"
+            val block = boundedBlock(operationsSource, "override fun $method(", "override fun $nextMethod(")
             assertTrue(block.contains("provideControl.$method("), "$method must delegate to provide control")
         }
-        val guard = provideControlSource.substringAfter("private inline fun guardedRun(")
-            .substringBefore("fun setProvidePaused(")
+        val guard = boundedBlock(provideControlSource, "private inline fun guardedRun(", "fun setProvidePaused(")
         assertTrue(guard.indexOf("!running.get()") in 0 until guard.indexOf("runCatching(block)"))
         for (method in listOf("setProvidePaused", "setProvideControlMode", "setProvideNetworkMode")) {
-            val block = provideControlSource.substringAfter("fun $method(").substringBefore("\n    fun ")
+            val end = when (method) {
+                "setProvidePaused" -> "fun isProvidePaused("
+                "setProvideControlMode" -> "fun setProvideNetworkMode("
+                else -> "private companion object"
+            }
+            val block = boundedBlock(provideControlSource, "fun $method(", end)
             assertTrue(block.contains("guardedRun("), "$method must use the running guard")
         }
-        val paused = provideControlSource.substringAfter("fun isProvidePaused(")
-            .substringBefore("fun setProvideControlMode(")
+        val paused = boundedBlock(provideControlSource, "fun isProvidePaused(", "fun setProvideControlMode(")
         assertTrue(paused.indexOf("!running.get()") in 0 until paused.indexOf("deviceRef.get()"))
     }
 
     @Test
     fun `applyPerformanceProfile AUTO allowDirect очищает runtime profile`() {
-        val block = source.substringAfter("override fun applyPerformanceProfile(")
-            .substringBefore("override fun peerCount")
-        val autoBlock = block.substringAfter("windowType == UrnetworkWindowType.AUTO && allowDirect")
-            .substringBefore("return")
+        val block = performanceProfileBlock()
+        val autoBlock = boundedBlock(block, "windowType == UrnetworkWindowType.AUTO && allowDirect", "return")
 
         assertTrue(
             autoBlock.contains("device.performanceProfile = null"),
@@ -390,7 +452,8 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
     @Test
     fun `start и stop сериализуются через lifecycleMutex`() {
         assertTrue(
-            source.contains("private val lifecycleMutex = Mutex()") &&
+            stateSource.contains("val lifecycleMutex = Mutex()") &&
+                source.contains("private val lifecycleMutex = state.lifecycleMutex") &&
                 source.contains("lifecycleMutex.withLock"),
             "start/stop обязан проходить через lifecycleMutex. Concurrent start+stop = " +
                 "race на deviceRef/ioLoopRef → потерянные refs → Go-runtime leak → SIGABRT на следующий init.",
@@ -402,11 +465,16 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
         val startBlock = source.substringAfter("private suspend fun runStartOnMain")
             .substringBefore("override suspend fun stop")
         assertTrue(
-            startBlock.contains("payoutWalletSetup.configure("),
+            startBlock.contains("walletSetup.startWalletSetup(device, walletAddress)") &&
+                walletSource.substringAfter("fun startWalletSetup(").substringBefore("private fun ownsWalletSetup")
+                    .contains("setupWalletControllerAndPipeline(device, walletAddress, generation)") &&
+                walletSource.substringAfter("private suspend fun setupWalletControllerAndPipeline(")
+                    .let { it.indexOf("walletVc.start()") in 0 until it.indexOf("payoutWalletSetup.configure(walletVcStarted, walletAddress)") },
             "runStartOnMain обязан вызвать payoutWalletSetup.configure(...) после walletVc.start()",
         )
         assertTrue(
-            source.contains("private val payoutWalletSetup = UrnetworkPayoutWalletSetup()"),
+            source.contains("private val payoutWalletSetup = UrnetworkPayoutWalletSetup()") &&
+                source.contains("state, sharingTrafficLogged, payoutWalletSetup,"),
             "Bridge обязан держать UrnetworkPayoutWalletSetup helper — иначе single-source-of-truth " +
                 "для payout wallet setup ломается (детали в UrnetworkPayoutWalletSetup.kt).",
         )
@@ -415,12 +483,12 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
     @Test
     fun `setPreferredLocation сохраняет UrnetworkLocationSelection через normalized`() {
         assertTrue(
-            source.contains("override fun setPreferredLocation(selection: UrnetworkLocationSelection?)"),
+            locationsSource.contains("override fun setPreferredLocation(selection: UrnetworkLocationSelection?)"),
             "Bridge обязан принимать UrnetworkLocationSelection (country+region+city), не код страны — " +
                 "иначе region/city не передаются в SDK.",
         )
-        val body = source.substringAfter("override fun setPreferredLocation(selection: UrnetworkLocationSelection?)")
-            .substringBefore("override fun openLocationsViewController")
+        val body = locationsSource.substringAfter("override fun setPreferredLocation(selection: UrnetworkLocationSelection?)")
+            .substringBefore("override fun connectPreferredLocation")
         assertTrue(
             body.contains("preferredLocationRef.set"),
             "setPreferredLocation обязан сохранять selection в preferredLocationRef для использования " +
@@ -436,9 +504,9 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
     @Test
     fun `preferredLocationConnector connect вызывается в attachTun под running guard`() {
         val helperField =
-            "private val preferredLocationConnector = UrnetworkPreferredLocationConnector(bridgeScope)"
+            "val preferredLocationConnector = UrnetworkPreferredLocationConnector(bridgeScope)"
         assertTrue(
-            source.contains(helperField),
+            stateSource.contains(helperField) && source.contains("private val preferredLocationConnector = state.preferredLocationConnector"),
             "Bridge обязан держать UrnetworkPreferredLocationConnector helper — иначе single-source-of-truth " +
                 "для preferred-location matcher ломается (детали в UrnetworkPreferredLocationConnector.kt).",
         )

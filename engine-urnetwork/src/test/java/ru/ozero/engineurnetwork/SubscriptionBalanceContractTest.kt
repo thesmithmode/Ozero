@@ -29,7 +29,12 @@ class SubscriptionBalanceContractTest {
             System.getProperty("user.dir") ?: ".",
             "src/main/java/ru/ozero/engineurnetwork/RealUrnetworkSdkBridge.kt",
         ).readText()
-        assertTrue(bridge.contains("subscriptionBalance.fetchSubscriptionBalance()"))
+        val operations = File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeOperations.kt",
+        ).readText()
+        assertTrue(bridge.contains("UrnetworkTrafficMetrics by state.trafficMetrics"))
+        assertTrue(operations.contains("subscriptionBalance.fetchSubscriptionBalance()"))
         assertTrue(bridge.contains("subscriptionBalance.clear()"))
         val guard = balanceBlock.indexOf("!running.get()")
         val sdkAccess = balanceBlock.indexOf("device.api")

@@ -3,35 +3,27 @@ package ru.ozero.engineurnetwork
 import android.app.Application
 import android.util.Log
 import com.bringyour.sdk.ConnectLocation
-import com.bringyour.sdk.ConnectLocationId
 import com.bringyour.sdk.ConnectViewController
 import com.bringyour.sdk.DeviceLocal
 import com.bringyour.sdk.IoLoop
-import com.bringyour.sdk.IoLoopDoneCallback
 import com.bringyour.sdk.LocalState
 import com.bringyour.sdk.LocationsViewController
 import com.bringyour.sdk.Sdk
 import com.bringyour.sdk.Sub
-import com.bringyour.sdk.WalletViewController
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import ru.ozero.enginescore.PersistentLoggers
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.coroutineContext
 
@@ -48,45 +40,53 @@ internal enum class DeviceInitMode(val providePaused: Boolean) {
     LOCATION_BROWSE(providePaused = true),
 }
 
-@Suppress("TooManyFunctions", "LargeClass")
-class RealUrnetworkSdkBridge(
+class RealUrnetworkSdkBridge private constructor(
     private val app: Application,
     private val appVersion: String = DEFAULT_APP_VERSION,
     private val onIoLoopDied: (String) -> Unit = {},
     private val configStore: UrnetworkConfigStore? = null,
-) : UrnetworkSdkBridge {
+    private val state: UrnetworkBridgeState,
+) : UrnetworkSdkBridge,
+    UrnetworkLocationOperations by state.locations,
+    UrnetworkProvideOperations by state.provideOperations,
+    UrnetworkTrafficMetrics by state.trafficMetrics {
 
-    private val deviceRef = AtomicReference<DeviceLocal?>(null)
+    constructor(
+        app: Application,
+        appVersion: String = DEFAULT_APP_VERSION,
+        onIoLoopDied: (String) -> Unit = {},
+        configStore: UrnetworkConfigStore? = null,
+    ) : this(app, appVersion, onIoLoopDied, configStore, UrnetworkBridgeState())
+
+    private val locations = state.locations
+
+    private val deviceRef = state.deviceRef
     private val ioLoopRef = AtomicReference<IoLoop?>(null)
-    private val connectVcRef = AtomicReference<ConnectViewController?>(null)
-    private val controllerGeneration = AtomicLong(0L)
-    private val connectionStatusSubRef = AtomicReference<Sub?>(null)
-    private val selectedLocationSubRef = AtomicReference<Sub?>(null)
-    private val connectionStatusRef = AtomicReference<String?>(null)
-    private val tunnelStartedRef = AtomicBoolean(false)
-    private val connectIssuedRef = AtomicBoolean(false)
-    private val walletVcRef = AtomicReference<WalletViewController?>(null)
-    private val unpaidBytesRef = AtomicReference(0L)
+    private val connectVcRef = state.connectVcRef
+    private val controllerGeneration = state.controllerGeneration
+    private val tunnelStartedRef = state.tunnelStartedRef
+    private val connectIssuedRef = state.connectIssuedRef
+    private val walletVcRef = state.walletVcRef
+    private val unpaidBytesRef = state.unpaidBytesRef
     private val sharingTrafficLogged = AtomicBoolean(false)
-    private val running = AtomicBoolean(false)
+    private val running = state.running
     private val cleanupUncertain = AtomicBoolean(false)
     private val runtimeCleanup = UrnetworkRuntimeCleanup(cleanupUncertain)
     private val cleanupInProgress = AtomicBoolean(false)
     private val pendingLoopCompletion = AtomicInteger(0)
-    private val preferredLocationRef = AtomicReference<UrnetworkLocationSelection?>(null)
-    private val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val preferredLocationRef = state.preferredLocationRef
+    private val bridgeScope = state.bridgeScope
     private val jwtRefresh = UrnetworkJwtRefresh(bridgeScope, configStore)
     private val contractStatusListener = UrnetworkContractStatusListener()
     private val payoutWalletSetup = UrnetworkPayoutWalletSetup()
-    private val preferredLocationConnector = UrnetworkPreferredLocationConnector(bridgeScope)
-    private val apiHelper = UrnetworkApiHelper(deviceRef, running)
-    private val provideControl = UrnetworkProvideControl(deviceRef, running)
-    private val lifecycleMutex = Mutex()
-    private val subscriptionBalance =
-        UrnetworkSubscriptionBalance(deviceRef, running, controllerGeneration, lifecycleMutex)
+    private val preferredLocationConnector = state.preferredLocationConnector
+    private val provideControl = state.provideControl
+    private val lifecycleMutex = state.lifecycleMutex
+    private val subscriptionBalance = state.subscriptionBalance
 
-    // Owned by lifecycleMutex; never let a deferred wallet setup outlive its session.
-    private var walletSetupJob: Job? = null
+    private val walletSetup = UrnetworkBridgeWalletSetup(
+        state, sharingTrafficLogged, payoutWalletSetup,
+    )
     private val startJobRef = AtomicReference<Job?>(null)
     private val attachJobRef = AtomicReference<Job?>(null)
 
@@ -108,7 +108,7 @@ class RealUrnetworkSdkBridge(
             }
             startJobRef.set(myJob)
             try {
-                if (ioLoopRef.get() != null || walletSetupJob != null) {
+                if (ioLoopRef.get() != null || walletSetup.job != null) {
                     closeSessionUnderLock(releaseRuntime = false)
                 }
                 withTimeoutOrNull(SDK_INIT_TIMEOUT_MS) {
@@ -173,31 +173,7 @@ class RealUrnetworkSdkBridge(
                 cleanupOnFailure()
                 return UrnetworkSdkBridge.StartResult.Failed("DeviceLocal init failed")
             }
-            runCatching {
-                val keys = localState.provideSecretKeys
-                if (keys != null) {
-                    d.loadProvideSecretKeys(keys)
-                    PersistentLoggers.debug(TAG, "node start: session keys loaded - stable identity")
-                } else {
-                    var sub: Sub? = null
-                    sub = d.addProvideSecretKeysListener { generated ->
-                        bridgeScope.launch(Dispatchers.Main.immediate + NonCancellable) {
-                            runCatching { localState.provideSecretKeys = generated }
-                                .onSuccess {
-                                    PersistentLoggers.debug(TAG, "node start: session keys generated and persisted")
-                                }
-                                .onFailure {
-                                    PersistentLoggers.warn(TAG, "node start: session keys persist threw: ${it.message}")
-                                }
-                            runCatching { sub?.close() }
-                        }
-                    }
-                    d.initProvideSecretKeys()
-                    PersistentLoggers.debug(TAG, "node start: session keys absent - generating new identity")
-                }
-            }.onFailure {
-                PersistentLoggers.warn(TAG, "node start: session keys init threw: ${it.message}")
-            }
+            initStartProvideKeys(d, localState, bridgeScope)
             jwtRefresh.attachJwtRefreshListener(d, byClientJwt, "node")
             applyDeviceFields(d, localState, DeviceInitMode.FULL_START)
             PersistentLoggers.debug(TAG, "node start: instance created - fields applied")
@@ -219,74 +195,15 @@ class RealUrnetworkSdkBridge(
         unpaidBytesRef.set(0L)
         subscriptionBalance.clear()
         connectVcRef.set(cv)
-        attachConnectionStatusListener(cv)
-        attachSelectedLocationListener(cv)
+        locations.attachConnectionStatusListener(cv)
+        locations.attachSelectedLocationListener(cv)
         PersistentLoggers.debug(TAG, "node start: routing controller opened - endpoints available")
 
         contractStatusListener.attach(device)
         running.set(true)
         PersistentLoggers.info(TAG, "node start: ready - awaiting attach(fd)")
-        startWalletSetup(device, walletAddress)
+        walletSetup.startWalletSetup(device, walletAddress)
         return UrnetworkSdkBridge.StartResult.Success
-    }
-
-    private fun startWalletSetup(device: DeviceLocal, walletAddress: String) {
-        val generation = controllerGeneration.get()
-        // The SDK operations belong on Main. Do not bounce through an IO
-        // worker that could attempt to switch dispatchers after Stop.
-        val job = bridgeScope.launch(Dispatchers.Main, start = CoroutineStart.LAZY) {
-            setupWalletControllerAndPipeline(device, walletAddress, generation)
-        }
-        walletSetupJob = job
-        job.start()
-    }
-
-    private fun ownsWalletSetup(device: DeviceLocal, generation: Long): Boolean =
-        running.get() && controllerGeneration.get() == generation && deviceRef.get() === device
-
-    private suspend fun setupWalletControllerAndPipeline(
-        device: DeviceLocal,
-        walletAddress: String,
-        generation: Long,
-    ) {
-        if (!ownsWalletSetup(device, generation)) return
-        val walletVcStarted = runCatching {
-            val walletVc = device.openWalletViewController() ?: return
-            if (!ownsWalletSetup(device, generation)) {
-                runCatching { walletVc.close() }
-                return
-            }
-            walletVcRef.set(walletVc)
-            walletVc.addUnpaidByteCountListener { ubc ->
-                if (generation != controllerGeneration.get() || !running.get()) return@addUnpaidByteCountListener
-                unpaidBytesRef.set(ubc)
-                if (ubc > 0L && sharingTrafficLogged.compareAndSet(false, true)) {
-                    PersistentLoggers.debug(
-                        TAG,
-                        "relay sharing: traffic forwarded - accumulated_bytes=$ubc " +
-                            "(peer consumed bandwidth, accumulator active)",
-                    )
-                }
-            }
-            walletVc.start()
-            walletVc.fetchTransferStats()
-            PersistentLoggers.debug(TAG, "node start: account controller opened - metrics listener attached")
-            walletVc
-        }.onFailure {
-            PersistentLoggers.warn(TAG, "node start: account controller init threw: ${it.message}")
-        }.getOrNull() ?: return
-        val bound = payoutWalletSetup.configure(walletVcStarted, walletAddress)
-        if (bound) {
-            PersistentLoggers.debug(
-                TAG,
-                "relay sharing: endpoint bound - accumulator armed, traffic-forwarding ready",
-            )
-        } else {
-            PersistentLoggers.warn(
-                TAG,
-                "relay sharing: endpoint deferred - accumulator pending registration, retry on next start",
-            )
-        }
     }
 
     override suspend fun stop() {
@@ -328,8 +245,8 @@ class RealUrnetworkSdkBridge(
             runCatching { bridgeScope.coroutineContext.cancelChildren() }
             // Join the exact wallet task before closing its SDK controller/device.
             // Its cancellation finalizer may still own a native listener.
-            walletSetupJob?.cancelAndJoin()
-            walletSetupJob = null
+            walletSetup.job?.cancelAndJoin()
+            walletSetup.job = null
             val jwtRefreshSub = jwtRefresh.invalidateJwtRefreshListener()
             tunnelStartedRef.set(false)
             connectIssuedRef.set(false)
@@ -337,8 +254,8 @@ class RealUrnetworkSdkBridge(
             val completed = withContext(Dispatchers.Main.immediate) {
                 withTimeoutOrNull(STOP_TIMEOUT_MS) {
                     contractStatusListener.detach()
-                    detachConnectionStatusListener()
-                    detachSelectedLocationListener()
+                    locations.detachConnectionStatusListener()
+                    locations.detachSelectedLocationListener()
                     jwtRefresh.closeJwtRefreshListener(jwtRefreshSub)
                     walletVcRef.getAndSet(null)?.also { vc ->
                         runCatching { vc.close() }
@@ -406,92 +323,8 @@ class RealUrnetworkSdkBridge(
             !cleanupUncertain.get() &&
             pendingLoopCompletion.get() == 0
 
-    override fun connectTo(location: UrnetworkSdkBridge.LocationToken) {
-        if (!running.get()) {
-            PersistentLoggers.warn(TAG, "connectTo skipped - bridge not running")
-            return
-        }
-        val sdkLoc = (location as? SdkLocationToken)?.sdk ?: return
-        val cv = connectVcRef.get() ?: return
-        runCatching { cv.connect(sdkLoc) }
-            .onSuccess {
-                persistConnectLocation(sdkLoc)
-                connectIssuedRef.set(true)
-            }
-            .onFailure { PersistentLoggers.warn(TAG, "connect threw: ${it.message}") }
-    }
-
-    override fun connectBestAvailable() {
-        if (!running.get()) {
-            PersistentLoggers.warn(TAG, "connectBestAvailable skipped - bridge not running")
-            return
-        }
-        val cv = connectVcRef.get() ?: return
-        runCatching { cv.connectBestAvailable() }
-            .onSuccess {
-                persistLocalConnectLocation(bestAvailableConnectLocation())
-                connectIssuedRef.set(true)
-            }
-            .onFailure { PersistentLoggers.warn(TAG, "connectBestAvailable threw: ${it.message}") }
-    }
-
-    override fun selectedLocation(): UrnetworkSdkBridge.LocationToken? {
-        if (!running.get()) return null
-        val loc = runCatching { connectVcRef.get()?.selectedLocation }.getOrNull() ?: return null
-        return SdkLocationToken(loc)
-    }
-
-    override fun selectedLocationInfo(): UrnetworkSdkBridge.LocationInfo? {
-        if (!running.get()) return null
-        val loc = runCatching { connectVcRef.get()?.selectedLocation }.getOrNull() ?: return null
-        val country = runCatching { loc.country }.getOrNull()?.takeIf { it.isNotBlank() }
-            ?: runCatching { loc.name }.getOrNull()?.takeIf { it.isNotBlank() }
-        val code = runCatching { loc.countryCode?.trim()?.uppercase() }.getOrNull()
-            ?.takeIf { it.length == 2 }
-        val name = runCatching { loc.name }.getOrNull()?.takeIf { it.isNotBlank() }
-        return UrnetworkSdkBridge.LocationInfo(country = country, countryCode = code, name = name)
-    }
-
-    override fun setPreferredLocation(selection: UrnetworkLocationSelection?) {
-        val cleaned = selection?.normalized()
-        preferredLocationRef.set(cleaned)
-        Log.i(TAG, "preferredLocation set to ${cleaned?.summary() ?: "<auto>"}")
-    }
-
-    override fun connectPreferredLocation() {
-        if (!running.get()) return
-        val cv = connectVcRef.get() ?: return
-        val device = deviceRef.get()
-        val preferred = preferredLocationRef.get()
-        if (preferred != null && device != null) {
-            preferredLocationConnector.connect(preferred, device, cv)
-            connectIssuedRef.set(true)
-        }
-    }
-
     override fun contractStatus(): StateFlow<UrnetworkSdkBridge.ContractStatusSnapshot> =
         contractStatusListener.status
-
-    override fun connectionStatus(): String? {
-        if (!running.get()) return null
-        return refreshConnectionStatus(connectVcRef.get()) ?: connectionStatusRef.get()
-    }
-
-    override fun runtimeSnapshot(): UrnetworkSdkBridge.RuntimeSnapshot {
-        if (!running.get()) return UrnetworkSdkBridge.RuntimeSnapshot()
-        val cv = connectVcRef.get()
-        val device = deviceRef.get()
-        return UrnetworkSdkBridge.RuntimeSnapshot(
-            connectionStatus = refreshConnectionStatus(cv) ?: connectionStatusRef.get(),
-            peers = runCatching { cv?.grid?.windowCurrentSize ?: 0 }.getOrDefault(0),
-            providerStateAdded = runCatching {
-                device?.windowStatus?.providerStateAdded?.toLong() ?: 0L
-            }.getOrDefault(0L),
-            tunnelStarted = runCatching { device?.tunnelStarted ?: tunnelStartedRef.get() }
-                .getOrDefault(tunnelStartedRef.get()),
-            connectIssued = connectIssuedRef.get(),
-        )
-    }
 
     override fun openLocationsViewController(): LocationsViewController? {
         if (!running.get() && deviceRef.get() == null) return null
@@ -566,205 +399,8 @@ class RealUrnetworkSdkBridge(
         return true
     }
 
-    private fun applyDeviceFields(
-        device: DeviceLocal,
-        localState: LocalState,
-        deviceInitMode: DeviceInitMode,
-    ) {
-        val normalizedControlMode = UrnetworkProvideControlMode.ALWAYS.rawValue
-        val effectiveProvideMode = Sdk.ProvideModePublic
-        runCatching { localState.provideControlMode = normalizedControlMode }
-            .onFailure { PersistentLoggers.warn(TAG, "localState provideControlMode threw: ${it.message}") }
-        runCatching { localState.provideMode = effectiveProvideMode }
-            .onFailure { PersistentLoggers.warn(TAG, "localState provideMode threw: ${it.message}") }
-        val connectLocation = runCatching { localState.connectLocation }.getOrNull()
-            ?.takeIf { it.isMeaningfulConnectLocation() }
-            ?: bestAvailableConnectLocation()
-        val defaultLocation = runCatching { localState.defaultLocation }.getOrNull() ?: connectLocation
-        val effectiveProvideNetworkMode = UrnetworkProvideNetworkMode.fromRaw(localState.provideNetworkMode).rawValue
-        runCatching { localState.provideNetworkMode = effectiveProvideNetworkMode }
-            .onFailure { PersistentLoggers.warn(TAG, "localState provideNetworkMode threw: ${it.message}") }
-        runCatching { device.providePaused = deviceInitMode.providePaused }
-            .onFailure { PersistentLoggers.warn(TAG, "providePaused threw: ${it.message}") }
-        runCatching { device.routeLocal = localState.routeLocal }
-        runCatching { device.provideMode = effectiveProvideMode }
-        runCatching { localState.connectLocation = connectLocation }
-        runCatching { localState.defaultLocation = defaultLocation }
-        runCatching { device.connectLocation = connectLocation }
-        runCatching { device.defaultLocation = defaultLocation }
-        runCatching { device.canShowRatingDialog = localState.canShowRatingDialog }
-        runCatching { device.provideControlMode = normalizedControlMode }
-        runCatching { device.vpnInterfaceWhileOffline = localState.vpnInterfaceWhileOffline }
-        runCatching { device.canRefer = localState.canRefer }
-        runCatching { device.allowForeground = localState.allowForeground }
-        runCatching { device.provideNetworkMode = effectiveProvideNetworkMode }
-        runCatching { device.canPromptIntroFunnel = localState.canPromptIntroFunnel }
-        runCatching { device.performanceProfile = localState.performanceProfile }
-    }
-
-    private fun persistConnectLocation(location: ConnectLocation) {
-        val device = deviceRef.get()
-        persistLocalConnectLocation(location)
-        runCatching { device?.connectLocation = location }
-            .onFailure { PersistentLoggers.warn(TAG, "device connectLocation threw: ${it.message}") }
-        runCatching { device?.defaultLocation = location }
-            .onFailure { PersistentLoggers.warn(TAG, "device defaultLocation threw: ${it.message}") }
-    }
-
-    private fun persistObservedConnectLocation(location: ConnectLocation) {
-        persistLocalConnectLocation(location)
-    }
-
-    private fun persistLocalConnectLocation(location: ConnectLocation) {
-        val device = deviceRef.get()
-        val localState = runCatching { device?.networkSpace?.asyncLocalState?.localState }.getOrNull()
-        runCatching { localState?.connectLocation = location }
-            .onFailure { PersistentLoggers.warn(TAG, "persist connectLocation threw: ${it.message}") }
-        runCatching { localState?.defaultLocation = location }
-            .onFailure { PersistentLoggers.warn(TAG, "persist defaultLocation threw: ${it.message}") }
-    }
-
-    private fun ConnectLocation.isMeaningfulConnectLocation(): Boolean =
-        runCatching {
-            connectLocationId != null ||
-                countryCode?.isNotBlank() == true ||
-                region?.isNotBlank() == true ||
-                city?.isNotBlank() == true ||
-                name?.isNotBlank() == true
-        }.getOrDefault(false)
-
-    override fun setProvidePaused(paused: Boolean) = provideControl.setProvidePaused(paused)
-
-    override fun isProvidePaused(): Boolean = provideControl.isProvidePaused()
-
-    override fun setProvideControlMode(mode: UrnetworkProvideControlMode) =
-        provideControl.setProvideControlMode(mode)
-
-    override fun setProvideNetworkMode(mode: UrnetworkProvideNetworkMode) =
-        provideControl.setProvideNetworkMode(mode)
-
-    override fun relayDiagnostics(): String {
-        val device = deviceRef.get() ?: return "device=null"
-        return buildString {
-            append("running=").append(running.get())
-            append(" provideEnabled=").append(runCatching { device.provideEnabled }.getOrNull())
-            append(" providePaused=").append(runCatching { device.providePaused }.getOrNull())
-            append(" tunnelStarted=").append(runCatching { device.tunnelStarted }.getOrNull())
-            append(" provideMode=").append(runCatching { device.provideMode }.getOrNull())
-            append(" provideControlMode=").append(runCatching { device.provideControlMode }.getOrNull())
-            append(" provideNetworkMode=").append(runCatching { device.provideNetworkMode }.getOrNull())
-            append(" connectEnabled=").append(runCatching { device.connectEnabled }.getOrNull())
-            append(" offline=").append(runCatching { device.offline }.getOrNull())
-            append(" unpaidBytes=").append(unpaidBytesRef.get())
-        }
-    }
-
-    override fun applyPerformanceProfile(
-        windowType: UrnetworkWindowType,
-        fixedIpSize: Boolean,
-        allowDirect: Boolean,
-    ) {
-        if (!running.get()) {
-            PersistentLoggers.warn(TAG, "applyPerformanceProfile skipped - bridge not running")
-            return
-        }
-        val device = deviceRef.get() ?: return
-        if (windowType == UrnetworkWindowType.AUTO && allowDirect) {
-            runCatching { device.performanceProfile = null }
-                .onFailure {
-                    PersistentLoggers.warn(TAG, "applyPerformanceProfile reset threw: ${it.message}")
-                }
-            Log.i(TAG, "applyPerformanceProfile reset - AUTO+allowDirect uses SDK defaults")
-            return
-        }
-        applyUrnetworkPerformanceProfile(device, windowType, fixedIpSize, allowDirect)
-    }
-
-    override fun peerCount(): Int {
-        if (!running.get()) return 0
-        return runCatching { connectVcRef.get()?.grid?.windowCurrentSize ?: 0 }.getOrDefault(0)
-    }
-
-    private fun attachConnectionStatusListener(cv: ConnectViewController) {
-        val generation = controllerGeneration.get()
-        refreshConnectionStatus(cv)
-        runCatching {
-            val sub = cv.addConnectionStatusListener {
-                bridgeScope.launch(Dispatchers.Main.immediate) {
-                    if (controllerGeneration.get() == generation) refreshConnectionStatus(cv)
-                }
-            }
-            connectionStatusSubRef.getAndSet(sub)?.also { stale ->
-                runCatching { stale.close() }
-                    .onFailure { PersistentLoggers.warn(TAG, "connectionStatus stale sub.close threw: ${it.message}") }
-            }
-            Log.i(TAG, "connectionStatus listener attached")
-        }.onFailure {
-            PersistentLoggers.warn(TAG, "addConnectionStatusListener threw: ${it.message}")
-        }
-    }
-
-    private fun detachConnectionStatusListener() {
-        connectionStatusSubRef.getAndSet(null)?.also { sub ->
-            runCatching { sub.close() }
-                .onFailure { PersistentLoggers.warn(TAG, "connectionStatus sub.close threw: ${it.message}") }
-        }
-        connectionStatusRef.set(null)
-    }
-
-    private fun attachSelectedLocationListener(cv: ConnectViewController) {
-        val generation = controllerGeneration.get()
-        refreshSelectedLocation(cv)
-        runCatching {
-            val sub = cv.addSelectedLocationListener {
-                bridgeScope.launch(Dispatchers.Main.immediate) {
-                    if (controllerGeneration.get() == generation) refreshSelectedLocation(cv)
-                }
-            }
-            selectedLocationSubRef.getAndSet(sub)?.also { stale ->
-                runCatching { stale.close() }
-                    .onFailure { PersistentLoggers.warn(TAG, "selectedLocation stale sub.close threw: ${it.message}") }
-            }
-            Log.i(TAG, "selectedLocation listener attached")
-        }.onFailure {
-            PersistentLoggers.warn(TAG, "addSelectedLocationListener threw: ${it.message}")
-        }
-    }
-
-    private fun detachSelectedLocationListener() {
-        selectedLocationSubRef.getAndSet(null)?.also { sub ->
-            runCatching { sub.close() }
-                .onFailure { PersistentLoggers.warn(TAG, "selectedLocation sub.close threw: ${it.message}") }
-        }
-    }
-
-    private fun refreshSelectedLocation(cv: ConnectViewController?) {
-        val location = runCatching { cv?.selectedLocation }.getOrNull() ?: return
-        if (location.isMeaningfulConnectLocation()) {
-            persistObservedConnectLocation(location)
-        }
-    }
-
-    private fun refreshConnectionStatus(cv: ConnectViewController?): String? {
-        val status = runCatching { cv?.connectionStatus }.getOrNull()?.takeIf { it.isNotBlank() }
-        connectionStatusRef.set(status)
-        Log.i(TAG, "connectionStatus=${status ?: "<null>"}")
-        return status
-    }
-
-    override fun unpaidByteCount(): Long = unpaidBytesRef.get()
-
-    override fun fetchTransferStats() {
-        if (!running.get()) return
-        runCatching { walletVcRef.get()?.fetchTransferStats() }
-            .onFailure { PersistentLoggers.warn(TAG, "fetchTransferStats threw: ${it.message}") }
-    }
-
-    override suspend fun fetchSubscriptionBalance(): UrnetworkSdkBridge.SubscriptionBalanceSnapshot? =
-        subscriptionBalance.fetchSubscriptionBalance()
-    override suspend fun fetchAccountPoints() = apiHelper.fetchAccountPoints()
-    override suspend fun fetchNetworkReliability() = apiHelper.fetchNetworkReliability()
-    override suspend fun fetchReferralCount() = apiHelper.fetchReferralCount()
+    override fun applyPerformanceProfile(windowType: UrnetworkWindowType, fixedIpSize: Boolean, allowDirect: Boolean) =
+        state.provideOperations.applyPerformanceProfile(windowType, fixedIpSize, allowDirect)
 
     override suspend fun attachTun(tunFd: Int): UrnetworkSdkBridge.AttachResult =
         attachTun(tunFd, issueConsumerConnect = true)
@@ -809,28 +445,10 @@ class RealUrnetworkSdkBridge(
             try {
                 val capturedDevice = device
                 val ended = AtomicBoolean(false)
-                val callback = IoLoopDoneCallback {
-                    if (!ended.compareAndSet(false, true)) return@IoLoopDoneCallback
-                    try {
-                        PersistentLoggers.info(TAG, "IoLoop done - tunnel ended")
-                        if (!deviceRef.compareAndSet(capturedDevice, null)) {
-                            return@IoLoopDoneCallback closeDevice(capturedDevice)
-                        }
-                        val wasRunning = running.compareAndSet(true, false)
-                        tunnelStartedRef.set(false)
-                        connectIssuedRef.set(false)
-                        closeDevice(capturedDevice)
-                        if (wasRunning) {
-                            PersistentLoggers.error(
-                                TAG,
-                                "IoLoop ended unexpectedly - Go runtime crash in URnetwork SDK",
-                            )
-                            runCatching { onIoLoopDied("io-loop-ended") }
-                        }
-                    } finally {
-                        pendingLoopCompletion.decrementAndGet()
-                    }
-                }
+                val callback = UrnetworkIoLoopCallback(
+                    deviceRef, running, tunnelStartedRef, connectIssuedRef,
+                    pendingLoopCompletion, ::closeDevice, onIoLoopDied,
+                ).create(capturedDevice, ended)
                 pendingLoopCompletion.incrementAndGet()
                 val loop = Sdk.newIoLoop(capturedDevice, tunFd, callback)
                 ioLoopRef.set(loop)
@@ -889,14 +507,71 @@ class RealUrnetworkSdkBridge(
         const val SDK_INIT_TIMEOUT_MS = 30_000L
         const val STOP_TIMEOUT_MS = 3_000L
         const val DEFAULT_APP_VERSION = "0.0.2"
-
-        fun bestAvailableConnectLocation(): ConnectLocation {
-            val id = ConnectLocationId()
-            id.bestAvailable = true
-            val location = ConnectLocation()
-            location.connectLocationId = id
-            location.name = "Best Available"
-            return location
-        }
     }
 }
+
+private fun initStartProvideKeys(d: DeviceLocal, localState: LocalState, bridgeScope: CoroutineScope) {
+    runCatching {
+        val keys = localState.provideSecretKeys
+        if (keys != null) {
+            d.loadProvideSecretKeys(keys)
+            PersistentLoggers.debug(TAG, "node start: session keys loaded - stable identity")
+        } else {
+            var sub: Sub? = null
+            sub = d.addProvideSecretKeysListener { generated ->
+                bridgeScope.launch(Dispatchers.Main.immediate + NonCancellable) {
+                    runCatching { localState.provideSecretKeys = generated }
+                        .onSuccess {
+                            PersistentLoggers.debug(TAG, "node start: session keys generated and persisted")
+                        }
+                        .onFailure {
+                            PersistentLoggers.warn(TAG, "node start: session keys persist threw: ${it.message}")
+                        }
+                    runCatching { sub?.close() }
+                }
+            }
+            d.initProvideSecretKeys()
+            PersistentLoggers.debug(TAG, "node start: session keys absent - generating new identity")
+        }
+    }.onFailure {
+        PersistentLoggers.warn(TAG, "node start: session keys init threw: ${it.message}")
+    }
+}
+
+private fun applyDeviceFields(
+    device: DeviceLocal,
+    localState: LocalState,
+    deviceInitMode: DeviceInitMode,
+) {
+    val normalizedControlMode = UrnetworkProvideControlMode.ALWAYS.rawValue
+    val effectiveProvideMode = Sdk.ProvideModePublic
+    runCatching { localState.provideControlMode = normalizedControlMode }
+        .onFailure { PersistentLoggers.warn(TAG, "localState provideControlMode threw: ${it.message}") }
+    runCatching { localState.provideMode = effectiveProvideMode }
+        .onFailure { PersistentLoggers.warn(TAG, "localState provideMode threw: ${it.message}") }
+    val connectLocation = runCatching { localState.connectLocation }.getOrNull()
+        ?.takeIf { it.isMeaningfulConnectLocation() }
+        ?: bestAvailableConnectLocation()
+    val defaultLocation = runCatching { localState.defaultLocation }.getOrNull() ?: connectLocation
+    val effectiveProvideNetworkMode = UrnetworkProvideNetworkMode.fromRaw(localState.provideNetworkMode).rawValue
+    runCatching { localState.provideNetworkMode = effectiveProvideNetworkMode }
+        .onFailure { PersistentLoggers.warn(TAG, "localState provideNetworkMode threw: ${it.message}") }
+    runCatching { device.providePaused = deviceInitMode.providePaused }
+        .onFailure { PersistentLoggers.warn(TAG, "providePaused threw: ${it.message}") }
+    runCatching { device.routeLocal = localState.routeLocal }
+    runCatching { device.provideMode = effectiveProvideMode }
+    runCatching { localState.connectLocation = connectLocation }
+    runCatching { localState.defaultLocation = defaultLocation }
+    runCatching { device.connectLocation = connectLocation }
+    runCatching { device.defaultLocation = defaultLocation }
+    runCatching { device.canShowRatingDialog = localState.canShowRatingDialog }
+    runCatching { device.provideControlMode = normalizedControlMode }
+    runCatching { device.vpnInterfaceWhileOffline = localState.vpnInterfaceWhileOffline }
+    runCatching { device.canRefer = localState.canRefer }
+    runCatching { device.allowForeground = localState.allowForeground }
+    runCatching { device.provideNetworkMode = effectiveProvideNetworkMode }
+    runCatching { device.canPromptIntroFunnel = localState.canPromptIntroFunnel }
+    runCatching { device.performanceProfile = localState.performanceProfile }
+}
+
+private const val TAG = "RealUrnetworkSdkBridge"

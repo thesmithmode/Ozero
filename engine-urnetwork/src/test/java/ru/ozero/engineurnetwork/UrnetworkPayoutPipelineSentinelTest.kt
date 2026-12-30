@@ -20,6 +20,11 @@ class UrnetworkPayoutPipelineSentinelTest {
         f.readText()
     }
 
+    private val walletSource by lazy {
+        File(System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeWalletSetup.kt").readText()
+    }
+
     @Test
     fun `external wallet registration uses upstream SOL chain token`() {
         assertTrue(
@@ -55,7 +60,7 @@ class UrnetworkPayoutPipelineSentinelTest {
     @Test
     fun `bridge логирует relay sharing endpoint bound — telemetry готовности pipeline`() {
         assertTrue(
-            bridgeSource.contains("relay sharing: endpoint bound"),
+            walletSource.contains("relay sharing: endpoint bound"),
             "bridge обязан логировать 'relay sharing: endpoint bound — accumulator armed' " +
                 "после успешного configure() — иначе юзер не видит подтверждения что routing подключён.",
         )
@@ -64,7 +69,7 @@ class UrnetworkPayoutPipelineSentinelTest {
     @Test
     fun `bridge логирует relay sharing endpoint deferred — telemetry deferred-state`() {
         assertTrue(
-            bridgeSource.contains("relay sharing: endpoint deferred"),
+            walletSource.contains("relay sharing: endpoint deferred"),
             "bridge обязан логировать 'relay sharing: endpoint deferred' когда configure вернул false — " +
                 "юзер видит что регистрация отложена + автоматически retry на следующем старте.",
         )
@@ -73,20 +78,20 @@ class UrnetworkPayoutPipelineSentinelTest {
     @Test
     fun `bridge логирует relay sharing traffic forwarded — первая ненулевая unpaidByteCount`() {
         assertTrue(
-            bridgeSource.contains("relay sharing: traffic forwarded"),
+            walletSource.contains("relay sharing: traffic forwarded"),
             "bridge обязан логировать 'relay sharing: traffic forwarded' при первом >0 значении " +
                 "addUnpaidByteCountListener — это безусловный сигнал что mesh forwardит трафик " +
                 "external peer'у. Без него юзер не отличит «relay включён» от «relay не получает peers».",
         )
         assertTrue(
-            bridgeSource.contains("sharingTrafficLogged"),
+            walletSource.contains("sharingTrafficLogged"),
             "bridge обязан иметь sharingTrafficLogged AtomicBoolean — один лог за сессию, не флуд.",
         )
     }
 
     @Test
     fun `bridge сбрасывает sharingTrafficLogged в stopUnderLock — лог сработает на новой сессии`() {
-        val body = bridgeSource.substringAfter("private suspend fun stopUnderLock()")
+        val body = bridgeSource.substringAfter("private suspend fun closeSessionUnderLock(")
             .substringBefore("private fun closeDevice")
         assertTrue(
             body.contains("sharingTrafficLogged.set(false)"),

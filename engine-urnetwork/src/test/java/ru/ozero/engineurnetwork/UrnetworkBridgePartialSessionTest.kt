@@ -23,6 +23,13 @@ internal class UrnetworkBridgePartialSessionTest : UrnetworkBridgeFixture() {
         return field.get(bridge) as AtomicReference<T?>
     }
 
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> stateReference(name: String): AtomicReference<T?> {
+        val state = RealUrnetworkSdkBridge::class.java.getDeclaredField("state")
+            .apply { isAccessible = true }.get(bridge)
+        return state.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(state) as AtomicReference<T?>
+    }
+
     private suspend fun whileDetached(name: String, block: suspend () -> Unit) {
         val ref = reference<Any>(name)
         val saved = assertNotNull(ref.getAndSet(null))
@@ -114,8 +121,8 @@ internal class UrnetworkBridgePartialSessionTest : UrnetworkBridgeFixture() {
             closed += label
             error("already detached")
         }
-        reference<Sub>("connectionStatusSubRef").set(stale("status"))
-        reference<Sub>("selectedLocationSubRef").set(stale("location"))
+        stateReference<Sub>("connectionStatusSubRef").set(stale("status"))
+        stateReference<Sub>("selectedLocationSubRef").set(stale("location"))
         assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
         assertEquals(listOf("status", "location"), closed)
         val active = controller
@@ -142,21 +149,23 @@ internal class UrnetworkBridgePartialSessionTest : UrnetworkBridgeFixture() {
 
     @Test
     fun `selection refresh ignores a missing controller and recovers after a failed read`() = session {
-        val refresh = RealUrnetworkSdkBridge::class.java.getDeclaredMethod(
+        val locations = RealUrnetworkSdkBridge::class.java.getDeclaredField("locations")
+            .apply { isAccessible = true }.get(bridge)
+        val refresh = UrnetworkBridgeLocations::class.java.getDeclaredMethod(
             "refreshSelectedLocation",
             ConnectViewController::class.java,
         ).apply { isAccessible = true }
         assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
         val previous = local.connectLocation
-        refresh.invoke(bridge, null)
+        refresh.invoke(locations, null)
         assertSame(previous, local.connectLocation)
         val transient = spyk(ConnectViewController())
         every { transient.selectedLocation } throws IllegalStateException("unavailable")
-        refresh.invoke(bridge, transient)
+        refresh.invoke(locations, transient)
         assertSame(previous, local.connectLocation)
         val current = ConnectLocation().apply { countryCode = "CA" }
         every { transient.selectedLocation } returns current
-        refresh.invoke(bridge, transient)
+        refresh.invoke(locations, transient)
         assertSame(current, local.connectLocation)
         assertSame(current, local.defaultLocation)
     }

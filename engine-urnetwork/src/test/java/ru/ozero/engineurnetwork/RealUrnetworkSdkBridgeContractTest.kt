@@ -21,6 +21,11 @@ class RealUrnetworkSdkBridgeContractTest {
         f.readText()
     }
 
+    private val locationsSource by lazy {
+        File(System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeLocations.kt").readText()
+    }
+
     @Test
     fun `start() guard already running возвращает Success — идемпотентен для RelayCoordinator`() {
         val guardBlock = source.substringAfter("if (running.get())").substringBefore("startJobRef.set")
@@ -90,7 +95,7 @@ class RealUrnetworkSdkBridgeContractTest {
     @Test
     fun `applyDeviceFields helper применяет 13 device-полей — единый источник правды`() {
         val block = source.substringAfter("private fun applyDeviceFields(")
-            .substringBefore("private fun persistConnectLocation")
+            .substringBefore("private const val TAG")
         val requiredFields = listOf(
             "providePaused",
             "routeLocal",
@@ -119,14 +124,14 @@ class RealUrnetworkSdkBridgeContractTest {
     @Test
     fun `applyDeviceFields делает default best available явным connectLocation`() {
         val block = source.substringAfter("private fun applyDeviceFields(")
-            .substringBefore("private fun persistConnectLocation")
+            .substringBefore("private const val TAG")
         assertTrue(
             block.contains("bestAvailableConnectLocation()"),
             "applyDeviceFields не должен оставлять device.connectLocation null для default Best Available — " +
                 "иначе SDK стартует без выбранной connect location до ручного клика.",
         )
         assertTrue(
-            source.contains("ConnectLocationId") && source.contains("id.bestAvailable = true"),
+            locationsSource.contains("ConnectLocationId") && locationsSource.contains("id.bestAvailable = true"),
             "Best Available должен передаваться в SDK как ConnectLocationId.bestAvailable=true.",
         )
     }
@@ -134,9 +139,9 @@ class RealUrnetworkSdkBridgeContractTest {
     @Test
     fun `runStartOnMain и ensureDeviceOnMain делегируют в applyDeviceFields — single source of truth`() {
         val startBlock = source.substringAfter("private suspend fun runStartOnMain")
-            .substringBefore("private suspend fun stop")
+            .substringBefore("override suspend fun stop")
         val ensureBlock = source.substringAfter("private suspend fun ensureDeviceOnMain")
-            .substringBefore("private fun applyDeviceFields")
+            .substringBefore("override fun applyPerformanceProfile")
         assertTrue(
             startBlock.contains("applyDeviceFields(d, localState, DeviceInitMode.FULL_START)"),
             "runStartOnMain обязан делегировать применение 13 device-полей в applyDeviceFields — " +
@@ -169,7 +174,7 @@ class RealUrnetworkSdkBridgeContractTest {
     @Test
     fun `applyDeviceFields мигрирует provider mode до открытия SDK controllers`() {
         val block = source.substringAfter("private fun applyDeviceFields(")
-            .substringBefore("private fun persistConnectLocation")
+            .substringBefore("private const val TAG")
         assertTrue(
             block.contains("val normalizedControlMode = UrnetworkProvideControlMode.ALWAYS.rawValue"),
             "applyDeviceFields обязан принудительно мигрировать localState.provideControlMode в ALWAYS " +
@@ -206,7 +211,7 @@ class RealUrnetworkSdkBridgeContractTest {
 
     @Test
     fun `applyDeviceFields keeps provide always active and clamps networks to wifi or all`() {
-        val bytecode = compiledMethodBytecode("applyDeviceFields")
+        val bytecode = compiledMethodBytecode("applyDeviceFields", "RealUrnetworkSdkBridgeKt")
         assertTrue(
             bytecode.contains("UrnetworkProvideNetworkMode\$Companion.fromRaw"),
             "applyDeviceFields обязан нормализовать legacy provideNetworkMode в WIFI/ALL, " +

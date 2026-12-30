@@ -25,7 +25,7 @@ class UrnetworkJwtRefreshContractTest {
     @Test
     fun `ensureDeviceOnMain reuses lifecycle owned JWT subscription`() {
         val ensureBlock = source.substringAfter("private suspend fun ensureDeviceOnMain")
-            .substringBefore("private fun applyDeviceFields")
+            .substringBefore("override fun applyPerformanceProfile")
         assertTrue(
             ensureBlock.contains("jwtRefresh.attachJwtRefreshListener(device, byClientJwt, \"ensureDevice\")"),
             "Location bootstrap must replace rather than accumulate the JWT subscription.",
@@ -40,7 +40,7 @@ class UrnetworkJwtRefreshContractTest {
         ).readText()
         val listenerBlock = refreshSource.substringAfter("fun attachJwtRefreshListener")
             .substringBefore("fun invalidateJwtRefreshListener")
-        val stopBlock = source.substringAfter("private suspend fun stopUnderLock")
+        val stopBlock = source.substringAfter("private suspend fun closeSessionUnderLock(")
             .substringBefore("private fun closeDevice")
 
         assertTrue(refreshSource.contains("private val jwtRefreshSubRef = AtomicReference<Sub?>(null)"))

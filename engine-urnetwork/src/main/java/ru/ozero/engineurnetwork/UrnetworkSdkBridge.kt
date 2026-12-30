@@ -8,8 +8,7 @@ import kotlinx.coroutines.flow.asStateFlow
 private val UNKNOWN_CONTRACT_STATUS_FLOW: StateFlow<UrnetworkSdkBridge.ContractStatusSnapshot> =
     MutableStateFlow(UrnetworkSdkBridge.ContractStatusSnapshot.UNKNOWN).asStateFlow()
 
-@Suppress("TooManyFunctions")
-interface UrnetworkSdkBridge {
+interface UrnetworkSdkBridge : UrnetworkLocationOperations, UrnetworkProvideOperations, UrnetworkTrafficMetrics {
     suspend fun start(
         walletAddress: String,
         apiUrl: String,
@@ -22,51 +21,11 @@ interface UrnetworkSdkBridge {
     suspend fun attachTun(tunFd: Int): AttachResult
     suspend fun attachRelayTun(tunFd: Int): AttachResult = attachTun(tunFd)
 
-    fun connectTo(location: LocationToken)
-    fun connectBestAvailable()
-    fun selectedLocation(): LocationToken?
-    fun selectedLocationInfo(): LocationInfo? = null
     fun openLocationsViewController(): LocationsViewController?
-
     suspend fun initDeviceForLocations(byClientJwt: String, walletAddress: String): Boolean = false
     fun isDeviceAvailable(): Boolean = false
 
-    fun setPreferredLocation(selection: UrnetworkLocationSelection?) {}
-    fun connectPreferredLocation() {}
-
-    fun setProvidePaused(paused: Boolean)
-    fun isProvidePaused(): Boolean
-
-    fun applyPerformanceProfile(
-        windowType: UrnetworkWindowType,
-        fixedIpSize: Boolean,
-        allowDirect: Boolean = true,
-    ) {}
-
-    fun setProvideControlMode(mode: UrnetworkProvideControlMode) {}
-    fun setProvideNetworkMode(mode: UrnetworkProvideNetworkMode) {}
-
-    fun relayDiagnostics(): String = "unavailable"
-
-    fun connectionStatus(): String? = null
-
-    fun runtimeSnapshot(): RuntimeSnapshot = RuntimeSnapshot(
-        connectionStatus = runCatching { connectionStatus() }.getOrNull(),
-        peers = runCatching { peerCount() }.getOrDefault(0),
-    )
-
-    fun peerCount(): Int
-
-    fun unpaidByteCount(): Long
-    fun fetchTransferStats()
-
-    suspend fun fetchSubscriptionBalance(): SubscriptionBalanceSnapshot?
-
-    suspend fun fetchAccountPoints(): AccountPointsSnapshot? = null
-
-    suspend fun fetchNetworkReliability(): Double? = null
-
-    suspend fun fetchReferralCount(): Long? = null
+    fun applyPerformanceProfile(windowType: UrnetworkWindowType, fixedIpSize: Boolean, allowDirect: Boolean = true) {}
 
     fun contractStatus(): StateFlow<ContractStatusSnapshot> = UNKNOWN_CONTRACT_STATUS_FLOW
 
@@ -134,4 +93,39 @@ interface UrnetworkSdkBridge {
         data object Success : AttachResult()
         data class Failed(val reason: String) : AttachResult()
     }
+}
+
+interface UrnetworkAccountMetrics {
+    suspend fun fetchSubscriptionBalance(): UrnetworkSdkBridge.SubscriptionBalanceSnapshot?
+    suspend fun fetchAccountPoints(): UrnetworkSdkBridge.AccountPointsSnapshot? = null
+    suspend fun fetchNetworkReliability(): Double? = null
+    suspend fun fetchReferralCount(): Long? = null
+}
+
+interface UrnetworkLocationOperations {
+    fun connectTo(location: UrnetworkSdkBridge.LocationToken)
+    fun connectBestAvailable()
+    fun selectedLocation(): UrnetworkSdkBridge.LocationToken?
+    fun selectedLocationInfo(): UrnetworkSdkBridge.LocationInfo? = null
+    fun setPreferredLocation(selection: UrnetworkLocationSelection?) {}
+    fun connectPreferredLocation() {}
+    fun connectionStatus(): String? = null
+    fun runtimeSnapshot(): UrnetworkSdkBridge.RuntimeSnapshot = UrnetworkSdkBridge.RuntimeSnapshot(
+        connectionStatus = runCatching { connectionStatus() }.getOrNull(),
+        peers = runCatching { peerCount() }.getOrDefault(0),
+    )
+    fun peerCount(): Int
+}
+
+interface UrnetworkProvideOperations {
+    fun setProvidePaused(paused: Boolean)
+    fun isProvidePaused(): Boolean
+    fun setProvideControlMode(mode: UrnetworkProvideControlMode) {}
+    fun setProvideNetworkMode(mode: UrnetworkProvideNetworkMode) {}
+    fun relayDiagnostics(): String = "unavailable"
+}
+
+interface UrnetworkTrafficMetrics : UrnetworkAccountMetrics {
+    fun unpaidByteCount(): Long
+    fun fetchTransferStats()
 }

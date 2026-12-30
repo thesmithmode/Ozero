@@ -91,7 +91,7 @@ class UrnetworkRuntimeReleaseSentinelTest {
 
     @Test
     fun `bridge stop вызывает UrnetworkRuntime release — иначе симметричный конфликт`() {
-        val stopBlock = bridgeSource.substringAfter("private suspend fun stopUnderLock()")
+        val stopBlock = bridgeSource.substringAfter("private suspend fun closeSessionUnderLock(")
             .substringBefore("private fun closeDevice")
         assertTrue(
             stopBlock.contains("runtimeCleanup.release()") && releaseSource.contains("UrnetworkRuntime.release()"),
