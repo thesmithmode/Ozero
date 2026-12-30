@@ -110,6 +110,7 @@ private fun DesktopAppState.restoredPreferences(
         SINGBOX_ENGINE_ID -> source.singboxAutoSelect || selectedSingbox != null
         else -> true
     }
+    val fptnSettings = if (backup.containsFptnTokenSection) source else userPreferences
     return source.copy(
         autoConnect = !onboardingImport && source.autoConnect,
         urNetworkTermsAccepted = !onboardingImport && source.urNetworkTermsAccepted,
@@ -122,41 +123,17 @@ private fun DesktopAppState.restoredPreferences(
                         source.singboxPinnedProfileId == source.selectedSingboxSubscriptionId()
                     )
         },
-        fptnSniDomain = if (backup.containsFptnTokenSection) source.fptnSniDomain else userPreferences.fptnSniDomain,
-        fptnBypassMethod = if (backup.containsFptnTokenSection) {
-            source.fptnBypassMethod
-        } else {
-            userPreferences.fptnBypassMethod
-        },
-        fptnReconnectOnNetworkChange = if (backup.containsFptnTokenSection) {
-            source.fptnReconnectOnNetworkChange
-        } else {
-            userPreferences.fptnReconnectOnNetworkChange
-        },
-        fptnReconnectOnIpChange = if (backup.containsFptnTokenSection) {
-            source.fptnReconnectOnIpChange
-        } else {
-            userPreferences.fptnReconnectOnIpChange
-        },
-        fptnMaxReconnectAttempts = if (backup.containsFptnTokenSection) {
-            source.fptnMaxReconnectAttempts
-        } else {
-            userPreferences.fptnMaxReconnectAttempts
-        },
-        fptnReconnectPauseSeconds = if (backup.containsFptnTokenSection) {
-            source.fptnReconnectPauseSeconds
-        } else {
-            userPreferences.fptnReconnectPauseSeconds
-        },
-        fptnResetServerOnDisconnect = if (backup.containsFptnTokenSection) {
-            source.fptnResetServerOnDisconnect
-        } else {
-            userPreferences.fptnResetServerOnDisconnect
-        },
+        fptnSniDomain = fptnSettings.fptnSniDomain,
+        fptnBypassMethod = fptnSettings.fptnBypassMethod,
+        fptnReconnectOnNetworkChange = fptnSettings.fptnReconnectOnNetworkChange,
+        fptnReconnectOnIpChange = fptnSettings.fptnReconnectOnIpChange,
+        fptnMaxReconnectAttempts = fptnSettings.fptnMaxReconnectAttempts,
+        fptnReconnectPauseSeconds = fptnSettings.fptnReconnectPauseSeconds,
+        fptnResetServerOnDisconnect = fptnSettings.fptnResetServerOnDisconnect,
         fptnServerId = if (backup.containsFptnTokenSection) {
             FptnDesktopServerSelection.pinnedId(source.fptnServerId, token?.servers.orEmpty())
         } else {
-            userPreferences.fptnServerId
+            fptnSettings.fptnServerId
         },
     )
 }
@@ -257,31 +234,38 @@ private fun DesktopAppState.persistDesktopRestore(
         // Finish all archive writes before changing the OS. Native registration is a single registry
         // operation or an atomic XDG file replacement; if it fails, roll the stores back together.
         if (!onboardingImport && BackupCategory.CORE in backup.categories) {
-            if (login.isWindows()) {
-                val enabled = restored.preferences.autoConnect
-                val snapshot = login.prepareWindowsBackupRegistration(enabled)
-                if (snapshot != null) {
-                    replace(
-                        DesktopBackupStoreKey.LOGIN_WINDOWS,
-                        { snapshot },
-                        login::restoreWindowsBackupRegistration,
-                    ) {
-                        login.applyWindowsBackupRegistration(snapshot)
-                    }
-                } else if (enabled) {
-                    restored.loginNotice = login.availabilityError()
-                }
-            } else if (login.canJournalXdgRegistration(restored.preferences.autoConnect)) {
-                replace(
-                    DesktopBackupStoreKey.LOGIN_XDG, login::snapshotXdgRegistration, login::restoreXdgBackupSnapshot,
-                ) {
-                    restored.loginNotice = login.restoreRegistration(restored.preferences.autoConnect)
-                    login.syncXdgBackupRegistration()
-                }
-            } else {
-                restored.loginNotice = login.restoreRegistration(restored.preferences.autoConnect)
-            }
+            restoreLoginRegistration(restored, login)
         }
+    }
+}
+
+private fun DesktopBackupStoreTransaction.restoreLoginRegistration(
+    restored: PreparedDesktopRestore,
+    login: DesktopAutoStartManager,
+) {
+    val enabled = restored.preferences.autoConnect
+    if (login.isWindows()) {
+        val snapshot = login.prepareWindowsBackupRegistration(enabled)
+        if (snapshot != null) {
+            replace(
+                DesktopBackupStoreKey.LOGIN_WINDOWS,
+                { snapshot },
+                login::restoreWindowsBackupRegistration,
+            ) {
+                login.applyWindowsBackupRegistration(snapshot)
+            }
+        } else if (enabled) {
+            restored.loginNotice = login.availabilityError()
+        }
+    } else if (login.canJournalXdgRegistration(enabled)) {
+        replace(
+            DesktopBackupStoreKey.LOGIN_XDG, login::snapshotXdgRegistration, login::restoreXdgBackupSnapshot,
+        ) {
+            restored.loginNotice = login.restoreRegistration(enabled)
+            login.syncXdgBackupRegistration()
+        }
+    } else {
+        restored.loginNotice = login.restoreRegistration(enabled)
     }
 }
 

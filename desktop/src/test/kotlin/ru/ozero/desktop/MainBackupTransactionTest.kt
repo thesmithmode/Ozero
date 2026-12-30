@@ -107,17 +107,20 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
     @Test
     fun `legacy import preserves absent stores but an explicitly empty current backup clears them`() {
         val group = cachedSource("Keep subscription")
+        saveLocalFptnToken()
+        val savedToken = checkNotNull(DesktopFptnTokenStore().load())
+        val token = savedToken.rawToken
+        assertTrue(token.isNotEmpty())
+        val serverId = FptnDesktopServerSelection.serverId(savedToken.token.servers.single())
         DesktopPreferencesStore().save(
             DesktopUserPreferences(
                 fptnSniDomain = "keep.example", fptnBypassMethod = FptnBypassMethod.OBFUSCATION,
                 fptnReconnectOnNetworkChange = false, fptnReconnectOnIpChange = true,
                 fptnMaxReconnectAttempts = 7, fptnReconnectPauseSeconds = 4, fptnResetServerOnDisconnect = false,
+                fptnServerId = serverId,
             ),
         )
         val masque = saveLocalMasqueProfile()
-        saveLocalFptnToken()
-        val token = DesktopFptnTokenStore().load()?.rawToken
-        assertTrue(!token.isNullOrEmpty())
         val filter = DesktopByeDpiSettings(hosts = listOf("keep.example"))
         DesktopByeDpiSettingsStore().save(filter)
         DesktopSubscriptionStore().save(listOf(group))
@@ -146,6 +149,8 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
             assertEquals(7, state.userPreferences.fptnMaxReconnectAttempts)
             assertEquals(4, state.userPreferences.fptnReconnectPauseSeconds)
             assertEquals(false, state.userPreferences.fptnResetServerOnDisconnect)
+            assertEquals(serverId, state.userPreferences.fptnServerId)
+            assertEquals(serverId, DesktopPreferencesStore().load().fptnServerId)
             assertEquals(listOf(group), DesktopSubscriptionStore().load())
             assertEquals(token, DesktopFptnTokenStore().load()?.rawToken)
             assertEquals(masque.exportJson(), DesktopMasqueProfileStore().load().profile?.exportJson())
@@ -159,6 +164,8 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
             assertEquals(DesktopByeDpiSettings(), DesktopByeDpiSettingsStore().load())
             assertTrue(state.subscriptionGroups.isEmpty())
             assertNull(state.fptnRawToken)
+            assertNull(state.userPreferences.fptnServerId)
+            assertNull(DesktopPreferencesStore().load().fptnServerId)
         }
     }
 

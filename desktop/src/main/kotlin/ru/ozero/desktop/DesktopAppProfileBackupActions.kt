@@ -291,6 +291,12 @@ private fun DesktopAppState.backupSettingsOperationPending(
         warpRegistrationJob?.isActive == true ||
         observedBackupOperationPending()
 
+private fun DesktopAppState.liveUrnetworkBlocksBackup(includeLive: Boolean): Boolean {
+    if (!includeLive) return false
+    val snapshot = urNetworkConnection.snapshot()
+    return desktopUrnetworkBlocksBackup(snapshot.state, snapshot.cleanupPending)
+}
+
 private fun DesktopAppState.backupImportBlocked(
     includeLive: Boolean,
     includeSubscriptionRefresh: Boolean = true,
@@ -302,12 +308,7 @@ private fun DesktopAppState.backupImportBlocked(
     val liveProxy = if (includeLive) policyRuntime.snapshot() else proxyConnectionSnapshot
     val liveConnection = if (includeLive) connection.snapshot() else connectionSnapshot
     val liveFptn = if (includeLive) fptnConnection.snapshot() else fptnSnapshot
-    val liveUrnetworkBlocked = if (includeLive) {
-        val live = urNetworkConnection.snapshot()
-        desktopUrnetworkBlocksBackup(live.state, live.cleanupPending)
-    } else {
-        false
-    }
+    val liveUrnetworkBlocked = liveUrnetworkBlocksBackup(includeLive)
     val liveByeDpi = if (includeLive) byeDpiRuntime.state else byeDpiState
     return desktopBackupImportBlocked(
         vpnStates = vpnStates(
