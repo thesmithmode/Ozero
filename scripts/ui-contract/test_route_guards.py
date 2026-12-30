@@ -2,7 +2,7 @@ import re
 import unittest
 
 from test_shared_routes import (
-    ANDROID, DESKTOP, SHARED, body_span, read, require_call, require_desktop_routes,
+    ANDROID, ANDROID_ROUTES, DESKTOP, SHARED, body_span, read, require_call, require_desktop_routes,
     require_no_copy, require_root_renderer, require_android_routes, require_adapter_call,
     require_call_mutations, require_owner,
 )
@@ -70,7 +70,7 @@ class RouteGuards(unittest.TestCase):
 
     def test_navigation_has_one_active_branch_per_destination(self):
         for path, function, guard, renderer, route, duplicate in (
-            (ANDROID + 'RootNavigationScreens.kt', 'RootNavigationScreens', require_android_routes,
+            (ANDROID + 'RootNavigationScreens.kt', 'RootNavigationGeneralScreens', require_android_routes,
              'AboutScreen', '.Logs', '.About'),
             (DESKTOP + 'DesktopAppSettingsContent.kt', 'AppSettings', require_desktop_routes,
              'AppSettingsOpera', '.Fptn', '.Opera'),
@@ -92,6 +92,46 @@ class RouteGuards(unittest.TestCase):
                 self.assertNotEqual(source, changed)
                 with self.subTest(function=function, changed=changed), self.assertRaises(AssertionError):
                     guard(changed)
+
+    def test_android_dispatch_tree_rejects_mutations(self):
+        source = read(ANDROID + 'RootNavigationScreens.kt')
+        require_android_routes(source)
+        for function, routes in ANDROID_ROUTES.items():
+            for route, renderer in routes.items():
+                renderer = renderer.rsplit('.', 1)[-1]
+                pattern = r'(TopScreen\.' + route + r'\s*->\s*(?:[\w.]+\.)?)' + renderer + r'(?=\s*\()'
+                for replacement in (r'\1OtherScreen', r'\1' + renderer + '(); OtherScreen'):
+                    changed, count = re.subn(pattern, replacement, source, count=1)
+                    self.assertEqual(1, count)
+                    with self.subTest(route=route, replacement=replacement), self.assertRaises(AssertionError):
+                        require_android_routes(changed)
+                changed = source.replace('TopScreen.' + route + ' ->', 'TopScreen.NotARoute ->', 1)
+                self.assertNotEqual(source, changed)
+                with self.subTest(route=route), self.assertRaises(AssertionError):
+                    require_android_routes(changed)
+                duplicate = next(other for other in routes if other != route)
+                changed = source.replace('TopScreen.' + route + ' ->', 'TopScreen.' + duplicate + ' ->', 1)
+                with self.subTest(route=route, duplicate=duplicate), self.assertRaises(AssertionError):
+                    require_android_routes(changed)
+                changed, count = re.subn(pattern, r'\1other.package.' + renderer, source, count=1)
+                self.assertEqual(1, count)
+                with self.subTest(route=route, qualified=True), self.assertRaises(AssertionError):
+                    require_android_routes(changed)
+        for original, replacement in (
+            ('!renderEngineDestination(destination)', 'renderEngineDestination(destination)'),
+            ('renderEngineDestination(destination)', 'otherDestination(destination)'),
+            ('renderEngineDestination(destination)', 'renderEngineDestination(otherDestination)'),
+            ('RootNavigationGeneralScreens(destination, viewModel)', 'OtherScreens(destination, viewModel)'),
+            ('RootNavigationGeneralScreens(destination, viewModel)', 'RootNavigationGeneralScreens(destination, otherModel)'),
+            ('else -> return false', 'else -> return true'),
+            ('return true\n}', 'return false\n}'),
+            ('import ru.ozero.app.ui.about.AboutScreen', 'import other.AboutScreen'),
+            ('import ru.ozero.app.ui.about.AboutScreen', 'import other.Copy as AboutScreen'),
+        ):
+            changed = source.replace(original, replacement, 1)
+            self.assertNotEqual(source, changed)
+            with self.subTest(original=original), self.assertRaises(AssertionError):
+                require_android_routes(changed)
 
     def test_desktop_settings_reject_misrouted_destinations_and_fallbacks(self):
         source = read(DESKTOP + 'DesktopAppSettingsContent.kt')

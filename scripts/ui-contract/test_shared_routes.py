@@ -357,16 +357,70 @@ def require_singbox_adapter_layout(source, function):
         raise AssertionError(f'{function}: platform screen layout outside allowed slots')
 
 
+ANDROID_ROUTES = {
+    'RootNavigationGeneralScreens': {
+        'Main': 'MainScreen', 'Settings': 'SettingsScreen', 'AutoModeSettings': 'AutoModeSettingsScreen',
+        'Language': 'LanguageScreen', 'Backup': 'BackupScreen', 'Logs': 'LogsScreen',
+        'SplitTunnel': 'SplitTunnelScreen', 'Servers': 'ServersScreen', 'About': 'AboutScreen',
+        'StatsHistory': 'TrafficStatsScreen',
+    },
+    'renderEngineDestination': {
+        'ByeDpiEngineSettings': 'ByeDpiEngineSettingsScreen', 'UrnetworkEngineSettings': 'UrnetworkEngineSettingsScreen',
+        'UrnetworkSharedTraffic': 'UrnetworkSharedTrafficScreen', 'WarpEngineSettings': 'WarpMasqueSettingsScreen',
+        'MasqueSettings': 'WarpMasqueSettingsScreen', 'FptnSettings': 'FptnEngineSettingsScreen',
+        'OperaSettings': 'OperaEngineSettingsScreen', 'GfVpnSettings': 'ru.ozero.app.ui.settings.engines.GfVpnSettingsScreen',
+        'SingboxSettings': 'SingboxEngineSettingsScreen', 'SingboxAdvancedSettings': 'SingboxAdvancedSettingsScreen',
+        'StrategyTest': 'StrategyTestScreen',
+    },
+}
+
+ANDROID_SCREEN_IMPORTS = {
+    'AboutScreen': 'about', 'BackupScreen': 'backup', 'LogsScreen': 'logs',
+    'ServersScreen': 'servers', 'AutoModeSettingsScreen': 'settings', 'LanguageScreen': 'settings',
+    'SettingsScreen': 'settings', 'ByeDpiEngineSettingsScreen': 'settings.engines',
+    'FptnEngineSettingsScreen': 'settings.engines', 'OperaEngineSettingsScreen': 'settings.engines',
+    'UrnetworkEngineSettingsScreen': 'settings.engines', 'UrnetworkSharedTrafficScreen': 'settings.engines',
+    'WarpMasqueSettingsScreen': 'settings.engines', 'SingboxAdvancedSettingsScreen': 'settings.engines.singbox',
+    'SingboxEngineSettingsScreen': 'settings.engines.singbox', 'SplitTunnelScreen': 'splittunnel',
+    'TrafficStatsScreen': 'stats', 'StrategyTestScreen': 'strategy',
+}
+
+
 def require_android_routes(source):
-    code = body(source, 'RootNavigationScreens')
-    switch = re.fullmatch(r'\s*when\s*\(\s*destination\s*\.\s*screen\s*\)\s*\{(.*)}\s*', code, re.S)
-    if not switch:
-        raise AssertionError('expected a single screen dispatch')
-    branches = outer_code(switch.group(1))
-    branch = re.compile(r'TopScreen\s*\.\s*(\w+)\s*->\s*(?:\w+\s*\.\s*)*\w+\s*\(\s*\)\s*;?')
-    routes = branch.findall(branches)
-    if not routes or len(routes) != len(set(routes)) or branch.sub('', branches).strip():
-        raise AssertionError('expected one direct renderer per Android destination')
+    imports = re.findall(r'(?m)^\s*import\s+([\w.]+)(?:\s+as\s+(\w+))?\s*$', clean(source))
+    for symbol, package in ANDROID_SCREEN_IMPORTS.items():
+        owners = [(path, alias) for path, alias in imports if (alias or path.rsplit('.', 1)[-1]) == symbol]
+        if owners != [(f'ru.ozero.app.ui.{package}.{symbol}', '')]:
+            raise AssertionError(f'{symbol}: unexpected import {owners}')
+    if any((alias or path.rsplit('.', 1)[-1]) == 'MainScreen' for path, alias in imports):
+        raise AssertionError('MainScreen must resolve in its own package')
+    root = body(source, 'RootNavigationScreens')
+    if not re.fullmatch(r'\s*if\s*\(\s*!\s*renderEngineDestination\s*\(\s*destination\s*\)\s*\)\s*'
+                        r'\{\s*RootNavigationGeneralScreens\s*\(\s*destination\s*,\s*viewModel\s*\)\s*}\s*', root):
+        raise AssertionError('expected direct engine dispatch followed by general dispatch')
+    all_routes = []
+    for function, expected in ANDROID_ROUTES.items():
+        code = body(source, function)
+        suffix = r'return\s+true\s*' if function == 'renderEngineDestination' else ''
+        switch = re.fullmatch(r'\s*when\s*\(\s*destination\s*\.\s*screen\s*\)\s*\{(.*)}\s*' + suffix, code, re.S)
+        if not switch:
+            raise AssertionError(f'{function}: expected one screen dispatch')
+        branches = outer_code(switch.group(1))
+        branch = re.compile(r'TopScreen\s*\.\s*(\w+)\s*->\s*((?:\w+\s*\.\s*)*\w+)\s*\(\s*\)\s*;?')
+        routes = [(route, re.sub(r'\s+', '', renderer)) for route, renderer in branch.findall(branches)]
+        fallback = r'else\s*->\s*return\s+false' if function == 'renderEngineDestination' else r'else\s*->\s*error\s*\(\s*\)'
+        rest = branch.sub('', branches)
+        if len(routes) != len(expected) or dict(routes) != expected or not re.fullmatch(r'\s*' + fallback + r'\s*', rest):
+            raise AssertionError(f'{function}: unexpected Android routes {routes}')
+        all_routes.extend(route for route, _ in routes)
+        for renderer in expected.values():
+            name = renderer.rsplit('.', 1)[-1]
+            if re.search(r'\b(?:val|var|fun|class|object|typealias|as)\s+' + re.escape(name) + r'\b', clean(source)):
+                raise AssertionError(f'{function}: shadowed renderer {name}')
+    enum = clean(read(ANDROID + 'TopScreen.kt'))
+    enum_body = re.search(r'enum\s+class\s+TopScreen\s*\{([^}]*)}', enum).group(1)
+    if len(all_routes) != len(set(all_routes)) or set(all_routes) != set(re.findall(r'\b[A-Za-z][A-Za-z0-9]*\b', enum_body)):
+        raise AssertionError('Android dispatchers must cover TopScreen exactly once')
 
 
 DESKTOP_SETTINGS_ROUTES = {
@@ -553,12 +607,12 @@ class SharedRoutes(unittest.TestCase):
     def test_servers_callbacks_reject_other_destinations_and_lost_back(self):
         android = read(ANDROID + 'RootNavigationScreens.kt')
         android_pattern = r'onOpenServers\s*=\s*\{\s*destination\.open\(TopScreen\.Servers\)\s*}'
-        self.assertRegex(body(android, 'RootNavigationScreens'), android_pattern)
+        self.assertRegex(body(android, 'RootNavigationGeneralScreens'), android_pattern)
         for replacement in ('TopScreen.SingboxSettings', 'TopScreen.About'):
             changed = android.replace('onOpenServers = { destination.open(TopScreen.Servers) }',
                                       'onOpenServers = { destination.open(' + replacement + ') }', 1)
             with self.assertRaises(AssertionError):
-                self.assertRegex(body(changed, 'RootNavigationScreens'), android_pattern)
+                self.assertRegex(body(changed, 'RootNavigationGeneralScreens'), android_pattern)
         desktop = read(DESKTOP + 'DesktopAppSettingsContent.kt')
         desktop_pattern = (r'SettingsDestination\.Servers\s*->\s*DesktopServers\s*\('
                            r'\s*onBack\s*=\s*navigationState::back\s*,\s*modifier\s*=\s*modifier\s*\)')
@@ -598,12 +652,13 @@ class SharedRoutes(unittest.TestCase):
                               ('SingboxAdvancedSettings', 'SingboxAdvancedSettingsScreen'), ('StatsHistory', 'TrafficStatsScreen')]:
             with self.subTest(route=route):
                 route_pattern = r'TopScreen\.' + route
-                require_route(nav, 'RootNavigationScreens', route_pattern, screen)
+                owner = next(name for name, routes in ANDROID_ROUTES.items() if route in routes)
+                require_route(nav, owner, route_pattern, screen)
                 branch = re.compile('(' + route_pattern + r'\s*->\s*(?:[\w.]+\.)?)' + re.escape(screen) + r'(?=\s*\()')
                 changed, count = branch.subn(r'\1LocalContractRenderer', nav, count=1)
                 self.assertEqual(count, 1)
                 with self.assertRaises(AssertionError):
-                    require_route(changed, 'RootNavigationScreens', route_pattern, screen)
+                    require_route(changed, owner, route_pattern, screen)
         for path, caller, callee in [
             ('servers/ServersScreen.kt', 'ServersScreen', 'ServersScreenContent'),
             ('servers/ServersScreen.kt', 'ServersScreenContent', 'SharedServersScreen'),

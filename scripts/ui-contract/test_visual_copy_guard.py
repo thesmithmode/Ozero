@@ -43,10 +43,10 @@ class VisualCopyGuard(unittest.TestCase):
 
     def test_android_production_route_substitution_is_rejected(self):
         source = read(ANDROID + 'RootNavigationScreens.kt')
-        start, end = body_span(source, 'RootNavigationScreens')
+        start, end = body_span(source, 'RootNavigationGeneralScreens')
         code = source[start:end]
         changed = code.replace('AboutScreen(', 'LocalAboutScreen(', 1)
         self.assertNotEqual(code, changed)
         with self.assertRaises(AssertionError):
-            require_route(source[:start] + changed + source[end:], 'RootNavigationScreens',
+            require_route(source[:start] + changed + source[end:], 'RootNavigationGeneralScreens',
                           r'TopScreen\.About', 'AboutScreen')

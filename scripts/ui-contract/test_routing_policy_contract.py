@@ -120,7 +120,7 @@ class RoutingPolicyContract(unittest.TestCase):
 
     def test_android_production_chain(self):
         navigation = read(ANDROID + 'RootNavigationScreens.kt')
-        require_route(navigation, 'RootNavigationScreens', r'TopScreen\.SplitTunnel', 'SplitTunnelScreen')
+        require_route(navigation, 'RootNavigationGeneralScreens', r'TopScreen\.SplitTunnel', 'SplitTunnelScreen')
         screen = read(ANDROID + 'splittunnel/SplitTunnelScreen.kt')
         changed = screen.replace(' AndroidRoutingPolicyScreen(', ' LocalPolicy(', 1)
         changed = changed.replace('if (routingOpen) {',

@@ -35,6 +35,16 @@ internal fun RootNavigationScreens(
     destination: RootNavigationDestination,
     viewModel: MainViewModel,
 ) {
+    if (!renderEngineDestination(destination)) {
+        RootNavigationGeneralScreens(destination, viewModel)
+    }
+}
+
+@Composable
+private fun RootNavigationGeneralScreens(
+    destination: RootNavigationDestination,
+    viewModel: MainViewModel,
+) {
     when (destination.screen) {
         TopScreen.Settings -> SettingsScreen(
             onBack = destination.onBack,
@@ -62,6 +72,21 @@ internal fun RootNavigationScreens(
         TopScreen.SplitTunnel -> SplitTunnelScreen(onBack = destination.onBack)
         TopScreen.Servers -> ServersScreen(onBack = destination.onBack)
         TopScreen.About -> AboutScreen(onBack = destination.onBack)
+        TopScreen.StatsHistory -> TrafficStatsScreen(onBack = destination.onBack)
+        TopScreen.Main -> MainScreen(
+            viewModel = viewModel,
+            onConnectClick = destination.onConnectClick,
+            onOpenSettings = { destination.open(TopScreen.Settings) },
+            onOpenSplitTunnel = { destination.open(TopScreen.SplitTunnel) },
+            onOpenEngineParams = destination.onOpenEngineParams,
+        )
+        else -> error("Unexpected general destination: ${destination.screen}")
+    }
+}
+
+@Composable
+private fun renderEngineDestination(destination: RootNavigationDestination): Boolean {
+    when (destination.screen) {
         TopScreen.ByeDpiEngineSettings -> ByeDpiEngineSettingsScreen(
             onBack = destination.onBack,
             onOpenStrategyTest = { destination.open(TopScreen.StrategyTest) },
@@ -85,13 +110,7 @@ internal fun RootNavigationScreens(
         )
         TopScreen.SingboxAdvancedSettings -> SingboxAdvancedSettingsScreen(onBack = destination.onBack)
         TopScreen.StrategyTest -> StrategyTestScreen(onBack = destination.onBack)
-        TopScreen.StatsHistory -> TrafficStatsScreen(onBack = destination.onBack)
-        TopScreen.Main -> MainScreen(
-            viewModel = viewModel,
-            onConnectClick = destination.onConnectClick,
-            onOpenSettings = { destination.open(TopScreen.Settings) },
-            onOpenSplitTunnel = { destination.open(TopScreen.SplitTunnel) },
-            onOpenEngineParams = destination.onOpenEngineParams,
-        )
+        else -> return false
     }
+    return true
 }
