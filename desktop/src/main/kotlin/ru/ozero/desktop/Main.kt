@@ -70,6 +70,7 @@ import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
+import ru.ozero.desktop.vpn.core.KaringHandover
 import ru.ozero.desktop.vpn.linux.LinuxAuthPrompt
 import ru.ozero.desktop.vpn.linux.LinuxAuthPromptBridge
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
@@ -595,6 +596,11 @@ internal enum class DesktopShutdownUiState {
     FAILED,
 }
 
+internal class DesktopPreflightDependencies(
+    val routes: () -> Set<DesktopVpnRouteOwner>?,
+    val handover: KaringHandover,
+)
+
 @Composable
 internal fun OzeroDesktopApp(
     connection: SingboxDesktopConnection,
@@ -608,6 +614,7 @@ internal fun OzeroDesktopApp(
     routingPolicyStore: DesktopRoutingPolicyStore,
     desktopLogStore: DesktopLogStore,
     suppliedManualProxyOwner: DesktopManualProxyOwner? = null,
+    preflight: DesktopPreflightDependencies? = null,
     shutdownDialog: @Composable () -> Unit = {},
 ) {
     val manualProxyOwner = remember(suppliedManualProxyOwner) { suppliedManualProxyOwner ?: DesktopManualProxyOwner() }
@@ -628,6 +635,7 @@ internal fun OzeroDesktopApp(
             desktopLogStore,
             navigationState,
             manualProxyOwner,
+            preflight,
         ) {
             DesktopAppState(
                 connection,
@@ -643,7 +651,12 @@ internal fun OzeroDesktopApp(
                 navigationState,
                 initialOnboarding,
                 manualProxyOwner = manualProxyOwner,
-            )
+            ).apply {
+                preflight?.let {
+                    takeoverRouteSnapshot = it.routes
+                    karingHandover = it.handover
+                }
+            }
         }
     ConfigureDesktopAppState(state, ui)
     LayeredContent(modifier = Modifier.fillMaxSize(), base = {

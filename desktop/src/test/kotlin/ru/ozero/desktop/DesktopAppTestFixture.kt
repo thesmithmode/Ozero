@@ -111,6 +111,7 @@ internal class DesktopAppTestFixture(
     val autoConnectCoordinator = DesktopAutoConnectCoordinator()
     val navigationState = DesktopAppNavigationState()
     val backupRestoration = AtomicBoolean(false)
+    val preflight = DesktopPreflightDependencies(routes = { emptySet() }, handover = offlineKaringHandover())
     var singboxProfileFile: File? = null
     var warpProfileFile: File? = null
 
@@ -128,8 +129,8 @@ internal class DesktopAppTestFixture(
         navigationState,
         initialOnboarding = false,
     ).apply {
-        takeoverRouteSnapshot = { emptySet() }
-        karingHandover = offlineKaringHandover()
+        takeoverRouteSnapshot = preflight.routes
+        karingHandover = preflight.handover
         ui = DesktopAppUiOverrides(
             backupRestoration = backupRestoration,
             chooseWarpProfileFile = { warpProfileFile },
@@ -203,6 +204,7 @@ internal class DesktopAppTestFixture(
                     policyRuntime,
                     routingPolicyStore,
                     logStore,
+                    preflight = preflight,
                 )
             }
         }
