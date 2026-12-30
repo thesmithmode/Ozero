@@ -800,13 +800,11 @@ class SingboxSubscriptionPolicyScreenTest {
 
 @OptIn(ExperimentalTestApi::class)
 class SingboxSubscriptionLifecycleScreenTest {
-    @Test
-    fun `subscriptions can be added, edited, refreshed, reordered, removed, and chained`() = runComposeUiTest {
-        val events = mutableListOf<String>()
+    private fun ComposeUiTest.renderSubscriptions(events: MutableList<String>): (Model) -> Unit {
         val nodeA = DesktopSubscriptionProfile("node-a", "Zulu node", profileJson("a.example"))
         val nodeB = DesktopSubscriptionProfile("node-b", "Alpha node", profileJson("b.example"))
         val selected = SingboxDesktopProfile.parse(nodeA.profileJson)
-        val update = render(
+        return render(
             Model(
                 profile = selected,
                 profileId = "node-a",
@@ -831,6 +829,12 @@ class SingboxSubscriptionLifecycleScreenTest {
             ),
             events,
         )
+    }
+
+    @Test
+    fun `subscription state, refresh, ordering, and chain actions are shown`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        renderSubscriptions(events)
 
         verifySubscriptionInitialState()
 
@@ -865,10 +869,20 @@ class SingboxSubscriptionLifecycleScreenTest {
         assertTrue("secure:first" in events, events.toString())
         assertTrue(events.none { it.startsWith("engine-chain:") }, events.toString())
         assertTrue(events.any { it.startsWith("auto:") }, events.toString())
+    }
+
+    @Test
+    fun `subscriptions can be edited, added, and removed`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        renderSubscriptions(events)
 
         verifyTlsRetryAndEditing(events)
-
         verifyAddAndRemoveSubscriptions(events)
+    }
+
+    @Test
+    fun `profile export can be cancelled`() = runComposeUiTest {
+        renderSubscriptions(mutableListOf())
 
         openLocalProfile()
         singboxNode(hasTestTag("desktop-singbox-profile-actions")).performClick()
@@ -877,7 +891,12 @@ class SingboxSubscriptionLifecycleScreenTest {
         onAllNodesWithText("Отмена").let { it[it.fetchSemanticsNodes().lastIndex].performClick() }
         waitForIdle()
         closeLocalProfile()
+    }
 
+    @Test
+    fun `subscription refresh states are shown`() = runComposeUiTest {
+        val update = renderSubscriptions(mutableListOf())
+        val nodeA = DesktopSubscriptionProfile("node-a", "Zulu node", profileJson("a.example"))
         verifyRefreshStates(update, nodeA)
     }
 
