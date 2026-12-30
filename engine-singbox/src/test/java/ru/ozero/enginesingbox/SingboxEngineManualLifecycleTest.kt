@@ -206,9 +206,9 @@ class SingboxEngineManualLifecycleTest : SingboxEngineSelectionFixture() {
     }
 
     private fun SingboxEngine.field(name: String): Any? =
-        javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this)
+        runtimeStateForTest().let { state -> state.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(state) }
 
     private fun SingboxEngine.setField(name: String, value: Any?) {
-        javaClass.getDeclaredField(name).apply { isAccessible = true }.set(this, value)
+        runtimeStateForTest().let { state -> state.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(state, value) }
     }
 }

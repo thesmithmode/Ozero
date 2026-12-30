@@ -23,6 +23,10 @@ class SingboxEngineExitIpProbeSentinelTest {
             System.getProperty("user.dir") ?: ".",
             "src/main/java/ru/ozero/enginesingbox/SingboxRuntimeConfig.kt",
         ).readText()
+        val healthSource = File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/enginesingbox/SingboxEngineHealth.kt",
+        ).readText()
 
         assertTrue(
             source.contains("pendingSocksPort = probePort") &&
@@ -56,7 +60,9 @@ class SingboxEngineExitIpProbeSentinelTest {
             "All sing-box TUN configs must receive probeSocksPort so exit-IP probe uses the real outbound graph.",
         )
         assertTrue(
-            source.contains("ExitNodeStrategy.ViaSocks(\"127.0.0.1\", port)"),
+            source.contains("override suspend fun exitNodeStrategy(socksPort: Int): ExitNodeStrategy = health.exitNodeStrategy()") &&
+                healthSource.substringAfter("fun exitNodeStrategy()").substringBefore("private companion object")
+                    .contains("ExitNodeStrategy.ViaSocks(\"127.0.0.1\", port)"),
             "exitNodeStrategy for sing-box must route HTTP probe through the active local SOCKS endpoint.",
         )
     }
@@ -77,7 +83,7 @@ class SingboxEngineExitIpProbeSentinelTest {
             "attachTun must check runtime health before publishing activeSocksPort, otherwise exit-IP probe can use stale port",
         )
         assertTrue(
-            attachBlock.contains("clearPendingStart()") &&
+            attachBlock.contains("state.clearRuntimeState()") &&
                 attachBlock.contains(
                     "return@runCatching TunAttachResult.Failure(\"sing-box runtime failed to start\")",
                 ),
@@ -91,29 +97,46 @@ class SingboxEngineExitIpProbeSentinelTest {
             System.getProperty("user.dir") ?: ".",
             "src/main/java/ru/ozero/enginesingbox/SingboxEngine.kt",
         ).readText()
-
+        val connectionSource = File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/enginesingbox/SingboxServiceConnection.kt",
+        ).readText()
+        val bindingSource = File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/enginesingbox/SingboxServiceBinding.kt",
+        ).readText()
+        val stateSource = File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/enginesingbox/SingboxRuntimeState.kt",
+        ).readText()
         assertTrue(
-            source.contains("private fun clearRuntimeState()"),
+            stateSource.substringAfter("fun clearRuntimeState()").substringBefore("fun isCurrentLifecycle")
+                .contains("activeSocksPort = 0"),
             "SingboxEngine must have one runtime-state cleanup path for stale activeSocksPort",
         )
         assertTrue(
-            source.substringAfter("IBinder.DeathRecipient {").substringBefore("deathRecipient = recipient")
-                .contains("clearRuntimeState()"),
+            source.contains("private val binding = SingboxServiceBinding(context, engineScope, state, ::releaseDisconnectedSession, onProcessDied)") &&
+                source.contains("binding.bindOrFail()") &&
+                bindingSource.substringAfter("fun bindOrFail()").substringBefore("fun close()")
+                    .contains("SingboxServiceConnection(connectionId, latch, this)") &&
+                bindingSource.contains("override fun clearRuntimeState() = state.clearRuntimeState()") &&
+                connectionSource.substringAfter("IBinder.DeathRecipient {").substringBefore("host.deathRecipient = recipient")
+                    .contains("host.clearRuntimeState()"),
             "DeathRecipient must clear activeSocksPort when :engine_singbox dies",
         )
         assertTrue(
-            source.substringAfter("onServiceDisconnected").substringBefore("onBindingDied")
+            connectionSource.substringAfter("onServiceDisconnected").substringBefore("onBindingDied")
                 .contains("handleDisconnect(\"serviceDisconnected\""),
             "onServiceDisconnected must use the shared disconnect handler",
         )
         assertTrue(
-            source.substringAfter("onBindingDied").substringBefore("private fun handleDisconnect")
+            connectionSource.substringAfter("onBindingDied").substringBefore("private fun handleDisconnect")
                 .contains("handleDisconnect(\"bindingDied\""),
             "onBindingDied must use the shared disconnect handler",
         )
         assertTrue(
-            source.substringAfter("private fun handleDisconnect").substringBefore("private fun bindOrFail")
-                .contains("clearRuntimeState()"),
+            connectionSource.substringAfter("private fun handleDisconnect").substringBefore("private companion object")
+                .contains("host.clearRuntimeState()"),
             "the disconnect handler must clear activeSocksPort",
         )
     }
@@ -193,10 +216,28 @@ class SingboxEngineExitIpProbeSentinelTest {
 
     @Test
     fun `singbox ignores stale service callbacks and attach generations`() {
-        assertTrue(source.contains("private val lifecycleMutex = Mutex()"))
-        assertTrue(source.contains("private val lifecycleGeneration = AtomicLong(0)"))
-        assertTrue(source.contains("private val connectionGeneration = AtomicLong(0)"))
-        assertTrue(source.contains("isCurrentConnection(connectionId, connection)"))
+        val stateSource = File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/enginesingbox/SingboxRuntimeState.kt",
+        ).readText()
+        val bindingSource = File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/enginesingbox/SingboxServiceBinding.kt",
+        ).readText()
+        val connectionSource = File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/enginesingbox/SingboxServiceConnection.kt",
+        ).readText()
+        assertTrue(stateSource.contains("val lifecycleMutex = Mutex()"))
+        assertTrue(stateSource.contains("val lifecycleGeneration = AtomicLong(0)"))
+        assertTrue(stateSource.contains("val connectionGeneration = AtomicLong(0)"))
+        assertTrue(source.contains("private val lifecycleMutex = state.lifecycleMutex"))
+        assertTrue(source.contains("private val lifecycleGeneration = state.lifecycleGeneration"))
+        assertTrue(bindingSource.contains("state.connectionGeneration.get() == generation && serviceConn === connection"))
+        assertTrue(
+            connectionSource.substringAfter("IBinder.DeathRecipient {").substringBefore("host.deathRecipient = recipient")
+                .contains("host.isCurrentConnection(connectionId, connection)"),
+        )
         assertTrue(source.contains("isCurrentLifecycle(generation)"))
         assertTrue(source.contains("lifecycleGeneration.incrementAndGet()"))
     }

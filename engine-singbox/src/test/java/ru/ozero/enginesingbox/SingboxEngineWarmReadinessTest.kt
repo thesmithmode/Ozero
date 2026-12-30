@@ -338,20 +338,23 @@ class SingboxEngineWarmReadinessTest {
         }
 
     private fun SingboxEngine.setPrivateField(name: String, value: Any) {
-        val field = javaClass.getDeclaredField(name)
+        val state = runtimeStateForTest()
+        val field = state.javaClass.getDeclaredField(name)
         field.isAccessible = true
-        field.set(this, value)
+        field.set(state, value)
     }
 
     private fun SingboxEngine.privateIntField(name: String): Int {
-        val field = javaClass.getDeclaredField(name)
+        val state = runtimeStateForTest()
+        val field = state.javaClass.getDeclaredField(name)
         field.isAccessible = true
-        return field.getInt(this)
+        return field.getInt(state)
     }
 
     private fun SingboxEngine.privateBooleanField(name: String): Boolean {
-        val field = javaClass.getDeclaredField(name)
+        val state = runtimeStateForTest()
+        val field = state.javaClass.getDeclaredField(name)
         field.isAccessible = true
-        return field.getBoolean(this)
+        return field.getBoolean(state)
     }
 }

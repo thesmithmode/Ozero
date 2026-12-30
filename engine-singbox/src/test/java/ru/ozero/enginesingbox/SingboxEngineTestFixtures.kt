@@ -154,25 +154,32 @@ internal fun fakeProxyChainDao(profileIds: List<Long> = emptyList()): ProxyChain
     }
 
 internal fun SingboxEngine.setPrivateField(name: String, value: Any) {
-    val field = javaClass.getDeclaredField(name)
+    val state = runtimeStateForTest()
+    val field = state.javaClass.getDeclaredField(name)
     field.isAccessible = true
-    field.set(this, value)
+    field.set(state, value)
 }
 
 internal fun SingboxEngine.privateIntField(name: String): Int {
-    val field = javaClass.getDeclaredField(name)
+    val state = runtimeStateForTest()
+    val field = state.javaClass.getDeclaredField(name)
     field.isAccessible = true
-    return field.getInt(this)
+    return field.getInt(state)
 }
 
 internal fun SingboxEngine.privateBooleanField(name: String): Boolean {
-    val field = javaClass.getDeclaredField(name)
+    val state = runtimeStateForTest()
+    val field = state.javaClass.getDeclaredField(name)
     field.isAccessible = true
-    return field.getBoolean(this)
+    return field.getBoolean(state)
 }
 
 internal fun SingboxEngine.privateField(name: String): Any? {
-    val field = javaClass.getDeclaredField(name)
+    val state = runtimeStateForTest()
+    val field = state.javaClass.getDeclaredField(name)
     field.isAccessible = true
-    return field.get(this)
+    return field.get(state)
 }
+
+internal fun SingboxEngine.runtimeStateForTest(): Any =
+    javaClass.getDeclaredField("state").apply { isAccessible = true }.get(this)

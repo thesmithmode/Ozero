@@ -79,9 +79,9 @@ class SingboxEngineManualBoundaryTest : SingboxEngineSelectionFixture() {
     }
 
     private fun SingboxEngine.setPrivateField(name: String, value: Any?) {
-        javaClass.getDeclaredField(name).apply { isAccessible = true }.set(this, value)
+        runtimeStateForTest().let { state -> state.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(state, value) }
     }
 
     private fun SingboxEngine.getPrivateField(name: String): Any? =
-        javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this)
+        runtimeStateForTest().let { state -> state.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(state) }
 }

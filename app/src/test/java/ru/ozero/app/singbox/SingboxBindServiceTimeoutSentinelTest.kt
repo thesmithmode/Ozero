@@ -9,18 +9,18 @@ class SingboxBindServiceTimeoutSentinelTest {
     @Test
     fun `should SingboxEngine call unbindService on bind timeout`() {
         val root = locateRepoRoot()
-        val engine = File(
+        val binding = File(
             root,
-            "engine-singbox/src/main/java/ru/ozero/enginesingbox/SingboxEngine.kt",
+            "engine-singbox/src/main/java/ru/ozero/enginesingbox/SingboxServiceBinding.kt",
         )
-        assertTrue(engine.isFile, "SingboxEngine.kt must exist")
-        val content = engine.readText()
+        assertTrue(binding.isFile, "SingboxServiceBinding.kt must exist")
+        val content = binding.readText()
 
-        val bindOrFail = content.substringAfter("fun bindOrFail(")
-            .substringBefore("private fun close()")
+        val bindOrFail = content.singboxBlock("fun bindOrFail(")
+        val timeout = bindOrFail.singboxBlock("if (!connected)")
 
         assertTrue(
-            bindOrFail.contains("unbindService"),
+            timeout.contains("unbindService(conn,") && timeout.contains("StartResult.Failure"),
             "bindOrFail must call unbindService on timeout — otherwise next start() gets IllegalStateException from double-bind",
         )
         assertTrue(
@@ -42,7 +42,7 @@ class SingboxBindServiceTimeoutSentinelTest {
         val root = locateRepoRoot()
         val content = File(
             root,
-            "engine-singbox/src/main/java/ru/ozero/enginesingbox/SingboxEngine.kt",
+            "engine-singbox/src/main/java/ru/ozero/enginesingbox/SingboxServiceBinding.kt",
         ).readText()
 
         assertTrue(
@@ -61,7 +61,7 @@ class SingboxBindServiceTimeoutSentinelTest {
         val root = locateRepoRoot()
         val content = File(
             root,
-            "engine-singbox/src/main/java/ru/ozero/enginesingbox/SingboxEngine.kt",
+            "engine-singbox/src/main/java/ru/ozero/enginesingbox/SingboxServiceConnection.kt",
         ).readText()
 
         assertTrue(
@@ -76,7 +76,7 @@ class SingboxBindServiceTimeoutSentinelTest {
         val root = locateRepoRoot()
         val content = File(
             root,
-            "engine-singbox/src/main/java/ru/ozero/enginesingbox/SingboxEngine.kt",
+            "engine-singbox/src/main/java/ru/ozero/enginesingbox/SingboxServiceConnection.kt",
         ).readText()
 
         assertTrue(
@@ -118,17 +118,31 @@ class SingboxBindServiceTimeoutSentinelTest {
     @Test
     fun `should SingboxEngine call onProcessDied from DeathRecipient and service callbacks`() {
         val root = locateRepoRoot()
-        val content = File(
+        val engine = File(
             root,
             "engine-singbox/src/main/java/ru/ozero/enginesingbox/SingboxEngine.kt",
         ).readText()
+        val binding = File(
+            root,
+            "engine-singbox/src/main/java/ru/ozero/enginesingbox/SingboxServiceBinding.kt",
+        ).readText()
+        val connection = File(
+            root,
+            "engine-singbox/src/main/java/ru/ozero/enginesingbox/SingboxServiceConnection.kt",
+        ).readText()
 
         assertTrue(
-            content.contains("private val onProcessDied: () -> Unit"),
+            engine.contains("private val onProcessDied: () -> Unit") &&
+                engine.contains("SingboxServiceBinding(context, engineScope, state, ::releaseDisconnectedSession, onProcessDied)") &&
+                engine.contains("binding.bindOrFail()") &&
+                binding.contains("private val processDied: () -> Unit") &&
+                binding.contains(": SingboxServiceConnection.Host") &&
+                binding.contains("override fun onProcessDied() = processDied()") &&
+                binding.singboxBlock("fun bindOrFail(").contains("SingboxServiceConnection(connectionId, latch, this)"),
             "SingboxEngine must have onProcessDied callback parameter — " +
                 "missing callback means binder death never clears tunnel state (stuck Amber button)",
         )
-        val connected = content.singboxBlock("override fun onServiceConnected(")
+        val connected = connection.singboxBlock("override fun onServiceConnected(")
         val deathBlock = connected.singboxBlock("val recipient = IBinder.DeathRecipient")
         assertTrue(
             connected.contains("binder.linkToDeath(recipient, 0)") && deathBlock.contains("onProcessDied()"),
@@ -136,17 +150,17 @@ class SingboxBindServiceTimeoutSentinelTest {
                 "otherwise :engine_singbox crash leaves TunnelController in Connecting/Switching state forever",
         )
         assertTrue(
-            content.singboxBlock("override fun onServiceDisconnected(").contains("handleDisconnect("),
+            connection.singboxBlock("override fun onServiceDisconnected(").contains("handleDisconnect("),
             "onServiceDisconnected must delegate to handleDisconnect — " +
                 "system unbind must also clear tunnel state",
         )
         assertTrue(
-            content.singboxBlock("override fun onBindingDied(").contains("handleDisconnect("),
+            connection.singboxBlock("override fun onBindingDied(").contains("handleDisconnect("),
             "onBindingDied must delegate to handleDisconnect — " +
                 "binding death must also clear tunnel state",
         )
         assertTrue(
-            content.singboxBlock("private fun handleDisconnect(").contains("onProcessDied()"),
+            connection.singboxBlock("private fun handleDisconnect(").contains("onProcessDied()"),
             "Both service callbacks must notify the controller through handleDisconnect",
         )
     }
