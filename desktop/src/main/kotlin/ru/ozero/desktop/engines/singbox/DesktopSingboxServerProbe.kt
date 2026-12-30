@@ -9,7 +9,6 @@ import java.net.Socket
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Callable
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
@@ -200,7 +199,6 @@ internal class DesktopSingboxServerProbe(
             if (distinct.isEmpty()) return false
             val (candidates, rejected) = planDesktopServerProbes(distinct.filter { it.importedXhttpJson == null }, ipv6Enabled)
             if (rejected.isNotEmpty()) onResults(rejected)
-            var supported = candidates.isNotEmpty()
             if (candidates.isNotEmpty() && !scan.cancellation.isCancelled()) {
                 val runtime = extract().also { scan.runtime = it }
                 if (scan.cancellation.isCancelled()) return false
@@ -212,35 +210,10 @@ internal class DesktopSingboxServerProbe(
                     batchRunner.run(batch, onResults)
                 }
             }
-            val xhttpProfiles = distinct.filter { it.importedXhttpJson != null }
-            for ((index, profile) in xhttpProfiles.withIndex()) {
-                if (scan.cancellation.isCancelled()) break
-                val bean = runCatching {
-                    require(profile.profileJson.isEmpty())
-                    checkNotNull(profile.importedXhttpBean()).also { ImportedXhttpXrayConfig.node(it) }
-                }.getOrNull()
-                if (bean == null) {
-                    onResults(mapOf(profile.id to DesktopServerProbeResult(unsupported = true)))
-                    continue
-                }
-                supported = true
-                val result = measureXhttp(scan, bean, ipv6Enabled, timeoutSeconds * 1_000)
-                if (!scan.cancellation.isCancelled()) onResults(mapOf(profile.id to result))
-                if (scan.pendingXhttp.get() && index < xhttpProfiles.lastIndex) {
-                    try {
-                        check(scan.xhttpFinished.await(timeoutSeconds.toLong(), TimeUnit.SECONDS)) {
-                            "Не удалось дождаться остановки тестового Xray. Проверка прервана."
-                        }
-                    } catch (_: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        break
-                    }
-                }
-                if (!scan.pendingXhttp.get()) {
-                    check(scan.xhttpOwner == null) { "Не удалось остановить тестовый Xray." }
-                }
-            }
-            if (!supported) return false
+            val xhttpSupported = runXhttpProfiles(
+                scan, distinct.filter { it.importedXhttpJson != null }, ipv6Enabled, timeoutSeconds, onResults,
+            )
+            if (candidates.isEmpty() && !xhttpSupported) return false
         } finally {
             scan.worker.detach()
             scan.cancelSockets()
@@ -259,6 +232,45 @@ internal class DesktopSingboxServerProbe(
         return !scan.cancelRequested
     }
 
+    private fun runXhttpProfiles(
+        scan: Scan,
+        profiles: List<DesktopSubscriptionProfile>,
+        ipv6Enabled: Boolean,
+        timeoutSeconds: Int,
+        onResults: (Map<String, DesktopServerProbeResult>) -> Unit,
+    ): Boolean {
+        var supported = false
+        for ((index, profile) in profiles.withIndex()) {
+            if (scan.cancellation.isCancelled()) break
+            val bean = runCatching {
+                require(profile.profileJson.isEmpty())
+                checkNotNull(profile.importedXhttpBean()).also { ImportedXhttpXrayConfig.node(it) }
+            }.getOrNull()
+            if (bean == null) {
+                onResults(mapOf(profile.id to DesktopServerProbeResult(unsupported = true)))
+                continue
+            }
+            supported = true
+            val result = DesktopXhttpProbe(scan, createXhttp, probe, ::cleanup)
+                .measure(bean, ipv6Enabled, timeoutSeconds * 1_000)
+            if (!scan.cancellation.isCancelled()) onResults(mapOf(profile.id to result))
+            if (scan.pendingXhttp.get() && index < profiles.lastIndex) {
+                try {
+                    check(scan.xhttpFinished.await(timeoutSeconds.toLong(), TimeUnit.SECONDS)) {
+                        "Не удалось дождаться остановки тестового Xray. Проверка прервана."
+                    }
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+            }
+            if (!scan.pendingXhttp.get()) {
+                check(scan.xhttpOwner == null) { "Не удалось остановить тестовый Xray." }
+            }
+        }
+        return supported
+    }
+
     /** Called from the shutdown worker, or by an explicit retry after failed cleanup. */
     fun stopAndClose(): Boolean {
         closing.set(true)
@@ -270,78 +282,6 @@ internal class DesktopSingboxServerProbe(
     fun retryCleanup(): Boolean {
         val scan = active.get() ?: return true
         return scan.finished.count == 0L && cleanup(scan)
-    }
-
-    private fun measureXhttp(
-        scan: Scan,
-        bean: VLESSBean,
-        ipv6Enabled: Boolean,
-        timeoutMs: Int,
-    ): DesktopServerProbeResult {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs.toLong())
-        val token = scan.registerProbe()
-        val result = CompletableFuture<DesktopServerProbeResult>()
-        val probeWorker = AtomicReference<DesktopProbeWorker?>()
-        val finished = CountDownLatch(1)
-        scan.xhttpFinished = finished
-        scan.pendingXhttp.set(true)
-        val thread = Thread({
-            val worker = DesktopProbeWorker(Thread.currentThread()).also { probeWorker.set(it) }
-            var measured: DesktopServerProbeResult? = null
-            var failure: Exception? = null
-            try {
-                fun remainingMillis(): Int {
-                    val remaining = deadline - System.nanoTime()
-                    if (remaining <= 0 || token.isCancelled()) throw TimeoutException()
-                    return TimeUnit.NANOSECONDS.toMillis(remaining - 1).toInt() + 1
-                }
-                remainingMillis()
-                val owner = createXhttp(bean, ipv6Enabled).also { scan.xhttpOwner = it }
-                remainingMillis()
-                val session = owner.start()
-                val remaining = remainingMillis()
-                val outcome = probe(session.port, remaining, checkNotNull(session.socksCredentials), token)
-                remainingMillis()
-                measured = if (session.isAlive()) outcome else DesktopServerProbeResult(reason = RoutedProbeResult.Reason.CONNECT)
-            } catch (error: Exception) {
-                failure = error
-            } finally {
-                worker.cleanup {
-                    val closeFailure = runCatching { scan.xhttpOwner?.close?.invoke() }.exceptionOrNull()
-                    if (closeFailure == null) scan.xhttpOwner = null
-                    else if (failure == null) failure = IllegalStateException("XHTTP cleanup failed", closeFailure)
-                }
-                worker.detach()
-                scan.pendingXhttp.set(false)
-                finished.countDown()
-                if (scan.runFinished.get()) cleanup(scan)
-            }
-            failure?.let(result::completeExceptionally) ?: result.complete(checkNotNull(measured))
-        }, "ozero-xhttp-probe").apply { isDaemon = true }
-        try {
-            thread.start()
-        } catch (failure: Throwable) {
-            scan.pendingXhttp.set(false)
-            scan.releaseProbe(token)
-            throw failure
-        }
-        return try {
-            val remaining = deadline - System.nanoTime()
-            if (remaining <= 0) throw TimeoutException()
-            result.get(remaining, TimeUnit.NANOSECONDS)
-        } catch (_: TimeoutException) {
-            DesktopServerProbeResult(reason = RoutedProbeResult.Reason.TIMEOUT)
-        } catch (_: ExecutionException) {
-            DesktopServerProbeResult(reason = if (System.nanoTime() >= deadline) {
-                RoutedProbeResult.Reason.TIMEOUT
-            } else RoutedProbeResult.Reason.CONNECT)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            DesktopServerProbeResult(reason = RoutedProbeResult.Reason.CONNECT)
-        } finally {
-            scan.releaseProbe(token)
-            if (scan.pendingXhttp.get()) probeWorker.get()?.requestCancellation()
-        }
     }
 
     private fun cleanup(scan: Scan): Boolean {
@@ -365,7 +305,7 @@ internal class DesktopSingboxServerProbe(
         return result
     }
 
-    private class Scan(worker: Thread) {
+    internal class Scan(worker: Thread) {
         @Volatile var cancelRequested = false
         val cancellation = RoutedProbeCancellation()
         val finished = CountDownLatch(1)

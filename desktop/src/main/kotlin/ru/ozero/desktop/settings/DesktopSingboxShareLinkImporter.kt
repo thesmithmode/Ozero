@@ -54,36 +54,10 @@ internal object DesktopSingboxShareLinkImporter {
 
     private fun parseInternal(text: String, groupId: String?): Parsed {
         validateInput(text)
-
-        var rejectedModern = 0
-        val beans = try {
-            Base64BundleParser.parse(text) { rejectedModern++ }.ifEmpty {
-                RawShareLinksParser.parse(text) { rejectedModern++ }
-            }
-        } catch (failure: Exception) {
-            DesktopApplicationExceptionLogging.recordCaught("sing-box", "Parse sing-box share link", failure)
-            throw DesktopSingboxShareImportException(ERROR_INVALID, "Не удалось разобрать текст профиля.")
-        }
-        if (beans.isEmpty()) {
-            throw DesktopSingboxShareImportException(ERROR_UNSUPPORTED, "Не найдены поддерживаемые серверы.")
-        }
-        if (beans.size > MAX_PROFILES) {
-            throw DesktopSingboxShareImportException(
-                ERROR_TOO_MANY,
-                "За один раз можно импортировать не более $MAX_PROFILES серверов.",
-            )
-        }
+        val (beans, rejectedModern) = parseBeans(text)
 
         if (beans.any { it is ManualProfileBean }) {
-            val imported = try {
-                val bean = beans.single()
-                val (label, json) = manualProfile(bean)
-                val profile = SingboxDesktopProfile.parse(json)
-                DesktopImportedSingboxProfile(label, profile)
-            } catch (_: Exception) {
-                throw DesktopSingboxShareImportException(ERROR_INVALID, "Проверьте параметры ручного профиля.")
-            }
-            return Parsed(listOf(Imported.Native(imported)), 0)
+            return parseManualProfile(beans)
         }
 
         if (beans.any { (it as? StandardV2RayBean)?.allowInsecure == true }) {
@@ -146,6 +120,40 @@ internal object DesktopSingboxShareLinkImporter {
             )
         }
         return Parsed(profiles, skippedUnsupportedCount)
+    }
+
+    private fun parseBeans(text: String): Pair<List<AbstractBean>, Int> {
+        var rejectedModern = 0
+        val beans = try {
+            Base64BundleParser.parse(text) { rejectedModern++ }.ifEmpty {
+                RawShareLinksParser.parse(text) { rejectedModern++ }
+            }
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("sing-box", "Parse sing-box share link", failure)
+            throw DesktopSingboxShareImportException(ERROR_INVALID, "Не удалось разобрать текст профиля.")
+        }
+        if (beans.isEmpty()) {
+            throw DesktopSingboxShareImportException(ERROR_UNSUPPORTED, "Не найдены поддерживаемые серверы.")
+        }
+        if (beans.size > MAX_PROFILES) {
+            throw DesktopSingboxShareImportException(
+                ERROR_TOO_MANY,
+                "За один раз можно импортировать не более $MAX_PROFILES серверов.",
+            )
+        }
+        return beans to rejectedModern
+    }
+
+    private fun parseManualProfile(beans: List<AbstractBean>): Parsed {
+        val imported = try {
+            val bean = beans.single()
+            val (label, json) = manualProfile(bean)
+            val profile = SingboxDesktopProfile.parse(json)
+            DesktopImportedSingboxProfile(label, profile)
+        } catch (_: Exception) {
+            throw DesktopSingboxShareImportException(ERROR_INVALID, "Проверьте параметры ручного профиля.")
+        }
+        return Parsed(listOf(Imported.Native(imported)), 0)
     }
 
     private fun validateInput(text: String) {

@@ -49,21 +49,7 @@ class ImportedXhttpTrafficTest {
         val uuid = UUID.randomUUID().toString()
         val serverPort = support.freePort()
         val echoPort = support.startEcho()
-        val serverConfig = JSONObject()
-            .put("log", JSONObject().put("loglevel", "warning"))
-            .put("inbounds", JSONArray().put(JSONObject()
-                .put("listen", "127.0.0.1").put("port", serverPort).put("protocol", "vless")
-                .put("settings", JSONObject().put("clients", JSONArray().put(JSONObject().put("id", uuid)))
-                    .put("decryption", "none"))
-                .put("streamSettings", JSONObject().put("network", "xhttp").put("security", "tls")
-                    .put("xhttpSettings", JSONObject().put("path", "/fixture"))
-                    .put("tlsSettings", JSONObject().put("certificates", JSONArray().put(JSONObject()
-                        .put("certificateFile", certificate.toString())
-                        .put("keyFile", temp.resolve("peer.key").toString())))))))
-            .put("outbounds", JSONArray().put(JSONObject().put("protocol", "freedom")
-                .put("settings", JSONObject().put("finalRules", JSONArray().put(JSONObject()
-                    .put("action", "allow").put("ip", JSONArray().put("127.0.0.0/8")))))))
-        Files.writeString(temp.resolve("server.json"), serverConfig.toString())
+        writeServerConfig(temp, certificate, uuid, serverPort)
         val peer = support.startProcess(
             listOf(binary.toString(), "run", "-c", "server.json"), temp.resolve("server.log"), temp,
         ) { support.tcpOpen(serverPort) }
@@ -127,6 +113,24 @@ class ImportedXhttpTrafficTest {
         peer.destroy()
         assertTrue(peer.waitFor(5, TimeUnit.SECONDS), "Xray peer did not exit")
         assertPortReleased(serverPort)
+    }
+
+    private fun writeServerConfig(temp: Path, certificate: Path, uuid: String, serverPort: Int) {
+        val serverConfig = JSONObject()
+            .put("log", JSONObject().put("loglevel", "warning"))
+            .put("inbounds", JSONArray().put(JSONObject()
+                .put("listen", "127.0.0.1").put("port", serverPort).put("protocol", "vless")
+                .put("settings", JSONObject().put("clients", JSONArray().put(JSONObject().put("id", uuid)))
+                    .put("decryption", "none"))
+                .put("streamSettings", JSONObject().put("network", "xhttp").put("security", "tls")
+                    .put("xhttpSettings", JSONObject().put("path", "/fixture"))
+                    .put("tlsSettings", JSONObject().put("certificates", JSONArray().put(JSONObject()
+                        .put("certificateFile", certificate.toString())
+                        .put("keyFile", temp.resolve("peer.key").toString())))))))
+            .put("outbounds", JSONArray().put(JSONObject().put("protocol", "freedom")
+                .put("settings", JSONObject().put("finalRules", JSONArray().put(JSONObject()
+                    .put("action", "allow").put("ip", JSONArray().put("127.0.0.0/8")))))))
+        Files.writeString(temp.resolve("server.json"), serverConfig.toString())
     }
 
     private fun importProfiles(temp: Path, group: String, source: List<String>): List<VLESSBean> =
