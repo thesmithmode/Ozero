@@ -74,6 +74,7 @@ class SingboxImportComparisonScreenshotTest {
     @Test
     @LooperMode(LooperMode.Mode.PAUSED)
     fun emptyScreenAndImportDialogs() {
+        phase("setup")
         val state = MutableStateFlow(SingboxSettingsUiState(isAutoSelectMode = true))
         val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
         val chain = mockk<ByeDpiChainViewModel>(relaxed = true)
@@ -104,10 +105,12 @@ class SingboxImportComparisonScreenshotTest {
         compose.onNodeWithTag("singbox_auto_mode_item").assertDoesNotExist()
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-empty-360.png") }
+        phase("import menu")
         compose.onNodeWithTag("singbox_add_button").performClick()
         compose.onNodeWithText("Import from file").assertIsDisplayed()
         saveSingboxStateScreenshot(compose, compose.onNode(isPopup()), "import-menu")
         compose.mainClock.autoAdvance = false
+        phase("open subscription")
         compose.onNodeWithText("Add subscription").performClick()
         compose.mainClock.advanceTimeBy(300)
         finishDialogLayout("Subscription")
@@ -119,9 +122,29 @@ class SingboxImportComparisonScreenshotTest {
         }
         compose.onNodeWithTag("singbox_add_group_confirm").assertIsEnabled()
         saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "subscription-empty-dialog")
+        fillSubscriptionDialog()
+        phase("close subscription")
+        compose.onNodeWithText("Cancel").performClick()
+        compose.mainClock.advanceTimeBy(300)
+        verify(exactly = 1) { model.onAddGroupDialog(false) }
+        compose.onNodeWithTag("singbox_add_button").performClick()
+        compose.mainClock.advanceTimeBy(300)
+        phase("open manual links")
+        compose.onNodeWithText("Add links manually").performClick()
+        compose.mainClock.advanceTimeBy(300)
+        finishDialogLayout("Manual links")
+        compose.onNodeWithText("Add links manually").assertIsDisplayed()
+        saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "manual-links-dialog")
+        compose.onNodeWithText("Cancel").performClick()
+        verify(exactly = 1) { model.onShowAddManualLinksDialog(false) }
+    }
+
+    private fun fillSubscriptionDialog() {
+        phase("subscription name input")
         compose.onNodeWithTag("singbox_add_group_name").performTextInput("Fixture")
         compose.mainClock.advanceTimeByFrame()
         finishDialogLayout("Subscription name")
+        phase("subscription url input")
         compose.onNodeWithTag("singbox_add_group_url").performTextInput("https://example.org/sub")
         compose.mainClock.advanceTimeByFrame()
         finishDialogLayout("Subscription URL")
@@ -135,18 +158,6 @@ class SingboxImportComparisonScreenshotTest {
                 ),
             )
         saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "subscription-dialog")
-        compose.onNodeWithText("Cancel").performClick()
-        compose.mainClock.advanceTimeBy(300)
-        verify(exactly = 1) { model.onAddGroupDialog(false) }
-        compose.onNodeWithTag("singbox_add_button").performClick()
-        compose.mainClock.advanceTimeBy(300)
-        compose.onNodeWithText("Add links manually").performClick()
-        compose.mainClock.advanceTimeBy(300)
-        finishDialogLayout("Manual links")
-        compose.onNodeWithText("Add links manually").assertIsDisplayed()
-        saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "manual-links-dialog")
-        compose.onNodeWithText("Cancel").performClick()
-        verify(exactly = 1) { model.onShowAddManualLinksDialog(false) }
     }
 
     @Test
@@ -178,6 +189,10 @@ class SingboxImportComparisonScreenshotTest {
         compose.onNodeWithText("Refresh error: network error").assertIsDisplayed()
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-failed-group-360.png") }
+    }
+
+    private fun phase(name: String) {
+        if (System.getenv("GITHUB_ACTIONS") == "true") System.err.println("singbox import phase: $name")
     }
 
     private fun addIdleDiagnostic(failure: AppNotIdleException, state: SingboxSettingsUiState) {
@@ -226,7 +241,9 @@ class SingboxImportComparisonScreenshotTest {
     @OptIn(ExperimentalComposeUiApi::class)
     private fun finishDialogLayout(label: String) {
         compose.runOnUiThread {
-            shadowOf(Looper.getMainLooper()).idle()
+            phase("$label: idle looper")
+            drainReadyDialogTasks(label)
+            phase("$label: measure decor")
             val dialog = requireNotNull(ShadowDialog.getLatestDialog())
             val window = requireNotNull(dialog.window)
             val decor = window.decorView
@@ -239,12 +256,24 @@ class SingboxImportComparisonScreenshotTest {
                 dialogMeasureSpec(viewport.height, window.attributes.height),
             )
             decor.layout(decor.left, decor.top, decor.left + decor.measuredWidth, decor.top + decor.measuredHeight)
+            phase("$label: measure root")
             root.measureAndLayoutForTest()
             assertTrue("$label dialog must have content bounds", root.view.width > 0 && root.view.height > 0)
+            phase("$label: draw")
             decor.drawToBitmap().recycle()
+            phase("$label: finish layout")
             if (root.hasPendingMeasureOrLayout) root.measureAndLayoutForTest()
             assertFalse("$label dialog must finish layout before semantics assertions", root.hasPendingMeasureOrLayout)
         }
+    }
+
+    private fun drainReadyDialogTasks(label: String) {
+        val looper = shadowOf(Looper.getMainLooper())
+        repeat(1_000) {
+            if (looper.isIdle) return
+            looper.runOneTask()
+        }
+        check(looper.isIdle) { "$label dialog main looper still has ready tasks after 1000 messages" }
     }
 
     private fun dialogMeasureSpec(available: Int, dimension: Int): Int {

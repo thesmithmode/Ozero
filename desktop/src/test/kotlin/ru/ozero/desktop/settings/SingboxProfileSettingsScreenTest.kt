@@ -878,14 +878,14 @@ class SingboxSubscriptionLifecycleScreenTest {
         waitForIdle()
         closeLocalProfile()
 
-        verifyRefreshStates(update)
+        verifyRefreshStates(update, nodeA)
     }
 
-    private fun ComposeUiTest.verifyRefreshStates(update: (Model) -> Unit) {
+    private fun ComposeUiTest.verifyRefreshStates(update: (Model) -> Unit, profile: DesktopSubscriptionProfile) {
         update(
             Model(
                 snapshot = stopped,
-                subscriptions = listOf(group("first", "First", 0, errorCode = "unknown")),
+                subscriptions = listOf(group("first", "First", 0, errorCode = "unknown", profiles = listOf(profile))),
                 refreshing = ALL_SUBSCRIPTIONS_REFRESH_ID,
             ),
         )

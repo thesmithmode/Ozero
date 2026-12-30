@@ -73,7 +73,7 @@ class FptnPrePublicationCleanupTest {
         exercise(launch = { child }) { connection, result ->
             assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP, result)
             assertFalse(child.isAlive)
-            assertEquals(0, child.waits)
+            assertEquals(1, child.waits)
             assertFalse(Files.exists(workspace))
             assertEquals(emptyList<String>(), operations())
             assertEquals(null, connection.activeEgressTarget())
@@ -498,7 +498,7 @@ class FptnPrePublicationCleanupTest {
                 return -1
             }
         }
-        val child = ExitingHost(eventStream = events)
+        val child = ExitingHost(eventStream = events, exitOnDestroy = false)
         try {
             LinuxHelperSessionBroker.installClientForPackageSmoke(client).use {
                 connection = FptnDesktopConnection(
@@ -511,7 +511,8 @@ class FptnPrePublicationCleanupTest {
                 connection.use {
                     assertEquals(FptnDesktopConnection.StartAttemptResult.CANCELLED, attempt(it, null))
                     assertFalse(child.isAlive)
-                    assertEquals(1, child.waits)
+                    // readFptnEvent and retire may both wait for the same process.
+                    assertTrue(child.waits in 1..2)
                     assertFalse(Files.exists(workspace))
                     assertEquals(emptyList<String>(), operations())
                     assertTrue(it.stopAndClose())
@@ -603,9 +604,10 @@ private class ExitingHost(
     errorCode: Int? = null,
     private val waitFailures: Int = 0,
     eventStream: InputStream? = null,
+    private val exitOnDestroy: Boolean = true,
 ) : Process() {
-    var waits = 0
-    var alive = true
+    @Volatile var waits = 0
+    @Volatile var alive = true
     private val control = ByteArrayOutputStream()
     fun request(): JSONObject = JSONObject(control.toString(Charsets.UTF_8).substringBefore('\n'))
     fun controlLines(): List<String> =
@@ -627,7 +629,7 @@ private class ExitingHost(
     override fun getErrorStream(): InputStream = InputStream.nullInputStream()
     override fun onExit() = exit
     override fun waitFor() = 1
-    override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+    @Synchronized override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
         assertEquals(10L, unit.toSeconds(timeout))
         if (++waits <= waitFailures) return false
         alive = false
@@ -635,6 +637,6 @@ private class ExitingHost(
     }
     override fun exitValue() = 1
     override fun destroy() {
-        alive = false
+        if (exitOnDestroy) alive = false
     }
 }

@@ -384,7 +384,10 @@ class WindowsWfpEngineNativeBoundaryTest {
             when (name) {
                 "FwpmFilterAdd0" -> {
                     addedFilter = WindowsEgressGuard.WfpFilter(args[1] as Pointer).also { it.read() }
-                    addedDescription = addedFilter?.displayData?.description?.getWideString(0)
+                    addedDescription = addedFilter?.displayData?.description?.let { pointer ->
+                        val size = (0 until 32768).first { pointer.getShort(it * 2L).toInt() == 0 }
+                        pointer.getByteArray(0, size * 2).toString(Charsets.UTF_16LE)
+                    }
                     if (failFilterAddAt == calls.count { it == name }) return 5
                 }
                 "FwpmFilterGetByKey0" -> {
