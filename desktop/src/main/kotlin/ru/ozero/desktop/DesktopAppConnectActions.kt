@@ -239,9 +239,7 @@ internal fun DesktopAppState.startDesktopSelection(
                 autoHistorySelection.value.sameNetwork(physicalNetwork())
         },
         retainStaleFailure = { engine, failure ->
-            manualEngineId == "OPERA" && engine == manualEngineId &&
-                userPreferences.effectiveManualEngineId() == manualEngineId &&
-                failure.reason == DesktopEngineStartOutcome.FailureReason.INPUT_CHANGED
+            retainManualOperaInputFailure(manualEngineId, engine, failure)
         },
         onOutcome = { engine, outcome ->
             recordDesktopSelectionOutcome(
@@ -277,6 +275,14 @@ internal fun DesktopAppState.startDesktopSelection(
         }
     }
 }
+
+private fun DesktopAppState.retainManualOperaInputFailure(
+    manualEngineId: String?,
+    engine: String,
+    failure: DesktopEngineStartOutcome.Failed,
+): Boolean = manualEngineId == "OPERA" && engine == manualEngineId &&
+    userPreferences.effectiveManualEngineId() == manualEngineId &&
+    failure.reason == DesktopEngineStartOutcome.FailureReason.INPUT_CHANGED
 
 internal fun DesktopAppState.finishDesktopConnect(
     result: DesktopAutoConnectCoordinator.Result?,
