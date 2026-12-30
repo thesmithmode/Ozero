@@ -320,20 +320,7 @@ private fun homeDesktopConnectionStatusModel(
         )
     }
     val engine = otherSessionLabel ?: DesktopEngineOption.SINGBOX.name
-    val state = if (otherSessionLabel != null) otherSessionState else snapshot.state
-    val pending = if (otherSessionLabel != null) otherSessionOperationPending else snapshot.operationPending
-    val phase = when {
-        otherSessionLabel == null && snapshot.disconnecting -> HomeEnginePhase.Disconnecting
-        state == DesktopVpnController.State.STOPPED && pending -> HomeEnginePhase.Connecting
-        else -> when (state) {
-            DesktopVpnController.State.STOPPED -> HomeEnginePhase.Idle
-            DesktopVpnController.State.STARTING -> HomeEnginePhase.Connecting
-            DesktopVpnController.State.ACTIVE_UNVERIFIED -> HomeEnginePhase.Probing
-            DesktopVpnController.State.VERIFIED -> HomeEnginePhase.Connected
-            DesktopVpnController.State.STOPPING -> HomeEnginePhase.Disconnecting
-            DesktopVpnController.State.FAILED -> HomeEnginePhase.Failed
-        }
-    }
+    val phase = homeDesktopEnginePhase(snapshot, otherSessionLabel, otherSessionState, otherSessionOperationPending)
     val subtitle = if (access == DesktopHomeAccess.Local && !switching) {
         "ByeDPI"
     } else {
@@ -347,31 +334,57 @@ private fun homeDesktopConnectionStatusModel(
     )
 }
 
+private fun homeDesktopEnginePhase(
+    snapshot: SingboxDesktopConnection.Snapshot,
+    otherSessionLabel: String?,
+    otherSessionState: DesktopVpnController.State,
+    otherSessionOperationPending: Boolean,
+): HomeEnginePhase {
+    val state = if (otherSessionLabel != null) otherSessionState else snapshot.state
+    val pending = if (otherSessionLabel != null) otherSessionOperationPending else snapshot.operationPending
+    return when {
+        otherSessionLabel == null && snapshot.disconnecting -> HomeEnginePhase.Disconnecting
+        state == DesktopVpnController.State.STOPPED && pending -> HomeEnginePhase.Connecting
+        else -> when (state) {
+            DesktopVpnController.State.STOPPED -> HomeEnginePhase.Idle
+            DesktopVpnController.State.STARTING -> HomeEnginePhase.Connecting
+            DesktopVpnController.State.ACTIVE_UNVERIFIED -> HomeEnginePhase.Probing
+            DesktopVpnController.State.VERIFIED -> HomeEnginePhase.Connected
+            DesktopVpnController.State.STOPPING -> HomeEnginePhase.Disconnecting
+            DesktopVpnController.State.FAILED -> HomeEnginePhase.Failed
+        }
+    }
+}
+
 internal fun homeDesktopConnectionStatus(
     snapshot: SingboxDesktopConnection.Snapshot,
     otherSessionLabel: String?,
     otherSessionState: DesktopVpnController.State,
     otherSessionOperationPending: Boolean,
     access: DesktopHomeAccess,
-): String = when {
-    access == DesktopHomeAccess.Failed -> "Ошибка"
-    access == DesktopHomeAccess.Recovering -> "Переподключение…"
-    access == DesktopHomeAccess.Checking -> if (otherSessionLabel == "WARP") "Подключение к WARP…" else "Подключение…"
-    access == DesktopHomeAccess.Local -> "Подключение…"
-    access == DesktopHomeAccess.RecoveryExhausted -> "Ошибка"
-    access == DesktopHomeAccess.Unconfirmed ->
-        if (otherSessionLabel == "WARP") "Подключение к WARP…" else "Подключение…"
-    otherSessionLabel == null -> connectionStatusText(snapshot)
-    otherSessionState == DesktopVpnController.State.STOPPING -> "Отключение…"
-    otherSessionOperationPending -> "Подключение…"
-    otherSessionState == DesktopVpnController.State.ACTIVE_UNVERIFIED ->
-        if (otherSessionLabel == "WARP") "Подключение к WARP…" else "Подключение…"
-    otherSessionState == DesktopVpnController.State.VERIFIED && otherSessionLabel == "Proxy" ->
-        "Локальный SOCKS5 запущен"
-    otherSessionState == DesktopVpnController.State.VERIFIED -> "Подключено"
-    otherSessionState == DesktopVpnController.State.FAILED -> "Ошибка"
-    else -> "Подключение…"
+): String {
+    when (access) {
+        DesktopHomeAccess.Failed, DesktopHomeAccess.RecoveryExhausted -> return "Ошибка"
+        DesktopHomeAccess.Recovering -> return "Переподключение…"
+        DesktopHomeAccess.Checking, DesktopHomeAccess.Unconfirmed -> return homeCheckingStatus(otherSessionLabel)
+        DesktopHomeAccess.Local -> return "Подключение…"
+        DesktopHomeAccess.Standard, DesktopHomeAccess.Confirmed -> Unit
+    }
+    return when {
+        otherSessionLabel == null -> connectionStatusText(snapshot)
+        otherSessionState == DesktopVpnController.State.STOPPING -> "Отключение…"
+        otherSessionOperationPending -> "Подключение…"
+        otherSessionState == DesktopVpnController.State.ACTIVE_UNVERIFIED -> homeCheckingStatus(otherSessionLabel)
+        otherSessionState == DesktopVpnController.State.VERIFIED && otherSessionLabel == "Proxy" ->
+            "Локальный SOCKS5 запущен"
+        otherSessionState == DesktopVpnController.State.VERIFIED -> "Подключено"
+        otherSessionState == DesktopVpnController.State.FAILED -> "Ошибка"
+        else -> "Подключение…"
+    }
 }
+
+private fun homeCheckingStatus(label: String?): String =
+    if (label == "WARP") "Подключение к WARP…" else "Подключение…"
 
 internal fun DesktopPowerDiscState.toSharedPowerDiscState(): PowerDiscState = when (this) {
     DesktopPowerDiscState.Off -> PowerDiscState.Off

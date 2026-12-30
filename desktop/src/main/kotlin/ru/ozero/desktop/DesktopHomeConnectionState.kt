@@ -99,22 +99,23 @@ internal fun desktopHomeBackdropState(
     proxy: DesktopProxyConnection.Snapshot,
     byeDpi: DesktopVpnController.State,
     access: DesktopHomeAccess = DesktopHomeAccess.Standard,
-): OzeroDesktopBackdropState = when {
-    access == DesktopHomeAccess.RecoveryExhausted ||
-        access == DesktopHomeAccess.Failed -> OzeroDesktopBackdropState.Off
-    access == DesktopHomeAccess.Checking ||
-        access == DesktopHomeAccess.Recovering ||
-        access == DesktopHomeAccess.Local ||
-        access == DesktopHomeAccess.Unconfirmed ->
-        OzeroDesktopBackdropState.Connecting
-    warp.state == DesktopWarpConnection.State.VERIFIED && !proxy.isStoppingPolicyFor("WARP") ->
-        OzeroDesktopBackdropState.Connected
-    proxy.state == DesktopVpnController.State.VERIFIED && !proxy.disconnecting -> OzeroDesktopBackdropState.Connected
-    singbox.showsVerifiedOnHome(proxy) -> OzeroDesktopBackdropState.Connected
-    proxy.disconnecting || proxy.state == DesktopVpnController.State.STOPPING || singbox.disconnecting ->
-        OzeroDesktopBackdropState.Off
-    homeIsConnecting(byeDpi, warp, proxy, singbox) -> OzeroDesktopBackdropState.Connecting
-    else -> OzeroDesktopBackdropState.Off
+): OzeroDesktopBackdropState {
+    when (access) {
+        DesktopHomeAccess.RecoveryExhausted, DesktopHomeAccess.Failed -> return OzeroDesktopBackdropState.Off
+        DesktopHomeAccess.Checking, DesktopHomeAccess.Recovering, DesktopHomeAccess.Local,
+        DesktopHomeAccess.Unconfirmed -> return OzeroDesktopBackdropState.Connecting
+        DesktopHomeAccess.Standard, DesktopHomeAccess.Confirmed -> Unit
+    }
+    return when {
+        warp.state == DesktopWarpConnection.State.VERIFIED && !proxy.isStoppingPolicyFor("WARP") ->
+            OzeroDesktopBackdropState.Connected
+        proxy.state == DesktopVpnController.State.VERIFIED && !proxy.disconnecting -> OzeroDesktopBackdropState.Connected
+        singbox.showsVerifiedOnHome(proxy) -> OzeroDesktopBackdropState.Connected
+        proxy.disconnecting || proxy.state == DesktopVpnController.State.STOPPING || singbox.disconnecting ->
+            OzeroDesktopBackdropState.Off
+        homeIsConnecting(byeDpi, warp, proxy, singbox) -> OzeroDesktopBackdropState.Connecting
+        else -> OzeroDesktopBackdropState.Off
+    }
 }
 
 private fun homeIsConnecting(
@@ -191,19 +192,30 @@ internal fun desktopHomeIpMetadata(
     result: LinuxPolicyProbeResult?,
     legacy: DesktopConnectionIpMetadata?,
     session: PolicySession? = null,
+): DesktopConnectionIpMetadata? {
+    if (engineId == null || session == null) return null
+    return when (access) {
+        DesktopHomeAccess.Checking -> if (homePolicyEngineMatches(session.engineId, engineId)) {
+            DesktopConnectionIpMetadata(engineId, null, loading = true, session = session)
+        } else {
+            null
+        }
+        DesktopHomeAccess.Confirmed -> confirmedHomeIpMetadata(engineId, result, legacy, session)
+        else -> null
+    }
+}
+
+private fun confirmedHomeIpMetadata(
+    engineId: String,
+    result: LinuxPolicyProbeResult?,
+    legacy: DesktopConnectionIpMetadata?,
+    session: PolicySession,
 ): DesktopConnectionIpMetadata? = when {
-    engineId == null -> null
-    access == DesktopHomeAccess.Checking && session != null && homePolicyEngineMatches(session.engineId, engineId) ->
-        DesktopConnectionIpMetadata(engineId, null, loading = true, session = session)
-    access == DesktopHomeAccess.Confirmed &&
-        session != null &&
-        legacy != null &&
+    legacy != null &&
         legacy.session === session &&
         (!session.proof.hasReaders() || legacy.matchesProof(session, result)) &&
         homePolicyEngineMatches(legacy.engineId, engineId) -> legacy
-    access == DesktopHomeAccess.Confirmed &&
-        session != null &&
-        homePolicyEngineMatches(session.engineId, engineId) &&
+    homePolicyEngineMatches(session.engineId, engineId) &&
         result is LinuxPolicyProbeResult.Verified &&
         (!session.proof.hasReaders() || session.probeResult === result) ->
         DesktopConnectionIpMetadata(
