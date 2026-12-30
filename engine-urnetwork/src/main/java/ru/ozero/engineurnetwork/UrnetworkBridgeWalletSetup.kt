@@ -19,6 +19,7 @@ internal class UrnetworkBridgeWalletSetup(
     private val deviceRef = state.deviceRef
     private val walletVcRef = state.walletVcRef
     private val unpaidBytesRef = state.unpaidBytesRef
+
     // Owned by lifecycleMutex; never let a deferred wallet setup outlive its session.
     var job: Job? = null
 
@@ -80,7 +81,6 @@ internal class UrnetworkBridgeWalletSetup(
             )
         }
     }
-
 }
 
 private const val TAG = "RealUrnetworkSdkBridge"

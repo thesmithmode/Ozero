@@ -3,7 +3,6 @@ package ru.ozero.engineurnetwork
 import android.app.Application
 import android.util.Log
 import com.bringyour.sdk.ConnectLocation
-import com.bringyour.sdk.ConnectViewController
 import com.bringyour.sdk.DeviceLocal
 import com.bringyour.sdk.IoLoop
 import com.bringyour.sdk.LocalState
@@ -445,7 +444,7 @@ class RealUrnetworkSdkBridge private constructor(
             try {
                 val capturedDevice = device
                 val ended = AtomicBoolean(false)
-                val callback = UrnetworkIoLoopCallback(
+                val callback = UrnetworkBridgeIoLoopCallback(
                     deviceRef, running, tunnelStartedRef, connectIssuedRef,
                     pendingLoopCompletion, ::closeDevice, onIoLoopDied,
                 ).create(capturedDevice, ended)

@@ -21,8 +21,10 @@ class UrnetworkPayoutPipelineSentinelTest {
     }
 
     private val walletSource by lazy {
-        File(System.getProperty("user.dir") ?: ".",
-            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeWalletSetup.kt").readText()
+        File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeWalletSetup.kt",
+        ).readText()
     }
 
     @Test

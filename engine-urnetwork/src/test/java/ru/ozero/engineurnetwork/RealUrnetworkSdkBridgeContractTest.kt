@@ -22,8 +22,10 @@ class RealUrnetworkSdkBridgeContractTest {
     }
 
     private val locationsSource by lazy {
-        File(System.getProperty("user.dir") ?: ".",
-            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeLocations.kt").readText()
+        File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeLocations.kt",
+        ).readText()
     }
 
     @Test

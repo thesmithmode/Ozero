@@ -7,7 +7,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
-internal class UrnetworkIoLoopCallback(
+internal class UrnetworkBridgeIoLoopCallback(
     private val deviceRef: AtomicReference<DeviceLocal?>,
     private val running: AtomicBoolean,
     private val tunnelStartedRef: AtomicBoolean,

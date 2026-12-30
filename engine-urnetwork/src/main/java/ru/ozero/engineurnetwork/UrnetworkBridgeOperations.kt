@@ -55,7 +55,6 @@ internal class UrnetworkBridgeProvide(state: UrnetworkBridgeState) : UrnetworkPr
         }
         applyUrnetworkPerformanceProfile(device, windowType, fixedIpSize, allowDirect)
     }
-
 }
 
 internal class UrnetworkBridgeTraffic(state: UrnetworkBridgeState) : UrnetworkTrafficMetrics {

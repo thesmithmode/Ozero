@@ -14,13 +14,17 @@ class RealUrnetworkSdkBridgeListenersContractTest {
     }
 
     private val locationsSource by lazy {
-        File(System.getProperty("user.dir") ?: ".",
-            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeLocations.kt").readText()
+        File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeLocations.kt",
+        ).readText()
     }
 
     private val stateSource by lazy {
-        File(System.getProperty("user.dir") ?: ".",
-            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeState.kt").readText()
+        File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeState.kt",
+        ).readText()
     }
 
     @Test

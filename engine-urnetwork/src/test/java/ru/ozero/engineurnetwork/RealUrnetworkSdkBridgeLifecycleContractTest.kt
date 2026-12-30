@@ -24,28 +24,38 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
     }
 
     private val locationsSource by lazy {
-        File(System.getProperty("user.dir") ?: ".",
-            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeLocations.kt").readText()
+        File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeLocations.kt",
+        ).readText()
     }
 
     private val operationsSource by lazy {
-        File(System.getProperty("user.dir") ?: ".",
-            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeOperations.kt").readText()
+        File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeOperations.kt",
+        ).readText()
     }
 
     private val stateSource by lazy {
-        File(System.getProperty("user.dir") ?: ".",
-            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeState.kt").readText()
+        File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeState.kt",
+        ).readText()
     }
 
     private val callbackSource by lazy {
-        File(System.getProperty("user.dir") ?: ".",
-            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeIoLoopCallback.kt").readText()
+        File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeIoLoopCallback.kt",
+        ).readText()
     }
 
     private val walletSource by lazy {
-        File(System.getProperty("user.dir") ?: ".",
-            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeWalletSetup.kt").readText()
+        File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/engineurnetwork/UrnetworkBridgeWalletSetup.kt",
+        ).readText()
     }
 
     private fun boundedBlock(text: String, start: String, end: String): String {
@@ -410,7 +420,10 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
                 walletSource.substringAfter("fun startWalletSetup(").substringBefore("private fun ownsWalletSetup")
                     .contains("setupWalletControllerAndPipeline(device, walletAddress, generation)") &&
                 walletSource.substringAfter("private suspend fun setupWalletControllerAndPipeline(")
-                    .let { it.indexOf("walletVc.start()") in 0 until it.indexOf("payoutWalletSetup.configure(walletVcStarted, walletAddress)") },
+                    .let {
+                        it.indexOf("walletVc.start()") in
+                            0 until it.indexOf("payoutWalletSetup.configure(walletVcStarted, walletAddress)")
+                    },
             "runStartOnMain обязан вызвать payoutWalletSetup.configure(...) после walletVc.start()",
         )
         assertTrue(
@@ -428,7 +441,8 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
             "Bridge обязан принимать UrnetworkLocationSelection (country+region+city), не код страны — " +
                 "иначе region/city не передаются в SDK.",
         )
-        val body = locationsSource.substringAfter("override fun setPreferredLocation(selection: UrnetworkLocationSelection?)")
+        val body = locationsSource
+            .substringAfter("override fun setPreferredLocation(selection: UrnetworkLocationSelection?)")
             .substringBefore("override fun connectPreferredLocation")
         assertTrue(
             body.contains("preferredLocationRef.set"),
@@ -447,7 +461,8 @@ class RealUrnetworkSdkBridgeLifecycleContractTest {
         val helperField =
             "val preferredLocationConnector = UrnetworkPreferredLocationConnector(bridgeScope)"
         assertTrue(
-            stateSource.contains(helperField) && source.contains("private val preferredLocationConnector = state.preferredLocationConnector"),
+            stateSource.contains(helperField) &&
+                source.contains("private val preferredLocationConnector = state.preferredLocationConnector"),
             "Bridge обязан держать UrnetworkPreferredLocationConnector helper — иначе single-source-of-truth " +
                 "для preferred-location matcher ломается (детали в UrnetworkPreferredLocationConnector.kt).",
         )

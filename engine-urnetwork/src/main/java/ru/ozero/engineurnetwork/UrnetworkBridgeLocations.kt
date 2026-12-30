@@ -199,7 +199,6 @@ internal class UrnetworkBridgeLocations(state: UrnetworkBridgeState) : Urnetwork
         Log.i(TAG, "connectionStatus=${status ?: "<null>"}")
         return status
     }
-
 }
 
 internal fun ConnectLocation.isMeaningfulConnectLocation(): Boolean =
