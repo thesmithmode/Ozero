@@ -15,6 +15,7 @@ $source = @'
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 
@@ -34,6 +35,7 @@ namespace Ozero.Ci
         private const UInt32 SecurityImpersonation = 2;
         private const Int32 ErrorInsufficientBuffer = 122;
         private const Int32 TokenUserClass = 1;
+        private const Int32 TokenDefaultDaclClass = 6;
         private const Int32 TokenSessionIdClass = 12;
         private const Int32 TokenElevationClass = 20;
         private const UInt16 StartfUseShowWindow = 0x0001;
@@ -120,6 +122,7 @@ namespace Ozero.Ci
                 }
                 VerifyLimitedToken(childToken, parentSid, parentSession, "installed smoke token");
                 RecordStage("child-token-verified");
+                RecordStage("package:pipe-early-token-dacl-" + ReadDefaultDaclCategory(childToken));
 
                 if (ResumeThread(processInfo.hThread) == 0xFFFFFFFF)
                 {
@@ -295,6 +298,42 @@ namespace Ozero.Ci
             {
                 Marshal.FreeHGlobal(buffer);
             }
+        }
+
+        private static String ReadDefaultDaclCategory(IntPtr token)
+        {
+            IntPtr buffer = IntPtr.Zero;
+            try
+            {
+                UInt32 required;
+                GetTokenInformation(token, TokenDefaultDaclClass, IntPtr.Zero, 0, out required);
+                if (Marshal.GetLastWin32Error() != ErrorInsufficientBuffer || required < (UInt32)IntPtr.Size)
+                    return "unavailable";
+                buffer = Marshal.AllocHGlobal(checked((Int32)required));
+                if (!GetTokenInformation(token, TokenDefaultDaclClass, buffer, required, out required))
+                    return "unavailable";
+                IntPtr acl = Marshal.ReadIntPtr(buffer);
+                if (acl == IntPtr.Zero) return "null";
+                Int32 length = unchecked((UInt16)Marshal.ReadInt16(acl, 2));
+                if (length < 8) return "unavailable";
+                Byte[] data = new Byte[length];
+                Marshal.Copy(acl, data, 0, length);
+                return DescribeDefaultDacl(new RawAcl(data, 0), new SecurityIdentifier(ReadUserSid(token)));
+            }
+            catch { return "unavailable"; }
+            finally { if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer); }
+        }
+
+        public static String DescribeDefaultDacl(RawAcl acl, SecurityIdentifier user)
+        {
+            if (acl == null) return "null";
+            foreach (GenericAce ace in acl)
+            {
+                QualifiedAce qualified = ace as QualifiedAce;
+                if (qualified != null && qualified.AceQualifier == AceQualifier.AccessAllowed &&
+                    qualified.SecurityIdentifier.Equals(user)) return "user-allow-present";
+            }
+            return "user-allow-absent";
         }
 
         private static Int32 ReadSessionId(IntPtr token)

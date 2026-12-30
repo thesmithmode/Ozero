@@ -11,6 +11,50 @@ SERVICE_SOURCE = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/vpn/windows/se
 
 
 class WindowsServiceSmokeChecks:
+    def test_windows_package_runs_default_dacl_diagnostics_contract(self):
+        workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+        job = workflow.split("\n  windows-package:\n", 1)[1].split("\n  windows-", 1)[0]
+        test = ("desktop.tests.test_windows_network_service_contract."
+                "WindowsServiceSmokeContractTest."
+                "test_default_dacl_diagnostics_are_bounded_and_do_not_disclose_sids")
+        self.assertEqual(workflow.count(test), 1)
+        self.assertIn("runs-on: windows-2022", job)
+        step = job.split("      - name: Test limited-token diagnostics\n", 1)[1].split("\n      - ", 1)[0]
+        self.assertLess(job.index("actions/setup-python@"), job.index("      - name: Test limited-token diagnostics"))
+        self.assertIn("working-directory: ${{ github.workspace }}", step)
+        self.assertIn("shell: pwsh", step)
+        self.assertIn("Get-Command pwsh -ErrorAction Stop", step)
+        self.assertIn("python -m unittest " + test + " -v", step)
+        self.assertNotIn("continue-on-error", step)
+        self.assertNotRegex(step, r"(?m)^\s+if:")
+
+    def test_default_dacl_diagnostics_are_bounded_and_do_not_disclose_sids(self):
+        if os.name != "nt" or not shutil.which("pwsh"):
+            self.skipTest("Windows PowerShell is required")
+        helper = str(ROOT / "desktop/tests/Invoke-LimitedTokenProcess.ps1").replace("'", "''")
+        command = f"""
+$text = Get-Content -LiteralPath '{helper}' -Raw
+$source = [regex]::Match($text, "(?s)\\`$source = @'\\r?\\n(.*?)\\r?\\n'@").Groups[1].Value
+Add-Type -TypeDefinition $source
+$userSid = [System.Security.Principal.SecurityIdentifier]::new('S-1-5-21-1-2-3-1001')
+$cases = @(
+    @('D:(A;;GA;;;S-1-5-21-1-2-3-1001)', 'user-allow-present'),
+    @('D:(A;;GA;;;SY)', 'user-allow-absent'),
+    @('D:(D;;GA;;;S-1-5-21-1-2-3-1001)', 'user-allow-absent')
+)
+foreach ($case in $cases) {{
+    $descriptor = [System.Security.AccessControl.RawSecurityDescriptor]::new($case[0])
+    $actual = [Ozero.Ci.RestrictedTokenProcess]::DescribeDefaultDacl($descriptor.DiscretionaryAcl, $userSid)
+    if ($actual -cne $case[1]) {{ throw 'Unexpected DACL diagnostic category' }}
+}}
+if ([Ozero.Ci.RestrictedTokenProcess]::DescribeDefaultDacl($null, $userSid) -cne 'null') {{
+    throw 'Unexpected null DACL category'
+}}
+"""
+        result = subprocess.run([shutil.which("pwsh"), "-NoProfile", "-NonInteractive", "-Command", command],
+                                check=False, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_installed_warp_smoke_requires_unelevated_ui_and_starts_via_broker(self):
         smoke = (ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(encoding="utf-8")
         connection = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/engines/warp/DesktopWarpConnection.kt").read_text(encoding="utf-8")
@@ -303,8 +347,10 @@ class WindowsServiceSmokeChecks:
             fixture.write_text("\n".join([
                 "package:pipe-early-inherited-pipe-probe-access-denied",
                 "package:pipe-early-noninherited-pipe-probe-ok",
+                "package:pipe-early-token-dacl-user-allow-absent",
                 *(["package:hev-started"] * 50),
                 "package:pipe-late-inherited-pipe-probe-access-denied",
+                "package:pipe-early-token-dacl-user-allow-absent-private-secret",
             ]), encoding="utf-8")
             path = str(fixture).replace("'", "''")
             result = subprocess.run(
@@ -315,6 +361,8 @@ class WindowsServiceSmokeChecks:
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("package:pipe-early-inherited-pipe-probe-access-denied", result.stdout)
         self.assertIn("package:pipe-early-noninherited-pipe-probe-ok", result.stdout)
+        self.assertIn("package:pipe-early-token-dacl-user-allow-absent", result.stdout)
+        self.assertNotIn("private-secret", result.stdout)
         self.assertIn("package:pipe-late-inherited-pipe-probe-access-denied", result.stdout)
 
     def test_safe_stage_filter_bounds_total_history_and_rejects_forged_early_results(self):
