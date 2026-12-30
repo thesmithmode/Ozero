@@ -9,6 +9,7 @@ import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
 import ru.ozero.desktop.vpn.linux.linuxLocalAuthorizationErrorCodes
 
 internal sealed interface DesktopEngineStartOutcome {
+    enum class FailureReason { INPUT_CHANGED }
     data object Started : DesktopEngineStartOutcome
     data object Rejected : DesktopEngineStartOutcome
     data object Cancelled : DesktopEngineStartOutcome
@@ -20,6 +21,7 @@ internal sealed interface DesktopEngineStartOutcome {
         val conflictOwner: String? = null,
         val handoverManager: String? = null,
         val conflictAdapterDescription: String? = null,
+        val reason: FailureReason? = null,
     ) : DesktopEngineStartOutcome
 }
 
@@ -88,6 +90,7 @@ internal class DesktopAutoConnectCoordinator(
         start: (String) -> CompletableFuture<DesktopEngineStartOutcome>,
         cancelEngine: (String) -> Boolean = { false },
         selectionCurrent: () -> Boolean = { true },
+        retainStaleFailure: (String, DesktopEngineStartOutcome.Failed) -> Boolean = { _, _ -> false },
         onOutcome: (String, DesktopEngineStartOutcome) -> Unit = { _, _ -> },
     ): CompletableFuture<Result> {
         val attempt = Attempt(cancelEngine)
@@ -108,7 +111,7 @@ internal class DesktopAutoConnectCoordinator(
                 val result = try {
                     runAttempt(
                         attempt, priority, eligible, allowFallback, noEligibleEngineMessage, start,
-                        selectionCurrent, onOutcome,
+                        selectionCurrent, retainStaleFailure, onOutcome,
                     )
                 } catch (failure: Throwable) {
                     if (isCancellationRequested(attempt)) {
@@ -186,6 +189,7 @@ internal class DesktopAutoConnectCoordinator(
         noEligibleEngineMessage: String,
         start: (String) -> CompletableFuture<DesktopEngineStartOutcome>,
         selectionCurrent: () -> Boolean,
+        retainStaleFailure: (String, DesktopEngineStartOutcome.Failed) -> Boolean,
         onOutcome: (String, DesktopEngineStartOutcome) -> Unit,
     ): Result {
         val candidates = priority.distinct().filter(eligible)
@@ -198,7 +202,8 @@ internal class DesktopAutoConnectCoordinator(
             val isLastCandidate = index == candidates.lastIndex
             when (
                 val decision = attemptEngine(
-                    attempt, engineId, start, allowFallback, isLastCandidate, selectionCurrent, onOutcome,
+                    attempt, engineId, start, allowFallback, isLastCandidate, selectionCurrent, retainStaleFailure,
+                    onOutcome,
                 )
             ) {
                 is EngineDecision.Finished -> return decision.result
@@ -215,6 +220,7 @@ internal class DesktopAutoConnectCoordinator(
         allowFallback: Boolean,
         isLastCandidate: Boolean,
         selectionCurrent: () -> Boolean,
+        retainStaleFailure: (String, DesktopEngineStartOutcome.Failed) -> Boolean,
         onOutcome: (String, DesktopEngineStartOutcome) -> Unit,
     ): EngineDecision = when (
         val preparation = prepareEngineStart(attempt, engineId, start)
@@ -230,6 +236,7 @@ internal class DesktopAutoConnectCoordinator(
             allowFallback,
             isLastCandidate,
             selectionCurrent,
+            retainStaleFailure,
             onOutcome,
         )
     }
@@ -257,6 +264,7 @@ internal class DesktopAutoConnectCoordinator(
         allowFallback: Boolean,
         isLastCandidate: Boolean,
         selectionCurrent: () -> Boolean,
+        retainStaleFailure: (String, DesktopEngineStartOutcome.Failed) -> Boolean,
         onOutcome: (String, DesktopEngineStartOutcome) -> Unit,
     ): EngineDecision {
         val outcome = try {
@@ -269,24 +277,33 @@ internal class DesktopAutoConnectCoordinator(
             return EngineDecision.Finished(unknownStartResult(engineId, cause))
         }
         if (!selectionCurrent() || isCancellationRequested(attempt)) {
-            if (outcome == DesktopEngineStartOutcome.Started) {
-                // The committed owner cannot be safely stopped by a stale attempt. Keep the
-                // session and its protection in place, but do not publish it as the new selection.
-                return EngineDecision.Finished(
-                    Result.Blocked(engineId, "Протокол не запустился: состояние сеанса изменилось."),
-                )
-            }
-            if (outcome != DesktopEngineStartOutcome.Started &&
-                (outcome !is DesktopEngineStartOutcome.Failed || outcome.cleanupComplete)
-            ) {
-                return EngineDecision.Finished(Result.Cancelled)
-            }
+            staleEngineDecision(attempt, engineId, outcome, allowFallback, retainStaleFailure)?.let { return it }
         } else if (
             outcome == DesktopEngineStartOutcome.Started || isRetryableFailure(outcome)
         ) {
             onOutcome(engineId, outcome)
         }
         return handleEngineOutcome(attempt, engineId, outcome, allowFallback, isLastCandidate)
+    }
+
+    private fun staleEngineDecision(
+        attempt: Attempt,
+        engineId: String,
+        outcome: DesktopEngineStartOutcome,
+        allowFallback: Boolean,
+        retainStaleFailure: (String, DesktopEngineStartOutcome.Failed) -> Boolean,
+    ): EngineDecision? {
+        if (outcome == DesktopEngineStartOutcome.Started) {
+            // Keep the committed owner and its protection without publishing a stale selection.
+            return EngineDecision.Finished(
+                Result.Blocked(engineId, "Протокол не запустился: состояние сеанса изменилось."),
+            )
+        }
+        if (outcome is DesktopEngineStartOutcome.Failed && !outcome.cleanupComplete) return null
+        if (!allowFallback && !isCancellationRequested(attempt) && outcome is DesktopEngineStartOutcome.Failed &&
+            retainStaleFailure(engineId, outcome)
+        ) return null
+        return EngineDecision.Finished(Result.Cancelled)
     }
 
     private fun isRetryableFailure(outcome: DesktopEngineStartOutcome): Boolean =

@@ -5,9 +5,53 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class DesktopAutoSelectionValidityTest {
+    @Test
+    fun `only a current manual owner can receive a stale input failure`() {
+        for (scenario in listOf("manual", "cancel", "engine", "auto")) {
+            val coordinator = DesktopAutoConnectCoordinator()
+            val entered = CountDownLatch(1)
+            val outcome = CompletableFuture<DesktopEngineStartOutcome>()
+            val recorded = mutableListOf<String>()
+            val attempted = mutableListOf<String>()
+            val current = AtomicBoolean(true)
+            val sameOwner = AtomicBoolean(true)
+            try {
+                val result = coordinator.connect(
+                    priority = listOf("OPERA", "WARP"), eligible = { true },
+                    allowFallback = scenario == "auto", selectionCurrent = current::get,
+                    retainStaleFailure = { _, failure ->
+                        scenario != "auto" && sameOwner.get() &&
+                            failure.reason == DesktopEngineStartOutcome.FailureReason.INPUT_CHANGED
+                    },
+                    onOutcome = { engine, _ -> recorded += engine },
+                    start = { engine -> attempted += engine; entered.countDown(); outcome },
+                    cancelEngine = { true },
+                )
+                assertTrue(entered.await(2, TimeUnit.SECONDS))
+                current.set(false)
+                if (scenario == "engine") sameOwner.set(false)
+                if (scenario == "cancel") assertTrue(coordinator.cancel(result))
+                outcome.complete(DesktopEngineStartOutcome.Failed(
+                    true, "changed", reason = DesktopEngineStartOutcome.FailureReason.INPUT_CHANGED,
+                ))
+                assertEquals(
+                    if (scenario == "manual") DesktopAutoConnectCoordinator.Result.Exhausted("changed", true)
+                    else DesktopAutoConnectCoordinator.Result.Cancelled,
+                    result.get(2, TimeUnit.SECONDS),
+                )
+                assertEquals(listOf("OPERA"), attempted)
+                assertEquals(emptyList<String>(), recorded)
+            } finally {
+                outcome.complete(DesktopEngineStartOutcome.Cancelled)
+                coordinator.close()
+            }
+        }
+    }
+
     @Test
     fun `changed selection cannot advance after a cleaned failure`() {
         val coordinator = DesktopAutoConnectCoordinator()

@@ -108,6 +108,7 @@ private suspend fun DesktopAppState.startWithObservedRoutes(
         karingStartupSetupFailure(engineId)?.let { return@with DesktopEngineStartOutcome.Failed(true, it) }
     }
     var karingReleased = false
+    var operaGateFailure: DesktopEngineStartOutcome.Failed? = null
     val started = startWithKaringHandover(
         grant.karing,
         systemVpn = startup.systemVpn,
@@ -120,7 +121,9 @@ private suspend fun DesktopAppState.startWithObservedRoutes(
             grant.releasedRoute?.let { takeoverRoutes = takeoverRoutes - it.copy(handoverManager = null) }
         },
         isCancelled = { cancellation.isCancelled },
-        validateBeforeHandover = { validateStartupInputs(startup) },
+        validateBeforeHandover = {
+            operaInputFailure(startup)?.also { operaGateFailure = it }?.message ?: validateStartupInputs(startup)
+        },
         prepareBeforeHandover = if (engineId == DesktopEngineOption.GFVPN.name && selection.autoPriority == null) {
             { prepareGfVpnHandoverRefresh(cancellation) }
         } else {
@@ -131,13 +134,31 @@ private suspend fun DesktopAppState.startWithObservedRoutes(
         // A grant consumed by Karing cannot be reused by the helper.
         launchStartupEngine(startup, grant.helper && !karingReleased, grant.linuxIdentity)
     }
-    if (started != DesktopEngineStartOutcome.Started) return@with started
+    if (started != DesktopEngineStartOutcome.Started) {
+        return@with operaGateResult(started, operaGateFailure)
+    }
     verifyDesktopStartup(startup, takeoverRoutes, grant.helper && !karingReleased, linux, karingReleased)
+}
+
+private fun operaGateResult(
+    outcome: DesktopEngineStartOutcome,
+    failure: DesktopEngineStartOutcome.Failed?,
+): DesktopEngineStartOutcome = if (failure != null && outcome is DesktopEngineStartOutcome.Failed) {
+    outcome.copy(reason = failure.reason)
+} else {
+    outcome
+}
+
+private fun DesktopAppState.operaInputFailure(startup: DesktopVpnStartup): DesktopEngineStartOutcome.Failed? {
+    val guard = startup.attempt.operaGuard ?: return null
+    if (!operaAttemptChanged(guard)) return null
+    return DesktopEngineStartOutcome.Failed(
+        true, OPERA_ATTEMPT_CHANGED, reason = DesktopEngineStartOutcome.FailureReason.INPUT_CHANGED,
+    )
 }
 
 private fun DesktopAppState.validateStartupInputs(startup: DesktopVpnStartup): String? = with(startup.attempt) {
     when {
-        operaGuard != null && operaAttemptChanged(operaGuard) -> OPERA_ATTEMPT_CHANGED
         engineId == DesktopEngineOption.GFVPN.name && gfVpnAttemptInputsChanged(cancellation) ->
             "Настройки gfVPN изменились. Повторите подключение."
         else -> karingStartupSetupFailure(engineId)
@@ -154,11 +175,12 @@ private suspend fun DesktopAppState.launchStartupEngine(
         cancellation.singboxCandidateOrder = singboxCandidateMemory.orderForStart()
     }
     val stale = selection.recovery != null && (!selection.current() || !canStartUnderAutoGuard(engineId))
+    val operaFailure = if (!cancellation.isCancelled && !stale) operaInputFailure(startup) else null
     val start = if (cancellation.isCancelled || stale) {
         cancellation.confirmCancelledStartupCleanup()
         null
-    } else if (operaGuard != null && operaAttemptChanged(operaGuard)) {
-        failedBeforeStart(OPERA_ATTEMPT_CHANGED)
+    } else if (operaFailure != null) {
+        java.util.concurrent.CompletableFuture.completedFuture(operaFailure)
     } else {
         progress.advance(DesktopConnectPhase.STARTING)
         startIdleDesktopEngineAttempt(

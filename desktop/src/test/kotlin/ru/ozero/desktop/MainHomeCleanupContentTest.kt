@@ -35,6 +35,7 @@ internal class MainHomeCleanupContentTest : MainAppContentFixture() {
         try {
             content(configure = {
                 assertTrue(policyRuntime.stopAndClose())
+                physicalNetwork = { listOf("fixture-network") }
                 userPreferences = userPreferences.copy(manualEngineId = "URNETWORK", urNetworkTermsAccepted = true)
                 urNetworkSnapshot = urNetworkSnapshot.copy(
                     state = UrnetworkDesktopConnection.State.FAILED,
@@ -81,6 +82,8 @@ internal class MainHomeCleanupContentTest : MainAppContentFixture() {
                     assertEquals(State.STOPPED, previous.get())
                     assertEquals(1, stops.get())
                     assertTrue(state.profileError?.contains(OPERA_ATTEMPT_CHANGED) == true)
+                    assertEquals("OPERA", state.userPreferences.manualEngineId)
+                    assertEquals(1, routes.get())
                     assertNull(state.policyRuntime.currentPolicySession)
                 } finally {
                     release.complete(Unit)
