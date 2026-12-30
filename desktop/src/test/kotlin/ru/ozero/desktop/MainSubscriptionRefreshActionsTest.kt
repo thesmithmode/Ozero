@@ -54,7 +54,7 @@ internal class MainSubscriptionRefreshActionsTest : MainSubscriptionRefreshFixtu
     }
 
     @Test
-    fun `automatic refresh reports only to diagnostics and clears that report on recovery`() {
+    fun `automatic refresh preserves per group errors without displaying a background report`() {
         with(desktop) {
             userPreferences = userPreferences.copy(languageTag = "en")
             val failed = source.copy(url = "https://source.example/fail")
@@ -64,13 +64,16 @@ internal class MainSubscriptionRefreshActionsTest : MainSubscriptionRefreshFixtu
             awaitUi { refreshingSubscriptionId == null }
             assertNull(subscriptionError)
             assertEquals("http", subscriptionGroups.first().lastRefreshErrorCode)
-            assertEquals("Could not automatically refresh 1 of 2 subscriptions.", backgroundRefreshError.value)
+            assertNull(backgroundRefreshError.value)
+            assertEquals("http", subscriptionStore.load().first().lastRefreshErrorCode)
             subscriptionError = "Manual result"
             SwingUtilities.invokeAndWait {
                 refreshSubscriptionBatch(listOf(subscriptionGroups.last()), AUTO_SUBSCRIPTIONS_REFRESH_ID)
             }
             awaitUi { refreshingSubscriptionId == null }
             assertNull(backgroundRefreshError.value)
+            assertEquals("http", subscriptionGroups.first().lastRefreshErrorCode)
+            assertNull(subscriptionGroups.last().lastRefreshErrorCode)
             assertEquals("Manual result", subscriptionError)
         }
     }
@@ -86,7 +89,7 @@ internal class MainSubscriptionRefreshActionsTest : MainSubscriptionRefreshFixtu
                 awaitUi { refreshingSubscriptionId == null }
             }
             assertEquals("Existing error", profileSaveError)
-            assertTrue(!backgroundRefreshError.value.isNullOrBlank())
+            assertNull(backgroundRefreshError.value)
             assertEquals("Replacement", subscriptionGroups.first().profiles.single().name)
         }
     }
@@ -564,7 +567,8 @@ internal class MainSubscriptionRefreshActionsTest : MainSubscriptionRefreshFixtu
                 awaitUi { refreshingSubscriptionId == null }
                 assertEquals(listOf(due.url), requests.toList())
                 assertEquals("Manual result", subscriptionError)
-                assertTrue(!backgroundRefreshError.value.isNullOrBlank())
+                assertNull(backgroundRefreshError.value)
+                assertTrue(unpersistedSubscriptionAttempts.containsKey(due.id))
                 SwingUtilities.invokeAndWait { refreshDueSubscriptions() }
                 assertNull(refreshingSubscriptionId)
                 assertEquals(listOf(due.url), requests.toList())

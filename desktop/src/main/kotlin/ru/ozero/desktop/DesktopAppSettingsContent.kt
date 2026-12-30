@@ -220,7 +220,7 @@ private fun DesktopAppState.AppSettingsSingbox(
     )
 }
 
-private fun DesktopAppState.singboxSubscriptionState(manualImportError: String?) = SingboxSubscriptionState(
+internal fun DesktopAppState.singboxSubscriptionState(manualImportError: String?) = SingboxSubscriptionState(
     subscriptions = subscriptionGroups,
     subscriptionStoreAvailable = subscriptionStoreAvailable,
     refreshingSubscriptionId = refreshingSubscriptionId,

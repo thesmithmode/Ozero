@@ -14,6 +14,7 @@ import ru.ozero.desktop.settings.ALL_SUBSCRIPTIONS_REFRESH_ID
 import ru.ozero.desktop.settings.AUTO_SUBSCRIPTIONS_REFRESH_ID
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopBackupRollbackException
+import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopSingboxPresets
 import ru.ozero.desktop.settings.DesktopSingboxPresetGroup
 import ru.ozero.desktop.settings.DesktopSingboxShareImportException
@@ -316,8 +317,7 @@ internal val DesktopAppState.refreshSubscriptionBatch:
         val groupsToRefresh = requested.filter { !it.local && it in subscriptionGroups }
         if (groupsToRefresh.isEmpty()) return@refreshBatch
         val automatic = busyId == AUTO_SUBSCRIPTIONS_REFRESH_ID
-        val report = if (automatic) backgroundRefreshError else subscriptionErrorMessage
-        report.value = null
+        if (!automatic) subscriptionErrorMessage.value = null
         launchSubscriptionRefresh(busyId) {
             val attemptedAt = System.currentTimeMillis()
             val refreshedGroups = withContext(Dispatchers.IO) {
@@ -345,13 +345,10 @@ internal val DesktopAppState.refreshSubscriptionBatch:
                 val failedCount = committed.count {
                     it.id in refreshedById && (it.lastAttemptAt != attemptedAt || it.lastRefreshErrorCode != null)
                 }
-                if (failedCount > 0) {
-                    val key = if (automatic) {
-                        "desktop_action_subscriptions_auto_refresh_failed"
-                    } else {
-                        "desktop_action_subscriptions_refresh_failed"
-                    }
-                    report.setResource(key, failedCount, groupsToRefresh.size)
+                if (failedCount > 0 && !automatic) {
+                    subscriptionErrorMessage.setResource(
+                        "desktop_action_subscriptions_refresh_failed", failedCount, groupsToRefresh.size,
+                    )
                 }
                 val latestPreferences = preferencesAfterSubscriptionRefresh()
                 val selectedId = latestPreferences.selectedSingboxSubscriptionId()
@@ -373,17 +370,30 @@ internal val DesktopAppState.refreshSubscriptionBatch:
                     runCatching { preferencesStore.save(updatedPreferences) }
                         .onSuccess { userPreferences = updatedPreferences }
                         .onFailure {
-                            val error = if (automatic) backgroundRefreshError else profileSaveErrorMessage
-                            error.setResource("desktop_action_subscription_selection_changed")
+                            if (automatic) {
+                                logBackgroundSubscriptionFailure("Subscription refresh: selection save failed")
+                            } else {
+                                profileSaveErrorMessage.setResource("desktop_action_subscription_selection_changed")
+                            }
                         }
                 }
             } else {
                 val completedAt = System.currentTimeMillis()
                 refreshedById.keys.forEach { unpersistedSubscriptionAttempts[it] = completedAt }
-                report.setResource("desktop_action_subscriptions_save_safe")
+                if (automatic) {
+                    logBackgroundSubscriptionFailure("Subscription refresh: save failed")
+                } else {
+                    subscriptionErrorMessage.setResource("desktop_action_subscriptions_save_safe")
+                }
             }
         }
     }
+
+private fun DesktopAppState.logBackgroundSubscriptionFailure(message: String) {
+    diagnosticQueue.submit(coroutineScope) {
+        runCatching { desktopLogStore.append(DesktopLogStore.Level.WARN, "Subscription", message) }
+    }
+}
 
 /** One startup reconciliation, after onboarding; leave an unreadable or full catalogue intact. */
 internal suspend fun DesktopAppState.seedBundledSingboxSubscriptions(): Boolean {
