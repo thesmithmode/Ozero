@@ -38,6 +38,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
@@ -73,9 +74,9 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
     }
 
     @ParameterizedTest
-    @EnabledOnOs(OS.WINDOWS)
     @ValueSource(strings = ["retrieved", "unavailable", "cancelled", "superseded"])
     fun `Auto on Windows retains policy ownership across metadata outcomes`(expected: String) {
+        assumeTrue(OS.current() == OS.WINDOWS)
         metadataAvailabilityDoesNotChangeVerifiedPolicyOwnership(expected, auto = true)
     }
 
