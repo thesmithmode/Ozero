@@ -52,35 +52,12 @@ object GfVpnShareLinks {
     fun parseAll(text: String): List<GfVpnNode> = parseAdmitted(text) { true }
 
     internal fun parseAdmitted(text: String, allowed: (GfVpnNode) -> Boolean): List<GfVpnNode> =
-        parseList(text, false, allowed)
+        parseList(text, false, allowed, ::parse)
 
     internal fun parseForStorage(text: String, allowed: (GfVpnNode) -> Boolean = { true }): List<GfVpnNode> =
-        parseList(text, true, allowed)
+        parseList(text, true, allowed, ::parse)
 
     internal fun parseStorageLink(link: String): GfVpnNode = parse(link, true)
-
-    private fun parseList(text: String, forStorage: Boolean, allowed: (GfVpnNode) -> Boolean): List<GfVpnNode> {
-        val body = text.trim().removePrefix("\uFEFF")
-        if (body.isEmpty()) return emptyList()
-        if (body.contains("[Interface]", ignoreCase = true)) {
-            return listOfNotNull(runCatching { GfVpnWireGuardLinks.parseConf(body) }.getOrNull()).filter(allowed)
-        }
-        val decoded = if (body.contains("://")) body else decodeBase64Text(body) ?: return emptyList()
-        if (decoded.contains("[Interface]", ignoreCase = true)) {
-            return listOfNotNull(runCatching { GfVpnWireGuardLinks.parseConf(decoded) }.getOrNull()).filter(allowed)
-        }
-        val nodes = decoded.lineSequence()
-            .map(String::trim)
-            .filter { it.isNotEmpty() && !it.startsWith("#") && !it.startsWith("//") }
-            .mapNotNull { line ->
-                val result = runCatching { parse(line, forStorage) }
-                if (forStorage && result.exceptionOrNull() is MalformedXhttpLink) result.getOrThrow()
-                result.getOrNull()
-            }
-            .filter(allowed)
-        return if (forStorage) GfVpnXhttp.storageNodes(nodes.toList())
-        else nodes.distinctBy { it.key }.take(MAX_NODES).toList()
-    }
 
     private fun parseVless(uri: UriParts, forStorage: Boolean): GfVpnNode {
         val id = uri.user
@@ -117,7 +94,9 @@ object GfVpnShareLinks {
         }
         val parsedXhttp = if (network in XHTTP_NETWORKS) {
             GfVpnXhttp.fromQuery(q, forStorage)
-        } else null
+        } else {
+            null
+        }
         return GfVpnNode(
             protocol = protocol,
             name = uri.name,
@@ -149,7 +128,7 @@ object GfVpnShareLinks {
 
     private fun parseVmess(link: String, forStorage: Boolean): GfVpnNode {
         val payload = link.substringAfter("://").substringBefore('#').trim()
-        val decoded = decodeBase64Text(payload, allowDamagedVmessName = true)
+        val decoded = decodeLinkBase64(payload, allowDamagedVmessName = true)
         if (decoded == null || !decoded.trimStart().startsWith("{")) {
             val uri = UriParts.of(link)
             require(UUID.matches(uri.user)) { "Некорректная ссылка VMess" }
@@ -175,7 +154,9 @@ object GfVpnShareLinks {
         val parsedXhttp = if (network in XHTTP_NETWORKS) {
             GfVpnXhttp.requireStrictVmessObject(json, decoded)
             GfVpnXhttp.fromVmess(json, forStorage)
-        } else null
+        } else {
+            null
+        }
         return GfVpnNode(
             protocol = GfVpnProtocol.VMESS,
             name = cleanName(json.optString("ps")),
@@ -227,13 +208,6 @@ object GfVpnShareLinks {
         )
     }
 
-    private fun normalizeNetwork(network: String): String = when (network) {
-        "raw" -> "tcp"
-        "splithttp" -> "xhttp"
-        "h2", "http" -> "xhttp"
-        else -> network
-    }
-
     internal fun splitList(value: String?): List<String> =
         value.orEmpty().split(',').map(String::trim).filter(String::isNotEmpty)
 
@@ -241,19 +215,7 @@ object GfVpnShareLinks {
         value.filterNot { it.isISOControl() }.trim().take(MAX_NAME_LENGTH)
 
     /** Decodes standard or URL-safe base64 with or without padding into UTF-8 text, or null. */
-    internal fun decodeBase64Text(value: String): String? = decodeBase64Text(value, allowDamagedVmessName = false)
-
-    private fun decodeBase64Text(value: String, allowDamagedVmessName: Boolean): String? {
-        val compact = value.filterNot(Char::isWhitespace)
-        if (compact.isEmpty()) return null
-        val normalized = compact.replace('-', '+').replace('_', '/').trimEnd('=')
-        val padded = normalized + "=".repeat((4 - normalized.length % 4) % 4)
-        val bytes = runCatching { Base64.getDecoder().decode(padded) }.getOrNull() ?: return null
-        val text = runCatching {
-            Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
-        }.getOrNull() ?: (if (allowDamagedVmessName) recoverVmessDisplayName(bytes) else null) ?: return null
-        return text.takeIf { decoded -> decoded.none { it.isISOControl() && it != '\n' && it != '\r' && it != '\t' } }
-    }
+    internal fun decodeBase64Text(value: String): String? = decodeLinkBase64(value, allowDamagedVmessName = false)
 
     /** Percent-decoding that keeps '+' literal, as share-link passwords often contain it. */
     internal fun percentDecode(value: String): String {
@@ -319,10 +281,12 @@ object GfVpnShareLinks {
                 if (link.substringBefore("://").lowercase(Locale.ROOT) in setOf("vless", "vmess", "trojan") &&
                     pairs.any { it.first == "type" && it.second.lowercase(Locale.ROOT) in XHTTP_NETWORKS }
                 ) {
-                    if (listOf("type", "mode", "extra").any { key -> pairs.count { it.first == key } > 1 })
+                    if (listOf("type", "mode", "extra").any { key -> pairs.count { it.first == key } > 1 }) {
                         throw MalformedXhttpLink("Повтор параметра XHTTP")
-                    if (queryText.split('&').any { it.isNotEmpty() && '=' !in it })
+                    }
+                    if (queryText.split('&').any { it.isNotEmpty() && '=' !in it }) {
                         throw MalformedXhttpLink("Некорректный параметр XHTTP")
+                    }
                 }
                 return UriParts(
                     user = percentDecode(userInfo.substringBefore(':')),
@@ -336,6 +300,56 @@ object GfVpnShareLinks {
             }
         }
     }
+}
+
+private fun parseList(
+    text: String,
+    forStorage: Boolean,
+    allowed: (GfVpnNode) -> Boolean,
+    parse: (String, Boolean) -> GfVpnNode,
+): List<GfVpnNode> {
+    val body = text.trim().removePrefix("\uFEFF")
+    if (body.isEmpty()) return emptyList()
+    if (body.contains("[Interface]", ignoreCase = true)) {
+        return listOfNotNull(runCatching { GfVpnWireGuardLinks.parseConf(body) }.getOrNull()).filter(allowed)
+    }
+    val decoded = if (body.contains("://")) body else GfVpnShareLinks.decodeBase64Text(body) ?: return emptyList()
+    if (decoded.contains("[Interface]", ignoreCase = true)) {
+        return listOfNotNull(runCatching { GfVpnWireGuardLinks.parseConf(decoded) }.getOrNull()).filter(allowed)
+    }
+    val nodes = decoded.lineSequence()
+        .map(String::trim)
+        .filter { it.isNotEmpty() && !it.startsWith("#") && !it.startsWith("//") }
+        .mapNotNull { line ->
+            val result = runCatching { parse(line, forStorage) }
+            if (forStorage && result.exceptionOrNull() is MalformedXhttpLink) result.getOrThrow()
+            result.getOrNull()
+        }
+        .filter(allowed)
+    return if (forStorage) {
+        GfVpnXhttp.storageNodes(nodes.toList())
+    } else {
+        nodes.distinctBy { it.key }.take(GfVpnShareLinks.MAX_NODES).toList()
+    }
+}
+
+private fun normalizeNetwork(network: String): String = when (network) {
+    "raw" -> "tcp"
+    "splithttp" -> "xhttp"
+    "h2", "http" -> "xhttp"
+    else -> network
+}
+
+private fun decodeLinkBase64(value: String, allowDamagedVmessName: Boolean): String? {
+    val compact = value.filterNot(Char::isWhitespace)
+    if (compact.isEmpty()) return null
+    val normalized = compact.replace('-', '+').replace('_', '/').trimEnd('=')
+    val padded = normalized + "=".repeat((4 - normalized.length % 4) % 4)
+    val bytes = runCatching { Base64.getDecoder().decode(padded) }.getOrNull() ?: return null
+    val text = runCatching {
+        Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+    }.getOrNull() ?: (if (allowDamagedVmessName) recoverVmessDisplayName(bytes) else null) ?: return null
+    return text.takeIf { decoded -> decoded.none { it.isISOControl() && it != '\n' && it != '\r' && it != '\t' } }
 }
 
 private fun Map<String, String>.requestsInsecureTls(): Boolean = any { (key, value) ->

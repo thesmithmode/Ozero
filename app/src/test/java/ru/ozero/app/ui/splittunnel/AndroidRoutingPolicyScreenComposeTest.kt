@@ -262,6 +262,7 @@ class AndroidRoutingPolicyScreenComposeTest {
             RoutingGroupSources(domains = listOf("example.org")),
         )
         val config = mutableStateOf(RoutingConfig(groups = listOf(group)))
+        val writes = mutableListOf<RoutingConfig>()
         compose.setContent {
             OzeroTheme {
                 AndroidRoutingPolicyScreen(
@@ -269,7 +270,7 @@ class AndroidRoutingPolicyScreenComposeTest {
                     apps = emptyList(),
                     editable = true,
                     onBack = {},
-                    onChange = { config.value = it },
+                    onChange = { writes += it; config.value = it },
                     onReset = {},
                 )
             }
@@ -283,7 +284,10 @@ class AndroidRoutingPolicyScreenComposeTest {
         compose.runOnIdle { config.value = config.value.copy(groups = listOf(group.copy(name = "Изменено извне"))) }
         compose.onNodeWithText("Сохранить").performScrollTo().performClick()
         compose.onNodeWithText("Группа была изменена. Откройте её заново.").performScrollTo().assertExists()
-        compose.runOnIdle { assertEquals("Изменено извне", config.value.groups.single().name) }
+        compose.runOnIdle {
+            assertEquals("Изменено извне", config.value.groups.single().name)
+            assertTrue(writes.isEmpty())
+        }
         compose.onNode(edit).performScrollTo().performClick()
         compose.onNode(hasText("Изменено извне") and hasSetTextAction()).performScrollTo().assertExists()
         compose.onNodeWithText("Черновик").assertDoesNotExist()
@@ -391,6 +395,7 @@ class AndroidRoutingPolicyScreenComposeTest {
     @Test
     fun createEditCancelAndRemoveGroupThroughTheScreen() {
         val config = mutableStateOf(RoutingConfig())
+        val writes = mutableListOf<RoutingConfig>()
         compose.setContent {
             OzeroTheme {
                 AndroidRoutingPolicyScreen(
@@ -398,7 +403,7 @@ class AndroidRoutingPolicyScreenComposeTest {
                     apps = emptyList(),
                     editable = true,
                     onBack = {},
-                    onChange = { config.value = it },
+                    onChange = { writes += it; config.value = it },
                     onReset = {},
                 )
             }
@@ -418,12 +423,18 @@ class AndroidRoutingPolicyScreenComposeTest {
         compose.onNodeWithText("Название группы").performScrollTo().performTextClearance()
         compose.onNodeWithText("Название группы").performTextInput("Черновик")
         compose.onNodeWithText("Отмена").performScrollTo().performClick()
-        compose.runOnIdle { assertEquals("Рабочие сайты", config.value.groups.single().name) }
+        compose.runOnIdle {
+            assertEquals("Рабочие сайты", config.value.groups.single().name)
+            assertEquals(1, writes.size)
+        }
         compose.onNode(hasText("Редактировать") and group).performScrollTo().performClick()
         compose.onNodeWithTag("routing_group_editor").assertExists()
         compose.onNode(hasText("Удалить") and group).performScrollTo().performClick()
         compose.onNodeWithTag("routing_group_editor").assertDoesNotExist()
-        compose.runOnIdle { assertTrue(config.value.groups.isEmpty()) }
+        compose.runOnIdle {
+            assertTrue(config.value.groups.isEmpty())
+            assertEquals(2, writes.size)
+        }
     }
 
     @Test

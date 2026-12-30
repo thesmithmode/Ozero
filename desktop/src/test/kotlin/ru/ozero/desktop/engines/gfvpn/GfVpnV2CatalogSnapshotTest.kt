@@ -26,10 +26,12 @@ class GfVpnV2CatalogSnapshotTest : GfVpnV2CatalogFixtures() {
         val previous = (1..15).map { "trojan://pw@h$it.example:443#node" }
         val cached = previous.map { GfVpnCachedLink(it, source) }
         var requests = 0
-        val catalog = GfVpnV2Catalog(GfVpnSubscriptionSource { _, _ ->
-            requests++
-            if (requests == 1) previous.drop(5).reversed().joinToString("\n") else throw IOException("offline")
-        })
+        val catalog = GfVpnV2Catalog(
+            GfVpnSubscriptionSource { _, _ ->
+                requests++
+                if (requests == 1) previous.drop(5).reversed().joinToString("\n") else throw IOException("offline")
+            },
+        )
         val result = catalog.refresh(GfVpnV2Settings(subscriptionUrls = listOf(url), cachedLinks = cached), 42)
         assertEquals(2, requests)
         assertEquals(cached, result.settings.cachedLinks)
@@ -43,10 +45,12 @@ class GfVpnV2CatalogSnapshotTest : GfVpnV2CatalogFixtures() {
         val first = "vless://$uuid@x.example:443?type=xhttp&sni=old.example#node"
         val cached = listOf(first, subLink).map { GfVpnCachedLink(it, source) }
         var requests = 0
-        val catalog = GfVpnV2Catalog(GfVpnSubscriptionSource { _, _ ->
-            requests++
-            if (requests == 1) first.replace("old.example", "new.example") else throw IOException("offline")
-        })
+        val catalog = GfVpnV2Catalog(
+            GfVpnSubscriptionSource { _, _ ->
+                requests++
+                if (requests == 1) first.replace("old.example", "new.example") else throw IOException("offline")
+            },
+        )
         val result = catalog.refresh(GfVpnV2Settings(subscriptionUrls = listOf(url), cachedLinks = cached), 42)
         assertEquals(2, requests)
         assertEquals(cached, result.settings.cachedLinks)
@@ -62,7 +66,12 @@ class GfVpnV2CatalogSnapshotTest : GfVpnV2CatalogFixtures() {
         val unsupported = "vless://$uuid@x.example:443?type=xhttp&extra=%7B%22unknown%22%3Atrue%7D"
         val response = (previous.take(12) + unsupported).joinToString("\n")
         var requests = 0
-        val catalog = GfVpnV2Catalog(GfVpnSubscriptionSource { _, _ -> requests++; response })
+        val catalog = GfVpnV2Catalog(
+            GfVpnSubscriptionSource { _, _ ->
+                requests++
+                response
+            },
+        )
         val settings = GfVpnV2Settings(subscriptionUrls = listOf(url), cachedLinks = cached)
         val result = catalog.refresh(settings, 42)
         assertEquals(2, requests)
@@ -76,10 +85,12 @@ class GfVpnV2CatalogSnapshotTest : GfVpnV2CatalogFixtures() {
         val source = GfVpnV2Catalog.SUBSCRIPTION + url
         val previous = listOf(subLink, manual)
         val headers = mutableListOf<Map<String, String>>()
-        val catalog = GfVpnV2Catalog(GfVpnSubscriptionSource { _, requestHeaders ->
-            headers += requestHeaders
-            subLink
-        })
+        val catalog = GfVpnV2Catalog(
+            GfVpnSubscriptionSource { _, requestHeaders ->
+                headers += requestHeaders
+                subLink
+            },
+        )
         val settings = GfVpnV2Settings(
             subscriptionUrls = listOf(url),
             cachedLinks = previous.map { GfVpnCachedLink(it, source) },
@@ -118,10 +129,12 @@ class GfVpnV2CatalogSnapshotTest : GfVpnV2CatalogFixtures() {
         val settings = GfVpnV2Settings(subscriptionUrls = listOf(url), cachedLinks = cached)
         for (second in listOf(previous.take(1).joinToString("\n"), "", null)) {
             var requests = 0
-            val catalog = GfVpnV2Catalog(GfVpnSubscriptionSource { _, _ ->
-                requests++
-                if (requests == 1) previous.take(2).joinToString("\n") else second ?: throw IOException("offline")
-            })
+            val catalog = GfVpnV2Catalog(
+                GfVpnSubscriptionSource { _, _ ->
+                    requests++
+                    if (requests == 1) previous.take(2).joinToString("\n") else second ?: throw IOException("offline")
+                },
+            )
             val result = catalog.refresh(settings, 42)
             assertEquals(2, requests)
             assertEquals(cached, result.settings.cachedLinks)
@@ -137,10 +150,12 @@ class GfVpnV2CatalogSnapshotTest : GfVpnV2CatalogFixtures() {
         val cached = previous.map { GfVpnCachedLink(it, source) }
         val unsupported = "vless://$uuid@x.example:443?type=xhttp&extra=%7B%22unknown%22%3Atrue%7D"
         var requests = 0
-        val catalog = GfVpnV2Catalog(GfVpnSubscriptionSource { _, _ ->
-            requests++
-            if (requests == 1) "$subLink\n$unsupported" else subLink
-        })
+        val catalog = GfVpnV2Catalog(
+            GfVpnSubscriptionSource { _, _ ->
+                requests++
+                if (requests == 1) "$subLink\n$unsupported" else subLink
+            },
+        )
         val result = catalog.refresh(GfVpnV2Settings(subscriptionUrls = listOf(url), cachedLinks = cached), 42)
         assertEquals(2, requests)
         assertEquals(cached, result.settings.cachedLinks)

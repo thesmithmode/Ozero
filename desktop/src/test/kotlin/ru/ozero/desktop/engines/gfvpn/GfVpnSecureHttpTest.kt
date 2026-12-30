@@ -200,7 +200,10 @@ class GfVpnSecureHttpTest {
                     assertEquals("ok", transport.get(first.url("/").toUri(), headers, false))
                     first.takeRequest()
                     val redirected = second.takeRequest()
-                    assertEquals(if (directive == "no-cache") directive else null, redirected.getHeader("Cache-Control"))
+                    assertEquals(
+                        if (directive == "no-cache") directive else null,
+                        redirected.getHeader("Cache-Control"),
+                    )
                     assertEquals(null, redirected.getHeader("Authorization"))
                 }
             }

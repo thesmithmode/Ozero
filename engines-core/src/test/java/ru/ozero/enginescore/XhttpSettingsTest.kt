@@ -14,8 +14,10 @@ class XhttpSettingsTest {
         assertEquals(false, XhttpSettings.parse("stream-up", "{\"xPaddingObfsMode\":false}").xPaddingObfsMode)
         assertEquals("stream-one", XhttpSettings.parse("stream-one", "{}").mode)
         assertEquals(true, XhttpSettings.parse("auto", "{\"noGRPCHea\\u0064er\":true}").noGRPCHeader)
-        listOf("{\"unknown\":true}", "{\"noGRPCHeader\":1}", "{\"noGRPCHeader\":true,}",
-            "{\"noGRPCHeader\":true,\"noGRPCHeader\":false}", "{bad}", "[]", "{}junk").forEach { extra ->
+        listOf(
+            "{\"unknown\":true}", "{\"noGRPCHeader\":1}", "{\"noGRPCHeader\":true,}",
+            "{\"noGRPCHeader\":true,\"noGRPCHeader\":false}", "{bad}", "[]", "{}junk",
+        ).forEach { extra ->
             assertThrows(IllegalArgumentException::class.java) { XhttpSettings.parse("auto", extra) }
         }
         assertThrows(IllegalArgumentException::class.java) { XhttpSettings.parse("invalid", null) }

@@ -3,7 +3,9 @@ package ru.ozero.singboxfmt
 import java.util.Base64 as JBase64
 
 internal object V2RayFmtUtils {
-    val publicKeyAliases = setOf("pbk", "publicKey", "public-key", "public_key", "realityPublicKey", "reality_public_key")
+    val publicKeyAliases = setOf(
+        "pbk", "publicKey", "public-key", "public_key", "realityPublicKey", "reality_public_key",
+    )
     val shortIdAliases = setOf("sid", "shortId", "short-id", "short_id", "realityShortId", "reality_short_id")
     val fingerprintAliases = setOf("fp", "fingerprint", "client-fingerprint", "client_fingerprint")
     val sniAliases = setOf("sni", "serverName", "servername", "server_name", "peer")
@@ -15,12 +17,12 @@ internal object V2RayFmtUtils {
     fun mapTransportType(raw: String): String = normalizeSingboxTransport(raw)
 
     fun parseSecurityParams(bean: StandardV2RayBean, parsed: UriCompat, defaultSecurity: String = "none") {
-        val publicKey = parsed.firstQueryParameter(*publicKeyAliases.toTypedArray()) ?: ""
-        val shortId = parsed.firstQueryParameter(*shortIdAliases.toTypedArray()) ?: ""
-        val fingerprint = parsed.firstQueryParameter(*fingerprintAliases.toTypedArray()) ?: ""
+        val publicKey = parsed.firstQueryParameter(publicKeyAliases) ?: ""
+        val shortId = parsed.firstQueryParameter(shortIdAliases) ?: ""
+        val fingerprint = parsed.firstQueryParameter(fingerprintAliases) ?: ""
         val rawSecurity = parsed.getQueryParameter("security") ?: defaultSecurity
         bean.security = if (publicKey.isNotBlank()) "reality" else rawSecurity.trim().lowercase()
-        bean.sni = parsed.firstQueryParameter(*sniAliases.toTypedArray()) ?: ""
+        bean.sni = parsed.firstQueryParameter(sniAliases) ?: ""
         bean.alpn = parsed.getQueryParameter("alpn") ?: ""
         bean.utlsFingerprint = fingerprint
         bean.realityPublicKey = publicKey
@@ -88,4 +90,7 @@ internal object V2RayFmtUtils {
 }
 
 internal fun UriCompat.firstQueryParameter(vararg keys: String): String? =
+    firstQueryParameter(keys.asList())
+
+internal fun UriCompat.firstQueryParameter(keys: Collection<String>): String? =
     keys.firstNotNullOfOrNull { getQueryParameter(it)?.takeIf(String::isNotBlank) }

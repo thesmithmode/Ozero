@@ -26,8 +26,6 @@ open class GfVpnV2CatalogFixtures {
 }
 
 class GfVpnV2CatalogTest : GfVpnV2CatalogFixtures() {
-
-
     private fun catalog(subFails: Boolean = false, backendFails: Boolean = false) = GfVpnV2Catalog(
         GfVpnSubscriptionSource { _, _ -> if (subFails) throw IOException("offline") else subLink },
         GfVpnBackendSource { _, headers ->

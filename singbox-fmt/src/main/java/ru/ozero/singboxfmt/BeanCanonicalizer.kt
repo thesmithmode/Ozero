@@ -32,7 +32,11 @@ fun AbstractBean.applyCanonicalDefaults(): AbstractBean {
         muxPacketEncoding = muxPacketEncoding.trim().lowercase().ifBlank { "none" }
         if (type == "splithttp") {
             utlsFingerprint = utlsFingerprint.trim().lowercase()
-            realityFingerprint = realityFingerprint.trim().lowercase().ifBlank { "chrome" }
+            realityFingerprint = if (security == "reality") {
+                realityFingerprint.trim().lowercase().ifBlank { "chrome" }
+            } else {
+                normalizeSingboxUtlsFingerprint(realityFingerprint).ifBlank { "chrome" }
+            }
         } else {
             utlsFingerprint = normalizeSingboxUtlsFingerprint(utlsFingerprint)
             realityFingerprint = normalizeSingboxUtlsFingerprint(realityFingerprint).ifBlank { "chrome" }

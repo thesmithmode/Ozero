@@ -91,8 +91,10 @@ class XhttpVlessImportTest {
         val reality = V2RayFmt.parseVLESS("vless://id@example.invalid?type=xhttp&public_key=key&short_id=ab")
         assertEquals("reality", reality.security)
         assertEquals("ab", reality.realityShortId)
-        assertEquals("reality", V2RayFmt.parseVLESS("vless://id@example.invalid?type=tcp&security=tls&pbk=key").security)
-        assertEquals(false, V2RayFmt.parseVLESS("vless://id@example.invalid?type=tcp&allowInsecure=maybe").allowInsecure)
+        val tcpReality = V2RayFmt.parseVLESS("vless://id@example.invalid?type=tcp&security=tls&pbk=key")
+        assertEquals("reality", tcpReality.security)
+        val tcpInsecure = V2RayFmt.parseVLESS("vless://id@example.invalid?type=tcp&allowInsecure=maybe")
+        assertEquals(false, tcpInsecure.allowInsecure)
     }
 
     @Test

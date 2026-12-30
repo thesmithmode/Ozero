@@ -36,7 +36,9 @@ object V2RayFmt {
         if (entries.none { (key, value) ->
                 key in types && value.trim().lowercase() in setOf("xhttp", "splithttp")
             }
-        ) return
+        ) {
+            return
+        }
         require(entries.all { (key, _) -> xhttpQueryGroups.any { key in it } }) { "Unsupported XHTTP query parameter" }
         require(xhttpQueryGroups.all { group -> entries.count { it.first in group } <= 1 }) {
             "Ambiguous XHTTP query parameter"

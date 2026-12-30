@@ -3,8 +3,8 @@ package ru.ozero.desktop.engines.gfvpn
 import org.json.JSONObject
 import ru.ozero.enginescore.XhttpSettings
 
-internal class UnsupportedXhttpSettings(message: String) : IllegalArgumentException(message)
-internal class MalformedXhttpLink(message: String) : IllegalArgumentException(message)
+internal class UnsupportedXhttpSettings(message: String, cause: Throwable? = null) : IllegalArgumentException(message, cause)
+internal class MalformedXhttpLink(message: String, cause: Throwable? = null) : IllegalArgumentException(message, cause)
 
 internal object GfVpnXhttp {
     val networks = setOf("xhttp", "splithttp", "h2", "http")
@@ -14,7 +14,7 @@ internal object GfVpnXhttp {
         try {
             XhttpSettings.requireStrictJson(input)
         } catch (error: IllegalArgumentException) {
-            throw MalformedXhttpLink(error.message.orEmpty())
+            throw MalformedXhttpLink(error.message.orEmpty(), error)
         }
     }
 
@@ -36,7 +36,7 @@ internal object GfVpnXhttp {
     private fun validate(forStorage: Boolean, block: () -> XhttpSettings): XhttpSettings? = try {
         block()
     } catch (error: IllegalArgumentException) {
-        if (forStorage) null else throw UnsupportedXhttpSettings(error.message.orEmpty())
+        if (forStorage) null else throw UnsupportedXhttpSettings(error.message.orEmpty(), error)
     }
 
     private fun value(json: JSONObject, key: String, allowObject: Boolean = false): String? {

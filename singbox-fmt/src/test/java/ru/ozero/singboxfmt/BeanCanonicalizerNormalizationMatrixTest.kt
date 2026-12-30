@@ -73,4 +73,30 @@ class BeanCanonicalizerNormalizationMatrixTest {
         assertEquals(" CHACHA20 ", (canonical as ShadowsocksBean).method)
         assertEquals(" CHACHA20 ", bean.method)
     }
+
+    @Test
+    fun `fingerprints retain unknown active xhttp values and normalize ordinary transports`() {
+        for (transport in listOf("tcp", "xhttp")) {
+            val bean = VLESSBean().apply {
+                type = transport
+                security = "reality"
+                utlsFingerprint = "future-fingerprint"
+                realityFingerprint = "future-fingerprint"
+            }
+            val canonical = assertIs<CanonicalizationResult.Canonical>(BeanCanonicalizer.canonicalize(bean))
+                .bean as VLESSBean
+            assertEquals(if (transport == "xhttp") "future-fingerprint" else "", canonical.utlsFingerprint)
+            assertEquals(if (transport == "xhttp") "future-fingerprint" else "chrome", canonical.realityFingerprint)
+        }
+        val tls = VLESSBean().apply {
+            type = "xhttp"
+            security = "tls"
+            utlsFingerprint = "future-fingerprint"
+            realityFingerprint = "future-fingerprint"
+        }
+        val canonicalTls = assertIs<CanonicalizationResult.Canonical>(BeanCanonicalizer.canonicalize(tls))
+            .bean as VLESSBean
+        assertEquals("future-fingerprint", canonicalTls.utlsFingerprint)
+        assertEquals("chrome", canonicalTls.realityFingerprint)
+    }
 }

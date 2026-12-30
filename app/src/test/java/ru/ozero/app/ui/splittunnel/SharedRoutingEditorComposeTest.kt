@@ -128,10 +128,15 @@ class SharedRoutingEditorComposeTest {
         compose.onNodeWithText("IP-подсети").performScrollTo().performClick()
         compose.onNodeWithText("Применить список").performScrollTo().performClick()
         compose.onNodeWithText("Редактировать").performScrollTo().performClick()
+        compose.onNodeWithText("HTTPS URL").performScrollTo().performTextClearance()
+        compose.onNodeWithText("HTTPS URL").performTextInput("https://example.org/unsaved.srs")
         compose.onNodeWithText("Отмена списка").performScrollTo().performClick()
         compose.onNodeWithText("Сохранить").performScrollTo().performClick()
         compose.runOnIdle {
-            assertEquals("work-list", saved?.sources?.remoteRuleSets?.single()?.id)
+            assertEquals(
+                RemoteRuleSet("work-list", "https://example.org/work.srs", RuleSetKind.IP),
+                saved?.sources?.remoteRuleSets?.single(),
+            )
             assertFalse(cancelled)
             assertEquals(emptyList<Any>(), group.sources.remoteRuleSets)
         }

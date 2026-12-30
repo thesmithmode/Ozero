@@ -23,10 +23,13 @@ class GfVpnV2CatalogIdentityTest : GfVpnV2CatalogFixtures() {
         assertEquals(1, GfVpnNodeSelector.filter(nodes, nodes[1].key).size)
         val credentials = ru.ozero.desktop.vpn.core.SocksCredentials("u", "p")
         val runtime = JSONObject(GfVpnRuntimeConfigs.xray(nodes[1], 1080, credentials))
-        assertTrue(runtime.getJSONArray("outbounds").getJSONObject(0).getJSONObject("streamSettings")
-            .getJSONObject("xhttpSettings").getBoolean("noSSEHeader"))
+        assertTrue(
+            runtime.getJSONArray("outbounds").getJSONObject(0).getJSONObject("streamSettings")
+                .getJSONObject("xhttpSettings").getBoolean("noSSEHeader"),
+        )
     }
 
+    @Test
     fun xhttpIdentityIncludesConnectionParametersAndCredentials() {
         val base = "vless://$uuid@x.example:443?type=xhttp&security=tls#same"
         val variants = listOf(
@@ -60,7 +63,6 @@ class GfVpnV2CatalogIdentityTest : GfVpnV2CatalogFixtures() {
     }
 
     @Test
-    @Test
     fun legacySelectionRemainsAmbiguousAcrossSourceAndLimitBoundary() {
         val first = "vless://$uuid@x.example:443?type=xhttp&mode=packet-up#same"
         val second = "vless://$uuid@x.example:443?type=xhttp&mode=stream-up#same"
@@ -73,5 +75,4 @@ class GfVpnV2CatalogIdentityTest : GfVpnV2CatalogFixtures() {
         )
         assertTrue(GfVpnV2Catalog().startNodes(settings).isEmpty())
     }
-
 }

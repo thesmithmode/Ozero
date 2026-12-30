@@ -78,7 +78,8 @@ object GfVpnNodeSelector {
         return nodes.firstOrNull { it.key == selection }?.key
             ?: nodes.firstOrNull { it.protocol == GfVpnProtocol.WIREGUARD && it.legacyKey == selection }?.key
             ?: nodes.filter {
-                it.network == "xhttp" && it.xhttpSettings != null &&
+                it.network == "xhttp" &&
+                    it.xhttpSettings != null &&
                     selection.startsWith(it.key.substringBeforeLast(":xh:") + "#") &&
                     selection.endsWith(":xh:" + it.key.substringAfterLast(":xh:"))
             }.singleOrNull()?.key

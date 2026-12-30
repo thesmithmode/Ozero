@@ -172,8 +172,11 @@ class GfVpnBackendSource(private val http: GfVpnHttpGet = GfVpnHttpClient()) {
             if (forStorage && result.exceptionOrNull() is MalformedXhttpLink) result.getOrThrow()
             result.getOrNull()
         }
-        return if (forStorage) GfVpnXhttp.storageNodes(nodes)
-        else nodes.distinctBy { it.key }.take(GfVpnShareLinks.MAX_NODES)
+        return if (forStorage) {
+            GfVpnXhttp.storageNodes(nodes)
+        } else {
+            nodes.distinctBy { it.key }.take(GfVpnShareLinks.MAX_NODES)
+        }
     }
 
     private fun requireSigned(condition: Boolean, message: String) {
