@@ -1,0 +1,148 @@
+package ru.ozero.app.ui.settings.engines.singbox
+
+import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import ru.ozero.app.ui.settings.engines.SingboxMainActions
+import ru.ozero.app.ui.settings.engines.SingboxMainGroup
+import ru.ozero.app.ui.settings.engines.SingboxMainLabels
+import ru.ozero.app.ui.settings.engines.SingboxMainMenuAction
+import ru.ozero.app.ui.settings.engines.SingboxMainProfile
+import ru.ozero.app.ui.settings.engines.SingboxMainScreen
+import ru.ozero.app.ui.settings.engines.SingboxMainState
+import ru.ozero.app.ui.theme.OzeroTheme
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w720dp-h1100dp")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SingboxSharedScreenComposeTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val events = mutableListOf<String>()
+    private val group = SingboxMainGroup(
+        id = "one", title = "Subscription", status = "Ready", expanded = true, failed = false,
+        refreshing = false, pinging = false, hasRefreshSource = true, error = null,
+        profiles = listOf(SingboxMainProfile(id = "a", title = "Alpha", testTag = "profile-a")),
+        countryCodes = setOf("DE", "US"), excludedCountries = setOf("DE"), menuTag = "group-menu",
+        extraActions = listOf(SingboxMainMenuAction("edit", "Edit subscription")),
+    )
+    private var state by mutableStateOf(
+        SingboxMainState(
+            groups = listOf(group), autoSelected = false, currentServer = null, chain = emptyList(),
+            chainAddable = emptyList(), showChain = false, pinging = false, refreshing = false,
+            canRefreshAll = true, showAddMenu = false, showAddGroup = false, addGroupName = "",
+            addGroupUrl = "", addGroupError = null, showManualLinks = false, manualInput = "",
+            manualGroupName = "", manualError = null, savingManual = false, showInsecureConfirmation = false,
+            virtualizeProfiles = true,
+        ),
+    )
+    private val labels = SingboxMainLabels(
+        title = "Servers", autoTitle = "Auto", chainTitle = "Chain", chainSummary = "Summary",
+        chainEmpty = "Empty chain", chainAdd = "Add step", chainRemove = "Remove step", ping = "Ping",
+        refresh = "Refresh", delete = "Delete", noProfiles = "No profiles", addSubscription = "Add subscription",
+        addManual = "Add manual", addFile = "Add file", pingAll = "Ping all", refreshAll = "Refresh all",
+        cancel = "Cancel", save = "Save", deleteTitle = "Delete subscription", deleteMessage = { "Delete $it?" },
+        insecureTitle = "Insecure", insecureMessage = "Retry insecurely?", insecureConfirm = "Retry",
+        probeTitle = "Probe", probeMessage = "Probe all?", probeConfirm = "Probe now", addGroupTitle = "Add group",
+        addGroupConfirm = "Add", groupName = "Name", groupUrl = "URL", groupNamePlaceholder = "Name",
+        manualName = "Manual", missingGroupMessage = "Subscription unavailable", groupAuto = "Group auto",
+        excluded = "Excluded countries", pin = "Pin", unpin = "Unpin", groupSettings = "Settings",
+    )
+    private val actions = SingboxMainActions(
+        back = {}, openAdvanced = {}, selectAuto = {}, selectProfile = { events += "select:$it" },
+        toggleGroup = {}, refreshGroup = {}, pingGroup = {}, deleteGroup = { events += "delete:$it" },
+        cancelRefresh = { events += "cancel refresh" }, cancelPing = {}, refreshAll = {}, pingAll = {},
+        chainAdd = {}, chainRemove = {}, chainMove = { _, _ -> }, showAddMenu = {}, showAddGroup = {},
+        addGroupName = {}, addGroupUrl = {}, confirmAddGroup = {}, showManualLinks = {}, manualInput = {},
+        manualGroupName = {}, confirmManual = {}, importFile = {}, confirmInsecure = {},
+        setExcludedCountries = { id, countries -> events += "countries:$id:${countries.sorted()}" },
+        groupExtra = { id, action -> events += "extra:$id:$action" },
+    )
+
+    private fun render() {
+        compose.setContent { OzeroTheme { SingboxMainScreen(state, labels, actions) } }
+    }
+
+    @Test
+    fun virtualizedProfilesAndGroupMenuDispatchTheirOwnActions() {
+        render()
+        compose.onNode(hasScrollToIndexAction()).performScrollToKey("profile:one:a")
+        compose.onNodeWithTag("profile-a").performClick()
+        compose.onNode(hasScrollToIndexAction()).performScrollToKey("subscription:one")
+        compose.onNodeWithTag("group-menu").performClick()
+        compose.onNodeWithText("Edit subscription").performClick()
+        compose.runOnIdle { assertEquals(listOf("select:a", "extra:one:edit"), events) }
+    }
+
+    @Test
+    fun countryDraftCanBeDiscardedThenSavedForTheSameSubscription() {
+        render()
+        compose.onNodeWithTag("group-menu").performClick()
+        compose.onNodeWithText("Excluded countries").performClick()
+        compose.onNodeWithTag("singbox-country-DE").assertIsOn().performClick().assertIsOff()
+        compose.onNodeWithTag("singbox-country-US").assertIsOff().performClick().assertIsOn()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithTag("group-menu").performClick()
+        compose.onNodeWithText("Excluded countries").performClick()
+        compose.onNodeWithTag("singbox-country-DE").assertIsOn()
+        compose.onNodeWithTag("singbox-country-US").assertIsOff().performClick()
+        compose.onNodeWithText("Save").performClick()
+        compose.runOnIdle { assertEquals(listOf("countries:one:[DE, US]"), events) }
+    }
+
+    @Test
+    fun missingSubscriptionDisablesDeletionAndNonCancellableRefreshHasNoCancelAction() {
+        render()
+        compose.onNodeWithTag("singbox_delete_group_one").performClick()
+        compose.runOnIdle {
+            state = state.copy(groups = emptyList(), refreshing = true, canCancelRefresh = false)
+        }
+        compose.onNodeWithText("Subscription unavailable").assertExists()
+        compose.onNodeWithText("Delete").assertIsNotEnabled()
+        compose.onNodeWithTag("singbox_cancel_refresh_button").assertDoesNotExist()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.runOnIdle {
+            state = state.copy(groups = listOf(group.copy(refreshing = true)), canCancelRefresh = true)
+        }
+        compose.onNodeWithTag("singbox-group-cancel-one").performClick()
+        compose.runOnIdle { assertEquals(listOf("cancel refresh"), events) }
+    }
+
+    @Test
+    fun disabledSubscriptionControlsDoNotAllowSelectionOrRefresh() {
+        state = state.copy(
+            groups = listOf(
+                group.copy(
+                    policyEnabled = false, refreshEnabled = false, deleteEnabled = false,
+                    profiles = listOf(group.profiles.single().copy(enabled = false, pinEnabled = false)),
+                ),
+            ),
+        )
+        render()
+        compose.onNodeWithTag("singbox-group-auto-one").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Refresh").assertIsNotEnabled()
+        compose.onNodeWithTag("singbox_delete_group_one").assertIsNotEnabled()
+        compose.onNode(hasScrollToIndexAction()).performScrollToKey("profile:one:a")
+        compose.onNodeWithTag("profile-a").assertIsNotEnabled()
+        compose.onNodeWithTag("singbox-profile-menu-a").assertIsNotEnabled()
+        compose.runOnIdle { assertEquals(emptyList<String>(), events) }
+    }
+}

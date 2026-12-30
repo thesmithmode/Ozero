@@ -2,6 +2,7 @@ package ru.ozero.app.ui
 
 import android.app.Application
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -84,7 +85,11 @@ class HomeSharedBehaviorComposeTest {
         val status = mutableStateOf(HomeConnectionStatusModel("Disconnected", null))
         rule.mainClock.autoAdvance = false
         rule.setContent { OzeroTheme { HomeConnectionStatus(status.value, compact = false) } }
-        rule.runOnIdle { status.value = HomeConnectionStatusModel("Connected", null) }
+        rule.runOnIdle {
+            status.value = HomeConnectionStatusModel("Connected", null)
+            Snapshot.sendApplyNotifications()
+        }
+        rule.waitForIdle()
         rule.mainClock.advanceTimeBy(64)
         rule.onNodeWithText("Disconnected").assertExists()
         rule.onNodeWithText("Connected").assertExists()
@@ -93,7 +98,9 @@ class HomeSharedBehaviorComposeTest {
         rule.onNodeWithText("Disconnected").assertDoesNotExist()
         rule.runOnIdle {
             status.value = HomeConnectionStatusModel("Disconnecting", null, hideOutgoingSemantics = true)
+            Snapshot.sendApplyNotifications()
         }
+        rule.waitForIdle()
         rule.mainClock.advanceTimeBy(64)
         rule.onNodeWithText("Connected", useUnmergedTree = true).assertExists()
         rule.onNodeWithText("Connected").assertDoesNotExist()

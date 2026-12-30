@@ -44,6 +44,7 @@ class ServersComparisonScreenshotTest {
             .assertIsDisplayed()
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
         rule.runOnIdle { saveComparisonScreenshot(view, bounds, "servers-empty-360.png") }
+        logRobolectricRobotoFonts()
         checkEmptyServersText(viewport, text)
     }
 
