@@ -96,7 +96,9 @@ internal class GfVpnSecureHttp(
                     request.url.host != nextUrl.host ||
                     request.url.port != nextUrl.port
                 ) {
-                    forwardedHeaders = emptyMap()
+                    forwardedHeaders = forwardedHeaders.filter { (name, value) ->
+                        name.equals("Cache-Control", ignoreCase = true) && value == "no-cache"
+                    }
                 }
                 target = next
             } else {

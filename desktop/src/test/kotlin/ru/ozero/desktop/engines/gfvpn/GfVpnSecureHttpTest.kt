@@ -189,6 +189,25 @@ class GfVpnSecureHttpTest {
     }
 
     @Test
+    fun `cross origin redirect keeps only exact no-cache directive`() {
+        for (directive in listOf("no-cache", "no-cache, private")) {
+            MockWebServer().use { first ->
+                MockWebServer().use { second ->
+                    first.enqueue(MockResponse().setResponseCode(302).setHeader("Location", second.url("/next")))
+                    second.enqueue(MockResponse().setBody("ok"))
+                    val transport = GfVpnSecureHttp(Duration.ofSeconds(5), 100)
+                    val headers = mapOf("Cache-Control" to directive, "Authorization" to "Bearer token")
+                    assertEquals("ok", transport.get(first.url("/").toUri(), headers, false))
+                    first.takeRequest()
+                    val redirected = second.takeRequest()
+                    assertEquals(if (directive == "no-cache") directive else null, redirected.getHeader("Cache-Control"))
+                    assertEquals(null, redirected.getHeader("Authorization"))
+                }
+            }
+        }
+    }
+
+    @Test
     fun `invalid limits are rejected before creating a request`() {
         for (timeout in listOf(Duration.ZERO, Duration.ofMillis(-1))) {
             assertThrows(IllegalArgumentException::class.java) { GfVpnSecureHttp(timeout, 100) }

@@ -83,11 +83,18 @@ object GfVpnRuntimeConfigs {
     )
 
     private fun xrayStream(node: GfVpnNode): JSONObject {
+        require(!node.unsupportedXhttp) { "Некорректные или неподдерживаемые параметры XHTTP" }
         val stream = JSONObject().put("network", node.network).put("security", node.security)
         when (node.network) {
             "ws" -> stream.put("wsSettings", pathHost(node))
             "httpupgrade" -> stream.put("httpupgradeSettings", pathHost(node))
-            "xhttp" -> stream.put("xhttpSettings", pathHost(node).put("mode", node.mode.ifEmpty { "auto" }))
+            "xhttp" -> stream.put("xhttpSettings", pathHost(node).apply {
+                val settings = node.xhttpSettings
+                put("mode", ru.ozero.enginescore.XhttpSettings.parse(settings?.mode ?: node.mode, null).mode)
+                settings?.noGRPCHeader?.let { put("noGRPCHeader", it) }
+                settings?.noSSEHeader?.let { put("noSSEHeader", it) }
+                settings?.xPaddingObfsMode?.let { put("xPaddingObfsMode", it) }
+            })
             "grpc" -> stream.put(
                 "grpcSettings",
                 JSONObject().put("serviceName", node.serviceName).put("multiMode", node.mode == "multi").apply {

@@ -150,6 +150,7 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
             "../engines-core/src/main/java/ru/ozero/enginescore/RouteLogs.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/SingboxRoutes.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/WireGuardOutboundConfig.kt",
+            "../engines-core/src/main/java/ru/ozero/enginescore/XhttpSettings.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/settings/HostsMode.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/settings/LegacyEngineMigration.kt",
         ),
@@ -176,6 +177,7 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileTestKotlin"
             "../engines-core/src/test/java/ru/ozero/enginescore/ByeDpiPortableArgumentsMatrixTest.kt",
             "../engines-core/src/test/java/ru/ozero/enginescore/ByeDpiPortableArgumentsValueShapeTest.kt",
             "../engines-core/src/test/java/ru/ozero/enginescore/DesktopByeDpiSectionTest.kt",
+            "../engines-core/src/test/java/ru/ozero/enginescore/XhttpSettingsTest.kt",
         ),
     )
 }
@@ -188,6 +190,7 @@ dependencies {
     implementation(compose.materialIconsExtended)
 
     implementation(libs.json)
+    implementation(libs.gson)
     implementation(libs.brotli.dec)
     implementation(libs.okhttp.core)
     implementation(libs.kryo)

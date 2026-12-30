@@ -37,6 +37,75 @@ class GfVpnRuntimeConfigsTest {
     )
 
     @Test
+    fun xhttpRejectsInlineOptionsInsteadOfIgnoringThem() {
+        listOf("xPaddingBytes=100-200", "noSSEHeader=true", "sessionKey=test", "noSSEHeader").forEach { field ->
+            assertThrows(IllegalArgumentException::class.java) {
+                GfVpnShareLinks.parse("trojan://pw@x.example:443?type=xhttp&$field")
+            }
+        }
+        val json = JSONObject().put("add", "v.example").put("id", uuid).put("port", 443)
+            .put("net", "xhttp").put("xPaddingBytes", "100-200")
+        val link = "vmess://" + java.util.Base64.getEncoder().encodeToString(json.toString().toByteArray())
+        assertThrows(IllegalArgumentException::class.java) { GfVpnShareLinks.parse(link) }
+    }
+
+    @Test
+    fun vmessXhttpRejectsLenientExtraObjectSyntax() {
+        val json = """{"add":"v.example","id":"$uuid","port":443,"net":"xhttp",
+            "extra":{'noSSEHeader':true}}"""
+        val link = "vmess://" + java.util.Base64.getEncoder().encodeToString(json.toByteArray())
+        assertThrows(IllegalArgumentException::class.java) { GfVpnShareLinks.parse(link) }
+    }
+
+    @Test
+    fun vlessXhttpPreservesValidatedSettingsAndRejectsBadExtras() {
+        val base = "vless://$uuid@cdn.example:443?type=xhttp&security=tls"
+        val link = base + "&mode=packet-up&extra=%7B%22noGRPCHeader%22%3Atrue%7D"
+        val config = JSONObject(GfVpnRuntimeConfigs.xray(GfVpnShareLinks.parse(link), 1, creds))
+        val settings = config.getJSONArray("outbounds").getJSONObject(0).getJSONObject("streamSettings")
+            .getJSONObject("xhttpSettings")
+        assertEquals("packet-up", settings.getString("mode"))
+        assertTrue(settings.getBoolean("noGRPCHeader"))
+        assertFalse(settings.has("extra"))
+        listOf("%7Bbroken%7D", "%7B%22downloadSettings%22%3A%7B%7D%7D").forEach { extra ->
+            assertThrows(IllegalArgumentException::class.java) { GfVpnShareLinks.parse("$base&extra=$extra") }
+        }
+        assertThrows(IllegalArgumentException::class.java) { GfVpnShareLinks.parse("$base&mode=bad") }
+        assertThrows(IllegalArgumentException::class.java) { GfVpnShareLinks.parse("$base&mode=auto&mode=packet-up") }
+        assertThrows(IllegalArgumentException::class.java) { GfVpnShareLinks.parse("$base&extra") }
+    }
+
+    @Test
+    fun trojanAndVmessXhttpNeverDiscardExtra() {
+        val extra = "%7B%22noGRPCHeader%22%3Atrue%7D"
+        val links = listOf(
+            "trojan://pw@t.example:443?type=xhttp&mode=packet-up&extra=$extra",
+            "vmess://$uuid@v.example:443?type=xhttp&mode=packet-up&extra=$extra",
+        )
+        links.forEach { link ->
+            val config = JSONObject(GfVpnRuntimeConfigs.xray(GfVpnShareLinks.parse(link), 1, creds))
+            val xhttp = config.getJSONArray("outbounds").getJSONObject(0).getJSONObject("streamSettings")
+                .getJSONObject("xhttpSettings")
+            assertEquals("packet-up", xhttp.getString("mode"))
+            assertTrue(xhttp.getBoolean("noGRPCHeader"))
+            assertThrows(IllegalArgumentException::class.java) {
+                GfVpnShareLinks.parse(link.replace(extra, "%7B%22downloadSettings%22%3A%7B%7D%7D"))
+            }
+        }
+        val json = JSONObject().put("add", "v.example").put("id", uuid).put("port", 443)
+            .put("net", "xhttp").put("mode", "stream-up").put("extra", JSONObject().put("noSSEHeader", true))
+        val link = "vmess://" + java.util.Base64.getEncoder().encodeToString(json.toString().toByteArray())
+        val config = JSONObject(GfVpnRuntimeConfigs.xray(GfVpnShareLinks.parse(link), 1, creds))
+        val xhttp = config.getJSONArray("outbounds").getJSONObject(0).getJSONObject("streamSettings")
+            .getJSONObject("xhttpSettings")
+        assertEquals("stream-up", xhttp.getString("mode"))
+        assertTrue(xhttp.getBoolean("noSSEHeader"))
+        val unsupported = links[0].replace(extra, "%7B%22downloadSettings%22%3A%7B%7D%7D")
+        val stored = GfVpnShareLinks.parseStorageLink(unsupported)
+        assertThrows(IllegalArgumentException::class.java) { GfVpnRuntimeConfigs.xray(stored, 1, creds) }
+    }
+
+    @Test
     fun xrayConfigsExposeOnlyAuthenticatedLoopbackSocks() {
         xrayLinks.map(GfVpnShareLinks::parse).forEach { node ->
             val json = JSONObject(GfVpnRuntimeConfigs.build(node, 10_800, creds))

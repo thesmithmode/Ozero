@@ -1,6 +1,8 @@
 package ru.ozero.desktop.engines.gfvpn
 
 import java.security.MessageDigest
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import java.util.HexFormat
 import java.util.Locale
 
@@ -63,6 +65,8 @@ data class GfVpnNode(
     val link: String = "",
     /** gRPC :authority may differ from both the address and the TLS server name. */
     val grpcAuthority: String = "",
+    val xhttpSettings: ru.ozero.enginescore.XhttpSettings? = null,
+    internal val unsupportedXhttp: Boolean = false,
 ) {
     init {
         require(host.isNotBlank()) { "gfVPN node host is required" }
@@ -79,7 +83,27 @@ data class GfVpnNode(
 
     /** Stable server identity. WireGuard variants sharing an endpoint and name must remain selectable. */
     val key: String =
-        if (protocol == GfVpnProtocol.WIREGUARD) {
+        if (network == "xhttp" && xhttpSettings != null) {
+            val settings = xhttpSettings
+            val fields = listOf(
+                secret, flow, encryption, alterId.toString(), network, security, sni, fingerprint,
+                publicKey, shortId, spiderX, path, hostHeader, serviceName, headerType,
+                insecure.toString(), pinSha256, verifyName, grpcAuthority,
+                settings.mode, settings.noGRPCHeader.toString(), settings.noSSEHeader.toString(),
+                settings.xPaddingObfsMode.toString(),
+            )
+            val bytes = ByteArrayOutputStream()
+            DataOutputStream(bytes).use { output ->
+                (fields + alpn.size.toString() + alpn).forEach { field ->
+                    val encoded = field.toByteArray(Charsets.UTF_8)
+                    output.writeInt(encoded.size)
+                    output.write(encoded)
+                }
+            }
+            val digest = MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray())
+            protocol.scheme + "://" + host.lowercase(Locale.ROOT) + ":" + portSpec +
+                ":xh:" + HexFormat.of().formatHex(digest)
+        } else if (protocol == GfVpnProtocol.WIREGUARD) {
             val publicIdentity = publicKey + "\n" + localAddresses.sorted().joinToString("\n")
             val fingerprint = MessageDigest.getInstance("SHA-256").digest(publicIdentity.toByteArray(Charsets.UTF_8))
             legacyKey + ":wg:" + HexFormat.of().formatHex(fingerprint)

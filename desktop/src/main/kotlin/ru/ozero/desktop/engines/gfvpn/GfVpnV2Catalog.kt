@@ -6,6 +6,8 @@ import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
+import ru.ozero.singboxfmt.isSubscriptionConfirmationAccepted
+import ru.ozero.singboxfmt.requiresSubscriptionConfirmation
 
 /** A node remembered from a refreshable source, stored as its standard share link. */
 data class GfVpnCachedLink(val link: String, val source: String, val country: String? = null) {
@@ -85,6 +87,7 @@ class GfVpnV2Catalog(
         private var overflowSelection: Pair<String, List<GfVpnNode>>? = null
 
         fun selectedNodes(selection: String): List<GfVpnNode> {
+            if (GfVpnNodeSelector.isAmbiguousLegacySelection(all, selection)) return emptyList()
             if (all.size <= nodes.size) return nodes
             if (GfVpnNodeSelector.isGroup(selection)) {
                 return nodes
@@ -227,6 +230,12 @@ class GfVpnV2Catalog(
         }
         return try {
             val admitted = fetch(source, settings, ipv6Enabled)
+            if (requiresSnapshotConfirmation(source, cached(), admitted)) {
+                val confirmed = fetch(source, settings, ipv6Enabled, noCache = true)
+                val first = admitted.map { it.link to it.countryCode }
+                val second = confirmed.map { it.link to it.countryCode }
+                require(second.isNotEmpty() && isSubscriptionConfirmationAccepted(first, second, false, false))
+            }
             SourceRefresh(admitted.map { node -> GfVpnCachedLink(node.link, source, node.countryCode) })
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -235,6 +244,23 @@ class GfVpnV2Catalog(
             val reason = if (source == BACKEND) GfVpnRefreshError.Backend else GfVpnRefreshError.Subscription(index + 1)
             SourceRefresh(cached(), reason)
         }
+    }
+
+    private fun requiresSnapshotConfirmation(
+        source: String,
+        cached: List<GfVpnCachedLink>,
+        admitted: List<GfVpnNode>,
+    ): Boolean {
+        val previous = cached.mapNotNull { entry ->
+            val node = runCatching { GfVpnShareLinks.parse(entry.link) }.getOrNull()
+            node?.takeIf {
+                !GfVpnPublicSource.isPublicSubscriptionSource(source) || safePublicSourceNode(it)
+            }?.key
+        }.distinct()
+        val candidate = admitted.filterNot { it.unsupportedXhttp }.map { it.key }.distinct()
+        val unsupportedOnly = admitted.isNotEmpty() && candidate.isEmpty() && previous.isNotEmpty()
+        require(!unsupportedOnly) { "Некорректные или неподдерживаемые параметры XHTTP" }
+        return requiresSubscriptionConfirmation(previous, candidate, truncated = false)
     }
 
     private fun checkRefreshCancelled() {
@@ -263,14 +289,20 @@ class GfVpnV2Catalog(
     /** Servers whose traffic must bypass the policy TUN so the runtime can reach them directly. */
     fun upstreamHosts(settings: GfVpnV2Settings): List<String> = startNodes(settings).map(GfVpnNode::host).distinct()
 
-    private fun fetch(source: String, settings: GfVpnV2Settings, ipv6Enabled: Boolean): List<GfVpnNode> =
+    private fun fetch(
+        source: String,
+        settings: GfVpnV2Settings,
+        ipv6Enabled: Boolean,
+        noCache: Boolean = false,
+    ): List<GfVpnNode> =
         if (source == BACKEND) {
-            backend.fetch(
+            backend.fetchForStorage(
                 GfVpnBackendSpec.parse(settings.backendSpec, settings.backendApiKey),
                 ipv6Enabled = ipv6Enabled,
+                noCache = noCache,
             )
         } else {
-            subscriptions.fetch(source.removePrefix(SUBSCRIPTION), ipv6Enabled)
+            subscriptions.fetchForStorage(source.removePrefix(SUBSCRIPTION), ipv6Enabled, noCache)
         }
 
     companion object {

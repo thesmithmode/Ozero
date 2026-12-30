@@ -7,6 +7,7 @@ android {
 }
 
 dependencies {
+    implementation(libs.gson)
     implementation(libs.bundles.coroutines)
     implementation(libs.datastore.preferences.core)
 

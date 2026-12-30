@@ -74,9 +74,21 @@ object GfVpnNodeSelector {
     /** An old endpoint key previously selected the first WireGuard variant in catalogue order. */
     internal fun canonicalSelection(nodes: List<GfVpnNode>, selection: String): String {
         if (isGroup(selection)) return selection
+        if (isAmbiguousLegacySelection(nodes, selection)) return "$selection\u0000"
         return nodes.firstOrNull { it.key == selection }?.key
             ?: nodes.firstOrNull { it.protocol == GfVpnProtocol.WIREGUARD && it.legacyKey == selection }?.key
+            ?: nodes.filter {
+                it.network == "xhttp" && it.xhttpSettings != null &&
+                    selection.startsWith(it.key.substringBeforeLast(":xh:") + "#") &&
+                    selection.endsWith(":xh:" + it.key.substringAfterLast(":xh:"))
+            }.singleOrNull()?.key
+            ?: nodes.filter { it.network == "xhttp" && it.legacyKey == selection }.singleOrNull()?.key
             ?: selection
+    }
+
+    internal fun isAmbiguousLegacySelection(nodes: List<GfVpnNode>, selection: String): Boolean {
+        val matches = nodes.filter { it.legacyKey == selection }
+        return matches.size > 1 && matches.any { it.network == "xhttp" }
     }
 
     /** Ranks measured candidates by latency. Missing results remain unmeasured, not unreachable. */
