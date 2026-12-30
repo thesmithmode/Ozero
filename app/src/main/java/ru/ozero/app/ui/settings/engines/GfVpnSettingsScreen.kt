@@ -3,6 +3,7 @@ package ru.ozero.app.ui.settings.engines
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -53,40 +54,15 @@ fun GfVpnSettingsScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        if (showAdvanced) {
-                            stringResource(R.string.gfvpn_advanced_title)
-                        } else {
-                            EngineId.GFVPN.displayName
-                        },
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = { if (showAdvanced) showAdvanced = false else onBack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.settings_back))
-                    }
-                },
-                actions = {
-                    if (!showAdvanced) {
-                        GfVpnAdvancedButton(stringResource(R.string.gfvpn_advanced_title)) { showAdvanced = true }
-                    }
-                },
+            GfVpnSettingsTopBar(
+                showAdvanced = showAdvanced,
+                onBack = onBack,
+                onCloseAdvanced = { showAdvanced = false },
+                onOpenAdvanced = { showAdvanced = true },
             )
         },
     ) { padding ->
-        val mainState = GfVpnMainState(
-            labels = GfVpnOverviewLabels(
-                summary = stringResource(R.string.gfvpn_summary),
-                availability = stringResource(if (available) R.string.gfvpn_installed else R.string.gfvpn_missing),
-                editingWarning = stringResource(R.string.gfvpn_disconnect_to_edit).takeUnless { editable },
-                splitTunnel = stringResource(R.string.settings_split_tunnel_title),
-            ),
-            editable = editable,
-            countryTitle = stringResource(R.string.gfvpn_country),
-            advancedTitle = stringResource(R.string.gfvpn_advanced_title),
-        )
+        val mainState = gfVpnMainState(available, editable)
         val countries = remember {
             gfVpnCountryItems(
                 GfVpnServerCatalog.countries.map { (code, groups) -> code to groups.map { it to it } },
@@ -130,19 +106,69 @@ fun GfVpnSettingsScreen(
             },
             advancedContent = {},
             advancedPage = {
-                Column(
-                    modifier = Modifier
-                        .padding(padding)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    if (!editable) Text(stringResource(R.string.gfvpn_disconnect_to_edit))
-                    GfVpnAdvancedOptions(model.gfVpnOptions, editable, viewModel::updateOptions)
-                    Text(stringResource(R.string.gfvpn_trust_warning), style = MaterialTheme.typography.bodySmall)
-                }
+                GfVpnAdvancedPage(model.gfVpnOptions, editable, viewModel::updateOptions, padding)
             },
         )
+    }
+}
+
+@Composable
+private fun gfVpnMainState(available: Boolean, editable: Boolean): GfVpnMainState = GfVpnMainState(
+    labels = GfVpnOverviewLabels(
+        summary = stringResource(R.string.gfvpn_summary),
+        availability = stringResource(if (available) R.string.gfvpn_installed else R.string.gfvpn_missing),
+        editingWarning = stringResource(R.string.gfvpn_disconnect_to_edit).takeUnless { editable },
+        splitTunnel = stringResource(R.string.settings_split_tunnel_title),
+    ),
+    editable = editable,
+    countryTitle = stringResource(R.string.gfvpn_country),
+    advancedTitle = stringResource(R.string.gfvpn_advanced_title),
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GfVpnSettingsTopBar(
+    showAdvanced: Boolean,
+    onBack: () -> Unit,
+    onCloseAdvanced: () -> Unit,
+    onOpenAdvanced: () -> Unit,
+) {
+    TopAppBar(
+        title = {
+            Text(
+                if (showAdvanced) stringResource(R.string.gfvpn_advanced_title) else EngineId.GFVPN.displayName,
+            )
+        },
+        navigationIcon = {
+            IconButton(onClick = { if (showAdvanced) onCloseAdvanced() else onBack() }) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.settings_back))
+            }
+        },
+        actions = {
+            if (!showAdvanced) {
+                GfVpnAdvancedButton(stringResource(R.string.gfvpn_advanced_title), onOpenAdvanced)
+            }
+        },
+    )
+}
+
+@Composable
+private fun GfVpnAdvancedPage(
+    options: GfVpnOptions,
+    editable: Boolean,
+    update: ((GfVpnOptions) -> GfVpnOptions) -> Unit,
+    padding: PaddingValues,
+) {
+    Column(
+        modifier = Modifier
+            .padding(padding)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        if (!editable) Text(stringResource(R.string.gfvpn_disconnect_to_edit))
+        GfVpnAdvancedOptions(options, editable, update)
+        Text(stringResource(R.string.gfvpn_trust_warning), style = MaterialTheme.typography.bodySmall)
     }
 }
 

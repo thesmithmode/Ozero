@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -49,50 +50,14 @@ fun StrategyTestScreen(
         if (isRunning) viewModel.onStop() else onBack()
     }
 
-    val errorText = when (errorMessage) {
-        StrategyTestError.VpnRunning -> stringResource(R.string.strategy_test_vpn_running_error)
-        StrategyTestError.NoSites -> stringResource(R.string.strategy_test_no_sites)
-        null -> domainListFailureText(domainListFailure?.kind)
-    }
-    if (errorText != null) {
-        val dismissError = strategyFailureDismiss(viewModel, errorMessage, domainListFailure)
-        AlertDialog(
-            modifier = Modifier.testTag("strategy_test_error_dialog"),
-            onDismissRequest = dismissError,
-            title = { Text(stringResource(R.string.error_generic)) },
-            text = { Text(errorText) },
-            confirmButton = {
-                TextButton(onClick = dismissError) {
-                    Text(stringResource(R.string.strategy_test_error_close))
-                }
-            },
-        )
-    }
+    StrategyErrorDialog(viewModel, errorMessage, domainListFailure)
     if (showSettings) {
-        ModalBottomSheet(
-            onDismissRequest = { showSettings = false },
-            sheetState = sheetState,
-            modifier = Modifier.testTag("strategy_settings_sheet"),
-        ) {
-            SharedStrategySettingsSheet(
-                settings = settings,
-                onSettingsChange = viewModel::onSettingsChange,
-                enabled = !isRunning,
-                labels = strategySettingsLabels(),
-            )
+        StrategySettingsSheet(settings, !isRunning, sheetState, viewModel::onSettingsChange) {
+            showSettings = false
         }
     }
     if (showDomainLists) {
-        SharedStrategyDomainListsSheet(
-            onDismiss = { showDomainLists = false },
-            labels = strategyDomainListLabels(),
-            lists = domainLists,
-            onToggle = viewModel::onToggleDomainList,
-            onAdd = viewModel::onAddDomainList,
-            onDelete = viewModel::onDeleteDomainList,
-            onReset = viewModel::onResetDomainLists,
-            enabled = !isRunning,
-        )
+        StrategyDomainListsSheet(domainLists, !isRunning, viewModel) { showDomainLists = false }
     }
     if (showSaved) {
         SharedSavedStrategiesSheet(
@@ -133,6 +98,75 @@ fun StrategyTestScreen(
         onApply = viewModel::onApply,
         onToggleSave = viewModel::onToggleSave,
     )
+}
+
+@Composable
+private fun StrategyDomainListsSheet(
+    lists: List<DomainList>,
+    enabled: Boolean,
+    viewModel: StrategyTestViewModel,
+    onDismiss: () -> Unit,
+) {
+    SharedStrategyDomainListsSheet(
+        onDismiss = onDismiss,
+        labels = strategyDomainListLabels(),
+        lists = lists,
+        onToggle = viewModel::onToggleDomainList,
+        onAdd = viewModel::onAddDomainList,
+        onDelete = viewModel::onDeleteDomainList,
+        onReset = viewModel::onResetDomainLists,
+        enabled = enabled,
+    )
+}
+
+@Composable
+private fun StrategyErrorDialog(
+    viewModel: StrategyTestViewModel,
+    errorMessage: StrategyTestError?,
+    domainListFailure: DomainListFailureReceipt?,
+) {
+    val errorText = when (errorMessage) {
+        StrategyTestError.VpnRunning -> stringResource(R.string.strategy_test_vpn_running_error)
+        StrategyTestError.NoSites -> stringResource(R.string.strategy_test_no_sites)
+        null -> domainListFailureText(domainListFailure?.kind)
+    }
+    if (errorText != null) {
+        val dismissError = strategyFailureDismiss(viewModel, errorMessage, domainListFailure)
+        AlertDialog(
+            modifier = Modifier.testTag("strategy_test_error_dialog"),
+            onDismissRequest = dismissError,
+            title = { Text(stringResource(R.string.error_generic)) },
+            text = { Text(errorText) },
+            confirmButton = {
+                TextButton(onClick = dismissError) {
+                    Text(stringResource(R.string.strategy_test_error_close))
+                }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StrategySettingsSheet(
+    settings: StrategyTestSettings,
+    enabled: Boolean,
+    sheetState: SheetState,
+    onSettingsChange: (StrategyTestSettings) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        modifier = Modifier.testTag("strategy_settings_sheet"),
+    ) {
+        SharedStrategySettingsSheet(
+            settings = settings,
+            onSettingsChange = onSettingsChange,
+            enabled = enabled,
+            labels = strategySettingsLabels(),
+        )
+    }
 }
 
 private fun strategyFailureDismiss(

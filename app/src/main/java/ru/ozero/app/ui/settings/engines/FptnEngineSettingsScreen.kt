@@ -51,40 +51,7 @@ fun FptnEngineSettingsScreen(
         modifier = Modifier.testTag("fptn_settings"),
         title = stringResource(R.string.fptn_settings_title), onBack = onBack, snackbar = snackbarHostState,
         scrollState = rememberScrollState(),
-        state = FptnScreenState(
-            token = tokenDraft,
-            tokenError = if (invalid) stringResource(R.string.fptn_token_invalid) else null,
-            tokenLabels = FptnTokenLabels(
-                title = stringResource(R.string.fptn_section_token),
-                description = stringResource(R.string.fptn_section_token_description),
-                hint = stringResource(R.string.fptn_token_hint),
-                save = stringResource(R.string.fptn_token_save),
-                edit = stringResource(R.string.fptn_token_edit),
-                botHint = stringResource(R.string.fptn_bot_hint),
-            ),
-            tokenEditing = tokenEditing, tokenSaving = tokenSaving,
-            bypassTitle = stringResource(R.string.fptn_section_bypass),
-            bypassSummary = if (state.bypassMethod.usesSni) {
-                "${state.bypassMethod.displayName} · ${state.sniDomain}"
-            } else {
-                state.bypassMethod.displayName
-            },
-            serverTitle = stringResource(R.string.fptn_section_servers),
-            serverSummary = when {
-                !state.hasToken -> stringResource(R.string.fptn_no_token)
-                state.autoSelect -> stringResource(R.string.fptn_server_auto)
-                else -> state.selectedServerName ?: stringResource(R.string.fptn_server_auto)
-            },
-            hasToken = state.hasToken, serverEnabled = state.hasToken,
-            autoLabel = stringResource(R.string.fptn_server_auto), autoSelected = state.autoSelect,
-            servers = state.servers.map { server ->
-                FptnServerChoice(
-                    server, server.name, fptnCountryFlag(server.countryCode),
-                    !state.autoSelect && state.selectedServerName == server.name,
-                    "fptn_server_${server.name}", onSelect = { viewModel.onServerSelect(server.name) },
-                )
-            },
-        ),
+        state = fptnScreenState(state, viewModel, tokenDraft, tokenEditing, tokenSaving, invalid),
         actions = FptnScreenActions(
             onTokenChange = {
                 tokenDraft = it
@@ -121,13 +88,8 @@ fun FptnEngineSettingsScreen(
         ),
         categories = fptnCategories(state, viewModel),
         sni = if (state.bypassMethod.usesSni) {
-            FptnSniEditor(
-                FptnSniContentState(
-                    draft = sniDraft, title = stringResource(R.string.fptn_section_sni),
-                    description = stringResource(R.string.fptn_sni_description),
-                    hint = stringResource(R.string.fptn_sni_hint),
-                    reset = stringResource(R.string.fptn_sni_reset), save = stringResource(R.string.fptn_sni_save),
-                ),
+            fptnSniEditor(
+                draft = sniDraft,
                 change = { sniDraft = it },
                 reset = {
                     sniDraft = FptnConfig.DEFAULT_SNI_DOMAIN
@@ -142,6 +104,67 @@ fun FptnEngineSettingsScreen(
         experimental = fptnExperimental(state, viewModel),
     )
 }
+
+@Composable
+private fun fptnSniEditor(
+    draft: String,
+    change: (String) -> Unit,
+    reset: () -> Unit,
+    save: () -> Unit,
+): FptnSniEditor = FptnSniEditor(
+    FptnSniContentState(
+        draft = draft, title = stringResource(R.string.fptn_section_sni),
+        description = stringResource(R.string.fptn_sni_description),
+        hint = stringResource(R.string.fptn_sni_hint),
+        reset = stringResource(R.string.fptn_sni_reset), save = stringResource(R.string.fptn_sni_save),
+    ),
+    change = change,
+    reset = reset,
+    save = save,
+)
+
+@Composable
+private fun fptnScreenState(
+    state: FptnSettingsUiState,
+    viewModel: FptnEngineSettingsViewModel,
+    tokenDraft: String,
+    tokenEditing: Boolean,
+    tokenSaving: Boolean,
+    invalid: Boolean,
+): FptnScreenState = FptnScreenState(
+    token = tokenDraft,
+    tokenError = if (invalid) stringResource(R.string.fptn_token_invalid) else null,
+    tokenLabels = FptnTokenLabels(
+        title = stringResource(R.string.fptn_section_token),
+        description = stringResource(R.string.fptn_section_token_description),
+        hint = stringResource(R.string.fptn_token_hint),
+        save = stringResource(R.string.fptn_token_save),
+        edit = stringResource(R.string.fptn_token_edit),
+        botHint = stringResource(R.string.fptn_bot_hint),
+    ),
+    tokenEditing = tokenEditing, tokenSaving = tokenSaving,
+    bypassTitle = stringResource(R.string.fptn_section_bypass),
+    bypassSummary = if (state.bypassMethod.usesSni) {
+        "${state.bypassMethod.displayName} · ${state.sniDomain}"
+    } else {
+        state.bypassMethod.displayName
+    },
+    serverTitle = stringResource(R.string.fptn_section_servers),
+    serverSummary = when {
+        !state.hasToken -> stringResource(R.string.fptn_no_token)
+        state.autoSelect -> stringResource(R.string.fptn_server_auto)
+        else -> state.selectedServerName ?: stringResource(R.string.fptn_server_auto)
+    },
+    hasToken = state.hasToken, serverEnabled = state.hasToken,
+    autoLabel = stringResource(R.string.fptn_server_auto), autoSelected = state.autoSelect,
+    servers = state.servers.map { server ->
+        FptnServerChoice(
+            server, server.name, fptnCountryFlag(server.countryCode),
+            !state.autoSelect && state.selectedServerName == server.name,
+            "fptn_server_${server.name}", onSelect = { viewModel.onServerSelect(server.name) },
+        )
+    },
+)
 
 @Composable
 private fun fptnCategories(
