@@ -383,58 +383,8 @@ class EngineWarp(
     private fun startStatsPoll(uapiPath: String) {
         statsJobRef.getAndSet(null)?.cancel()
         val job = ownedScope.launch {
-            var tick = 0
-            var consecutiveNullReads = 0
             try {
-                while (isActive) {
-                    val state = uapiStateReader(uapiPath, TUNNEL_NAME)
-                    if (state != null) {
-                        consecutiveNullReads = 0
-                        val ageS = state.handshakeAgeSeconds
-                        val handshakeRecent = ageS != null && ageS < handshakeStaleThresholdSec
-                        if (handshakeRecent && connectedSinceRef.get() == 0L) {
-                            connectedSinceRef.set(System.currentTimeMillis())
-                        } else if (!handshakeRecent) {
-                            connectedSinceRef.set(0L)
-                        }
-                        _stats.value = EngineStats(
-                            bytesIn = state.rxBytes,
-                            bytesOut = state.txBytes,
-                            connectedSince = connectedSinceRef.get(),
-                            activeConnections = if (handshakeRecent) 1 else 0,
-                        )
-                        tick += 1
-                        if (tick % STATS_LOG_EVERY == 0) {
-                            PersistentLoggers.trace(
-                                TAG,
-                                "warp stats handshakeRecent=$handshakeRecent activeConnections=${_stats.value.activeConnections}",
-                            )
-                        }
-                    } else {
-                        consecutiveNullReads += 1
-                        connectedSinceRef.set(0L)
-                        _stats.value = _stats.value.copy(
-                            connectedSince = 0L,
-                            activeConnections = 0,
-                        )
-                        tick += 1
-                        if (consecutiveNullReads == UAPI_NULL_DEGRADED_THRESHOLD) {
-                            PersistentLoggers.warn(
-                                TAG,
-                                "warp UAPI null x$consecutiveNullReads - activeConnections=0 " +
-                                    "(peer watchdog handles this after ${PEER_WATCHDOG_HINT_S}s)",
-                            )
-                        }
-                        if (tick % STATS_LOG_EVERY == 0) {
-                            PersistentLoggers.warn(
-                                TAG,
-                                "warp stats unavailable - UAPI socket read returned null " +
-                                    "(uapi=$uapiPath/$TUNNEL_NAME) - handle invalid or socket path missing",
-                            )
-                        }
-                    }
-                    delay(statsPollIntervalMs)
-                }
+                pollStats(uapiPath)
             } catch (_: kotlinx.coroutines.CancellationException) {
                 throw kotlinx.coroutines.CancellationException("stats poll cancelled")
             } catch (t: Throwable) {
@@ -442,6 +392,60 @@ class EngineWarp(
             }
         }
         statsJobRef.set(job)
+    }
+
+    private suspend fun pollStats(uapiPath: String) {
+        var tick = 0
+        var consecutiveNullReads = 0
+        while (kotlin.coroutines.coroutineContext.isActive) {
+            val state = uapiStateReader(uapiPath, TUNNEL_NAME)
+            if (state != null) {
+                consecutiveNullReads = 0
+                val ageS = state.handshakeAgeSeconds
+                val handshakeRecent = ageS != null && ageS < handshakeStaleThresholdSec
+                if (handshakeRecent && connectedSinceRef.get() == 0L) {
+                    connectedSinceRef.set(System.currentTimeMillis())
+                } else if (!handshakeRecent) {
+                    connectedSinceRef.set(0L)
+                }
+                _stats.value = EngineStats(
+                    bytesIn = state.rxBytes,
+                    bytesOut = state.txBytes,
+                    connectedSince = connectedSinceRef.get(),
+                    activeConnections = if (handshakeRecent) 1 else 0,
+                )
+                tick += 1
+                if (tick % STATS_LOG_EVERY == 0) {
+                    PersistentLoggers.trace(
+                        TAG,
+                        "warp stats handshakeRecent=$handshakeRecent activeConnections=${_stats.value.activeConnections}",
+                    )
+                }
+            } else {
+                consecutiveNullReads += 1
+                connectedSinceRef.set(0L)
+                _stats.value = _stats.value.copy(
+                    connectedSince = 0L,
+                    activeConnections = 0,
+                )
+                tick += 1
+                if (consecutiveNullReads == UAPI_NULL_DEGRADED_THRESHOLD) {
+                    PersistentLoggers.warn(
+                        TAG,
+                        "warp UAPI null x$consecutiveNullReads - activeConnections=0 " +
+                            "(peer watchdog handles this after ${PEER_WATCHDOG_HINT_S}s)",
+                    )
+                }
+                if (tick % STATS_LOG_EVERY == 0) {
+                    PersistentLoggers.warn(
+                        TAG,
+                        "warp stats unavailable - UAPI socket read returned null " +
+                            "(uapi=$uapiPath/$TUNNEL_NAME) - handle invalid or socket path missing",
+                    )
+                }
+            }
+            delay(statsPollIntervalMs)
+        }
     }
 
     private data class ResolvedWarp(val config: WarpConfig, val ini: String, val iniSource: String)

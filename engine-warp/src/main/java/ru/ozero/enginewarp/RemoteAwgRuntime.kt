@@ -63,72 +63,7 @@ class RemoteAwgRuntime(
             unlinkDeathRecipient()
             val generation = synchronized(callbackLock) { ++connectionGeneration }
             val latch = CountDownLatch(1)
-            val conn = object : ServiceConnection {
-                override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-                    synchronized(callbackLock) {
-                        if (generation != connectionGeneration) return
-                        engine = IWarpEngineProcess.Stub.asInterface(binder)
-                        engineBinder = binder
-                        val recipient = IBinder.DeathRecipient {
-                            val ref = synchronized(callbackLock) {
-                                if (generation != connectionGeneration) return@DeathRecipient
-                                remoteTunOwned.set(false)
-                                remoteProxyOwned.set(false)
-                                engine = null
-                                engineBinder = null
-                                serviceConnection.also { serviceConnection = null }
-                            }
-                            if (ref != null) runCatching { context.unbindService(ref) }
-                            PersistentLoggers.warn(
-                                TAG,
-                                "WarpEngineService binder died — Go runtime crash в :engine_warp",
-                            )
-                            runCatching { onProcessDied() }
-                        }
-                        deathRecipient = recipient
-                        runCatching { binder.linkToDeath(recipient, 0) }
-                            .onFailure {
-                                PersistentLoggers.warn(
-                                    TAG,
-                                    "linkToDeath failed: ${it.javaClass.simpleName}: ${it.message}",
-                                )
-                            }
-                        latch.countDown()
-                    }
-                    Log.i(TAG, "WarpEngineService connected process=$name")
-                }
-
-                override fun onServiceDisconnected(name: ComponentName) {
-                    val ref = synchronized(callbackLock) {
-                        if (generation != connectionGeneration) return
-                        markDisconnectedOwner()
-                        connectionGeneration++
-                        engine = null
-                        unlinkDeathRecipient()
-                        serviceConnection.also { serviceConnection = null }
-                    }
-                    if (ref != null) runCatching { context.unbindService(ref) }
-                    runCatching { onProcessDied() }
-                    PersistentLoggers.warn(
-                        TAG,
-                        "WarpEngineService disconnected process=$name - service process lost",
-                    )
-                }
-
-                override fun onBindingDied(name: ComponentName?) {
-                    val ref = synchronized(callbackLock) {
-                        if (generation != connectionGeneration) return
-                        markDisconnectedOwner()
-                        connectionGeneration++
-                        engine = null
-                        unlinkDeathRecipient()
-                        serviceConnection.also { serviceConnection = null }
-                    }
-                    if (ref != null) runCatching { context.unbindService(ref) }
-                    PersistentLoggers.warn(TAG, "WarpEngineService binding died process=$name — connection unbound")
-                    runCatching { onProcessDied() }
-                }
-            }
+            val conn = createServiceConnection(generation, latch)
             val intent = Intent().setComponent(serviceComponent)
             val bound = context.bindService(intent, conn, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)
             if (!bound) {
@@ -148,6 +83,74 @@ class RemoteAwgRuntime(
             }
         }
     }
+
+    private fun createServiceConnection(generation: Long, latch: CountDownLatch): ServiceConnection =
+        object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+                synchronized(callbackLock) {
+                    if (generation != connectionGeneration) return
+                    engine = IWarpEngineProcess.Stub.asInterface(binder)
+                    engineBinder = binder
+                    val recipient = IBinder.DeathRecipient {
+                        val ref = synchronized(callbackLock) {
+                            if (generation != connectionGeneration) return@DeathRecipient
+                            remoteTunOwned.set(false)
+                            remoteProxyOwned.set(false)
+                            engine = null
+                            engineBinder = null
+                            serviceConnection.also { serviceConnection = null }
+                        }
+                        if (ref != null) runCatching { context.unbindService(ref) }
+                        PersistentLoggers.warn(
+                            TAG,
+                            "WarpEngineService binder died — Go runtime crash в :engine_warp",
+                        )
+                        runCatching { onProcessDied() }
+                    }
+                    deathRecipient = recipient
+                    runCatching { binder.linkToDeath(recipient, 0) }
+                        .onFailure {
+                            PersistentLoggers.warn(
+                                TAG,
+                                "linkToDeath failed: ${it.javaClass.simpleName}: ${it.message}",
+                            )
+                        }
+                    latch.countDown()
+                }
+                Log.i(TAG, "WarpEngineService connected process=$name")
+            }
+
+            override fun onServiceDisconnected(name: ComponentName) {
+                val ref = synchronized(callbackLock) {
+                    if (generation != connectionGeneration) return
+                    markDisconnectedOwner()
+                    connectionGeneration++
+                    engine = null
+                    unlinkDeathRecipient()
+                    serviceConnection.also { serviceConnection = null }
+                }
+                if (ref != null) runCatching { context.unbindService(ref) }
+                runCatching { onProcessDied() }
+                PersistentLoggers.warn(
+                    TAG,
+                    "WarpEngineService disconnected process=$name - service process lost",
+                )
+            }
+
+            override fun onBindingDied(name: ComponentName?) {
+                val ref = synchronized(callbackLock) {
+                    if (generation != connectionGeneration) return
+                    markDisconnectedOwner()
+                    connectionGeneration++
+                    engine = null
+                    unlinkDeathRecipient()
+                    serviceConnection.also { serviceConnection = null }
+                }
+                if (ref != null) runCatching { context.unbindService(ref) }
+                PersistentLoggers.warn(TAG, "WarpEngineService binding died process=$name — connection unbound")
+                runCatching { onProcessDied() }
+            }
+        }
 
     private fun startEngineService() {
         val intent = Intent().setComponent(serviceComponent).setAction(ACTION_START_SESSION)

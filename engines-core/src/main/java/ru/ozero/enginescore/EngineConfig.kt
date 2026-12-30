@@ -64,11 +64,9 @@ sealed class EngineConfig {
             return protocolType == other.protocolType &&
                 profileId == other.profileId &&
                 beanBlob.contentEquals(other.beanBlob) &&
-                autoSelectBeanBlobs.size == other.autoSelectBeanBlobs.size &&
-                autoSelectBeanBlobs.zip(other.autoSelectBeanBlobs).all { (a, b) -> a.contentEquals(b) } &&
+                blobListsEqual(autoSelectBeanBlobs, other.autoSelectBeanBlobs) &&
                 autoSelectProfileIds == other.autoSelectProfileIds &&
-                chainBeanBlobs.size == other.chainBeanBlobs.size &&
-                chainBeanBlobs.zip(other.chainBeanBlobs).all { (a, b) -> a.contentEquals(b) } &&
+                blobListsEqual(chainBeanBlobs, other.chainBeanBlobs) &&
                 chainProfileIds == other.chainProfileIds &&
                 missingChainProfileIds == other.missingChainProfileIds &&
                 wireGuardConfig == other.wireGuardConfig &&
@@ -78,6 +76,9 @@ sealed class EngineConfig {
                 routingConfigJson == other.routingConfigJson &&
                 localSocksBridge == other.localSocksBridge
         }
+
+        private fun blobListsEqual(first: List<ByteArray>, second: List<ByteArray>): Boolean =
+            first.size == second.size && first.zip(second).all { (a, b) -> a.contentEquals(b) }
 
         override fun hashCode(): Int {
             var result = 31 * protocolType + beanBlob.contentHashCode()
