@@ -601,78 +601,18 @@ internal fun SubscriptionDetails(
     editor: SubscriptionEditor,
     actions: SingboxSubscriptionActions,
 ) {
-    Text(
-        if (group.local) {
-            desktopString("desktop_singbox_local_group")
-        } else {
-            subscriptionHost(group.url, desktopString("desktop_subscription_source"))
-        },
-        style = MaterialTheme.typography.labelSmall,
-        color = OzeroDesktopPalette.Text2,
-    )
-    val listLimit = if (group.serverCount > group.profiles.size) {
-        " " + desktopString("desktop_subscription_list_limit")
-    } else {
-        ""
-    }
-    Text(
-        desktopString("desktop_subscription_server_count", group.profiles.size) +
-            listLimit + subscriptionQuotaLabel(group),
-        style = MaterialTheme.typography.labelSmall,
-        color = OzeroDesktopPalette.Text2,
-    )
-    if (group.lastUpdated > 0) {
-        Text(
-            desktopString("desktop_subscription_updated") + ": " +
-                DesktopLogTimestampFormatter.format(java.time.Instant.ofEpochMilli(group.lastUpdated)),
-            style = MaterialTheme.typography.labelSmall,
-            color = OzeroDesktopPalette.Text2,
-        )
+    val language = LocalDesktopLanguageTag.current
+    subscriptionMetadataBeforeWarning(group, language).forEach { label ->
+        Text(label, style = MaterialTheme.typography.labelSmall, color = OzeroDesktopPalette.Text2)
     }
     if (group.lastUpdated > 0 && group.lastRefreshErrorCode != null) {
         ProfileMessageCard(
             desktopString("desktop_subscription_cached_warning"),
         )
     }
-    if (group.lastAttemptAt > 0) {
-        val attemptResult = if (group.lastRefreshErrorCode == null) {
-            desktopString("desktop_subscription_attempt_success")
-        } else {
-            desktopString("desktop_subscription_attempt_failure")
-        }
-        Text(
-            desktopString("desktop_subscription_last_check") + ": " +
-                DesktopLogTimestampFormatter.format(java.time.Instant.ofEpochMilli(group.lastAttemptAt)) +
-                " · $attemptResult",
-            style = MaterialTheme.typography.labelSmall,
-            color = OzeroDesktopPalette.Text2,
-        )
+    subscriptionMetadataAfterWarning(group, language).forEach { label ->
+        Text(label, style = MaterialTheme.typography.labelSmall, color = OzeroDesktopPalette.Text2)
     }
-    if (group.expiryDate > 0) {
-        // Some providers use large sentinel values for accounts without an expiry.
-        // Keep the cached servers accessible even if this optional date is not representable.
-        val expiry = if (group.expiryDate <= Instant.MAX.epochSecond) {
-            desktopString("desktop_subscription_expiry") + ": " +
-                DesktopLogTimestampFormatter.format(Instant.ofEpochSecond(group.expiryDate))
-        } else {
-            desktopString("desktop_subscription_no_expiry")
-        }
-        Text(
-            expiry,
-            style = MaterialTheme.typography.labelSmall,
-            color = OzeroDesktopPalette.Text2,
-        )
-    }
-    SubscriptionTlsDetails(group, enabled, editor, actions)
-}
-
-@Composable
-private fun SubscriptionTlsDetails(
-    group: DesktopSubscriptionGroup,
-    enabled: Boolean,
-    editor: SubscriptionEditor,
-    actions: SingboxSubscriptionActions,
-) {
     group.lastRefreshErrorCode?.let { code ->
         ProfileMessageCard(subscriptionErrorLabel(code))
         if (code == "tls_certificate" && !group.allowInsecureTls) {
@@ -703,6 +643,58 @@ private fun SubscriptionTlsDetails(
         }
     }
 }
+
+private fun subscriptionMetadataBeforeWarning(group: DesktopSubscriptionGroup, language: String): List<String> =
+    buildList {
+        add(
+            if (group.local) {
+                DesktopStrings.get("desktop_singbox_local_group", language)
+            } else {
+                subscriptionHost(group.url, DesktopStrings.get("desktop_subscription_source", language))
+            },
+        )
+        val listLimit = if (group.serverCount > group.profiles.size) {
+            " " + DesktopStrings.get("desktop_subscription_list_limit", language)
+        } else {
+            ""
+        }
+        add(
+            DesktopStrings.get("desktop_subscription_server_count", language, group.profiles.size) +
+                listLimit + subscriptionQuotaLabel(group, language),
+        )
+        if (group.lastUpdated > 0) {
+            add(
+                DesktopStrings.get("desktop_subscription_updated", language) + ": " +
+                    DesktopLogTimestampFormatter.format(Instant.ofEpochMilli(group.lastUpdated)),
+            )
+        }
+    }
+
+private fun subscriptionMetadataAfterWarning(group: DesktopSubscriptionGroup, language: String): List<String> =
+    buildList {
+        if (group.lastAttemptAt > 0) {
+            val resultKey = if (group.lastRefreshErrorCode == null) {
+                "desktop_subscription_attempt_success"
+            } else {
+                "desktop_subscription_attempt_failure"
+            }
+            add(
+                DesktopStrings.get("desktop_subscription_last_check", language) + ": " +
+                    DesktopLogTimestampFormatter.format(Instant.ofEpochMilli(group.lastAttemptAt)) +
+                    " · " + DesktopStrings.get(resultKey, language),
+            )
+        }
+        if (group.expiryDate > 0) {
+            add(
+                if (group.expiryDate <= Instant.MAX.epochSecond) {
+                    DesktopStrings.get("desktop_subscription_expiry", language) + ": " +
+                        DesktopLogTimestampFormatter.format(Instant.ofEpochSecond(group.expiryDate))
+                } else {
+                    DesktopStrings.get("desktop_subscription_no_expiry", language)
+                },
+            )
+        }
+    }
 
 @Composable
 internal fun SubscriptionDialogs(
@@ -755,12 +747,11 @@ private fun subscriptionHost(url: String, fallback: String): String = runCatchin
     url.toHttpUrl().host
 }.getOrDefault(fallback)
 
-@Composable
-private fun subscriptionQuotaLabel(group: DesktopSubscriptionGroup): String = when {
+private fun subscriptionQuotaLabel(group: DesktopSubscriptionGroup, language: String): String = when {
     group.bytesRemaining > 0L ->
-        " · " + desktopString("desktop_subscription_quota_left", group.bytesRemaining / (1024 * 1024))
+        " · " + DesktopStrings.get("desktop_subscription_quota_left", language, group.bytesRemaining / (1024 * 1024))
     group.bytesUsed > 0L ->
-        " · " + desktopString("desktop_subscription_quota_used", group.bytesUsed / (1024 * 1024))
+        " · " + DesktopStrings.get("desktop_subscription_quota_used", language, group.bytesUsed / (1024 * 1024))
     else -> ""
 }
 

@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -19,7 +18,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import java.io.File
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
+import ru.ozero.app.ui.settings.engines.SingboxConfirmDialog
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 
@@ -72,7 +71,19 @@ internal fun SingboxProfileSummary(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            SingboxSaveSelectionButton(selectionSaved, canSave, onSaveSelection)
+            Button(
+                onClick = onSaveSelection,
+                enabled = canSave && !selectionSaved,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = OzeroDesktopPalette.StateConnected,
+                    contentColor = OzeroDesktopPalette.Ink,
+                ),
+            ) {
+                val label = if (selectionSaved) "desktop_singbox_selection_saved" else "desktop_singbox_save_selected"
+                Text(desktopString(label))
+            }
             Box {
                 val menuDescription = desktopString("desktop_profile_actions")
                 IconButton(
@@ -92,104 +103,44 @@ internal fun SingboxProfileSummary(
                     )
                 }
             }
-            if (exportError) {
-                ProfileMessageCard(
-                    desktopString("desktop_singbox_export_error"),
-                )
-            }
-            if (exportComplete) {
-                ProfileMessageCard(desktopString("desktop_singbox_export_done"))
-            }
+            if (exportError) ProfileMessageCard(desktopString("desktop_singbox_export_error"))
+            if (exportComplete) ProfileMessageCard(desktopString("desktop_singbox_export_done"))
         }
     }
     if (confirmExport) {
-        SingboxExportDialog(
-            profile = profile,
-            languageTag = languageTag,
-            chooseExportFile = chooseExportFile,
-            isCurrent = isCurrent,
+        SingboxConfirmDialog(
+            title = desktopString("desktop_singbox_export_title"),
+            message = desktopString("desktop_singbox_export_warning"),
+            confirmLabel = desktopString("desktop_singbox_choose_file"),
+            cancelLabel = desktopString("singbox_cancel"),
             onDismiss = { confirmExport = false },
-            onResult = { error, complete ->
-                exportError = error
-                exportComplete = complete
+            onConfirm = {
+                confirmExport = false
+                exportSingboxProfile(languageTag, chooseExportFile, profile, isCurrent)?.let { result ->
+                    exportError = result.isFailure
+                    exportComplete = result.isSuccess
+                }
             },
         )
     }
 }
 
-@Composable
-private fun SingboxSaveSelectionButton(
-    selectionSaved: Boolean,
-    canSave: Boolean,
-    onSaveSelection: () -> Unit,
-) {
-    Button(
-        onClick = onSaveSelection,
-        enabled = canSave && !selectionSaved,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = OzeroDesktopPalette.StateConnected,
-            contentColor = OzeroDesktopPalette.Ink,
-        ),
-    ) {
-        Text(
-            if (selectionSaved) {
-                desktopString("desktop_singbox_selection_saved")
-            } else {
-                desktopString("desktop_singbox_save_selected")
-            },
-        )
-    }
-}
-
-@Composable
-private fun SingboxExportDialog(
-    profile: SingboxDesktopProfile,
+private fun exportSingboxProfile(
     languageTag: String,
     chooseExportFile: (() -> File?)?,
+    profile: SingboxDesktopProfile,
     isCurrent: (SingboxDesktopProfile) -> Boolean,
-    onDismiss: () -> Unit,
-    onResult: (Boolean, Boolean) -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = { onDismiss() },
-        title = { Text(desktopString("desktop_singbox_export_title")) },
-        text = {
-            Text(
-                desktopString("desktop_singbox_export_warning"),
-            )
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onDismiss()
-                    (
-                        chooseExportFile?.invoke() ?: if (chooseExportFile == null) {
-                            chooseSingboxExportFile(languageTag)
-                        } else {
-                            null
-                        }
-                        )?.let { file ->
-                        val selected = file.toPath()
-                        val destination = if (selected.fileName.toString().endsWith(".json", ignoreCase = true)) {
-                            selected
-                        } else {
-                            selected.resolveSibling(selected.fileName.toString() + ".json")
-                        }
-                        val result = runCatching {
-                            check(isCurrent(profile))
-                            DesktopSingboxProfileExport().write(destination, profile.sourceJson)
-                        }
-                        onResult(result.isFailure, result.isSuccess)
-                    }
-                },
-            ) {
-                Text(desktopString("desktop_singbox_choose_file"))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = { onDismiss() }) { Text(desktopString("singbox_cancel")) }
-        },
-    )
+): Result<Unit>? {
+    val file = if (chooseExportFile == null) chooseSingboxExportFile(languageTag) else chooseExportFile()
+    if (file == null) return null
+    val selected = file.toPath()
+    val destination = if (selected.fileName.toString().endsWith(".json", ignoreCase = true)) {
+        selected
+    } else {
+        selected.resolveSibling(selected.fileName.toString() + ".json")
+    }
+    return runCatching {
+        check(isCurrent(profile))
+        DesktopSingboxProfileExport().write(destination, profile.sourceJson)
+    }
 }
