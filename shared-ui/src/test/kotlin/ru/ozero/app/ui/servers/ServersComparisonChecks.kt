@@ -14,12 +14,26 @@ internal fun checkEmptyServersText(viewport: SemanticsNodeInteraction, text: Sem
     text.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
     val layout = layouts.single()
     val density = layout.layoutInput.density
+    val style = layout.layoutInput.style
     val lineWidths = (0 until layout.lineCount).map { layout.getLineRight(it) - layout.getLineLeft(it) }
+    val lines = (0 until layout.lineCount).map {
+        "[$it: offsets=${layout.getLineStart(it)}..${layout.getLineEnd(it)}, " +
+            "left=${layout.getLineLeft(it)}, right=${layout.getLineRight(it)}, " +
+            "top=${layout.getLineTop(it)}, bottom=${layout.getLineBottom(it)}, " +
+            "baseline=${layout.getLineBaseline(it)}]"
+    }
     println(
         "servers-empty viewport=${bounds.left},${bounds.top},${bounds.right},${bounds.bottom} " +
             "text=${textBounds.left},${textBounds.top},${textBounds.right},${textBounds.bottom} " +
             "density=${density.density} fontScale=${density.fontScale} " +
             "lineCount=${layout.lineCount} lineWidths=$lineWidths",
+    )
+    println(
+        "servers-empty layout: size=${layout.size} constraints=${layout.layoutInput.constraints} " +
+            "intrinsicWidth=${layout.multiParagraph.minIntrinsicWidth}..${layout.multiParagraph.maxIntrinsicWidth} " +
+            "fontSize=${style.fontSize} fontWeight=${style.fontWeight} fontStyle=${style.fontStyle} " +
+            "fontFamily=${style.fontFamily} letterSpacing=${style.letterSpacing} lineHeight=${style.lineHeight} " +
+            "lines=$lines",
     )
     assertEquals(360f, bounds.width)
     assertEquals(1f, density.density)
