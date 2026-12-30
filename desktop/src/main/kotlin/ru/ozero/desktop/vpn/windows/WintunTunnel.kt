@@ -447,9 +447,10 @@ class WintunTunnelProvider(
     }
 
     private fun isInvalidIpv6Group(group: String): Boolean =
-        group.length > 4 || group.any { character ->
-            character !in '0'..'9' && character.lowercaseChar() !in 'a'..'f'
-        }
+        group.length > 4 ||
+            group.any { character ->
+                character !in '0'..'9' && character.lowercaseChar() !in 'a'..'f'
+            }
 }
 
 internal fun configureWindowsTunnel(

@@ -235,48 +235,10 @@ internal class WindowsNetworkLeaseService(
             current = Lease(leaseId, caller, plan, resource)
             resource = null
         } catch (failure: Throwable) {
-            cleanupFailedRouteStart(caller, leaseId, plan, resource, failure)
+            cleanupFailedRouteStart(caller, leaseId, plan, resource, journal, failure) { current = it }
             throw failure
         } finally {
             mutationInProgress = false
-        }
-    }
-
-    private fun cleanupFailedRouteStart(
-        caller: WindowsPipeCaller,
-        leaseId: UUID,
-        plan: RoutePlan,
-        resource: AutoCloseable?,
-        failure: Throwable,
-    ) {
-        val retainedCleanup = (failure as? RouteConfigurationException)?.pendingCleanup
-        if (retainedCleanup != null) {
-            current = Lease(leaseId, caller, plan, retainedCleanup, ready = false)
-            try {
-                checkNotNull(current).closeResource()
-                journal.clear(leaseId)
-                current = null
-            } catch (cleanupFailure: Throwable) {
-                failure.addSuppressed(cleanupFailure)
-            }
-        } else if (resource == null && failure is RouteConfigurationException) {
-            // The route configurator throws without a pending cleanup only after its own rollback completed.
-            try {
-                journal.clear(leaseId)
-            } catch (journalFailure: Throwable) {
-                failure.addSuppressed(journalFailure)
-            }
-        }
-        if (resource != null) {
-            val failedStartLease = Lease(leaseId, caller, plan, resource)
-            current = failedStartLease
-            try {
-                failedStartLease.closeResource()
-                journal.clear(leaseId)
-                current = null
-            } catch (cleanupFailure: Throwable) {
-                failure.addSuppressed(cleanupFailure)
-            }
         }
     }
 
@@ -738,6 +700,48 @@ private class PendingSuccessor(
 )
 
 private data class FlowLease(val id: UUID, val resource: AutoCloseable)
+
+private fun cleanupFailedRouteStart(
+    caller: WindowsPipeCaller,
+    leaseId: UUID,
+    plan: RoutePlan,
+    resource: AutoCloseable?,
+    journal: WindowsNetworkLeaseJournal,
+    failure: Throwable,
+    publishLease: (Lease?) -> Unit,
+) {
+    val retainedCleanup = (failure as? RouteConfigurationException)?.pendingCleanup
+    if (retainedCleanup != null) {
+        val retainedLease = Lease(leaseId, caller, plan, retainedCleanup, ready = false)
+        publishLease(retainedLease)
+        try {
+            retainedLease.closeResource()
+            journal.clear(leaseId)
+            publishLease(null)
+        } catch (cleanupFailure: Throwable) {
+            failure.addSuppressed(cleanupFailure)
+        }
+    } else if (resource == null && failure is RouteConfigurationException) {
+        // The route configurator throws without a pending cleanup only after its own rollback completed.
+        try {
+            journal.clear(leaseId)
+        } catch (journalFailure: Throwable) {
+            failure.addSuppressed(journalFailure)
+        }
+    }
+    if (resource != null) {
+        val failedStartLease = Lease(leaseId, caller, plan, resource)
+        publishLease(failedStartLease)
+        try {
+            failedStartLease.closeResource()
+            journal.clear(leaseId)
+            publishLease(null)
+        } catch (cleanupFailure: Throwable) {
+            failure.addSuppressed(cleanupFailure)
+        }
+    }
+}
+
 private data class Lease(
     val id: UUID,
     val owner: WindowsPipeCaller,
