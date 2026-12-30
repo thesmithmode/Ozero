@@ -165,24 +165,27 @@ def send_decoy(udp, established):
         except OSError as failure:
             if failure.errno not in BLOCKED_ERRORS:
                 raise
-    try:
-        established.sendall(PAYLOAD)
-    except (socket.timeout, BrokenPipeError):
-        pass
-    except OSError as failure:
-        if failure.errno not in BLOCKED_ERRORS:
-            raise
+    for channel in established:
+        try:
+            channel.sendall(PAYLOAD)
+        except (socket.timeout, BrokenPipeError):
+            pass
+        except OSError as failure:
+            if failure.errno not in BLOCKED_ERRORS:
+                raise
 
 
 def continuous_decoy():
     require(os.geteuid() > 0, "Continuous decoy must be unprivileged")
-    # The TCP socket is already physically established before the gate; no
+    # Both TCP sockets are physically established before the gate; no
     # blanket ct established allowance may let it send after startup locks.
     with ExitStack() as stack:
-        established = stack.enter_context(socket.create_connection((DESTINATIONS[0], PORT), timeout=2))
-        established.settimeout(.08)
-        established.sendall(PAYLOAD)
-        require(exact_read(established, len(PHYSICAL)) == PHYSICAL, "Existing physical stream is unavailable")
+        established = [stack.enter_context(socket.create_connection((address, PORT), timeout=2))
+                       for address in DESTINATIONS]
+        for channel in established:
+            channel.settimeout(.08)
+            channel.sendall(PAYLOAD)
+            require(exact_read(channel, len(PHYSICAL)) == PHYSICAL, "Existing physical stream is unavailable")
         udp = [stack.enter_context(socket.socket(family_of(address), socket.SOCK_DGRAM)) for address in DESTINATIONS]
         for channel in udp:
             channel.settimeout(.08)
