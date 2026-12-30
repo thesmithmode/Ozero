@@ -456,6 +456,8 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
             desktopPolicyRuntimeFakeRunner(home.resolve("policy"), events)
         }
         val warp = conflictingWarp(scenario, events)
+        val karing = handoverUsesKaring(scenario)
+        val route = if (karing) testHandoverRoute.copy(displayName = "karing") else testHandoverRoute
         val fixture = DesktopAppTestFixture(
             home, policy, warpConnection = warp, policyRuntime = runtime, fptnConnection = offlineFptn(home, events),
         )
@@ -476,10 +478,12 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
             )
             takeoverRouteSnapshot = {
                 val replaced = scenario == "second-conflict" && "probe:warp" in events
-                setOf(if (replaced) other else testHandoverRoute)
+                setOf(if (replaced) other else route)
             }
             karingHandover = failingKaringRestore(
                 events,
+                route = route,
+                isKaring = karing,
                 unknownAfterProbe = scenario == "restore-unknown",
                 restoreSucceeds = scenario.startsWith("manual-karing-"),
             )
@@ -584,6 +588,9 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
         settle()
         runOnIdle { state.connectDesktopEngine() }
         awaitState { !state.autoConnectPending && state.handoverPrompt != null }
+        assertEquals(listOf("request:false"), events.filter { it.startsWith("request:") })
+        assertTrue(events.none { it.startsWith("karing:") })
+        assertFalse("preflight:confirmed" in events)
         val expected = when (scenario) {
             "manual-engine", "manual-karing-unreachable", "manual-karing-verified", "manual-karing-ambiguous",
             "manual-karing-partial", "manual-karing-cancel", "manual-karing-cleanup",
@@ -641,15 +648,21 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
 
     private fun failingKaringRestore(
         events: MutableList<String>,
+        route: DesktopVpnRouteOwner,
+        isKaring: Boolean,
         unknownAfterProbe: Boolean,
         restoreSucceeds: Boolean = false,
     ): KaringHandover {
         val active = AtomicBoolean(true)
         return KaringHandover(
-            linuxPreflight = { testHandoverRoute.copy(displayName = "karing").takeIf { active.get() } },
+            // Before the conflict the owner cannot yet be verified; retry can confirm it.
+            linuxPreflight = {
+                route.takeIf { isKaring && active.get() && "request:false" in events }
+                    ?.also { events += "preflight:confirmed" }
+            },
             snapshot = {
                 when {
-                    active.get() -> setOf(testHandoverRoute)
+                    active.get() -> setOf(route)
                     unknownAfterProbe && "probe:warp" in events -> null
                     else -> emptySet()
                 }
@@ -667,10 +680,7 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
     private fun conflictingWarp(scenario: String, events: MutableList<String>): DesktopWarpConnection {
         val attempts = AtomicInteger()
         val cleanupAttempts = AtomicInteger()
-        val karing =
-            scenario.startsWith("restore-") ||
-                scenario.startsWith("manual-karing-") ||
-                scenario == "auto-karing-fallback"
+        val karing = handoverUsesKaring(scenario)
         val conflict = LinuxHelperBrokerException(
             "Conflict",
             errorCode = "ROUTE_CONFLICT",
@@ -800,6 +810,22 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
         val expectedCommands = if (karing) listOf("karing:false") else emptyList()
         val commands = events.filter { it.startsWith("karing:") }
         assertEquals(expectedCommands, commands, handoverCounts(commands, "karing"))
+        assertHandoverPreflight(events, karing)
+        if (karing) {
+            val release = events.indexOf("karing:false")
+            assertTrue(events.indexOf("request:false") in 0 until release)
+            assertTrue(release < events.lastIndexOf("request:false"))
+        }
+    }
+
+    private fun assertHandoverPreflight(events: List<String>, karing: Boolean) {
+        val firstConfirmation = events.indexOf("preflight:confirmed")
+        if (karing) {
+            assertTrue(firstConfirmation > events.indexOf("request:false"))
+            assertTrue(firstConfirmation < events.indexOf("karing:false"))
+        } else {
+            assertEquals(-1, firstConfirmation)
+        }
     }
 
     private fun assertRestoreFailure(
@@ -830,6 +856,9 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
         return "OZERO_HANDOVER_COUNTS group=$group false=$falseCount true=$trueCount other=$otherCount"
     }
 }
+
+private fun handoverUsesKaring(scenario: String): Boolean =
+    scenario.startsWith("restore-") || scenario.startsWith("manual-karing-") || scenario == "auto-karing-fallback"
 
 private fun offlineFptn(home: Path, events: MutableList<String>): FptnDesktopConnection {
     val fptn = FptnDesktopConnection.forTesting(
