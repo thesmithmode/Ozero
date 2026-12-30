@@ -60,16 +60,22 @@ object ByeDpiArgvValidator {
         if (token == "-K" || token == "-S" || token == "-Y") return true
         val option = token[1]
         return when (option) {
-            'A' -> token.length > 2 && token.drop(2).all { it in "ntrs,c" }
-            'K' -> token.length > 2 && token.drop(2).all { it in "tuh," }
+            'A' -> hasOnlyFlagChars(token, "ntrs,c")
+            'K' -> hasOnlyFlagChars(token, "tuh,")
             'Q' -> token == "-Qr"
-            'M' -> token.length > 2 && token.drop(2).all { it in "hdr," }
+            'M' -> hasOnlyFlagChars(token, "hdr,")
             'l' -> token.startsWith("-l:")
             'a', 'd', 'e', 'f', 'm', 'o', 'p', 'q', 'r', 's', 't', 'O', 'R' ->
-                token.length == 2 || token.length > 2 && token.drop(2).all(::isAttachedValueChar)
+                hasValidAttachedValue(token)
             else -> false
         }
     }
+
+    private fun hasValidAttachedValue(token: String): Boolean =
+        token.length == 2 || token.length > 2 && token.drop(2).all(::isAttachedValueChar)
+
+    private fun hasOnlyFlagChars(token: String, allowed: String): Boolean =
+        token.length > 2 && token.drop(2).all { it in allowed }
 
     private fun isLongOptionToken(token: String): Boolean {
         val rawName = token.substringBefore('=')

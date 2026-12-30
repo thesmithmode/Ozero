@@ -18,6 +18,36 @@ internal object ByeDpiUiArgsBuilder {
         if (settings.maxConnections > 0) args.add("-c${settings.maxConnections}")
         if (settings.bufferSize > 0) args.add("-b${settings.bufferSize}")
 
+        addProtocolArgs(settings, args)
+
+        if (settings.defaultTtl > 0) args.add("-g${settings.defaultTtl}")
+        if (settings.noDomain) args.add("-N")
+
+        addDesyncArgs(settings, args)
+
+        addHttpModificationArgs(settings, args)
+
+        if (settings.tlsRecordSplit && settings.tlsRecordSplitPosition != 0) {
+            val tls = settings.tlsRecordSplitPosition.toString() +
+                if (settings.tlsRecordSplitAtSni) "+s" else ""
+            args.add("-r$tls")
+        }
+
+        if (settings.tcpFastOpen) args.add("-F")
+        if (settings.dropSack) args.add("-Y")
+
+        args.add("-An")
+
+        if (settings.desyncUdp) {
+            args.add("-Ku")
+            if (settings.udpFakeCount > 0) args.add("-a${settings.udpFakeCount}")
+            args.add("-An")
+        }
+
+        return args
+    }
+
+    private fun addProtocolArgs(settings: ByeDpiUiSettings, args: MutableList<String>) {
         val protocols = buildString {
             if (settings.desyncHttps) append("t")
             if (settings.desyncHttp) {
@@ -27,9 +57,9 @@ internal object ByeDpiUiArgsBuilder {
         }
         if (protocols.isNotEmpty()) args.add("-K$protocols")
 
-        if (settings.defaultTtl > 0) args.add("-g${settings.defaultTtl}")
-        if (settings.noDomain) args.add("-N")
+    }
 
+    private fun addDesyncArgs(settings: ByeDpiUiSettings, args: MutableList<String>) {
         if (settings.splitPosition != 0) {
             val pos = settings.splitPosition.toString() + if (settings.splitAtHost) "+h" else ""
             val option = when (settings.desyncMethod) {
@@ -55,6 +85,9 @@ internal object ByeDpiUiArgsBuilder {
             args.add("-e${ch.code.toByte().toInt()}")
         }
 
+    }
+
+    private fun addHttpModificationArgs(settings: ByeDpiUiSettings, args: MutableList<String>) {
         val modFlags = buildString {
             if (settings.hostMixedCase) append("h")
             if (settings.domainMixedCase) {
@@ -68,24 +101,6 @@ internal object ByeDpiUiArgsBuilder {
         }
         if (modFlags.isNotEmpty()) args.add("-M$modFlags")
 
-        if (settings.tlsRecordSplit && settings.tlsRecordSplitPosition != 0) {
-            val tls = settings.tlsRecordSplitPosition.toString() +
-                if (settings.tlsRecordSplitAtSni) "+s" else ""
-            args.add("-r$tls")
-        }
-
-        if (settings.tcpFastOpen) args.add("-F")
-        if (settings.dropSack) args.add("-Y")
-
-        args.add("-An")
-
-        if (settings.desyncUdp) {
-            args.add("-Ku")
-            if (settings.udpFakeCount > 0) args.add("-a${settings.udpFakeCount}")
-            args.add("-An")
-        }
-
-        return args
     }
 
     private fun isValidFakeSni(value: String): Boolean {

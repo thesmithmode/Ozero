@@ -102,33 +102,7 @@ class ByeDpiEngine(
             return StartResult.Failure(reason = "ByeDPI args are too long")
         }
         Log.i(TAG, "start socksPort=$resolvedPort argsLength=${resolvedConfig.args.length}")
-        val oldJob = proxyJobRef.getAndSet(null)
-        val hadKnownWedge = nativeMayBeWedged.getAndSet(false)
-        var rotateBeforeLaunch = hadKnownWedge
-        if (oldJob != null) {
-            if (oldJob.isActive) {
-                PersistentLoggers.warn(TAG, "start: предыдущий прокси ещё активен — останавливаю")
-                runCatching { proxy.stopProxy() }
-                    .onFailure { PersistentLoggers.warn(TAG, "oldProxy jniStopProxy: ${it.message}") }
-                withTimeoutOrNull(STOP_GRACE_MS) { oldJob.join() }
-            }
-            runCatching { proxy.forceClose() }
-                .onFailure { PersistentLoggers.warn(TAG, "oldProxy jniForceClose: ${it.message}") }
-            if (oldJob.isActive) {
-                withTimeoutOrNull(STOP_GRACE_MS) { oldJob.join() }
-                if (oldJob.isActive) {
-                    rotateBeforeLaunch = true
-                    oldJob.cancel()
-                }
-            }
-            PersistentLoggers.debug(TAG, "start: barrier pre-drain oldJob.isActive=${oldJob.isActive}")
-        }
-
-        if (rotateBeforeLaunch) {
-            rotateProxyLane("start: previous proxy lane wedged")
-        } else if (oldJob != null) {
-            drainOrRotateProxyLane()
-        }
+        prepareProxyLane()
         if (!portFreeChecker(resolvedPort)) {
             PersistentLoggers.error(TAG, "byedpi socks port $resolvedPort already occupied")
             return StartResult.Failure(reason = "byedpi socks port $resolvedPort already occupied")
@@ -175,6 +149,36 @@ class ByeDpiEngine(
             }
             proxyJobRef.compareAndSet(proxyJob, null)
             StartResult.Failure(reason = "byedpi не открыл socks порт $resolvedPort")
+        }
+    }
+
+    private suspend fun prepareProxyLane() {
+        val oldJob = proxyJobRef.getAndSet(null)
+        val hadKnownWedge = nativeMayBeWedged.getAndSet(false)
+        var rotateBeforeLaunch = hadKnownWedge
+        if (oldJob != null) {
+            if (oldJob.isActive) {
+                PersistentLoggers.warn(TAG, "start: предыдущий прокси ещё активен — останавливаю")
+                runCatching { proxy.stopProxy() }
+                    .onFailure { PersistentLoggers.warn(TAG, "oldProxy jniStopProxy: ${it.message}") }
+                withTimeoutOrNull(STOP_GRACE_MS) { oldJob.join() }
+            }
+            runCatching { proxy.forceClose() }
+                .onFailure { PersistentLoggers.warn(TAG, "oldProxy jniForceClose: ${it.message}") }
+            if (oldJob.isActive) {
+                withTimeoutOrNull(STOP_GRACE_MS) { oldJob.join() }
+                if (oldJob.isActive) {
+                    rotateBeforeLaunch = true
+                    oldJob.cancel()
+                }
+            }
+            PersistentLoggers.debug(TAG, "start: barrier pre-drain oldJob.isActive=${oldJob.isActive}")
+        }
+
+        if (rotateBeforeLaunch) {
+            rotateProxyLane("start: previous proxy lane wedged")
+        } else if (oldJob != null) {
+            drainOrRotateProxyLane()
         }
     }
 

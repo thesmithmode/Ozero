@@ -9,6 +9,23 @@ import kotlin.test.assertTrue
 class ByeDpiUiArgsBuilderTest {
 
     @Test
+    fun `all enabled fake and udp options retain their argument order`() {
+        val settings = ByeDpiUiSettings.DEFAULT.copy(
+            maxConnections = 12, bufferSize = 34, desyncHttps = true, desyncHttp = true,
+            defaultTtl = 5, noDomain = true, desyncMethod = DesyncMethod.FAKE,
+            splitPosition = 7, splitAtHost = true, fakeTtl = 8, fakeSni = " example.com ",
+            fakeOffset = -2, hostMixedCase = true, domainMixedCase = true, hostRemoveSpaces = true,
+            tlsRecordSplit = true, tlsRecordSplitPosition = 9, tlsRecordSplitAtSni = true,
+            tcpFastOpen = true, dropSack = true, desyncUdp = true, udpFakeCount = 3,
+        )
+        assertEquals(
+            listOf("-c12", "-b34", "-Kt,h", "-g5", "-N", "-f7+h", "-t8", "-nexample.com", "-O-2",
+                "-Mh,d,r", "-r9+s", "-F", "-Y", "-An", "-Ku", "-a3", "-An"),
+            ByeDpiUiArgsBuilder.buildArgsOnly(settings),
+        )
+    }
+
+    @Test
     fun `defaults дают TCP OOB strategy без UDP секции`() {
         val args = ByeDpiUiArgsBuilder.build(ByeDpiUiSettings.DEFAULT, socksPort = 1080).toList()
 
