@@ -33,7 +33,18 @@ ICON_HASH = re.compile(
 THREAD_STATE = re.compile(r'^\s*java\.lang\.Thread\.State: (NEW|RUNNABLE|BLOCKED|WAITING|TIMED_WAITING|TERMINATED)(?:\s.*)?$')
 THREAD_FRAME = re.compile(
     r'^\s*at ((?:ru\.ozero|java|javax|kotlin|kotlinx|androidx|org\.jetbrains\.skia)'
-    r'(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+)\((?:[A-Za-z_$][A-Za-z0-9_.$-]*(?::[0-9]+)?|Native Method|Unknown Source)\)$'
+    r'(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+)\(([A-Za-z_$][A-Za-z0-9_.$-]*(?::[0-9]+)?|Native Method|Unknown Source)\)$'
+)
+TEST_LOCATION_METHOD = re.compile(
+    r'ru\.ozero\.desktop\.MainIsolatedPolicyTest\.'
+    r'(?:Auto_waits_for_Linux_route_evidence_and_never_starts_a_second_metadata_request'
+    r'(?:\$lambda\$[0-9]{1,6})*|finishLinuxAutoProbe)'
+)
+TEST_LOCATION_SOURCE = re.compile(r'MainIsolatedPolicyTest\.kt:([1-9][0-9]{0,5}|1000000)')
+BACKTICK_METHOD = 'Auto waits for Linux route evidence and never starts a second metadata request'
+BACKTICK_FRAME = re.compile(
+    r'^\s*at ru\.ozero\.desktop\.MainIsolatedPolicyTest\.' + re.escape(BACKTICK_METHOD) +
+    r'(?:\$lambda\$[0-9]{1,6})*\(MainIsolatedPolicyTest\.kt:([1-9][0-9]{0,5}|1000000)\)$'
 )
 
 
@@ -42,8 +53,12 @@ def safe_thread_dump(raw):
     for line in raw.splitlines()[:20000]:
         if match := THREAD_STATE.fullmatch(line):
             lines.append(f'Thread state: {match[1]}')
+        elif match := BACKTICK_FRAME.fullmatch(line):
+            lines.append(f'    at ru.ozero.desktop.MainIsolatedPolicyTest.{BACKTICK_METHOD.replace(" ", "_")}:{match[1]}')
         elif match := THREAD_FRAME.fullmatch(line):
-            lines.append(f'    at {match[1]}')
+            source = TEST_LOCATION_SOURCE.fullmatch(match[2]) if TEST_LOCATION_METHOD.fullmatch(match[1]) else None
+            location = f':{source[1]}' if source else ''
+            lines.append(f'    at {match[1]}{location}')
     return '\n'.join(lines) + ('\n' if lines else '')
 
 

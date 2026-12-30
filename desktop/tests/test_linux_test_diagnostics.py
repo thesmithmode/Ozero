@@ -119,6 +119,42 @@ class LinuxThreadDiagnosticsTest(unittest.TestCase):
         raw = 'java.lang.Thread.State: RUNNABLE\n  at java.lang.Thread.run(Bad/secret:3)\n'
         self.assertEqual('Thread state: RUNNABLE\n', diagnostics.safe_thread_dump(raw))
 
+    def test_thread_dump_preserves_only_allowlisted_test_locations(self):
+        owner = 'ru.ozero.desktop.MainIsolatedPolicyTest.'
+        method = 'Auto_waits_for_Linux_route_evidence_and_never_starts_a_second_metadata_request'
+        raw = (f'  at {owner}{method}$lambda$41$lambda$40(MainIsolatedPolicyTest.kt:314)\n'
+               f'  at {owner}finishLinuxAutoProbe(MainIsolatedPolicyTest.kt:354)\n'
+               f'  at {owner}{method}(MainIsolatedPolicyTest.kt:327)\n')
+        self.assertEqual(
+            f'    at {owner}{method}$lambda$41$lambda$40:314\n'
+            f'    at {owner}finishLinuxAutoProbe:354\n'
+            f'    at {owner}{method}:327\n', diagnostics.safe_thread_dump(raw))
+
+    def test_thread_dump_rejects_untrusted_test_locations(self):
+        owner = 'ru.ozero.desktop.MainIsolatedPolicyTest.'
+        method = 'Auto_waits_for_Linux_route_evidence_and_never_starts_a_second_metadata_request'
+        raw = (f'  at {owner}other(MainIsolatedPolicyTest.kt:999)\n'
+               f'  at {owner}{method}$secret(MainIsolatedPolicyTest.kt:888)\n'
+               f'  at {owner}{method}(Secret.kt:777)\n'
+               f'  at {owner}{method}(MainIsolatedPolicyTest.kt:0)\n'
+               f'  at {owner}{method}(MainIsolatedPolicyTest.kt:1000001)\n'
+               f'  at {owner}{method}(/private/MainIsolatedPolicyTest.kt:666)\n'
+               f'  at {owner}{method}(Unknown Source)\n')
+        result = diagnostics.safe_thread_dump(raw)
+        for value in (':999', ':888', ':777', ':0', ':1000001', ':666', '/private', 'Secret.kt'):
+            self.assertNotIn(value, result)
+        self.assertIn(f'    at {owner}{method}\n', result)
+
+    def test_thread_dump_accepts_exact_backtick_method_name_only(self):
+        owner = 'ru.ozero.desktop.MainIsolatedPolicyTest.'
+        method = 'Auto waits for Linux route evidence and never starts a second metadata request'
+        raw = (f'  at {owner}{method}(MainIsolatedPolicyTest.kt:314)\n'
+               f'  at {owner}{method} secret(MainIsolatedPolicyTest.kt:999)\n')
+        self.assertEqual(
+            f'    at {owner}Auto_waits_for_Linux_route_evidence_and_never_starts_a_second_metadata_request:314\n',
+            diagnostics.safe_thread_dump(raw),
+        )
+
     def test_capture_never_emits_worker_arguments_or_exception_details(self):
         listing = '11 worker.org.gradle.process.internal.worker.GradleWorkerMain Gradle Test Executor 1 /private/secret'
         dump = 'java.lang.Thread.State: WAITING\n  at java.lang.Thread.run(Thread.java:10)\n'
