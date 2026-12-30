@@ -235,38 +235,48 @@ internal class WindowsNetworkLeaseService(
             current = Lease(leaseId, caller, plan, resource)
             resource = null
         } catch (failure: Throwable) {
-            val retainedCleanup = (failure as? RouteConfigurationException)?.pendingCleanup
-            if (retainedCleanup != null) {
-                current = Lease(leaseId, caller, plan, retainedCleanup, ready = false)
-                try {
-                    checkNotNull(current).closeResource()
-                    journal.clear(leaseId)
-                    current = null
-                } catch (cleanupFailure: Throwable) {
-                    failure.addSuppressed(cleanupFailure)
-                }
-            } else if (resource == null && failure is RouteConfigurationException) {
-                // The route configurator throws without a pending cleanup only after its own rollback completed.
-                try {
-                    journal.clear(leaseId)
-                } catch (journalFailure: Throwable) {
-                    failure.addSuppressed(journalFailure)
-                }
-            }
-            if (resource != null) {
-                val failedStartLease = Lease(leaseId, caller, plan, resource)
-                current = failedStartLease
-                try {
-                    failedStartLease.closeResource()
-                    journal.clear(leaseId)
-                    current = null
-                } catch (cleanupFailure: Throwable) {
-                    failure.addSuppressed(cleanupFailure)
-                }
-            }
+            cleanupFailedRouteStart(caller, leaseId, plan, resource, failure)
             throw failure
         } finally {
             mutationInProgress = false
+        }
+    }
+
+    private fun cleanupFailedRouteStart(
+        caller: WindowsPipeCaller,
+        leaseId: UUID,
+        plan: RoutePlan,
+        resource: AutoCloseable?,
+        failure: Throwable,
+    ) {
+        val retainedCleanup = (failure as? RouteConfigurationException)?.pendingCleanup
+        if (retainedCleanup != null) {
+            current = Lease(leaseId, caller, plan, retainedCleanup, ready = false)
+            try {
+                checkNotNull(current).closeResource()
+                journal.clear(leaseId)
+                current = null
+            } catch (cleanupFailure: Throwable) {
+                failure.addSuppressed(cleanupFailure)
+            }
+        } else if (resource == null && failure is RouteConfigurationException) {
+            // The route configurator throws without a pending cleanup only after its own rollback completed.
+            try {
+                journal.clear(leaseId)
+            } catch (journalFailure: Throwable) {
+                failure.addSuppressed(journalFailure)
+            }
+        }
+        if (resource != null) {
+            val failedStartLease = Lease(leaseId, caller, plan, resource)
+            current = failedStartLease
+            try {
+                failedStartLease.closeResource()
+                journal.clear(leaseId)
+                current = null
+            } catch (cleanupFailure: Throwable) {
+                failure.addSuppressed(cleanupFailure)
+            }
         }
     }
 

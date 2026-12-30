@@ -442,17 +442,14 @@ class WintunTunnelProvider(
             value
         }
         val groups = normalized.split(':').filter(String::isNotEmpty)
-        val hasInvalidGroup = groups.any { group ->
-            group.length > 4 ||
-                group.any { character ->
-                    character !in '0'..'9' && character.lowercaseChar() !in 'a'..'f'
-                }
-        }
-        if (hasInvalidGroup) {
-            return false
-        }
+        if (groups.any(::isInvalidIpv6Group)) return false
         return if (compression >= 0) groups.size < 8 else groups.size == 8
     }
+
+    private fun isInvalidIpv6Group(group: String): Boolean =
+        group.length > 4 || group.any { character ->
+            character !in '0'..'9' && character.lowercaseChar() !in 'a'..'f'
+        }
 }
 
 internal fun configureWindowsTunnel(

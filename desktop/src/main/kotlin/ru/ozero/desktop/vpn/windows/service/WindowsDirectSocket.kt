@@ -106,8 +106,7 @@ internal class WindowsDirectSocket private constructor(
                 ensureRunning()
                 val count = api.recv(handle, readBuffer, limit, 0)
                 if (count > 0) {
-                    if (count > limit) throw IOException("Direct socket receive exceeded buffer")
-                    readBuffer.read(0, buffer, offset, count)
+                    copyReceived(buffer, offset, count, limit)
                     result = count
                     complete = true
                 } else if (count == 0) {
@@ -122,6 +121,11 @@ internal class WindowsDirectSocket private constructor(
         } finally {
             endOperation()
         }
+    }
+
+    private fun copyReceived(buffer: ByteArray, offset: Int, count: Int, limit: Int) {
+        if (count > limit) throw IOException("Direct socket receive exceeded buffer")
+        readBuffer.read(0, buffer, offset, count)
     }
 
     override fun write(buffer: ByteArray, offset: Int, length: Int) {
