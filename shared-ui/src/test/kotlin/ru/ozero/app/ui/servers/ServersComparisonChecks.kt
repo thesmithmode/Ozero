@@ -35,6 +35,11 @@ internal fun checkEmptyServersText(viewport: SemanticsNodeInteraction, text: Sem
             "fontFamily=${style.fontFamily} letterSpacing=${style.letterSpacing} lineHeight=${style.lineHeight} " +
             "lines=$lines",
     )
+    val glyphBounds = layout.layoutInput.text.text.indices.map { offset ->
+        val glyph = layout.getBoundingBox(offset)
+        "$offset:${glyph.left}..${glyph.right}"
+    }
+    println("servers-empty glyph-bounds=$glyphBounds")
     assertEquals(360f, bounds.width)
     assertEquals(1f, density.density)
     assertEquals(1f, density.fontScale)

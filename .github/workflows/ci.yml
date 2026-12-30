@@ -603,6 +603,22 @@ jobs:
         if: always()
         run: |
           python3 -m pip install --quiet defusedxml
+          python3 - <<'PY'
+          from pathlib import Path
+          import defusedxml.ElementTree as ET
+          from defusedxml.common import DefusedXmlException
+
+          report = Path("app/build/test-results/testDebugUnitTest/TEST-ru.ozero.app.ui.servers.ServersComparisonScreenshotTest.xml")
+          if report.is_file():
+              try:
+                  root = ET.parse(report).getroot()
+                  for output in root.iter("system-out"):
+                      for line in (output.text or "").splitlines():
+                          if line.startswith(("servers-empty ", "Roboto diagnostic:")):
+                              print(line)
+              except (ET.ParseError, DefusedXmlException, OSError):
+                  print("servers-empty diagnostic: JUnit report unavailable")
+          PY
           python3 scripts/verify-junit-nonzero.py app
 
       - name: Upload test reports

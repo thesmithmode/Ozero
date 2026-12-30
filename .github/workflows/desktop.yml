@@ -368,6 +368,11 @@ jobs:
                   root = ET.parse(report).getroot()
               except (ET.ParseError, OSError):
                   continue
+              if report.name == "TEST-ru.ozero.desktop.settings.ServersComparisonScreenshotTest.xml":
+                  for output in root.iter("system-out"):
+                      for line in (output.text or "").splitlines():
+                          if line.startswith("servers-empty "):
+                              print(line)
               for case in root.iter("testcase"):
                   for result in (case.find("failure"), case.find("error")):
                       if result is not None:
