@@ -9,25 +9,25 @@ import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
+private val validRealityPublicKey = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"
+
+private fun makeBean(
+    uuid: String = "12345678-1234-1234-1234-123456789abc",
+    host: String = "proxy.example.com",
+    port: Int = 443,
+    flow: String = "",
+    type: String = "tcp",
+    security: String = "none",
+) = VLESSBean().apply {
+    this.uuid = uuid
+    this.serverAddress = host
+    this.serverPort = port
+    this.flow = flow
+    this.type = type
+    this.security = security
+}
+
 class ConfigBuilderVLESSTest {
-    private val validRealityPublicKey = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"
-
-    private fun makeBean(
-        uuid: String = "12345678-1234-1234-1234-123456789abc",
-        host: String = "proxy.example.com",
-        port: Int = 443,
-        flow: String = "",
-        type: String = "tcp",
-        security: String = "none",
-    ) = VLESSBean().apply {
-        this.uuid = uuid
-        this.serverAddress = host
-        this.serverPort = port
-        this.flow = flow
-        this.type = type
-        this.security = security
-    }
-
     @Test
     fun `should produce valid JSON structure for basic VLESS bean`() {
         val json = ConfigBuilder.buildSingboxConfig(makeBean())
@@ -168,41 +168,66 @@ class ConfigBuilderVLESSTest {
     }
 
     @Test
-    fun `should not include tls block when security is none`() {
-        val json = ConfigBuilder.buildSingboxConfig(makeBean(security = "none"))
+    fun `should produce config smaller than 10KB`() {
+        val json = ConfigBuilder.buildSingboxConfig(makeBean())
 
-        assertFalse(json.contains("\"tls\""), "No tls block for security=none")
+        val sizeBytes = json.toByteArray(Charsets.UTF_8).size
+        assertTrue(
+            sizeBytes < 10_240,
+            "VLESS config must be < 10KB for inline AIDL binder, got ${sizeBytes}B",
+        )
     }
 
     @Test
-    fun `should include tls block when security is tls`() {
-        val bean = makeBean(security = "tls").apply {
-            sni = "proxy.example.com"
+    fun `should fail for unsupported bean type`() {
+        val unsupportedBean = object : ru.ozero.singboxfmt.AbstractBean() {}
+
+        val result = runCatching { ConfigBuilder.buildSingboxConfig(unsupportedBean) }
+        assertTrue(result.isFailure, "buildSingboxConfig must throw for unknown bean types")
+    }
+
+    @Test
+    fun `should include http transport block for http type`() {
+        val bean = makeBean(type = "http").apply {
+            host = "http.example.com"
+            path = "/api"
         }
         val json = ConfigBuilder.buildSingboxConfig(bean)
 
-        assertContains(json, "\"tls\":")
-        assertContains(json, "\"enabled\":true")
-        assertContains(json, "proxy.example.com")
+        assertContains(json, "\"transport\":")
+        assertContains(json, "\"type\":\"http\"")
+        assertContains(json, "/api")
     }
 
     @Test
-    fun `should include reality block when security is reality`() {
-        val bean = makeBean(security = "reality").apply {
-            sni = "reality.example.com"
+    fun `should produce config smaller than 10KB with all optional fields populated`() {
+        val bean = VLESSBean().apply {
+            uuid = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+            serverAddress = "full.example.com"
+            serverPort = 8443
+            flow = "xtls-rprx-vision"
+            type = "ws"
+            security = "tls"
+            sni = "full.example.com"
+            alpn = "h2,http/1.1"
+            utlsFingerprint = "chrome"
+            host = "full.example.com"
+            path = "/websocket"
+            grpcServiceName = "grpcService"
             realityPublicKey = validRealityPublicKey
-            realityShortId = "ab12"
-            realityFingerprint = "chrome"
+            realityShortId = "deadbeef"
+            realityFingerprint = "safari"
+            name = "full-server"
+            encryption = "none"
         }
         val json = ConfigBuilder.buildSingboxConfig(bean)
 
-        assertContains(json, "\"reality\":")
-        assertContains(json, "\"enabled\":true")
-        assertContains(json, validRealityPublicKey)
-        assertContains(json, "ab12")
-        assertContains(json, "chrome")
+        val sizeBytes = json.toByteArray(Charsets.UTF_8).size
+        assertTrue(sizeBytes < 10_240, "Full VLESS config must be < 10KB, got ${sizeBytes}B")
     }
+}
 
+class ConfigBuilderVLESSTransportTest {
     @Test
     fun `should include WebSocket transport for ws type`() {
         val bean = makeBean(type = "ws").apply {
@@ -244,6 +269,114 @@ class ConfigBuilderVLESSTest {
             json.contains("\"early_data_header_name\":1"),
             "sing-box expects early_data_header_name to be a JSON string",
         )
+    }
+
+    @Test
+    fun `should escape special JSON characters in server address`() {
+        val bean = makeBean(host = "server\"with\\special.com")
+        val json = ConfigBuilder.buildSingboxConfig(bean)
+
+        assertContains(json, "server\\\"with\\\\special.com")
+    }
+
+    @Test
+    fun `should reject splithttp transport as unsupported`() {
+        val bean = makeBean(type = "splithttp").apply {
+            host = "splithttp.example.com"
+            path = "/stream"
+        }
+        assertFalse(ConfigBuilder.isSupportedBean(bean), "splithttp not supported by libbox")
+        val result = runCatching { ConfigBuilder.buildSingboxConfig(bean) }
+        assertTrue(result.isFailure, "buildSingboxConfig must throw for splithttp")
+    }
+
+    @Test
+    fun `auto config should filter out unsupported splithttp beans`() {
+        val supported = makeBean(type = "tcp")
+        val unsupported = makeBean(type = "splithttp").apply {
+            host = "splithttp.example.com"
+        }
+        val json = ConfigBuilder.buildSingboxAutoConfig(listOf(supported, unsupported))
+        assertFalse(json.contains("splithttp"), "splithttp beans must be filtered out")
+        assertContains(json, "\"type\":\"vless\"")
+    }
+
+    @Test
+    fun `should include alpn array in tls block when alpn set`() {
+        val bean = makeBean(security = "tls").apply {
+            sni = "alpn.example.com"
+            alpn = "h2,http/1.1"
+        }
+        val json = ConfigBuilder.buildSingboxConfig(bean)
+
+        assertContains(json, "\"alpn\"")
+        assertContains(json, "h2")
+        assertContains(json, "http/1.1")
+    }
+
+    @Test
+    fun `should include both transport and tls blocks for ws with tls security`() {
+        val bean = makeBean(type = "ws", security = "tls").apply {
+            host = "wstls.example.com"
+            path = "/wss"
+            sni = "wstls.example.com"
+        }
+        val json = ConfigBuilder.buildSingboxConfig(bean)
+
+        assertContains(json, "\"tls\":")
+        assertContains(json, "\"transport\":")
+        assertContains(json, "\"type\":\"ws\"")
+    }
+
+    @Test
+    fun `should include both transport and tls blocks for grpc with tls security`() {
+        val bean = makeBean(type = "grpc", security = "tls").apply {
+            grpcServiceName = "secureService"
+            sni = "grpctls.example.com"
+        }
+        val json = ConfigBuilder.buildSingboxConfig(bean)
+
+        assertContains(json, "\"tls\":")
+        assertContains(json, "\"type\":\"grpc\"")
+        assertContains(json, "secureService")
+    }
+}
+
+class ConfigBuilderVLESSTlsTest {
+    @Test
+    fun `should not include tls block when security is none`() {
+        val json = ConfigBuilder.buildSingboxConfig(makeBean(security = "none"))
+
+        assertFalse(json.contains("\"tls\""), "No tls block for security=none")
+    }
+
+    @Test
+    fun `should include tls block when security is tls`() {
+        val bean = makeBean(security = "tls").apply {
+            sni = "proxy.example.com"
+        }
+        val json = ConfigBuilder.buildSingboxConfig(bean)
+
+        assertContains(json, "\"tls\":")
+        assertContains(json, "\"enabled\":true")
+        assertContains(json, "proxy.example.com")
+    }
+
+    @Test
+    fun `should include reality block when security is reality`() {
+        val bean = makeBean(security = "reality").apply {
+            sni = "reality.example.com"
+            realityPublicKey = validRealityPublicKey
+            realityShortId = "ab12"
+            realityFingerprint = "chrome"
+        }
+        val json = ConfigBuilder.buildSingboxConfig(bean)
+
+        assertContains(json, "\"reality\":")
+        assertContains(json, "\"enabled\":true")
+        assertContains(json, validRealityPublicKey)
+        assertContains(json, "ab12")
+        assertContains(json, "chrome")
     }
 
     @Test
@@ -341,81 +474,6 @@ class ConfigBuilderVLESSTest {
     }
 
     @Test
-    fun `should escape special JSON characters in server address`() {
-        val bean = makeBean(host = "server\"with\\special.com")
-        val json = ConfigBuilder.buildSingboxConfig(bean)
-
-        assertContains(json, "server\\\"with\\\\special.com")
-    }
-
-    @Test
-    fun `should produce config smaller than 10KB`() {
-        val json = ConfigBuilder.buildSingboxConfig(makeBean())
-
-        val sizeBytes = json.toByteArray(Charsets.UTF_8).size
-        assertTrue(
-            sizeBytes < 10_240,
-            "VLESS config must be < 10KB for inline AIDL binder, got ${sizeBytes}B",
-        )
-    }
-
-    @Test
-    fun `should fail for unsupported bean type`() {
-        val unsupportedBean = object : ru.ozero.singboxfmt.AbstractBean() {}
-
-        val result = runCatching { ConfigBuilder.buildSingboxConfig(unsupportedBean) }
-        assertTrue(result.isFailure, "buildSingboxConfig must throw for unknown bean types")
-    }
-
-    @Test
-    fun `should include http transport block for http type`() {
-        val bean = makeBean(type = "http").apply {
-            host = "http.example.com"
-            path = "/api"
-        }
-        val json = ConfigBuilder.buildSingboxConfig(bean)
-
-        assertContains(json, "\"transport\":")
-        assertContains(json, "\"type\":\"http\"")
-        assertContains(json, "/api")
-    }
-
-    @Test
-    fun `should reject splithttp transport as unsupported`() {
-        val bean = makeBean(type = "splithttp").apply {
-            host = "splithttp.example.com"
-            path = "/stream"
-        }
-        assertFalse(ConfigBuilder.isSupportedBean(bean), "splithttp not supported by libbox")
-        val result = runCatching { ConfigBuilder.buildSingboxConfig(bean) }
-        assertTrue(result.isFailure, "buildSingboxConfig must throw for splithttp")
-    }
-
-    @Test
-    fun `auto config should filter out unsupported splithttp beans`() {
-        val supported = makeBean(type = "tcp")
-        val unsupported = makeBean(type = "splithttp").apply {
-            host = "splithttp.example.com"
-        }
-        val json = ConfigBuilder.buildSingboxAutoConfig(listOf(supported, unsupported))
-        assertFalse(json.contains("splithttp"), "splithttp beans must be filtered out")
-        assertContains(json, "\"type\":\"vless\"")
-    }
-
-    @Test
-    fun `should include alpn array in tls block when alpn set`() {
-        val bean = makeBean(security = "tls").apply {
-            sni = "alpn.example.com"
-            alpn = "h2,http/1.1"
-        }
-        val json = ConfigBuilder.buildSingboxConfig(bean)
-
-        assertContains(json, "\"alpn\"")
-        assertContains(json, "h2")
-        assertContains(json, "http/1.1")
-    }
-
-    @Test
     fun `should include utls fingerprint in tls block when set`() {
         val bean = makeBean(security = "tls").apply {
             sni = "fp.example.com"
@@ -439,59 +497,5 @@ class ConfigBuilderVLESSTest {
         assertContains(json, "\"reality\":")
         assertContains(json, "xtls-rprx-vision")
         assertContains(json, validRealityPublicKey)
-    }
-
-    @Test
-    fun `should include both transport and tls blocks for ws with tls security`() {
-        val bean = makeBean(type = "ws", security = "tls").apply {
-            host = "wstls.example.com"
-            path = "/wss"
-            sni = "wstls.example.com"
-        }
-        val json = ConfigBuilder.buildSingboxConfig(bean)
-
-        assertContains(json, "\"tls\":")
-        assertContains(json, "\"transport\":")
-        assertContains(json, "\"type\":\"ws\"")
-    }
-
-    @Test
-    fun `should include both transport and tls blocks for grpc with tls security`() {
-        val bean = makeBean(type = "grpc", security = "tls").apply {
-            grpcServiceName = "secureService"
-            sni = "grpctls.example.com"
-        }
-        val json = ConfigBuilder.buildSingboxConfig(bean)
-
-        assertContains(json, "\"tls\":")
-        assertContains(json, "\"type\":\"grpc\"")
-        assertContains(json, "secureService")
-    }
-
-    @Test
-    fun `should produce config smaller than 10KB with all optional fields populated`() {
-        val bean = VLESSBean().apply {
-            uuid = "ffffffff-ffff-ffff-ffff-ffffffffffff"
-            serverAddress = "full.example.com"
-            serverPort = 8443
-            flow = "xtls-rprx-vision"
-            type = "ws"
-            security = "tls"
-            sni = "full.example.com"
-            alpn = "h2,http/1.1"
-            utlsFingerprint = "chrome"
-            host = "full.example.com"
-            path = "/websocket"
-            grpcServiceName = "grpcService"
-            realityPublicKey = validRealityPublicKey
-            realityShortId = "deadbeef"
-            realityFingerprint = "safari"
-            name = "full-server"
-            encryption = "none"
-        }
-        val json = ConfigBuilder.buildSingboxConfig(bean)
-
-        val sizeBytes = json.toByteArray(Charsets.UTF_8).size
-        assertTrue(sizeBytes < 10_240, "Full VLESS config must be < 10KB, got ${sizeBytes}B")
     }
 }

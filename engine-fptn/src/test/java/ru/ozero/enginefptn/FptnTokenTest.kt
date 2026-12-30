@@ -6,9 +6,11 @@ import io.mockk.mockkStatic
 import io.mockk.mockkConstructor
 import io.mockk.unmockkConstructor
 import io.mockk.unmockkStatic
-import org.junit.jupiter.api.AfterEach
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.AfterEachCallback
+import org.junit.jupiter.api.extension.BeforeEachCallback
+import org.junit.jupiter.api.extension.ExtendWith
+import org.junit.jupiter.api.extension.ExtensionContext
 import java.io.ByteArrayInputStream
 import kotlin.math.min
 import kotlin.test.assertContentEquals
@@ -18,21 +20,21 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class FptnTokenTest {
-
-    @BeforeEach
-    fun setUp() {
+class FptnBase64Extension : BeforeEachCallback, AfterEachCallback {
+    override fun beforeEach(context: ExtensionContext) {
         mockkStatic(Base64::class)
         every { Base64.decode(any<String>(), any<Int>()) } answers {
             java.util.Base64.getDecoder().decode(firstArg<String>().trim())
         }
     }
 
-    @AfterEach
-    fun tearDown() {
+    override fun afterEach(context: ExtensionContext) {
         unmockkStatic(Base64::class)
     }
+}
 
+@ExtendWith(FptnBase64Extension::class)
+class FptnTokenTest {
     @Test
     fun `should return null for empty string`() {
         assertNull(FptnToken.parse(""))
@@ -166,7 +168,10 @@ class FptnTokenTest {
         assertNotNull(result)
         assertEquals(1, result.version)
     }
+}
 
+@ExtendWith(FptnBase64Extension::class)
+class FptnTokenCountryTest {
     @Test
     fun `should uppercase country code`() {
         val json = """{"username":"u","password":"p",
@@ -250,7 +255,10 @@ class FptnTokenTest {
         assertNotNull(result)
         assertEquals("BR", result.servers.single().countryCode)
     }
+}
 
+@ExtendWith(FptnBase64Extension::class)
+class FptnTokenServerTest {
     @Test
     fun `should return null when server item is missing required host`() {
         val json = """{"username":"u","password":"p",
@@ -296,81 +304,6 @@ class FptnTokenTest {
     @Test
     fun `should return null for fptnb when base64 itself is invalid`() {
         assertNull(FptnToken.parse("fptnb:!!!not-base64!!!"))
-    }
-
-    @Test
-    fun `readBounded returns content when within limit`() {
-        val data = ByteArray(100) { it.toByte() }
-        val result = FptnToken.readBounded(ByteArrayInputStream(data), 1024)
-        assertContentEquals(data, result)
-    }
-
-    @Test
-    fun `readBounded allows payload exactly at limit`() {
-        val data = ByteArray(128) { it.toByte() }
-
-        val result = FptnToken.readBounded(ByteArrayInputStream(data), 128)
-
-        assertContentEquals(data, result)
-    }
-
-    @Test
-    fun `readBounded enforces the cumulative limit across short reads`() {
-        val payload = byteArrayOf(1, 2, 3, 4)
-        fun stream() = object : ByteArrayInputStream(payload) {
-            override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
-                super.read(buffer, offset, min(length, 1))
-        }
-
-        assertContentEquals(payload, FptnToken.readBounded(stream(), payload.size))
-        val failure = assertFailsWith<IllegalStateException> {
-            FptnToken.readBounded(stream(), payload.size - 1)
-        }
-        assertEquals("decompressed payload exceeds 3 bytes", failure.message)
-    }
-
-    @Test
-    fun `readBounded throws when payload exceeds limit`() {
-        val oversized = ByteArray(200) { it.toByte() }
-        assertFailsWith<IllegalStateException> {
-            FptnToken.readBounded(ByteArrayInputStream(oversized), 100)
-        }
-    }
-
-    @Test
-    fun `parse returns null for fptnb with oversized payload via readBounded`() {
-        val oversized = ByteArray(2 * 1024 * 1024 + 1) { 0 }
-        assertFailsWith<IllegalStateException> {
-            FptnToken.readBounded(ByteArrayInputStream(oversized), 1 * 1024 * 1024)
-        }
-    }
-
-    @Test
-    fun `sentinel brotli decompression имеет hard size limit против OOM DoS`() {
-        val sourceFile = locateFptnTokenSource()
-        val source = sourceFile.readText(Charsets.UTF_8)
-        assertTrue(
-            source.contains("MAX_DECOMPRESSED_BYTES"),
-            "FptnToken.brotliDecompress должен иметь MAX_DECOMPRESSED_BYTES лимит. " +
-                "Без него malicious fptnb: с brotli expansion 100KB→1GB крашит heap.",
-        )
-        assertTrue(
-            !Regex("""BrotliInputStream\([^)]+\)\.use\s*\{\s*it\.readBytes\(\)\s*\}""").containsMatchIn(source),
-            "FptnToken.brotliDecompress не должен использовать readBytes() — " +
-                "unbounded чтение в heap = OOM DoS. Использовать size-bounded цикл.",
-        )
-    }
-
-    @Test
-    fun `fptnb prefix must be parsed not unconditionally rejected`() {
-        val sourceFile = locateFptnTokenSource()
-        val source = sourceFile.readText(Charsets.UTF_8)
-        assertTrue(
-            !source.contains("""startsWith("fptnb:") -> return null"""),
-            "FptnToken.kt безусловно отвергает fptnb: префикс. " +
-                "User-feedback 2026-05-23: валидные fptnb: токены (brotli-compressed) " +
-                "должны парситься. Регрессия — добавь brotli decompression.",
-        )
     }
 
     @Test
@@ -456,20 +389,98 @@ class FptnTokenTest {
 
         assertEquals(listOf("regular", "alias", "other-port"), result.servers.map { it.name })
     }
+}
 
-    private fun locateFptnTokenSource(): java.io.File {
-        var dir = java.io.File(System.getProperty("user.dir") ?: ".").absoluteFile
-        repeat(5) {
-            val candidate = java.io.File(
-                dir,
-                "engine-fptn/src/main/java/ru/ozero/enginefptn/FptnToken.kt",
-            )
-            if (candidate.isFile) return candidate
-            dir = dir.parentFile ?: return@repeat
-        }
-        error("FptnToken.kt не найден от ${System.getProperty("user.dir")}")
+@ExtendWith(FptnBase64Extension::class)
+class FptnTokenCompressionTest {
+    @Test
+    fun `readBounded returns content when within limit`() {
+        val data = ByteArray(100) { it.toByte() }
+        val result = FptnToken.readBounded(ByteArrayInputStream(data), 1024)
+        assertContentEquals(data, result)
     }
 
-    private fun encode(json: String): String =
-        java.util.Base64.getEncoder().encodeToString(json.toByteArray())
+    @Test
+    fun `readBounded allows payload exactly at limit`() {
+        val data = ByteArray(128) { it.toByte() }
+
+        val result = FptnToken.readBounded(ByteArrayInputStream(data), 128)
+
+        assertContentEquals(data, result)
+    }
+
+    @Test
+    fun `readBounded enforces the cumulative limit across short reads`() {
+        val payload = byteArrayOf(1, 2, 3, 4)
+        fun stream() = object : ByteArrayInputStream(payload) {
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                super.read(buffer, offset, min(length, 1))
+        }
+
+        assertContentEquals(payload, FptnToken.readBounded(stream(), payload.size))
+        val failure = assertFailsWith<IllegalStateException> {
+            FptnToken.readBounded(stream(), payload.size - 1)
+        }
+        assertEquals("decompressed payload exceeds 3 bytes", failure.message)
+    }
+
+    @Test
+    fun `readBounded throws when payload exceeds limit`() {
+        val oversized = ByteArray(200) { it.toByte() }
+        assertFailsWith<IllegalStateException> {
+            FptnToken.readBounded(ByteArrayInputStream(oversized), 100)
+        }
+    }
+
+    @Test
+    fun `parse returns null for fptnb with oversized payload via readBounded`() {
+        val oversized = ByteArray(2 * 1024 * 1024 + 1) { 0 }
+        assertFailsWith<IllegalStateException> {
+            FptnToken.readBounded(ByteArrayInputStream(oversized), 1 * 1024 * 1024)
+        }
+    }
+
+    @Test
+    fun `sentinel brotli decompression имеет hard size limit против OOM DoS`() {
+        val sourceFile = locateFptnTokenSource()
+        val source = sourceFile.readText(Charsets.UTF_8)
+        assertTrue(
+            source.contains("MAX_DECOMPRESSED_BYTES"),
+            "FptnToken.brotliDecompress должен иметь MAX_DECOMPRESSED_BYTES лимит. " +
+                "Без него malicious fptnb: с brotli expansion 100KB→1GB крашит heap.",
+        )
+        assertTrue(
+            !Regex("""BrotliInputStream\([^)]+\)\.use\s*\{\s*it\.readBytes\(\)\s*\}""").containsMatchIn(source),
+            "FptnToken.brotliDecompress не должен использовать readBytes() — " +
+                "unbounded чтение в heap = OOM DoS. Использовать size-bounded цикл.",
+        )
+    }
+
+    @Test
+    fun `fptnb prefix must be parsed not unconditionally rejected`() {
+        val sourceFile = locateFptnTokenSource()
+        val source = sourceFile.readText(Charsets.UTF_8)
+        assertTrue(
+            !source.contains("""startsWith("fptnb:") -> return null"""),
+            "FptnToken.kt безусловно отвергает fptnb: префикс. " +
+                "User-feedback 2026-05-23: валидные fptnb: токены (brotli-compressed) " +
+                "должны парситься. Регрессия — добавь brotli decompression.",
+        )
+    }
 }
+
+private fun locateFptnTokenSource(): java.io.File {
+    var dir = java.io.File(System.getProperty("user.dir") ?: ".").absoluteFile
+    repeat(5) {
+        val candidate = java.io.File(
+            dir,
+            "engine-fptn/src/main/java/ru/ozero/enginefptn/FptnToken.kt",
+        )
+        if (candidate.isFile) return candidate
+        dir = dir.parentFile ?: return@repeat
+    }
+    error("FptnToken.kt не найден от ${System.getProperty("user.dir")}")
+}
+
+private fun encode(json: String): String =
+    java.util.Base64.getEncoder().encodeToString(json.toByteArray())
