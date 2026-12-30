@@ -14,10 +14,7 @@ def digest(stream):
     return result.digest()
 
 
-def add_psiphon_notices(files, directory, prefix):
-    for required in (directory / "LICENSE", directory / "SOURCE.txt"):
-        if required.is_symlink() or not required.is_file():
-            raise RuntimeError(f"Missing Psiphon notice: {required.name}")
+def verify_psiphon_dependencies(directory):
     dependencies = directory / "dependencies"
     if not dependencies.is_dir() or dependencies.is_symlink():
         raise RuntimeError("Missing Psiphon dependency notices")
@@ -29,6 +26,13 @@ def add_psiphon_notices(files, directory, prefix):
             raise RuntimeError("Invalid Psiphon dependency notice")
         if not any(path.name.upper().startswith(("LICENSE", "LICENCE", "COPYING")) for path in module.iterdir()):
             raise RuntimeError("Missing Psiphon dependency license")
+
+
+def add_psiphon_notices(files, directory, prefix):
+    for required in (directory / "LICENSE", directory / "SOURCE.txt"):
+        if required.is_symlink() or not required.is_file():
+            raise RuntimeError(f"Missing Psiphon notice: {required.name}")
+    verify_psiphon_dependencies(directory)
     for path in directory.rglob("*"):
         if path.is_symlink():
             raise RuntimeError("Invalid Psiphon notice link")

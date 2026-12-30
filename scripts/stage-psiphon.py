@@ -170,6 +170,29 @@ def ensure_android_direct_dependencies(modules):
         raise RuntimeError('Android direct build still depends on anet')
 
 
+def build_and_install(target, windows, source, env, notices, tmp):
+    binary = Path(tmp) / ('ozero-psiphon.exe' if windows else 'ozero-psiphon')
+    build = ['go', 'build', '-trimpath', '-o', str(binary)]
+    if target in ('arm64-v8a', 'x86_64'):
+        build.append('-buildmode=pie')
+    command(build + ['./OzeroPsiphon'], source, env=env)
+    if not binary.is_file() or binary.stat().st_size == 0:
+        raise RuntimeError('Missing Psiphon executable')
+    if target in ('linux-x86_64', 'windows-x86_64'):
+        smoke_native(binary)
+    if target in ('arm64-v8a', 'x86_64'):
+        destination = ROOT / 'engine-singbox/build/native' / target / 'libozero_psiphon.so'
+        notice_destination = ROOT / 'engine-singbox/build/psiphon-assets/psiphon'
+    else:
+        notice_destination = ROOT / 'desktop/src/main/resources/native/psiphon' / target
+        destination = notice_destination / binary.name
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    notice_destination.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(notices, notice_destination, dirs_exist_ok=True)
+    shutil.copyfile(binary, destination)
+    destination.chmod(0o755)
+
+
 def stage(target, ndk, source_bundle=None):
     target_env, windows = target_config(target, ndk)
     env = os.environ.copy()
@@ -213,26 +236,7 @@ def stage(target, ndk, source_bundle=None):
         shutil.copyfile(source / 'LICENSE', notices / 'LICENSE')
         copy_notices(dependencies, notices / 'dependencies')
         (notices / 'SOURCE.txt').write_text(f'Psiphon Tunnel Core: {UPSTREAM}\nRevision: {REVISION}\nGo: {GO_VERSION}\nBuild instructions: scripts/stage-psiphon.py in Ozero source.\n', encoding='utf-8')
-        binary = Path(tmp) / ('ozero-psiphon.exe' if windows else 'ozero-psiphon')
-        build = ['go', 'build', '-trimpath', '-o', str(binary)]
-        if target in ('arm64-v8a', 'x86_64'):
-            build.append('-buildmode=pie')
-        command(build + ['./OzeroPsiphon'], source, env=env)
-        if not binary.is_file() or binary.stat().st_size == 0:
-            raise RuntimeError('Missing Psiphon executable')
-        if target in ('linux-x86_64', 'windows-x86_64'):
-            smoke_native(binary)
-        if target in ('arm64-v8a', 'x86_64'):
-            destination = ROOT / 'engine-singbox/build/native' / target / 'libozero_psiphon.so'
-            notice_destination = ROOT / 'engine-singbox/build/psiphon-assets/psiphon'
-        else:
-            notice_destination = ROOT / 'desktop/src/main/resources/native/psiphon' / target
-            destination = notice_destination / binary.name
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        notice_destination.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(notices, notice_destination, dirs_exist_ok=True)
-        shutil.copyfile(binary, destination)
-        destination.chmod(0o755)
+        build_and_install(target, windows, source, env, notices, tmp)
 
 
 if __name__ == '__main__':

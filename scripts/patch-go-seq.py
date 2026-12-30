@@ -13,6 +13,14 @@ runtime is pre-loaded.
 import sys
 import zipfile
 
+def patch_class(data):
+    bdata = bytearray(data)
+    for i in range(len(bdata) - 5):
+        if bdata[i] == 0x12 and bdata[i + 2] == 0xB8 and bdata[i + 1] == 0x5C:
+            bdata[i:i + 5] = b"\x00" * 5
+            return bytes(bdata), True
+    return bytes(bdata), False
+
 def patch(jar_path):
     patched = False
     entries = {}
@@ -20,15 +28,8 @@ def patch(jar_path):
         for item in zin.infolist():
             data = zin.read(item.filename)
             if item.filename == "go/Seq.class":
-                bdata = bytearray(data)
-                for i in range(len(bdata) - 5):
-                    if bdata[i] == 0x12 and bdata[i + 2] == 0xB8:
-                        cp_idx = bdata[i + 1]
-                        if cp_idx == 0x5C:
-                            bdata[i:i + 5] = b"\x00" * 5
-                            patched = True
-                            break
-                data = bytes(bdata)
+                data, matched = patch_class(data)
+                patched = patched or matched
             entries[item] = data
 
     with zipfile.ZipFile(jar_path, "w", zipfile.ZIP_DEFLATED) as zout:
