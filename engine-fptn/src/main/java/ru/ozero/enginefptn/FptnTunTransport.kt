@@ -69,29 +69,7 @@ internal class FptnTunTransport(
             PersistentLoggers.error(TAG, "Could not open FPTN TUN: ${failure.javaClass.simpleName}")
             return TunAttachResult.Failure("Could not open FPTN TUN")
         }
-        val fos = tun.output
-
-        wsClient.onOpen = {
-            Log.d(TAG, "WS connected")
-            stats.value = stats.value.copy(activeConnections = 1, connectedSince = System.currentTimeMillis())
-        }
-        wsClient.onMessage = { bytes ->
-            try {
-                fos.write(bytes)
-            } catch (_: Exception) {
-            }
-        }
-        wsClient.onFailure = {
-            PersistentLoggers.error(TAG, "WS failure: all reconnect attempts exhausted")
-            stats.value = stats.value.copy(activeConnections = 0, connectedSince = 0L)
-            onEngineFailed("fptn-ws-reconnect-exhausted")
-        }
-        wsClient.onSocketOpened = { socketFd ->
-            if (VpnSocketProtectorHolder.protectIfBound(socketFd) == false) {
-                PersistentLoggers.error(TAG, "WS socket protection failed")
-                onEngineFailed("fptn-ws-socket-protection-failed")
-            }
-        }
+        configureCallbacks(tun)
 
         Log.d(TAG, "attachTun: creating native handle method=$bypassMethod")
         val handle = runCatching {
@@ -129,33 +107,65 @@ internal class FptnTunTransport(
         }
         _pfd = tun.pfd
 
+        launchTunReader(tun, handle)
+
+        Log.d(TAG, "attachTun: TUN read loop launched")
+        return TunAttachResult.Success
+    }
+
+    private fun configureCallbacks(tun: FptnTunStreams) {
+        val fos = tun.output
+
+        wsClient.onOpen = {
+            Log.d(TAG, "WS connected")
+            stats.value = stats.value.copy(activeConnections = 1, connectedSince = System.currentTimeMillis())
+        }
+        wsClient.onMessage = { bytes ->
+            try {
+                fos.write(bytes)
+            } catch (_: Exception) {
+            }
+        }
+        wsClient.onFailure = {
+            PersistentLoggers.error(TAG, "WS failure: all reconnect attempts exhausted")
+            stats.value = stats.value.copy(activeConnections = 0, connectedSince = 0L)
+            onEngineFailed("fptn-ws-reconnect-exhausted")
+        }
+        wsClient.onSocketOpened = { socketFd ->
+            if (VpnSocketProtectorHolder.protectIfBound(socketFd) == false) {
+                PersistentLoggers.error(TAG, "WS socket protection failed")
+                onEngineFailed("fptn-ws-socket-protection-failed")
+            }
+        }
+    }
+
+    private fun launchTunReader(tun: FptnTunStreams, handle: Long) {
         tunScope?.cancel()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         tunScope = scope
 
-        scope.launch {
-            tun.input.use { fis ->
-                val buf = ByteArray(65535)
-                try {
-                    while (isActive) {
-                        val n = fis.read(buf)
-                        if (n < 0) break
-                        if (n > 0 && isActive && _nativeHandle == handle) {
-                            wsClient.nativeSend(handle, buf.copyOf(n), n.toLong())
-                        }
+        scope.launch { readTunPackets(tun, handle) }
+    }
+
+    private fun CoroutineScope.readTunPackets(tun: FptnTunStreams, handle: Long) {
+        tun.input.use { fis ->
+            val buf = ByteArray(65535)
+            try {
+                while (isActive) {
+                    val n = fis.read(buf)
+                    if (n < 0) break
+                    if (n > 0 && isActive && _nativeHandle == handle) {
+                        wsClient.nativeSend(handle, buf.copyOf(n), n.toLong())
                     }
-                } catch (e: Exception) {
-                    if (isActive && _nativeHandle == handle) {
-                        PersistentLoggers.error(TAG, "TUN read loop terminated: ${e.javaClass.simpleName}")
-                    } else {
-                        Log.d(TAG, "TUN read loop stopped: ${e.javaClass.simpleName}")
-                    }
+                }
+            } catch (e: Exception) {
+                if (isActive && _nativeHandle == handle) {
+                    PersistentLoggers.error(TAG, "TUN read loop terminated: ${e.javaClass.simpleName}")
+                } else {
+                    Log.d(TAG, "TUN read loop stopped: ${e.javaClass.simpleName}")
                 }
             }
         }
-
-        Log.d(TAG, "attachTun: TUN read loop launched")
-        return TunAttachResult.Success
     }
 
     suspend fun awaitReady(): EnginePlugin.ReadyResult {

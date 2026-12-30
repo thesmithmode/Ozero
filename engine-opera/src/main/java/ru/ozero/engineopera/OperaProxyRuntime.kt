@@ -50,59 +50,8 @@ class OperaProxyRuntime(
                 val current = checkNotNull(launched)
                 val readiness = withTimeoutOrNull(timeoutMs) { awaitRoute(current, readinessProbe) }
                 val result: StartResult? = mutex.withLock {
-                    if (readiness == RouteReadiness.READY && session === current && current.process.alive) {
-                        current.ready = true
-                        StartResult.Success(current.port)
-                    } else {
-                        val code = current.process.exitCode
-                        val reason = when {
-                            session !== current -> "opera startup interrupted"
-                            !current.process.alive -> "opera process exited before readiness"
-                            readiness == RouteReadiness.DNS_FAILED -> "opera routed DNS unavailable"
-                            else -> "opera routed readiness timed out"
-                        }
-                        if (session === current && code != null) {
-                            PersistentLoggers.warn("OperaRuntime", "native startup exit code=$code")
-                        }
-                        // Only the owner of the failed session may replace it.
-                        // 9/10/12 are upstream registration/discovery/selection failures.
-                        val retryable = current.process.alive || code in RETRYABLE_EXIT_CODES
-                        if (session === current && !alternate && retryable) {
-                            val fallbackSelection = if (
-                                config.serverAddress == null && config.selection == OperaServerSelection.FASTEST
-                            ) {
-                                OperaServerSelection.FIRST
-                            } else {
-                                config.selection
-                            }
-                            PersistentLoggers.warn(
-                                "OperaRuntime",
-                                "retry region=${config.region.name} selection=${config.selection.argument} " +
-                                    "fallback=${fallbackSelection.argument} reason=$reason",
-                            )
-                            stopIfCurrent(current)
-                            alternate = true
-                            withContext(Dispatchers.IO) {
-                                val port = allocatePort()
-                                Session(
-                                    launcher.launch(
-                                        config.copy(
-                                            selection = fallbackSelection,
-                                            alternateBootstrap = true,
-                                        ),
-                                        port,
-                                    ),
-                                    port,
-                                ).also {
-                                    launched = it
-                                    session = it
-                                }
-                            }
-                            null
-                        } else {
-                            stopIfCurrent(current)
-                            StartResult.Failure(reason)
-                        }
+                    finishReadiness(current, readiness, config, alternate, onRetry = { alternate = true }) {
+                        launched = it
                     }
                 }
                 if (result != null) return result
@@ -114,6 +63,80 @@ class OperaProxyRuntime(
             cleanup(launched)
             PersistentLoggers.warn("OperaRuntime", "startup failed: ${e.javaClass.simpleName}")
             return StartResult.Failure("opera startup failed")
+        }
+    }
+
+    private suspend fun finishReadiness(
+        current: Session,
+        readiness: RouteReadiness?,
+        config: OperaProxyConfig,
+        alternate: Boolean,
+        onRetry: () -> Unit,
+        onLaunch: (Session) -> Unit,
+    ): StartResult? {
+        return if (readiness == RouteReadiness.READY && session === current && current.process.alive) {
+            current.ready = true
+            StartResult.Success(current.port)
+        } else {
+            val code = current.process.exitCode
+            val reason = when {
+                session !== current -> "opera startup interrupted"
+                !current.process.alive -> "opera process exited before readiness"
+                readiness == RouteReadiness.DNS_FAILED -> "opera routed DNS unavailable"
+                else -> "opera routed readiness timed out"
+            }
+            if (session === current && code != null) {
+                PersistentLoggers.warn("OperaRuntime", "native startup exit code=$code")
+            }
+            // Only the owner of the failed session may replace it.
+            // 9/10/12 are upstream registration/discovery/selection failures.
+            val retryable = current.process.alive || code in RETRYABLE_EXIT_CODES
+            if (session === current && !alternate && retryable) {
+                launchFallback(current, config, reason, onRetry, onLaunch)
+                null
+            } else {
+                stopIfCurrent(current)
+                StartResult.Failure(reason)
+            }
+        }
+    }
+
+    private suspend fun launchFallback(
+        current: Session,
+        config: OperaProxyConfig,
+        reason: String,
+        onRetry: () -> Unit,
+        onLaunch: (Session) -> Unit,
+    ) {
+        val fallbackSelection = if (
+            config.serverAddress == null && config.selection == OperaServerSelection.FASTEST
+        ) {
+            OperaServerSelection.FIRST
+        } else {
+            config.selection
+        }
+        PersistentLoggers.warn(
+            "OperaRuntime",
+            "retry region=${config.region.name} selection=${config.selection.argument} " +
+                "fallback=${fallbackSelection.argument} reason=$reason",
+        )
+        stopIfCurrent(current)
+        onRetry()
+        withContext(Dispatchers.IO) {
+            val port = allocatePort()
+            Session(
+                launcher.launch(
+                    config.copy(
+                        selection = fallbackSelection,
+                        alternateBootstrap = true,
+                    ),
+                    port,
+                ),
+                port,
+            ).also {
+                onLaunch(it)
+                session = it
+            }
         }
     }
 
