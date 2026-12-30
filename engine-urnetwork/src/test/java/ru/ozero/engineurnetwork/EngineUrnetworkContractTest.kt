@@ -3,12 +3,8 @@ package ru.ozero.engineurnetwork
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
-import ru.ozero.engineurnetwork.auth.ClientJwtResult
-import ru.ozero.engineurnetwork.auth.GuestJwtResult
-import ru.ozero.engineurnetwork.auth.UrnetworkAuthService
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.EngineId
-import ru.ozero.enginescore.ExitNodeStrategy
 import ru.ozero.enginescore.StartResult
 import ru.ozero.enginescore.Upstream
 import kotlin.test.assertEquals
@@ -208,5 +204,4 @@ class EngineUrnetworkContractTest {
         assertTrue(spec.dnsServers.contains("1.1.1.1"))
         assertTrue(spec.excludeRfc1918)
     }
-
 }
