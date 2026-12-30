@@ -19,8 +19,9 @@ fun SingboxConfirmDialog(
     modifier: Modifier = Modifier,
 ) {
     AlertDialog(
+        properties = LocalSingboxDialogPresentation.current.properties,
         onDismissRequest = onDismiss,
-        modifier = modifier,
+        modifier = modifier.then(LocalSingboxDialogPresentation.current.modifier),
         title = { Text(title) },
         text = { Text(message) },
         confirmButton = {

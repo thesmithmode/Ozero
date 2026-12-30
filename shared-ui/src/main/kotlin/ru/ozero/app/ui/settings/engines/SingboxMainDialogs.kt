@@ -32,6 +32,8 @@ internal fun SingboxManualLinksDialog(
     state: SingboxMainState, labels: SingboxMainLabels, actions: SingboxMainActions,
 ) {
     AlertDialog(
+        modifier = LocalSingboxDialogPresentation.current.modifier,
+        properties = LocalSingboxDialogPresentation.current.properties,
         onDismissRequest = { actions.showManualLinks(false) }, title = { Text(labels.addManual) },
         text = {
             Column {

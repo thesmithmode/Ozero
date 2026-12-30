@@ -26,6 +26,8 @@ internal fun SingboxSubscriptionEditorDialog(
     dismissEnabled: Boolean = true,
 ) {
     AlertDialog(
+        modifier = LocalSingboxDialogPresentation.current.modifier,
+        properties = LocalSingboxDialogPresentation.current.properties,
         onDismissRequest = { if (dismissEnabled) onDismiss() },
         title = { Text(title) },
         text = {

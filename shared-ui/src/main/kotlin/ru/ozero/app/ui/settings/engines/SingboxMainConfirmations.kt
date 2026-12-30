@@ -53,6 +53,8 @@ internal fun SingboxCountryDialog(
         if (group != null) {
             val countries = gfVpnCountryItems((group.countryCodes + group.excludedCountries).map { it to emptyList() })
             AlertDialog(
+                modifier = LocalSingboxDialogPresentation.current.modifier,
+                properties = LocalSingboxDialogPresentation.current.properties,
                 onDismissRequest = { onDismiss() }, title = { Text(labels.excluded) },
                 text = {
                     SingboxCountryList(countries, countryDraft, onDraftChange)

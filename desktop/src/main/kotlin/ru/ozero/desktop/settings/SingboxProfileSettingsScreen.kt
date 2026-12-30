@@ -30,6 +30,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import ru.ozero.app.ui.settings.engines.SingboxAdvancedLabels
 import ru.ozero.app.ui.settings.engines.SingboxAdvancedScreen
 import ru.ozero.app.ui.settings.engines.SingboxAdvancedState
+import ru.ozero.app.ui.settings.engines.LocalSingboxDialogPresentation
 import ru.ozero.app.ui.settings.engines.SingboxConfirmDialog
 import ru.ozero.app.ui.settings.engines.SingboxMainMenuAction
 import ru.ozero.app.ui.settings.engines.SingboxSubscriptionEditorDialog
@@ -351,6 +352,8 @@ private fun DesktopSingboxDialogs(
     dialogs.detailsId?.let { id ->
         groups.firstOrNull { it.id == id }?.let { group ->
             AlertDialog(
+                modifier = LocalSingboxDialogPresentation.current.modifier,
+                properties = LocalSingboxDialogPresentation.current.properties,
                 onDismissRequest = { dialogs.detailsId = null },
                 title = { Text(group.name) },
                 text = {
@@ -380,6 +383,8 @@ private fun DesktopSingboxProfileDialog(
     if (dialogs.profileDialog) {
         var unavailableProfile by remember(inputs.importInputs.profile?.sourceJson) { mutableStateOf(false) }
         AlertDialog(
+            modifier = LocalSingboxDialogPresentation.current.modifier,
+            properties = LocalSingboxDialogPresentation.current.properties,
             onDismissRequest = { dialogs.profileDialog = false },
             title = { Text(desktopString("desktop_singbox_local_profile")) },
             text = {
@@ -430,6 +435,8 @@ private fun DesktopSingboxStatusDialog(
     if (dialogs.statusDialog) {
         val profiles = state.subscriptions.flatMap { it.profiles }
         AlertDialog(
+            modifier = LocalSingboxDialogPresentation.current.modifier,
+            properties = LocalSingboxDialogPresentation.current.properties,
             onDismissRequest = { dialogs.statusDialog = false },
             title = { Text(desktopString("desktop_singbox_status")) },
             text = {

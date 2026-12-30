@@ -213,6 +213,8 @@ private fun SingboxRestoreDialog(
     labels: SingboxAdvancedLabels, canRestore: Boolean, onRestore: () -> Unit, onDismiss: () -> Unit,
 ) {
     AlertDialog(
+        modifier = LocalSingboxDialogPresentation.current.modifier,
+        properties = LocalSingboxDialogPresentation.current.properties,
         onDismissRequest = onDismiss,
         title = { Text(labels.restoreTitle) },
         text = { Text(labels.restoreConfirm) },

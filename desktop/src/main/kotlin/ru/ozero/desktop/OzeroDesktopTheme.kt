@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocationOn
@@ -12,21 +13,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import ru.ozero.app.ui.components.LakeColors
 import ru.ozero.app.ui.components.OzeroBackground
 import ru.ozero.app.ui.components.OzeroBackgroundState
 import ru.ozero.app.ui.icons.OzeroIcons
+import ru.ozero.app.ui.settings.engines.LocalSingboxDialogPresentation
+import ru.ozero.app.ui.settings.engines.SingboxDialogPresentation
 import ru.ozero.app.ui.theme.OzeroDarkColors
 import ru.ozero.app.ui.theme.OzeroPalette
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.desktop.settings.DesktopColorMode
 import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun OzeroDesktopTheme(
     mode: DesktopColorMode = DesktopColorMode.DARK,
@@ -59,7 +67,22 @@ internal fun OzeroDesktopTheme(
             outlineVariant = palette.Line,
         )
     }
-    CompositionLocalProvider(LocalDesktopPalette provides palette, LocalDesktopLanguageTag provides languageTag) {
+    val windowSize = LocalWindowInfo.current.containerSize
+    val density = LocalDensity.current
+    val compact = windowSize.width > 0 && with(density) { windowSize.width.toDp() < 480.dp }
+    val dialogPresentation = if (compact) {
+        SingboxDialogPresentation(
+            modifier = Modifier.fillMaxWidth(),
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        )
+    } else {
+        SingboxDialogPresentation()
+    }
+    CompositionLocalProvider(
+        LocalDesktopPalette provides palette,
+        LocalDesktopLanguageTag provides languageTag,
+        LocalSingboxDialogPresentation provides dialogPresentation,
+    ) {
         OzeroTheme(colorScheme = colorScheme, typography = desktopTypography, content = content)
     }
 }

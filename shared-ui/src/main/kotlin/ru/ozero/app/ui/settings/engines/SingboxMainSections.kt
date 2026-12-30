@@ -190,6 +190,8 @@ private fun SingboxChainAddDialog(
     onAddChainChange: (Boolean) -> Unit,
 ) {
     AlertDialog(
+        modifier = LocalSingboxDialogPresentation.current.modifier,
+        properties = LocalSingboxDialogPresentation.current.properties,
         onDismissRequest = { onAddChainChange(false) }, title = { Text(labels.chainAdd) },
         text = {
             LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
