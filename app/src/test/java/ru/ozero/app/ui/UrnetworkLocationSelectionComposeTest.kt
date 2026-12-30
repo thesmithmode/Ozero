@@ -5,10 +5,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -16,11 +18,14 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -192,6 +197,42 @@ class UrnetworkLocationSelectionComposeTest {
         rule.onNodeWithText("Other country").assertIsNotSelected().performClick().assertIsSelected()
         verify(exactly = 1) { locations.selectLocation(otherCountry) }
         rule.onNodeWithText("German country").assertIsNotSelected()
+    }
+
+    @Test
+    fun searchHidesBestChoiceAndClearingItRestoresSelection() {
+        val settings = settingsViewModel(insufficientBalance = false)
+        val country = LocationToken()
+        val item = UrnetworkLocationItem(country, "Germany", "Germany", "DE", "", 1)
+        val state = MutableStateFlow<UrnetworkSettingsUiState>(
+            UrnetworkSettingsUiState.Ready(listOf(item), emptyList(), emptyList(), emptyList(), country, false),
+        )
+        val query = MutableStateFlow("")
+        val locations = mockk<UrnetworkLocationsViewModel>(relaxed = true)
+        every { locations.uiState } returns state
+        every { locations.searchQuery } returns query
+        every { locations.setSearchQuery(any()) } answers { query.value = firstArg() }
+        rule.setContent { OzeroTheme { UrnetworkEngineSettingsScreen({}, {}, settings, locations) } }
+        val best = ApplicationProvider.getApplicationContext<Application>()
+            .getString(R.string.urnetwork_location_best_available)
+        val scroll = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        fun bestIndex() = scroll.fetchSemanticsNode().config[SemanticsProperties.IndexForKey]("best")
+        assertTrue(bestIndex() >= 0)
+        scroll.performScrollToNode(hasText(best))
+        rule.onNodeWithText(best).assertIsNotSelected()
+        scroll.performScrollToNode(hasText("Germany"))
+        rule.onNodeWithText("Germany").assertIsSelected()
+        scroll.performScrollToNode(hasSetTextAction())
+        rule.onNode(hasSetTextAction()).performTextReplacement("Ger")
+        assertEquals(-1, bestIndex())
+        verify(exactly = 1) { locations.setSearchQuery("Ger") }
+        rule.onNode(hasSetTextAction()).performTextReplacement("")
+        assertTrue(bestIndex() >= 0)
+        scroll.performScrollToNode(hasText(best))
+        rule.onNodeWithText(best).assertIsNotSelected()
+        scroll.performScrollToNode(hasText("Germany"))
+        rule.onNodeWithText("Germany").assertIsSelected()
+        verify(exactly = 0) { locations.selectLocation(any()) }
     }
 
     private class LocationToken(

@@ -119,6 +119,39 @@ class MainScreenStateFlowMatrixTest {
         assertEquals(1, connectClicks)
     }
 
+    @Test
+    fun peerDiscoveryUpdatesStatusWithoutChangingTunnelState() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val fixture = MainScreenStateFixture()
+        fixture.tunnel.value = TunnelState.Connected(EngineId.URNETWORK, socksPort = 1080)
+        fixture.power.value = PowerDiscState.Connected
+        composeRule.setContent {
+            OzeroTheme {
+                MainScreen(
+                    viewModel = fixture.viewModel,
+                    onConnectClick = {},
+                    onOpenSettings = {},
+                    onOpenSplitTunnel = {},
+                    onOpenEngineParams = {},
+                )
+            }
+        }
+        val searching = context.getString(R.string.main_status_urnetwork_searching)
+        val connected = context.getString(R.string.main_status_connected)
+        composeRule.onNodeWithText(searching).assertIsDisplayed()
+        composeRule.onNodeWithText(connected).assertDoesNotExist()
+
+        composeRule.runOnIdle { fixture.peerCount.value = 3 }
+        composeRule.onNodeWithText(connected).assertIsDisplayed()
+        composeRule.onNodeWithText(searching).assertDoesNotExist()
+        composeRule.onNodeWithTag(MainScreenTestTags.URNETWORK_PEER_COUNT, useUnmergedTree = true)
+            .assertTextEquals("3")
+
+        composeRule.runOnIdle { fixture.peerCount.value = 0 }
+        composeRule.onNodeWithText(searching).assertIsDisplayed()
+        composeRule.onNodeWithText(connected).assertDoesNotExist()
+    }
+
     private fun assertSwitchingAndReconnecting(context: Context, fixture: MainScreenStateFixture) {
         composeRule.runOnIdle {
             fixture.switching.value = SwitchingTransition(EngineId.URNETWORK, EngineId.OPERA)

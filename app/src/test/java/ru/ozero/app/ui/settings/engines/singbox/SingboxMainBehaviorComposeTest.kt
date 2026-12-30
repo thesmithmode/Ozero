@@ -3,6 +3,8 @@ package ru.ozero.app.ui.settings.engines.singbox
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -37,6 +39,7 @@ class SingboxMainBehaviorComposeTest {
     private val profile = ProxyProfile(1, first.id, "Primary", byteArrayOf(), 0)
     private val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
     private val chainModel = mockk<ByeDpiChainViewModel>(relaxed = true)
+    private val chainState = MutableStateFlow(ByeDpiChainState())
     private val state = MutableStateFlow(
         SingboxSettingsUiState(
             groups = listOf(first, second), allProfiles = listOf(profile),
@@ -46,7 +49,7 @@ class SingboxMainBehaviorComposeTest {
 
     private fun showScreen() {
         every { model.state } returns state
-        every { chainModel.state } returns MutableStateFlow(ByeDpiChainState())
+        every { chainModel.state } returns chainState
         compose.setContent {
             OzeroTheme { SingboxEngineSettingsScreen(onBack = {}, viewModel = model, chainViewModel = chainModel) }
         }
@@ -96,5 +99,25 @@ class SingboxMainBehaviorComposeTest {
         compose.onNode(hasScrollToIndexAction()).performScrollToKey("subscription:9")
         compose.onNodeWithTag("singbox-group-cancel-9").performClick()
         verify(exactly = 2) { model.onCancel(ping = true) }
+    }
+
+    @Test
+    fun byeDpiChainCanBeDisabledWhenUnavailableButCannotBeEditedWhileBusy() {
+        chainState.value = ByeDpiChainState(available = true, idle = true)
+        showScreen()
+        val toggle = compose.onNodeWithTag("singbox_bye_dpi_chain")
+        toggle.assertIsOff().performClick()
+        verify(exactly = 1) { chainModel.setEnabled(true) }
+
+        compose.runOnIdle { chainState.value = ByeDpiChainState(enabled = true, idle = true) }
+        toggle.assertIsOn().performClick()
+        verify(exactly = 1) { chainModel.setEnabled(false) }
+
+        compose.runOnIdle { chainState.value = ByeDpiChainState(enabled = true, available = true, idle = false) }
+        toggle.assertIsOn().assertIsNotEnabled()
+        verify(exactly = 1) { chainModel.setEnabled(true) }
+        verify(exactly = 1) { chainModel.setEnabled(false) }
+        compose.runOnIdle { chainState.value = ByeDpiChainState(idle = true) }
+        toggle.assertDoesNotExist()
     }
 }
