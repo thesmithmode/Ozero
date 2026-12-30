@@ -109,16 +109,22 @@ class ImportedXhttpTrafficTest {
                     assertTrue(peer.isAlive)
                 }
             }
-            val result = "lines=${source.size} profiles=${profiles.size} endpoints=1 " +
-                "parsed=${profiles.size}/${source.size} accepted=$accepted/${source.size} " +
-                "transferred=$transferred/${source.size}"
-            reporter.publishEntry(group, result)
-            assertEquals(source.size, accepted, result)
-            assertEquals(source.size, transferred, result)
+            reportGroup(reporter, group, source.size, profiles.size, accepted, transferred)
         }
         peer.destroy()
         assertTrue(peer.waitFor(5, TimeUnit.SECONDS), "Xray peer did not exit")
         assertPortReleased(serverPort)
+    }
+
+    private fun reportGroup(
+        reporter: TestReporter, group: String, sourceCount: Int, profileCount: Int, accepted: Int, transferred: Int,
+    ) {
+        val result = "lines=$sourceCount profiles=$profileCount endpoints=1 " +
+            "parsed=$profileCount/$sourceCount accepted=$accepted/$sourceCount " +
+            "transferred=$transferred/$sourceCount"
+        reporter.publishEntry(group, result)
+        assertEquals(sourceCount, accepted, result)
+        assertEquals(sourceCount, transferred, result)
     }
 
     private fun writeServerConfig(temp: Path, certificate: Path, uuid: String, serverPort: Int) {
