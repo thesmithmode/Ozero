@@ -545,6 +545,16 @@ def report_polkit_package_version():
     stage("OZERO_POLKIT_PACKAGE_VERSION_" + category)
 
 
+def polkitd_package_category(section):
+    if re.search(r"(?m)^Status: \S+ \S+ (?!installed$)\S+$", section):
+        return "ABSENT"
+    if re.search(r"(?m)^Status: install ok installed$", section):
+        version = re.search(r"(?m)^Version: ([0-9][A-Za-z0-9.+:~\-]{0,127})$", section)
+        if version:
+            return "0_105" if re.match(r"0\.105(?:[.+~\-]|$)", version.group(1)) else "OTHER"
+    return "UNKNOWN"
+
+
 def report_polkit_backend_and_rule():
     package, rule = "UNKNOWN", "UNKNOWN"
     try:
@@ -553,13 +563,7 @@ def report_polkit_backend_and_rule():
         if not matches:
             package = "ABSENT"
         elif len(matches) == 1:
-            section = matches[0]
-            if re.search(r"(?m)^Status: \S+ \S+ (?!installed$)\S+$", section):
-                package = "ABSENT"
-            elif re.search(r"(?m)^Status: install ok installed$", section):
-                version = re.search(r"(?m)^Version: ([0-9][A-Za-z0-9.+:~\-]{0,127})$", section)
-                if version:
-                    package = "0_105" if re.match(r"0\.105(?:[.+~\-]|$)", version.group(1)) else "OTHER"
+            package = polkitd_package_category(matches[0])
     except (OSError, UnicodeError):
         pass
     try:
@@ -930,20 +934,25 @@ def report_retained_executable_and_uid(pid):
     stage("OZERO_POLKIT_RETAINED_UID_" + uid)
 
 
+def retained_user_parent(ppid, uids):
+    try:
+        if ppid == 1:
+            return "PID1"
+        if ppid > 1:
+            name, _, parent_uids = process_identity(ppid)
+            return "USER_SYSTEMD" if name == "systemd" and uids and parent_uids and uids[0] == parent_uids[0] else "OTHER"
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return "UNKNOWN"
+
+
 def report_retained_user_context(pid):
-    cgroup, parent, executable = "UNKNOWN", "UNKNOWN", "UNKNOWN"
+    cgroup, executable = "UNKNOWN", "UNKNOWN"
     try:
         _, ppid, uids = process_identity(int(pid))
     except (OSError, ValueError, RuntimeError):
         ppid, uids = 0, ()
-    try:
-        if ppid == 1:
-            parent = "PID1"
-        elif ppid > 1:
-            name, _, parent_uids = process_identity(ppid)
-            parent = "USER_SYSTEMD" if name == "systemd" and uids and parent_uids and uids[0] == parent_uids[0] else "OTHER"
-    except (OSError, ValueError, RuntimeError):
-        pass
+    parent = retained_user_parent(ppid, uids)
     try:
         if uids:
             groups = [line.partition(":")[2].partition(":")[2].split("/")

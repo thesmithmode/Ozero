@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -188,46 +189,41 @@ fun DesktopGfVpnSettingsScreen(
     runtimeSupported: Boolean = true,
     cyberportalCatalog: DesktopGfVpnCatalogState = DesktopGfVpnCatalogState(),
 ) {
-    GfVpnScreenStateOwner(
+    val screen = rememberGfVpnScreenState(
         settings, nodes, autoEnabled, feedback, state, actions, scrollState, advanced, onAdvancedChanged,
         runtimeSupported, cyberportalCatalog,
-    ) { screen ->
-        GfVpnSettingsContent(
-            advanced = screen.showAdvanced,
-            modifier = modifier.fillMaxWidth().testTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG),
-            listState = scrollState,
-            header = {
-                gfVpnTitleItem(showTitle, screen.showAdvanced, screen.mainState.advancedTitle,
-                    screen.mainActions.onOpenAdvanced, screen.onBack)
-            },
-            main = {
-                gfVpnMainScreen(
-                    state = screen.mainState,
-                    actions = screen.mainActions,
-                    modes = {
-                        DesktopGfVpnServerModes(
-                            GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
-                            screen.editingEnabled,
-                            screen.callbacks.onSelect,
-                        )
-                    },
-                ) {
-                    gfVpnServerItems(
-                        selection = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
-                        nodes = nodes,
-                        emptyTextKey = if (screen.configured) "desktop_gfvpn_load_source" else "desktop_gfvpn_add_source",
-                        latencies = latencies,
-                        languageTag = screen.languageTag,
-                        enabled = screen.editingEnabled,
-                        onSelect = screen.callbacks.onSelect,
-                        onMeasure = screen.callbacks.onMeasure,
-                        onOpenSources = screen.mainActions.onOpenAdvanced,
+    )
+    GfVpnSettingsContent(
+        advanced = screen.showAdvanced,
+        modifier = modifier.fillMaxWidth().testTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG),
+        listState = scrollState,
+        header = {
+            gfVpnTitleItem(
+                showTitle,
+                screen.showAdvanced,
+                screen.mainState.advancedTitle,
+                screen.mainActions.onOpenAdvanced,
+                screen.onBack,
+            )
+        },
+        main = {
+            gfVpnMainScreen(
+                state = screen.mainState,
+                actions = screen.mainActions,
+                modes = {
+                    DesktopGfVpnServerModes(
+                        GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
+                        screen.editingEnabled,
+                        screen.callbacks.onSelect,
                     )
-                }
-            },
-            advancedContent = { gfVpnAdvancedItems(screen.advancedContent) },
-        )
-    }
+                },
+            ) {
+                gfVpnDesktopServerItems(settings, nodes, latencies, screen)
+            }
+        },
+        advancedContent = { gfVpnAdvancedItems(screen.advancedContent) },
+    )
+    GfVpnScreenConsent(screen.consentVisible, cyberportalCatalog.loading, actions, screen.onDismissConsent)
 }
 
 private data class GfVpnScreenContentState(
@@ -240,10 +236,12 @@ private data class GfVpnScreenContentState(
     val languageTag: String,
     val advancedContent: GfVpnAdvancedContent,
     val onBack: () -> Unit,
+    val consentVisible: Boolean,
+    val onDismissConsent: () -> Unit,
 )
 
 @Composable
-private fun GfVpnScreenStateOwner(
+private fun rememberGfVpnScreenState(
     settings: GfVpnV2Settings, nodes: List<GfVpnNode>,
     autoEnabled: Boolean,
     feedback: DesktopGfVpnScreenFeedback, state: DesktopVpnController.State,
@@ -251,14 +249,8 @@ private fun GfVpnScreenStateOwner(
     scrollState: LazyListState, advanced: Boolean?,
     onAdvancedChanged: (Boolean) -> Unit,
     runtimeSupported: Boolean, cyberportalCatalog: DesktopGfVpnCatalogState,
-    content: @Composable (GfVpnScreenContentState) -> Unit,
-) {
-    var manual by remember(settings.manualLinks) { mutableStateOf(settings.manualLinks) }
-    var subscriptions by remember(settings.subscriptionUrls) {
-        mutableStateOf(settings.subscriptionUrls.joinToString("\n"))
-    }
-    var backend by remember(settings.backendSpec) { mutableStateOf(settings.backendSpec) }
-    var apiKey by remember(settings.backendApiKey) { mutableStateOf(settings.backendApiKey) }
+): GfVpnScreenContentState {
+    val draft = rememberGfVpnSourceDraft(settings)
     var localAdvanced by remember { mutableStateOf(false) }
     val showAdvanced = advanced ?: localAdvanced
     fun setAdvanced(value: Boolean) {
@@ -270,7 +262,7 @@ private fun GfVpnScreenStateOwner(
     var consentCyberportalVisible by remember { mutableStateOf(false) }
     val feedbackNearSources = sourceFeedback && state == DesktopVpnController.State.STOPPED
     val callbacks = actions.withSourceFeedback { sourceFeedback = it }
-    val unsaved = settings.hasSourceEdits(manual, subscriptions, backend, apiKey)
+    val unsaved = settings.hasSourceEdits(draft.manual, draft.subscriptions, draft.backend, draft.apiKey)
     val editingEnabled = state == DesktopVpnController.State.STOPPED &&
         !feedback.operationPending &&
         !feedback.busy
@@ -299,29 +291,76 @@ private fun GfVpnScreenStateOwner(
         autoEnabled = autoEnabled, runtimeSupported = runtimeSupported,
         feedbackNearSources = feedbackNearSources, enabled = enabled,
         cyberportalCatalog = cyberportalCatalog, openCyberportal = openCyberportal,
-        editor = GfVpnSourceEditorState(
-            settings = settings, manual = manual, subscriptions = subscriptions,
-            backend = backend, apiKey = apiKey, editingEnabled = editingEnabled, unsaved = unsaved,
-            message = feedback.message, error = feedback.error, feedbackNearSources = feedbackNearSources,
-        ),
-        drafts = GfVpnSourceDraftCallbacks(
-            onManual = { manual = it },
-            onSubscriptions = { subscriptions = it },
-            onBackend = { backend = it },
-            onApiKey = { apiKey = it },
-        ),
+        editor = draft.editor(settings, feedback, editingEnabled, unsaved, feedbackNearSources),
+        drafts = draft.callbacks(),
         onPending = { pendingPublicSource = it },
         onBack = { setAdvanced(false) },
     )
-    content(
-        GfVpnScreenContentState(
-            showAdvanced, mainState, mainActions, callbacks, editingEnabled, configured, languageTag,
-            advancedContent, onBack = { setAdvanced(false) },
-        ),
+    return GfVpnScreenContentState(
+        showAdvanced, mainState, mainActions, callbacks, editingEnabled, configured, languageTag,
+        advancedContent, onBack = { setAdvanced(false) }, consentVisible = consentCyberportalVisible,
+        onDismissConsent = { consentCyberportalVisible = false },
     )
-    GfVpnScreenConsent(consentCyberportalVisible, cyberportalCatalog.loading, actions) {
-        consentCyberportalVisible = false
+}
+
+private fun LazyListScope.gfVpnDesktopServerItems(
+    settings: GfVpnV2Settings,
+    nodes: List<GfVpnNode>,
+    latencies: Map<String, Long?>,
+    screen: GfVpnScreenContentState,
+) {
+    gfVpnServerItems(
+        selection = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
+        nodes = nodes,
+        emptyTextKey = if (screen.configured) "desktop_gfvpn_load_source" else "desktop_gfvpn_add_source",
+        latencies = latencies,
+        languageTag = screen.languageTag,
+        enabled = screen.editingEnabled,
+        onSelect = screen.callbacks.onSelect,
+        onMeasure = screen.callbacks.onMeasure,
+        onOpenSources = screen.mainActions.onOpenAdvanced,
+    )
+}
+
+private class GfVpnSourceDraft(
+    manualState: MutableState<String>,
+    subscriptionsState: MutableState<String>,
+    backendState: MutableState<String>,
+    apiKeyState: MutableState<String>,
+) {
+    var manual by manualState
+    var subscriptions by subscriptionsState
+    var backend by backendState
+    var apiKey by apiKeyState
+
+    fun editor(
+        settings: GfVpnV2Settings,
+        feedback: DesktopGfVpnScreenFeedback,
+        editingEnabled: Boolean,
+        unsaved: Boolean,
+        feedbackNearSources: Boolean,
+    ) = GfVpnSourceEditorState(
+        settings, manual, subscriptions, backend, apiKey, editingEnabled, unsaved,
+        feedback.message, feedback.error, feedbackNearSources,
+    )
+
+    fun callbacks() = GfVpnSourceDraftCallbacks(
+        onManual = { manual = it },
+        onSubscriptions = { subscriptions = it },
+        onBackend = { backend = it },
+        onApiKey = { apiKey = it },
+    )
+}
+
+@Composable
+private fun rememberGfVpnSourceDraft(settings: GfVpnV2Settings): GfVpnSourceDraft {
+    val manual = remember(settings.manualLinks) { mutableStateOf(settings.manualLinks) }
+    val subscriptions = remember(settings.subscriptionUrls) {
+        mutableStateOf(settings.subscriptionUrls.joinToString("\n"))
     }
+    val backend = remember(settings.backendSpec) { mutableStateOf(settings.backendSpec) }
+    val apiKey = remember(settings.backendApiKey) { mutableStateOf(settings.backendApiKey) }
+    return GfVpnSourceDraft(manual, subscriptions, backend, apiKey)
 }
 
 @Composable
