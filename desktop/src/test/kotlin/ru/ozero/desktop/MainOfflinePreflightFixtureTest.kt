@@ -22,17 +22,19 @@ internal class MainOfflinePreflightFixtureTest : MainOrchestrationFixture() {
     fun `root keeps isolated preflight dependencies after recomposition`(useDefaultRoot: Boolean) {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
+                mainClock.autoAdvance = false
                 var width by mutableStateOf(460.dp)
                 lateinit var data: CompositionData
                 setContent {
                     data = currentComposer.compositionData
                     fixture.Content(useDefaultRoot = useDefaultRoot, viewport = Modifier.size(width, 800.dp))
                 }
+                settle()
                 val state = runOnIdle { data.rememberedAppState() }
                 assertSame(fixture.preflight.routes, state.takeoverRouteSnapshot)
                 assertSame(fixture.preflight.handover, state.karingHandover)
                 runOnIdle { width = 480.dp }
-                waitForIdle()
+                settle()
                 assertSame(state, runOnIdle { data.rememberedAppState() })
                 assertSame(fixture.preflight.routes, state.takeoverRouteSnapshot)
                 assertSame(fixture.preflight.handover, state.karingHandover)

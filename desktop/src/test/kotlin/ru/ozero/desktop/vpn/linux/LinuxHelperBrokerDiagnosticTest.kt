@@ -313,7 +313,7 @@ class LinuxHelperBrokerDiagnosticTest {
         val log = store.readRecent().joinToString("\n")
         assertTrue(log.contains("Linux helper diagnostic stream failed"))
         assertTrue(log.contains("caused by: java.io.IOException: stderr pipe failed password=<redacted>"))
-        assertTrue(log.contains("LinuxHelperSessionBrokerTest"))
+        assertTrue(log.contains("LinuxHelperBrokerDiagnosticTest"))
         assertFalse(log.contains("diagnostic-secret"))
     }
 
