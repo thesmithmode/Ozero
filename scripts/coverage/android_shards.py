@@ -81,47 +81,46 @@ def summary(job: str) -> None:
     modules = ("engine-gfvpn",) if job == "gfvpn" else JOBS[job]
     for module in modules:
         for report in sorted((Path(module) / "build/reports/jacoco").rglob("jacocoTestReport.xml")):
-            root = ET.parse(report).getroot()
-            counters = {node.attrib["type"]: node.attrib for node in root.findall("./counter")}
-            values = []
-            for kind in ("LINE", "BRANCH"):
-                counter = counters.get(kind, {})
-                covered = int(counter.get("covered", "0"))
-                total = covered + int(counter.get("missed", "0"))
-                percent = 100.0 * covered / total if total else 100.0
-                values.append(f"{kind.lower()} {covered}/{total} ({percent:.2f}%)")
-            print(f"{report}: {', '.join(values)}")
-            gaps = []
-            for cls in root.findall(".//class"):
-                counts = {node.attrib["type"]: node.attrib for node in cls.findall("./counter")}
-                lines = int(counts.get("LINE", {}).get("missed", "0"))
-                branches = int(counts.get("BRANCH", {}).get("missed", "0"))
-                if lines or branches:
-                    gaps.append((lines, branches, cls.attrib["name"]))
-            for lines, branches, name in sorted(gaps, reverse=True)[:None if module == "engine-gfvpn" else 5]:
-                print(f"  {name}: lines missed {lines}, branches missed {branches}")
-            if module == "app":
-                files = []
-                for package in root.findall(".//package"):
-                    for source in package.findall("./sourcefile"):
-                        counts = {node.attrib["type"]: node.attrib for node in source.findall("./counter")}
-                        missed = int(counts.get("BRANCH", {}).get("missed", "0"))
-                        if missed:
-                            files.append((missed, package.attrib.get("name", "") + "/" + source.attrib["name"]))
-                for missed, name in sorted(files, key=lambda item: (-item[0], item[1]))[:30]:
-                    print(f"  {name}: branches missed {missed}")
+            summarize_report(report, module)
 
-def assemble(root: Path, expected: tuple[str, str], missing: list[str]) -> None:
-    """Copy verified job artifacts into the Android coverage directory."""
-    destination = root / "coverage-android"
-    owned_modules = {module for modules in JOBS.values() for module in modules}
-    if destination.exists() or destination.is_symlink():
-        if (not regular_tree(destination) or not origin_matches(destination, expected)
-                or any(child.name not in owned_modules or not child.is_dir()
-                       for child in destination.iterdir() if child.name != "coverage-origin.txt")):
-            missing.append("Android output: unverified or foreign destination")
-            return
 
+def summarize_report(report: Path, module: str) -> None:
+    root = ET.parse(report).getroot()
+    counters = {node.attrib["type"]: node.attrib for node in root.findall("./counter")}
+    values = []
+    for kind in ("LINE", "BRANCH"):
+        counter = counters.get(kind, {})
+        covered = int(counter.get("covered", "0"))
+        total = covered + int(counter.get("missed", "0"))
+        percent = 100.0 * covered / total if total else 100.0
+        values.append(f"{kind.lower()} {covered}/{total} ({percent:.2f}%)")
+    print(f"{report}: {', '.join(values)}")
+    gaps = []
+    for cls in root.findall(".//class"):
+        counts = {node.attrib["type"]: node.attrib for node in cls.findall("./counter")}
+        lines = int(counts.get("LINE", {}).get("missed", "0"))
+        branches = int(counts.get("BRANCH", {}).get("missed", "0"))
+        if lines or branches:
+            gaps.append((lines, branches, cls.attrib["name"]))
+    for lines, branches, name in sorted(gaps, reverse=True)[:None if module == "engine-gfvpn" else 5]:
+        print(f"  {name}: lines missed {lines}, branches missed {branches}")
+    if module == "app":
+        summarize_app_files(root)
+
+
+def summarize_app_files(root: ET.Element) -> None:
+    files = []
+    for package in root.findall(".//package"):
+        for source in package.findall("./sourcefile"):
+            counts = {node.attrib["type"]: node.attrib for node in source.findall("./counter")}
+            missed = int(counts.get("BRANCH", {}).get("missed", "0"))
+            if missed:
+                files.append((missed, package.attrib.get("name", "") + "/" + source.attrib["name"]))
+    for missed, name in sorted(files, key=lambda item: (-item[0], item[1]))[:30]:
+        print(f"  {name}: branches missed {missed}")
+
+
+def collect_modules(root: Path, expected: tuple[str, str]) -> tuple[list, list]:
     errors = []
     copies = []
     for job, modules in JOBS.items():
@@ -135,6 +134,20 @@ def assemble(root: Path, expected: tuple[str, str], missing: list[str]) -> None:
                 errors.append(f"Android {job}: missing or unsafe module {module}")
                 continue
             copies.append((path, module))
+    return errors, copies
+
+def assemble(root: Path, expected: tuple[str, str], missing: list[str]) -> None:
+    """Copy verified job artifacts into the Android coverage directory."""
+    destination = root / "coverage-android"
+    owned_modules = {module for modules in JOBS.values() for module in modules}
+    if destination.exists() or destination.is_symlink():
+        if (not regular_tree(destination) or not origin_matches(destination, expected)
+                or any(child.name not in owned_modules or not child.is_dir()
+                       for child in destination.iterdir() if child.name != "coverage-origin.txt")):
+            missing.append("Android output: unverified or foreign destination")
+            return
+
+    errors, copies = collect_modules(root, expected)
 
     if errors:
         if destination.exists():

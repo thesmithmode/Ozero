@@ -1,10 +1,13 @@
 from pathlib import Path
+from contextlib import redirect_stdout
+from io import StringIO
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts.coverage.aggregate_coverage import ANDROID_MODULES, class_roots
-from scripts.coverage.android_shards import JOBS, assemble
+from scripts.coverage.android_shards import JOBS, assemble, summary
 
 
 def artifacts(root: Path) -> None:
@@ -18,6 +21,24 @@ def artifacts(root: Path) -> None:
 
 
 class AndroidShardsTest(unittest.TestCase):
+    def test_summary_reports_app_class_and_file_gaps_in_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / 'app/build/reports/jacoco/jacocoTestReport.xml'
+            report.parent.mkdir(parents=True)
+            classes = ''.join(f'<class name="C{i}"><counter type="LINE" missed="{i}"/></class>'
+                              for i in range(1, 7))
+            report.write_text(f'<report><package name="p">{classes}'
+                              '<sourcefile name="B"><counter type="BRANCH" missed="2"/></sourcefile>'
+                              '<sourcefile name="A"><counter type="BRANCH" missed="2"/></sourcefile>'
+                              '</package><counter type="LINE" covered="3" missed="1"/></report>')
+            output = StringIO()
+            with patch('scripts.coverage.android_shards.Path', side_effect=lambda path: Path(tmp) / path), redirect_stdout(output):
+                summary('test-app')
+            lines = output.getvalue().splitlines()
+            self.assertIn('line 3/4 (75.00%), branch 0/0 (100.00%)', lines[0])
+            self.assertEqual(lines[1:6], [f'  C{i}: lines missed {i}, branches missed 0' for i in range(6, 1, -1)])
+            self.assertEqual(lines[6:], ['  p/A: branches missed 2', '  p/B: branches missed 2'])
+
     def test_android_diagnostics_use_declarations_and_format_suppressed_failures_safely(self):
         root = Path(__file__).resolve().parents[2]
         with tempfile.TemporaryDirectory() as tmp:

@@ -93,27 +93,31 @@ class EngineApiValueMatrixTest {
             is ExitNodeStrategy.AutoSelected -> assertEquals(listOf(value.label), expected)
             is ExitNodeStrategy.Unavailable -> assertEquals(listOf(value.reason), expected)
         }
-        val equalCopy = when (value) {
-            ExitNodeStrategy.DirectHttp -> ExitNodeStrategy.DirectHttp
-            is ExitNodeStrategy.ViaSocks -> value.copy(host = value.host, port = value.port)
-            is ExitNodeStrategy.LocationOnly -> value.copy(country = value.country, countryCode = value.countryCode)
-            is ExitNodeStrategy.ProviderLabel ->
-                value.copy(label = value.label, ip = value.ip, countryCode = value.countryCode)
-            is ExitNodeStrategy.AutoSelected -> value.copy(label = value.label)
-            is ExitNodeStrategy.Unavailable -> value.copy(reason = value.reason)
-        }
+        val equalCopy = exitNodeEqualCopy(value)
         assertEquals(value, equalCopy)
         assertEquals(value.hashCode(), equalCopy.hashCode())
-        val changedCopy = when (value) {
-            ExitNodeStrategy.DirectHttp -> ExitNodeStrategy.Unavailable("changed")
-            is ExitNodeStrategy.ViaSocks -> value.copy(port = value.port + 1)
-            is ExitNodeStrategy.LocationOnly -> value.copy(country = "changed")
-            is ExitNodeStrategy.ProviderLabel -> value.copy(label = "changed")
-            is ExitNodeStrategy.AutoSelected -> value.copy(label = "changed")
-            is ExitNodeStrategy.Unavailable -> value.copy(reason = "changed")
-        }
+        val changedCopy = exitNodeChangedCopy(value)
         assertNotEquals(value, changedCopy)
         assertTrue(value.toString().isNotBlank())
+    }
+
+    private fun exitNodeEqualCopy(value: ExitNodeStrategy): ExitNodeStrategy = when (value) {
+        ExitNodeStrategy.DirectHttp -> ExitNodeStrategy.DirectHttp
+        is ExitNodeStrategy.ViaSocks -> value.copy(host = value.host, port = value.port)
+        is ExitNodeStrategy.LocationOnly -> value.copy(country = value.country, countryCode = value.countryCode)
+        is ExitNodeStrategy.ProviderLabel ->
+            value.copy(label = value.label, ip = value.ip, countryCode = value.countryCode)
+        is ExitNodeStrategy.AutoSelected -> value.copy(label = value.label)
+        is ExitNodeStrategy.Unavailable -> value.copy(reason = value.reason)
+    }
+
+    private fun exitNodeChangedCopy(value: ExitNodeStrategy): ExitNodeStrategy = when (value) {
+        ExitNodeStrategy.DirectHttp -> ExitNodeStrategy.Unavailable("changed")
+        is ExitNodeStrategy.ViaSocks -> value.copy(port = value.port + 1)
+        is ExitNodeStrategy.LocationOnly -> value.copy(country = "changed")
+        is ExitNodeStrategy.ProviderLabel -> value.copy(label = "changed")
+        is ExitNodeStrategy.AutoSelected -> value.copy(label = "changed")
+        is ExitNodeStrategy.Unavailable -> value.copy(reason = "changed")
     }
 
     @ParameterizedTest
@@ -129,25 +133,29 @@ class EngineApiValueMatrixTest {
             is IpProbeRoute.StaticLocation -> assertEquals(listOf(value.country, value.countryCode, value.ip), expected)
             is IpProbeRoute.Unavailable -> assertEquals(listOf(value.reason), expected)
         }
-        val equalCopy = when (value) {
-            IpProbeRoute.Default -> IpProbeRoute.Default
-            IpProbeRoute.AutoSelected -> IpProbeRoute.AutoSelected
-            is IpProbeRoute.Socks -> value.copy(host = value.host, port = value.port)
-            is IpProbeRoute.StaticLocation ->
-                value.copy(country = value.country, countryCode = value.countryCode, ip = value.ip)
-            is IpProbeRoute.Unavailable -> value.copy(reason = value.reason)
-        }
+        val equalCopy = ipProbeRouteEqualCopy(value)
         assertEquals(value, equalCopy)
         assertEquals(value.hashCode(), equalCopy.hashCode())
-        val changedCopy = when (value) {
-            IpProbeRoute.Default -> IpProbeRoute.AutoSelected
-            IpProbeRoute.AutoSelected -> IpProbeRoute.Default
-            is IpProbeRoute.Socks -> value.copy(port = value.port - 1)
-            is IpProbeRoute.StaticLocation -> value.copy(country = "changed")
-            is IpProbeRoute.Unavailable -> value.copy(reason = "changed")
-        }
+        val changedCopy = ipProbeRouteChangedCopy(value)
         assertNotEquals(value, changedCopy)
         assertTrue(value.toString().isNotBlank())
+    }
+
+    private fun ipProbeRouteEqualCopy(value: IpProbeRoute): IpProbeRoute = when (value) {
+        IpProbeRoute.Default -> IpProbeRoute.Default
+        IpProbeRoute.AutoSelected -> IpProbeRoute.AutoSelected
+        is IpProbeRoute.Socks -> value.copy(host = value.host, port = value.port)
+        is IpProbeRoute.StaticLocation ->
+            value.copy(country = value.country, countryCode = value.countryCode, ip = value.ip)
+        is IpProbeRoute.Unavailable -> value.copy(reason = value.reason)
+    }
+
+    private fun ipProbeRouteChangedCopy(value: IpProbeRoute): IpProbeRoute = when (value) {
+        IpProbeRoute.Default -> IpProbeRoute.AutoSelected
+        IpProbeRoute.AutoSelected -> IpProbeRoute.Default
+        is IpProbeRoute.Socks -> value.copy(port = value.port - 1)
+        is IpProbeRoute.StaticLocation -> value.copy(country = "changed")
+        is IpProbeRoute.Unavailable -> value.copy(reason = "changed")
     }
 
     @ParameterizedTest

@@ -112,6 +112,21 @@ def collect_test_results(result_dir):
     return collected
 
 
+def read_artifact_marker(archive, member, previous, error):
+    if previous is not None or not member.isfile() or member.size > 256:
+        raise ValueError(error)
+    with archive.extractfile(member) as stream:
+        return stream.read().decode("utf-8").strip()
+
+
+def copy_junit_report(archive, member, name, destination, reports):
+    if name in reports or not member.isfile():
+        raise ValueError("Invalid or duplicate JUnit report")
+    reports.add(name)
+    with archive.extractfile(member) as stream, (destination / name).open("wb") as output:
+        shutil.copyfileobj(stream, output)
+
+
 def restore_junit(archive_path, destination, run_id, sha):
     """Read only the JUnit reports and provenance from the shared Linux artifact."""
     if not re.fullmatch(r"[0-9]+", run_id or "") or not re.fullmatch(r"[0-9a-f]{40}", sha or ""):
@@ -129,21 +144,11 @@ def restore_junit(archive_path, destination, run_id, sha):
             if name.is_absolute() or ".." in name.parts:
                 raise ValueError("Unsafe path in Linux test artifact")
             if str(name) == origin_name:
-                if origin is not None or not member.isfile() or member.size > 256:
-                    raise ValueError("Invalid Linux test provenance")
-                with archive.extractfile(member) as stream:
-                    origin = stream.read().decode("utf-8").strip()
+                origin = read_artifact_marker(archive, member, origin, "Invalid Linux test provenance")
             elif str(name) == completed_name:
-                if completed is not None or not member.isfile() or member.size > 256:
-                    raise ValueError("Invalid Linux test completion marker")
-                with archive.extractfile(member) as stream:
-                    completed = stream.read().decode("utf-8").strip()
+                completed = read_artifact_marker(archive, member, completed, "Invalid Linux test completion marker")
             elif name.parent == report_dir and re.fullmatch(r"TEST-[^/]+\.xml", name.name):
-                if name.name in reports or not member.isfile():
-                    raise ValueError("Invalid or duplicate JUnit report")
-                reports.add(name.name)
-                with archive.extractfile(member) as stream, (destination / name.name).open("wb") as output:
-                    shutil.copyfileobj(stream, output)
+                copy_junit_report(archive, member, name.name, destination, reports)
     if origin != f"{run_id} {sha}":
         raise ValueError("Linux test artifact provenance does not match this run and SHA")
     if not reports:
@@ -209,6 +214,27 @@ def sanitize_log(value):
     return value
 
 
+def load_artifact(archive, output_dir):
+    artifact_error = None
+    with tempfile.TemporaryDirectory(prefix="ozero-engine-ci-") as temporary:
+        try:
+            if archive is None:
+                raise ValueError("Missing Linux test artifact")
+            result_dir = Path(temporary)
+            completed = restore_junit(archive, result_dir, os.environ.get("GITHUB_RUN_ID"), os.environ.get("GITHUB_SHA"))
+            test_results = collect_test_results(result_dir)
+            diagnostics = output_dir / "junit"
+            diagnostics.mkdir(exist_ok=True)
+            for report in result_dir.glob("TEST-*.xml"):
+                (diagnostics / report.name).write_text(sanitize_log(report.read_text(encoding="utf-8")), encoding="utf-8")
+            if not completed:
+                artifact_error = "Linux test and lint invocation did not complete successfully"
+        except (ValueError, OSError, tarfile.TarError, ET.ParseError, UnicodeError) as error:
+            artifact_error = sanitize_log(str(error))
+            test_results = {}
+    return test_results, artifact_error
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--output-dir", type=Path, default=Path("desktop/build/engine-contract-ci"))
@@ -226,23 +252,7 @@ def main(argv=None):
         print(f"Verified deterministic Kotlin selection for {len(ENGINES)} engine IDs.")
         return 0
 
-    artifact_error = None
-    with tempfile.TemporaryDirectory(prefix="ozero-engine-ci-") as temporary:
-        try:
-            if args.archive is None:
-                raise ValueError("Missing Linux test artifact")
-            result_dir = Path(temporary)
-            completed = restore_junit(args.archive, result_dir, os.environ.get("GITHUB_RUN_ID"), os.environ.get("GITHUB_SHA"))
-            test_results = collect_test_results(result_dir)
-            diagnostics = output_dir / "junit"
-            diagnostics.mkdir(exist_ok=True)
-            for report in result_dir.glob("TEST-*.xml"):
-                (diagnostics / report.name).write_text(sanitize_log(report.read_text(encoding="utf-8")), encoding="utf-8")
-            if not completed:
-                artifact_error = "Linux test and lint invocation did not complete successfully"
-        except (ValueError, OSError, tarfile.TarError, ET.ParseError, UnicodeError) as error:
-            artifact_error = sanitize_log(str(error))
-            test_results = {}
+    test_results, artifact_error = load_artifact(args.archive, output_dir)
     outcomes = engine_results(test_results, missing_sources)
     report = markdown_report(outcomes, artifact_error)
     (output_dir / "summary.md").write_text(report, encoding="utf-8")
