@@ -202,6 +202,11 @@ def network_policy_state(namespace):
     }
 
 
+def assert_policy_restored(namespace, baseline):
+    if network_policy_state(namespace) != baseline:
+        raise RuntimeError("Installed helper did not restore the isolated routing policy")
+
+
 def verify_route_conflict_is_non_destructive(namespace, broker):
     priorities = []
     foreign_tun = "ozero-foreign"
@@ -786,6 +791,7 @@ def verify_quiesced_classifier_guard(namespace, broker, tun_id, dns_state, desti
 
 def verify_classifier_exit_retains_protection(namespace, broker, tun_id, port, dns_state):
     """Kill only the exact installed classifier in this disposable namespace."""
+    baseline = network_policy_state(namespace)
     physical = "lab-decoy"
     route_id, run_id, duplicate_live, duplicate_exited = (str(uuid.uuid4()) for _ in range(4))
     run_ip(namespace, "link", "add", physical, "type", "dummy")
@@ -822,6 +828,7 @@ def verify_classifier_exit_retains_protection(namespace, broker, tun_id, port, d
             stop_lease_twice(broker, lease_id)
         run_ip(namespace, "link", "del", physical)
     assert_network_state(namespace, clean=True)
+    assert_policy_restored(namespace, baseline)
     assert_state_absent(duplicate_live, duplicate_exited, run_id, route_id, tun_id)
     assert_classifier_auxiliary_clean(namespace)
     assert_interface_absent(namespace, "ozero-sbox")
@@ -1218,6 +1225,7 @@ def verify_marked_proxy_policy_admission(namespace, broker, dns_state):
 
 
 def verify_cancelled_route_cleanup(namespace, broker, calls, block, entered, release, dns_state):
+    baseline = network_policy_state(namespace)
     cancelled_route_id = str(uuid.uuid4())
     block.touch()
     cancel_request_id = broker.send_request("start", cancelled_route_id, route_plan())
@@ -1236,6 +1244,7 @@ def verify_cancelled_route_cleanup(namespace, broker, calls, block, entered, rel
     if responses[cancel_response_id].get("ok") is not True:
         raise RuntimeError("Cancelled installed route start did not complete rollback")
     assert_network_state(namespace, clean=True)
+    assert_policy_restored(namespace, baseline)
     assert_state_absent(cancelled_route_id)
     if dns_state.exists():
         raise RuntimeError("Cancelled route start left simulated DNS state after rollback")
@@ -1248,12 +1257,14 @@ def verify_cancelled_route_cleanup(namespace, broker, calls, block, entered, rel
 
 
 def verify_failed_route_cleanup(namespace, broker, calls, fail_domain, dns_state):
+    baseline = network_policy_state(namespace)
     failed_route_id = str(uuid.uuid4())
     fail_domain.touch()
     failed = start_lease(broker, failed_route_id, route_plan())
     if failed.get("ok") is not False:
         raise RuntimeError("Installed helper unexpectedly accepted the injected DNS failure")
     assert_network_state(namespace, clean=True)
+    assert_policy_restored(namespace, baseline)
     assert_state_absent(failed_route_id)
     if dns_state.exists():
         raise RuntimeError("Failed route start left simulated DNS state after rollback")
@@ -1317,6 +1328,7 @@ def main():
             verify_cancelled_route_cleanup(namespace, broker, calls, block, entered, release, dns_state)
             verify_failed_route_cleanup(namespace, broker, calls, fail_domain, dns_state)
 
+            baseline = network_policy_state(namespace)
             active_route_id = str(uuid.uuid4())
             active = start_lease(broker, active_route_id, route_plan())
             if active.get("ok") is not True:
@@ -1326,6 +1338,7 @@ def main():
                 raise RuntimeError("Installed helper did not apply the active route lease DNS settings")
             stop_lease_twice(broker, active_route_id)
             assert_network_state(namespace, clean=True)
+            assert_policy_restored(namespace, baseline)
             assert_state_absent(active_route_id)
             if dns_state.exists():
                 raise RuntimeError("Repeated stop left simulated DNS state after route cleanup")
@@ -1341,6 +1354,7 @@ def main():
                 raise RuntimeError("Installed helper did not apply DNS before broker EOF cleanup")
             close_broker(broker, release)
             assert_network_state(namespace, clean=True)
+            assert_policy_restored(namespace, baseline)
             assert_state_absent(eof_route_id, tunnel_id)
             assert_interface_absent(namespace, "ozero-fptn")
             if dns_state.exists():

@@ -324,6 +324,23 @@ class LinuxDebHelperCleanupSmokeTest(unittest.TestCase):
         )
         self.assertEqual(2, run_ip.call_count)
 
+    @mock.patch.object(smoke, "network_policy_state")
+    def test_policy_restore_rejects_changed_rules_or_routes_for_either_family(self, snapshot):
+        baseline = {
+            family: {"rules": [{"priority": 32766}], "foreignRoutes": [], "ozeroRoutes": []}
+            for family in ("-4", "-6")
+        }
+        snapshot.return_value = baseline
+        smoke.assert_policy_restored("test-netns", baseline)
+        for family in baseline:
+            for field in ("rules", "foreignRoutes", "ozeroRoutes"):
+                with self.subTest(family=family, field=field):
+                    changed = {key: dict(value) for key, value in baseline.items()}
+                    changed[family][field] = [{"unexpected": True}]
+                    snapshot.return_value = changed
+                    with self.assertRaisesRegex(RuntimeError, "routing policy"):
+                        smoke.assert_policy_restored("test-netns", baseline)
+
     @mock.patch.object(smoke.subprocess, "run")
     def test_interface_absence_accepts_only_stat_enoent(self, run):
         run.return_value.returncode = 0
