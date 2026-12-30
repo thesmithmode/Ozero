@@ -981,6 +981,36 @@ def report_retained_user_context(pid):
     stage("OZERO_POLKIT_RETAINED_USER_EXE_" + executable)
 
 
+def report_retained_resource_location(pid):
+    location, unit = "UNKNOWN", "UNKNOWN"
+    try:
+        path = os.readlink(f"/proc/{pid}/exe")
+        if path.startswith(("/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/")):
+            location = "SYSTEM_BIN"
+        elif path.startswith(("/usr/lib/", "/usr/libexec/", "/lib/")):
+            location = "SYSTEM_LIB"
+        else:
+            location = "OTHER"
+    except OSError:
+        pass
+    try:
+        groups = [line.partition(":")[2].partition(":")[2].split("/")
+                  for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines() if line.count(":") >= 2]
+        if groups:
+            unit = "OTHER"
+            for parts in groups:
+                scope = "USER" if "user.slice" in parts else "SYSTEM" if "system.slice" in parts else None
+                kind = next(("SERVICE" if part.endswith(".service") else "SCOPE"
+                             for part in reversed(parts) if part.endswith((".service", ".scope"))), None)
+                if scope and kind:
+                    unit = scope + "_" + kind
+                    break
+    except OSError:
+        pass
+    stage("OZERO_POLKIT_RETAINED_LOCATION_" + location)
+    stage("OZERO_POLKIT_RETAINED_UNIT_" + unit)
+
+
 def report_retained_processes(pids, service_unit, login_unit):
     # No command lines, arbitrary process names, user names or PIDs in CI.
     for pid in pids.split():
@@ -995,6 +1025,7 @@ def report_retained_processes(pids, service_unit, login_unit):
         report_retained_process_origin(pid, service_unit, login_unit)
         report_retained_executable_and_uid(pid)
         report_retained_user_context(pid)
+        report_retained_resource_location(pid)
 
 
 def retire_fixture_namespace(namespace, namespace_path, state, service_unit, login_unit):

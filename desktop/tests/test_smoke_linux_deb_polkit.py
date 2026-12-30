@@ -158,6 +158,7 @@ class PolkitFixtureTest(unittest.TestCase):
              patch.object(lab, "report_retained_process_origin") as origin, \
              patch.object(lab, "report_retained_executable_and_uid") as details, \
              patch.object(lab, "report_retained_user_context") as user_context, \
+             patch.object(lab, "report_retained_resource_location") as resource, \
              patch.object(lab, "stage") as stage:
             lab.report_retained_processes("123\n456\n789\n101\n", "service.service", "login.service")
         self.assertEqual(stage.call_args_list, [call("OZERO_POLKIT_RETAINED_XVFB"),
@@ -169,6 +170,24 @@ class PolkitFixtureTest(unittest.TestCase):
                                                  call("789", "service.service", "login.service")])
         self.assertEqual(details.call_args_list, [call("123"), call("456"), call("789")])
         self.assertEqual(user_context.call_args_list, [call("123"), call("456"), call("789")])
+        self.assertEqual(resource.call_args_list, [call("123"), call("456"), call("789")])
+
+    def test_retained_resource_location_reports_only_fixed_categories(self):
+        for path, group, expected in (
+            ("/usr/bin/private", "0::/system.slice/private.service\n", ("SYSTEM_BIN", "SYSTEM_SERVICE")),
+            ("/home/private/file", "0::/user.slice/private.scope\n", ("OTHER", "USER_SCOPE")),
+            ("/usr/bin/private", "0::/user.slice/user-1000.slice/user@1000.service/app.slice/private.scope\n",
+             ("SYSTEM_BIN", "USER_SCOPE")),
+            (FileNotFoundError(), FileNotFoundError(), ("UNKNOWN", "UNKNOWN")),
+        ):
+            with self.subTest(expected=expected), \
+                 patch.object(lab.os, "readlink", side_effect=path if isinstance(path, Exception) else None,
+                              return_value=path), \
+                 patch.object(lab.Path, "read_text", side_effect=group if isinstance(group, Exception) else None,
+                              return_value=group), patch.object(lab, "stage") as stage:
+                lab.report_retained_resource_location("123")
+            self.assertEqual(stage.call_args_list, [call("OZERO_POLKIT_RETAINED_LOCATION_" + expected[0]),
+                                                    call("OZERO_POLKIT_RETAINED_UNIT_" + expected[1])])
 
     def test_retained_origin_only_reports_fixed_cgroup_and_parent_categories(self):
         for cgroup, parent, expected in (
