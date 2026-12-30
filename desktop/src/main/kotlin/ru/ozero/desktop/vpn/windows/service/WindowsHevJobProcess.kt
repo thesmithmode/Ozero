@@ -158,15 +158,7 @@ internal class WindowsHevJobProcess private constructor(
                 job = nativeCalls.invokePointer("CreateJobObjectW", arrayOf(Pointer.NULL, Pointer.NULL))
                 check(validHandle(job)) { "Could not create HEV child-process job" }
                 val layout = WindowsProcessLayout(Native.POINTER_SIZE)
-                val limits = Memory(layout.jobLimitsSize)
-                limits.clear()
-                limits.setInt(16, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
-                check(
-                    nativeCalls.invokeInt(
-                        "SetInformationJobObject",
-                        arrayOf(job, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, limits, limits.size().toInt()),
-                    ) != 0,
-                ) { "Could not configure HEV job cleanup policy" }
+                configureJob(nativeCalls, job, layout)
 
                 val security = Memory(layout.securitySize)
                 security.clear()
@@ -191,28 +183,9 @@ internal class WindowsHevJobProcess private constructor(
                 )
                 check(validHandle(inputNull)) { "Could not create HEV input handle" }
 
-                val startup = Memory(layout.startupSize)
-                startup.clear()
-                startup.setInt(0, startup.size().toInt())
-                startup.setInt(layout.flagsOffset, STARTF_USESTDHANDLES)
-                startup.setPointer(layout.stdinOffset, inputNull)
-                startup.setPointer(layout.stdinOffset + Native.POINTER_SIZE, outputWrite)
-                startup.setPointer(layout.stdinOffset + Native.POINTER_SIZE * 2, outputWrite)
-                val processInfo = Memory(Native.POINTER_SIZE * 2L + 8L)
-                processInfo.clear()
-                val commandLineSize =
-                    (executable.toString().length + config.toString().length + 8L) * Native.WCHAR_SIZE
-                val commandLine = Memory(commandLineSize)
-                commandLine.setWideString(0, "\"$executable\" \"$config\"")
-                val created = nativeCalls.invokeInt(
-                    "CreateProcessW",
-                    arrayOf(
-                        WString(executable.toString()), commandLine, Pointer.NULL, Pointer.NULL,
-                        1, CREATE_SUSPENDED or CREATE_NO_WINDOW, Pointer.NULL,
-                        WString(workingDirectory.toString()), startup, processInfo,
-                    ),
+                val processInfo = createSuspendedProcess(
+                    nativeCalls, layout, executable, config, workingDirectory, inputNull, outputWrite,
                 )
-                check(created != 0) { "Could not create the service-owned HEV process" }
                 process = processInfo.getPointer(0)
                 thread = processInfo.getPointer(Native.POINTER_SIZE.toLong())
                 check(validHandle(process) && validHandle(thread)) { "Windows returned an invalid HEV process handle" }
@@ -238,31 +211,87 @@ internal class WindowsHevJobProcess private constructor(
                     ownedOutputRead,
                 ).also { outputRead = null }
             } catch (failure: Throwable) {
-                if (process != null && validHandle(process)) {
-                    runCatching { nativeCalls.invokeInt("TerminateProcess", arrayOf(process, STOP_EXIT_CODE)) }
-                    runCatching {
-                        nativeCalls.invokeInt("WaitForSingleObject", arrayOf(process, STOP_TIMEOUT_MILLIS.toInt()))
-                    }
-                }
-                if (job != null && validHandle(job)) {
-                    runCatching { nativeCalls.invokeInt("TerminateJobObject", arrayOf(job, STOP_EXIT_CODE)) }
-                    runCatching { nativeCalls.invokeInt("CloseHandle", arrayOf(job)) }
-                }
-                if (thread != null && validHandle(thread)) {
-                    runCatching { nativeCalls.invokeInt("CloseHandle", arrayOf(thread)) }
-                }
-                if (process != null && validHandle(process)) {
-                    runCatching { nativeCalls.invokeInt("CloseHandle", arrayOf(process)) }
-                }
-                listOfNotNull(outputRead, outputWrite, inputNull).filter(::validHandle).forEach {
-                    runCatching { nativeCalls.invokeInt("CloseHandle", arrayOf(it)) }
-                }
-
+                rollbackStartup(nativeCalls, job, process, thread, outputRead, outputWrite, inputNull)
                 if (failure is IllegalArgumentException || failure is IOException) {
                     throw failure
                 }
                 throw IOException("Could not start HEV in an owned Windows job", failure)
             }
+        }
+
+        private fun rollbackStartup(
+            nativeCalls: WindowsHevJobNativeCalls,
+            job: Pointer?,
+            process: Pointer?,
+            thread: Pointer?,
+            outputRead: Pointer?,
+            outputWrite: Pointer?,
+            inputNull: Pointer?,
+        ) {
+            if (process != null && validHandle(process)) {
+                runCatching { nativeCalls.invokeInt("TerminateProcess", arrayOf(process, STOP_EXIT_CODE)) }
+                runCatching {
+                    nativeCalls.invokeInt("WaitForSingleObject", arrayOf(process, STOP_TIMEOUT_MILLIS.toInt()))
+                }
+            }
+            if (job != null && validHandle(job)) {
+                runCatching { nativeCalls.invokeInt("TerminateJobObject", arrayOf(job, STOP_EXIT_CODE)) }
+                runCatching { nativeCalls.invokeInt("CloseHandle", arrayOf(job)) }
+            }
+            if (thread != null && validHandle(thread)) {
+                runCatching { nativeCalls.invokeInt("CloseHandle", arrayOf(thread)) }
+            }
+            if (process != null && validHandle(process)) {
+                runCatching { nativeCalls.invokeInt("CloseHandle", arrayOf(process)) }
+            }
+            listOfNotNull(outputRead, outputWrite, inputNull).filter(::validHandle).forEach {
+                runCatching { nativeCalls.invokeInt("CloseHandle", arrayOf(it)) }
+            }
+        }
+
+        private fun configureJob(nativeCalls: WindowsHevJobNativeCalls, job: Pointer?, layout: WindowsProcessLayout) {
+            val limits = Memory(layout.jobLimitsSize)
+            limits.clear()
+            limits.setInt(16, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+            check(
+                nativeCalls.invokeInt(
+                    "SetInformationJobObject",
+                    arrayOf(job, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, limits, limits.size().toInt()),
+                ) != 0,
+            ) { "Could not configure HEV job cleanup policy" }
+        }
+
+        private fun createSuspendedProcess(
+            nativeCalls: WindowsHevJobNativeCalls,
+            layout: WindowsProcessLayout,
+            executable: Path,
+            config: Path,
+            workingDirectory: Path,
+            inputNull: Pointer?,
+            outputWrite: Pointer?,
+        ): Memory {
+            val startup = Memory(layout.startupSize)
+            startup.clear()
+            startup.setInt(0, startup.size().toInt())
+            startup.setInt(layout.flagsOffset, STARTF_USESTDHANDLES)
+            startup.setPointer(layout.stdinOffset, inputNull)
+            startup.setPointer(layout.stdinOffset + Native.POINTER_SIZE, outputWrite)
+            startup.setPointer(layout.stdinOffset + Native.POINTER_SIZE * 2, outputWrite)
+            val processInfo = Memory(Native.POINTER_SIZE * 2L + 8L)
+            processInfo.clear()
+            val commandLineSize = (executable.toString().length + config.toString().length + 8L) * Native.WCHAR_SIZE
+            val commandLine = Memory(commandLineSize)
+            commandLine.setWideString(0, "\"$executable\" \"$config\"")
+            val created = nativeCalls.invokeInt(
+                "CreateProcessW",
+                arrayOf(
+                    WString(executable.toString()), commandLine, Pointer.NULL, Pointer.NULL,
+                    1, CREATE_SUSPENDED or CREATE_NO_WINDOW, Pointer.NULL,
+                    WString(workingDirectory.toString()), startup, processInfo,
+                ),
+            )
+            check(created != 0) { "Could not create the service-owned HEV process" }
+            return processInfo
         }
 
         private fun validHandle(pointer: Pointer?): Boolean =
