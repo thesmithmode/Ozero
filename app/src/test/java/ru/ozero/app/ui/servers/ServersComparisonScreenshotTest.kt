@@ -40,9 +40,11 @@ class ServersComparisonScreenshotTest {
             }
         }
         val viewport = rule.onNodeWithTag("servers_comparison_viewport").assertIsDisplayed()
-        rule.onNodeWithText("Нет серверов. Импортируйте подписку.").assertIsDisplayed()
+        val text = rule.onNodeWithText("Нет серверов. Импортируйте подписку.", useUnmergedTree = true)
+            .assertIsDisplayed()
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
         rule.runOnIdle { saveComparisonScreenshot(view, bounds, "servers-empty-360.png") }
+        checkEmptyServersText(viewport, text)
     }
 
     @Test

@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.app.ui.servers.ServersTestTags
+import ru.ozero.app.ui.servers.checkEmptyServersText
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.saveComparisonScreenshot
 
@@ -39,8 +40,10 @@ class ServersComparisonScreenshotTest {
         }
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(ServersTestTags.EMPTY).fetchSemanticsNodes().isNotEmpty() }
         val viewport = onNodeWithTag("servers_comparison_viewport").assertIsDisplayed()
-        onNodeWithText("Нет серверов. Импортируйте подписку.").assertIsDisplayed()
+        val text = onNodeWithText("Нет серверов. Импортируйте подписку.", useUnmergedTree = true)
+            .assertIsDisplayed()
         saveComparisonScreenshot(viewport, "servers-empty-360.png")
+        checkEmptyServersText(viewport, text)
     }
 
     @Test
