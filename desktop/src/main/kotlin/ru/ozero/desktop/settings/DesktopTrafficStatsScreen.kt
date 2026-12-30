@@ -60,38 +60,8 @@ internal fun DesktopTrafficStatsScreen(
     val engineColors = OzeroDesktopPalette.EngineChartColors
     val countersUnavailable = stats.sessionCount > 0 && stats.measuredSessionCount == 0
     val dateFormat = remember { SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()) }
-    val sessionItems = stats.sessions.map { session ->
-        val rx = session.rxBytes
-        val tx = session.txBytes
-        TrafficStatsSessionItem(
-            id = session.id,
-            title = "${dateFormat.format(Date(session.startedAt))} · ${session.engineId} · " +
-                formatDuration(session.durationMs),
-            traffic = if (rx != null && tx != null) {
-                "↓ ${formatTrafficBytes(rx)}   ↑ ${formatTrafficBytes(tx)}"
-            } else {
-                desktopString("desktop_stats_no_session_counters")
-            },
-            status = if (session.status == DesktopSessionStatus.FAILED) {
-                desktopString("desktop_stats_session_failed")
-            } else {
-                null
-            },
-        )
-    }
-    val labels = TrafficStatsLabels(
-        title = desktopString("stats_traffic_title"),
-        backDescription = desktopString("settings_back"),
-        clearFilter = desktopString("stats_history_filter_clear"),
-        allEngines = desktopString("stats_traffic_all_engines"),
-        sessions = desktopString("stats_traffic_sessions"), clearDescription = desktopString("stats_history_clear_cd"),
-        clearTitle = desktopString("stats_history_clear_title"),
-        clearMessage = desktopString("stats_history_clear_message"),
-        clearConfirm = desktopString("stats_history_clear_confirm"),
-        clearCancel = desktopString("stats_history_clear_cancel"),
-        sortDescription = desktopString("stats_history_sort_cd"),
-        deleteDescription = desktopString("stats_history_delete_cd"),
-    )
+    val sessionItems = desktopSessionItems(stats.sessions, dateFormat)
+    val labels = desktopTrafficStatsLabels()
     SharedTrafficStatsScreen(
         onBack = onBack,
         snackbarHostState = snackbar,
@@ -126,6 +96,45 @@ internal fun DesktopTrafficStatsScreen(
         deleteTagPrefix = "desktop-traffic-session-delete-",
     )
 }
+
+@Composable
+private fun desktopSessionItems(
+    sessions: List<DesktopTrafficSession>,
+    dateFormat: SimpleDateFormat,
+): List<TrafficStatsSessionItem> = sessions.map { session ->
+    val rx = session.rxBytes
+    val tx = session.txBytes
+    TrafficStatsSessionItem(
+        id = session.id,
+        title = "${dateFormat.format(Date(session.startedAt))} · ${session.engineId} · " +
+            formatDuration(session.durationMs),
+        traffic = if (rx != null && tx != null) {
+            "↓ ${formatTrafficBytes(rx)}   ↑ ${formatTrafficBytes(tx)}"
+        } else {
+            desktopString("desktop_stats_no_session_counters")
+        },
+        status = if (session.status == DesktopSessionStatus.FAILED) {
+            desktopString("desktop_stats_session_failed")
+        } else {
+            null
+        },
+    )
+}
+
+@Composable
+private fun desktopTrafficStatsLabels(): TrafficStatsLabels = TrafficStatsLabels(
+    title = desktopString("stats_traffic_title"),
+    backDescription = desktopString("settings_back"),
+    clearFilter = desktopString("stats_history_filter_clear"),
+    allEngines = desktopString("stats_traffic_all_engines"),
+    sessions = desktopString("stats_traffic_sessions"), clearDescription = desktopString("stats_history_clear_cd"),
+    clearTitle = desktopString("stats_history_clear_title"),
+    clearMessage = desktopString("stats_history_clear_message"),
+    clearConfirm = desktopString("stats_history_clear_confirm"),
+    clearCancel = desktopString("stats_history_clear_cancel"),
+    sortDescription = desktopString("stats_history_sort_cd"),
+    deleteDescription = desktopString("stats_history_delete_cd"),
+)
 
 @Composable
 private fun desktopChartData(

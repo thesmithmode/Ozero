@@ -663,6 +663,16 @@ internal fun SubscriptionDetails(
             color = OzeroDesktopPalette.Text2,
         )
     }
+    SubscriptionTlsDetails(group, enabled, editor, actions)
+}
+
+@Composable
+private fun SubscriptionTlsDetails(
+    group: DesktopSubscriptionGroup,
+    enabled: Boolean,
+    editor: SubscriptionEditor,
+    actions: SingboxSubscriptionActions,
+) {
     group.lastRefreshErrorCode?.let { code ->
         ProfileMessageCard(subscriptionErrorLabel(code))
         if (code == "tls_certificate" && !group.allowInsecureTls) {

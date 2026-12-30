@@ -188,6 +188,71 @@ fun DesktopGfVpnSettingsScreen(
     runtimeSupported: Boolean = true,
     cyberportalCatalog: DesktopGfVpnCatalogState = DesktopGfVpnCatalogState(),
 ) {
+    GfVpnScreenStateOwner(
+        settings, nodes, autoEnabled, feedback, state, actions, scrollState, advanced, onAdvancedChanged,
+        runtimeSupported, cyberportalCatalog,
+    ) { screen ->
+        GfVpnSettingsContent(
+            advanced = screen.showAdvanced,
+            modifier = modifier.fillMaxWidth().testTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG),
+            listState = scrollState,
+            header = {
+                gfVpnTitleItem(showTitle, screen.showAdvanced, screen.mainState.advancedTitle,
+                    screen.mainActions.onOpenAdvanced, screen.onBack)
+            },
+            main = {
+                gfVpnMainScreen(
+                    state = screen.mainState,
+                    actions = screen.mainActions,
+                    modes = {
+                        DesktopGfVpnServerModes(
+                            GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
+                            screen.editingEnabled,
+                            screen.callbacks.onSelect,
+                        )
+                    },
+                ) {
+                    gfVpnServerItems(
+                        selection = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
+                        nodes = nodes,
+                        emptyTextKey = if (screen.configured) "desktop_gfvpn_load_source" else "desktop_gfvpn_add_source",
+                        latencies = latencies,
+                        languageTag = screen.languageTag,
+                        enabled = screen.editingEnabled,
+                        onSelect = screen.callbacks.onSelect,
+                        onMeasure = screen.callbacks.onMeasure,
+                        onOpenSources = screen.mainActions.onOpenAdvanced,
+                    )
+                }
+            },
+            advancedContent = { gfVpnAdvancedItems(screen.advancedContent) },
+        )
+    }
+}
+
+private data class GfVpnScreenContentState(
+    val showAdvanced: Boolean,
+    val mainState: GfVpnMainState,
+    val mainActions: GfVpnMainActions,
+    val callbacks: DesktopGfVpnActions,
+    val editingEnabled: Boolean,
+    val configured: Boolean,
+    val languageTag: String,
+    val advancedContent: GfVpnAdvancedContent,
+    val onBack: () -> Unit,
+)
+
+@Composable
+private fun GfVpnScreenStateOwner(
+    settings: GfVpnV2Settings, nodes: List<GfVpnNode>,
+    autoEnabled: Boolean,
+    feedback: DesktopGfVpnScreenFeedback, state: DesktopVpnController.State,
+    actions: DesktopGfVpnActions,
+    scrollState: LazyListState, advanced: Boolean?,
+    onAdvancedChanged: (Boolean) -> Unit,
+    runtimeSupported: Boolean, cyberportalCatalog: DesktopGfVpnCatalogState,
+    content: @Composable (GfVpnScreenContentState) -> Unit,
+) {
     var manual by remember(settings.manualLinks) { mutableStateOf(settings.manualLinks) }
     var subscriptions by remember(settings.subscriptionUrls) {
         mutableStateOf(settings.subscriptionUrls.joinToString("\n"))
@@ -229,73 +294,47 @@ fun DesktopGfVpnSettingsScreen(
     val mainActions = GfVpnMainActions(callbacks.onOpenSplitTunnel) {
         setAdvanced(true)
     }
-    GfVpnSettingsContent(
-        advanced = showAdvanced,
-        modifier = modifier.fillMaxWidth().testTag(DESKTOP_GFVPN_SETTINGS_SCROLL_TEST_TAG),
-        listState = scrollState,
-        header = {
-            gfVpnTitleItem(showTitle, showAdvanced, mainState.advancedTitle, mainActions.onOpenAdvanced) {
-                setAdvanced(false)
-            }
-        },
-        main = {
-            gfVpnMainScreen(
-                state = mainState,
-                actions = mainActions,
-                modes = {
-                    DesktopGfVpnServerModes(
-                        GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
-                        editingEnabled,
-                        callbacks.onSelect,
-                    )
-                },
-            ) {
-                gfVpnServerItems(
-                    selection = GfVpnNodeSelector.canonicalSelection(nodes, settings.selection),
-                    nodes = nodes,
-                    emptyTextKey = if (configured) "desktop_gfvpn_load_source" else "desktop_gfvpn_add_source",
-                    latencies = latencies,
-                    languageTag = languageTag,
-                    enabled = editingEnabled,
-                    onSelect = callbacks.onSelect,
-                    onMeasure = callbacks.onMeasure,
-                    onOpenSources = mainActions.onOpenAdvanced,
-                )
-            }
-        },
-        advancedContent = {
-            gfVpnAdvancedItems(
-                GfVpnAdvancedContent(
-                    callbacks = callbacks, presentation = presentation, state = state, feedback = feedback,
-                    autoEnabled = autoEnabled, runtimeSupported = runtimeSupported,
-                    feedbackNearSources = feedbackNearSources, enabled = enabled,
-                    cyberportalCatalog = cyberportalCatalog, openCyberportal = openCyberportal,
-                    editor = GfVpnSourceEditorState(
-                        settings = settings, manual = manual, subscriptions = subscriptions,
-                        backend = backend, apiKey = apiKey, editingEnabled = editingEnabled, unsaved = unsaved,
-                        message = feedback.message, error = feedback.error, feedbackNearSources = feedbackNearSources,
-                    ),
-                    drafts = GfVpnSourceDraftCallbacks(
-                        onManual = { manual = it },
-                        onSubscriptions = { subscriptions = it },
-                        onBackend = { backend = it },
-                        onApiKey = { apiKey = it },
-                    ),
-                    onPending = { pendingPublicSource = it },
-                    onBack = { setAdvanced(false) },
-                ),
-            )
-        },
+    val advancedContent = GfVpnAdvancedContent(
+        callbacks = callbacks, presentation = presentation, state = state, feedback = feedback,
+        autoEnabled = autoEnabled, runtimeSupported = runtimeSupported,
+        feedbackNearSources = feedbackNearSources, enabled = enabled,
+        cyberportalCatalog = cyberportalCatalog, openCyberportal = openCyberportal,
+        editor = GfVpnSourceEditorState(
+            settings = settings, manual = manual, subscriptions = subscriptions,
+            backend = backend, apiKey = apiKey, editingEnabled = editingEnabled, unsaved = unsaved,
+            message = feedback.message, error = feedback.error, feedbackNearSources = feedbackNearSources,
+        ),
+        drafts = GfVpnSourceDraftCallbacks(
+            onManual = { manual = it },
+            onSubscriptions = { subscriptions = it },
+            onBackend = { backend = it },
+            onApiKey = { apiKey = it },
+        ),
+        onPending = { pendingPublicSource = it },
+        onBack = { setAdvanced(false) },
     )
-    GfVpnCyberportalConsentOverlay(
-        visible = consentCyberportalVisible,
-        loading = cyberportalCatalog.loading,
-        onDismiss = { consentCyberportalVisible = false },
-        onConfirm = {
-            consentCyberportalVisible = false
-            actions.onLoadCyberportalPacks?.invoke()
-        },
+    content(
+        GfVpnScreenContentState(
+            showAdvanced, mainState, mainActions, callbacks, editingEnabled, configured, languageTag,
+            advancedContent, onBack = { setAdvanced(false) },
+        ),
     )
+    GfVpnScreenConsent(consentCyberportalVisible, cyberportalCatalog.loading, actions) {
+        consentCyberportalVisible = false
+    }
+}
+
+@Composable
+private fun GfVpnScreenConsent(
+    visible: Boolean,
+    loading: Boolean,
+    actions: DesktopGfVpnActions,
+    onDismiss: () -> Unit,
+) {
+    GfVpnCyberportalConsentOverlay(visible, loading, onDismiss) {
+        onDismiss()
+        actions.onLoadCyberportalPacks?.invoke()
+    }
 }
 
 @Composable

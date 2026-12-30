@@ -67,9 +67,6 @@ fun FptnDesktopSettingsScreen(
     advanced: FptnAdvancedSettings = FptnAdvancedSettings(),
 ) {
     val bypassMethod = advanced.bypassMethod
-    val onBypassMethodChange = advanced.onBypassMethodChange
-    val preferences = advanced.preferences
-    val onExperimentalSave = advanced.onExperimentalSave
     val sharedPolicy = tokenActions.sharedPolicy
     val canSelectServer = !sharedPolicy && canSelectFptnServer(state, operationPending)
     val snackbar = remember { SnackbarHostState() }
@@ -84,12 +81,7 @@ fun FptnDesktopSettingsScreen(
         serverPickerKey = canSelectServer,
         state = FptnScreenState(
             token = tokenDraft, tokenError = tokenActions.importError,
-            tokenLabels = FptnTokenLabels(
-                title = desktopString("fptn_section_token"),
-                description = desktopString("fptn_section_token_description"),
-                hint = desktopString("fptn_token_hint"), save = desktopString("fptn_token_save"),
-                edit = desktopString("fptn_token_edit"), botHint = desktopString("fptn_bot_hint"),
-            ),
+            tokenLabels = fptnTokenLabels(),
             tokenEditing = tokenEditing, tokenSaving = !canSelectServer,
             bypassTitle = desktopString("fptn_section_bypass"),
             bypassSummary = if (bypassMethod.usesSni) {
@@ -105,14 +97,7 @@ fun FptnDesktopSettingsScreen(
             },
             hasToken = servers.isNotEmpty(), serverEnabled = canSelectServer,
             autoLabel = autoLabel, autoSelected = tokenActions.autoSelect,
-            servers = servers.map { server ->
-                FptnServerChoice(
-                    server, server.name, fptnCountryFlag(server.countryCode),
-                    !tokenActions.autoSelect && server == selectedServer,
-                    "fptn_server_${FptnDesktopServerSelection.serverId(server)}",
-                    onSelect = { onSelectServer(server) },
-                )
-            },
+            servers = fptnServerChoices(servers, selectedServer, tokenActions.autoSelect, onSelectServer),
         ),
         actions = FptnScreenActions(
             onTokenChange = {
@@ -134,44 +119,79 @@ fun FptnDesktopSettingsScreen(
             },
             onAutoSelect = tokenActions.selectAuto,
         ),
-        categories = fptnCategories(bypassMethod, onBypassMethodChange),
-        sni = if (bypassMethod.usesSni) {
-            FptnSniEditor(
-                state = FptnSniContentState(
-                    draft = sniEditorState.draft,
-                    title = desktopString("fptn_section_sni"),
-                    description = desktopString("fptn_sni_description"),
-                    hint = desktopString("fptn_sni_hint"),
-                    reset = desktopString("fptn_sni_reset"),
-                    save = desktopString("fptn_sni_save"),
-                    error = sniEditorState.error,
-                ),
-                change = sniEditorActions.onChange, reset = sniEditorActions.onReset, save = sniEditorActions.onSave,
-            )
-        } else {
-            null
-        },
+        categories = fptnCategories(bypassMethod, advanced.onBypassMethodChange),
+        sni = fptnSniEditor(bypassMethod, sniEditorState, sniEditorActions),
         closeLabel = desktopString("fptn_close"),
-        experimental = FptnExperimental(
-            button = desktopString("fptn_experimental_button"), title = desktopString("fptn_experimental_title"),
-            reconnectHeader = desktopString("fptn_experimental_reconnect_header"),
-            networkLabel = desktopString("fptn_reconnect_network"), ipLabel = desktopString("fptn_reconnect_ip"),
-            attemptsHeader = desktopString("fptn_experimental_attempts_header"),
-            attemptsLabel = { desktopString("fptn_max_attempts", it) },
-            pauseLabel = { desktopString("fptn_pause_seconds", it) },
-            othersHeader = desktopString("fptn_experimental_others_header"),
-            resetLabel = desktopString("fptn_reset_server"), saveLabel = desktopString("fptn_experimental_save"),
-            cancelLabel = desktopString("fptn_experimental_cancel"),
-            network = preferences.fptnReconnectOnNetworkChange, ip = preferences.fptnReconnectOnIpChange,
-            attempts = preferences.fptnMaxReconnectAttempts, pause = preferences.fptnReconnectPauseSeconds,
-            reset = preferences.fptnResetServerOnDisconnect, save = onExperimentalSave,
-        ),
+        experimental = fptnExperimental(advanced.preferences, advanced.onExperimentalSave),
         statusMessages = listOfNotNull(
             tokenActions.connectionError?.takeUnless { it == failure || it == SHARED_POLICY_ENGINE_MESSAGE },
             failure?.takeUnless { it == SHARED_POLICY_ENGINE_MESSAGE },
         ),
     )
 }
+
+private fun fptnServerChoices(
+    servers: List<FptnDesktopServer>,
+    selectedServer: FptnDesktopServer?,
+    autoSelect: Boolean,
+    onSelectServer: (FptnDesktopServer) -> Unit,
+): List<FptnServerChoice> = servers.map { server ->
+    FptnServerChoice(
+        server, server.name, fptnCountryFlag(server.countryCode),
+        !autoSelect && server == selectedServer,
+        "fptn_server_${FptnDesktopServerSelection.serverId(server)}",
+        onSelect = { onSelectServer(server) },
+    )
+}
+
+@Composable
+private fun fptnTokenLabels(): FptnTokenLabels = FptnTokenLabels(
+    title = desktopString("fptn_section_token"),
+    description = desktopString("fptn_section_token_description"),
+    hint = desktopString("fptn_token_hint"), save = desktopString("fptn_token_save"),
+    edit = desktopString("fptn_token_edit"), botHint = desktopString("fptn_bot_hint"),
+)
+
+@Composable
+private fun fptnSniEditor(
+    bypassMethod: FptnBypassMethod,
+    sniEditorState: FptnSniEditorUiState,
+    sniEditorActions: FptnSniEditorUiActions,
+): FptnSniEditor? = if (bypassMethod.usesSni) {
+    FptnSniEditor(
+        state = FptnSniContentState(
+            draft = sniEditorState.draft,
+            title = desktopString("fptn_section_sni"),
+            description = desktopString("fptn_sni_description"),
+            hint = desktopString("fptn_sni_hint"),
+            reset = desktopString("fptn_sni_reset"),
+            save = desktopString("fptn_sni_save"),
+            error = sniEditorState.error,
+        ),
+        change = sniEditorActions.onChange, reset = sniEditorActions.onReset, save = sniEditorActions.onSave,
+    )
+} else {
+    null
+}
+
+@Composable
+private fun fptnExperimental(
+    preferences: DesktopUserPreferences,
+    onExperimentalSave: (Boolean, Boolean, Int, Int, Boolean) -> Unit,
+): FptnExperimental = FptnExperimental(
+    button = desktopString("fptn_experimental_button"), title = desktopString("fptn_experimental_title"),
+    reconnectHeader = desktopString("fptn_experimental_reconnect_header"),
+    networkLabel = desktopString("fptn_reconnect_network"), ipLabel = desktopString("fptn_reconnect_ip"),
+    attemptsHeader = desktopString("fptn_experimental_attempts_header"),
+    attemptsLabel = { desktopString("fptn_max_attempts", it) },
+    pauseLabel = { desktopString("fptn_pause_seconds", it) },
+    othersHeader = desktopString("fptn_experimental_others_header"),
+    resetLabel = desktopString("fptn_reset_server"), saveLabel = desktopString("fptn_experimental_save"),
+    cancelLabel = desktopString("fptn_experimental_cancel"),
+    network = preferences.fptnReconnectOnNetworkChange, ip = preferences.fptnReconnectOnIpChange,
+    attempts = preferences.fptnMaxReconnectAttempts, pause = preferences.fptnReconnectPauseSeconds,
+    reset = preferences.fptnResetServerOnDisconnect, save = onExperimentalSave,
+)
 
 @Composable
 private fun fptnCategories(
