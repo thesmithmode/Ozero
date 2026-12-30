@@ -271,6 +271,32 @@ class BackupViewModelOwnershipMatrixTest {
     }
 
     @Test
+    fun `input close failure prevents restore and a fresh document can be imported`() = runTest(dispatcher) {
+        val vm = BackupViewModel(manager, dispatcher)
+        val data = backup("en")
+        val input = object : FilterInputStream(encoded(data).inputStream()) {
+            override fun close() {
+                super.close()
+                throw IOException("fixture input close failed")
+            }
+        }
+        vm.beginImport(context { input }, uri)
+        advanceUntilIdle()
+        assertEquals("fixture input close failed", assertIs<BackupUiState.Error>(vm.uiState.value).message)
+        assertNull(vm.preview.value)
+        vm.confirmImport(general)
+        coVerify(exactly = 0) { manager.import(any(), any()) }
+
+        vm.dismissReceipt(assertNotNull(vm.receipt.value).id)
+        vm.beginImport(context { encoded(data).inputStream() }, uri)
+        advanceUntilIdle()
+        vm.confirmPreview(assertNotNull(vm.preview.value).id, general)
+        advanceUntilIdle()
+        assertIs<BackupUiState.ImportSuccess>(vm.uiState.value)
+        coVerify(exactly = 1) { manager.import(data, general) }
+    }
+
+    @Test
     fun `a stale document read failure cannot replace the next valid preview`() = runTest(dispatcher) {
         val vm = BackupViewModel(manager, dispatcher)
         val next = backup("en")

@@ -64,8 +64,11 @@ class DesktopByeDpiSectionTest {
     @Test
     fun `ui settings require complete matching values and types`() {
         fun decode(ui: JSONObject) = DesktopByeDpiSection.decode(
-            JSONObject().put("byeDpiSettings", section().put("savedStrategies", JSONArray())
-                .put("useUiMode", true).put("uiSettings", ui)), 17,
+            JSONObject().put(
+                "byeDpiSettings",
+                section().put("savedStrategies", JSONArray()).put("useUiMode", true).put("uiSettings", ui),
+            ),
+            17,
         )
         fun defaults() = JSONObject(ByeDpiUiSettings.DEFAULT.toJson())
         assertEquals(ByeDpiUiSettings.DEFAULT, decode(defaults().put("maxConnections", 512.0)).settings.uiSettings)

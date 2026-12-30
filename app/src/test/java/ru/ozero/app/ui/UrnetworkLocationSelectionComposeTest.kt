@@ -291,6 +291,46 @@ class UrnetworkLocationSelectionComposeTest {
         verify(exactly = 0) { settings.selectProvideNetworkMode(any()) }
     }
 
+    @Test
+    fun locationsInSameCountryOnlySelectMatchingRegionAndCity() {
+        val settings = settingsViewModel(insufficientBalance = false)
+        val berlin = LocationToken(region = "Berlin", city = "Berlin")
+        val hamburg = LocationToken(region = "Hamburg", city = "Hamburg")
+        val potsdam = LocationToken(region = "Berlin", city = "Potsdam")
+        val berlinRegion = LocationToken(region = "Berlin")
+        val hamburgRegion = LocationToken(region = "Hamburg")
+        fun item(token: LocationToken, name: String) = UrnetworkLocationItem(token, name, name, "DE", "", 1)
+        val ready = UrnetworkSettingsUiState.Ready(
+            emptyList(), listOf(item(berlinRegion, "Berlin region"), item(hamburgRegion, "Hamburg region")),
+            listOf(item(berlin, "Berlin city"), item(hamburg, "Hamburg city")),
+            listOf(item(berlin, "Berlin match"), item(hamburg, "Hamburg match"), item(potsdam, "Potsdam match")),
+            berlin, false,
+        )
+        val state = MutableStateFlow<UrnetworkSettingsUiState>(ready)
+        val locations = mockk<UrnetworkLocationsViewModel>(relaxed = true)
+        every { locations.uiState } returns state
+        every { locations.searchQuery } returns MutableStateFlow("")
+        every { locations.selectLocation(any()) } answers {
+            state.value = (state.value as UrnetworkSettingsUiState.Ready).copy(selectedLocation = firstArg())
+        }
+        rule.setContent { OzeroTheme { UrnetworkEngineSettingsScreen({}, {}, settings, locations) } }
+        val scroll = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        scroll.performScrollToNode(hasText("Berlin match"))
+        rule.onNodeWithText("Berlin match").assertIsSelected()
+        rule.onNodeWithText("Hamburg match").assertIsNotSelected()
+        rule.onNodeWithText("Potsdam match").assertIsNotSelected()
+        scroll.performScrollToNode(hasText("Berlin city"))
+        rule.onNodeWithText("Berlin city").assertIsSelected()
+        rule.onNodeWithText("Hamburg city").assertIsNotSelected()
+        scroll.performScrollToNode(hasText("Berlin region"))
+        rule.onNodeWithText("Berlin region").assertIsNotSelected().performClick().assertIsSelected()
+        rule.onNodeWithText("Hamburg region").assertIsNotSelected()
+        verify(exactly = 1) { locations.selectLocation(berlinRegion) }
+        scroll.performScrollToNode(hasText("Berlin match"))
+        rule.onNodeWithText("Berlin match").assertIsNotSelected()
+        rule.onNodeWithText("Potsdam match").assertIsNotSelected()
+    }
+
     private class LocationToken(
         override val countryCode: String = "DE",
         override val region: String? = null,

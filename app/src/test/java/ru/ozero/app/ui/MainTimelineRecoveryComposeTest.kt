@@ -203,7 +203,8 @@ class MainTimelineRecoveryComposeTest {
 
     private fun assertComparisonChips(selected: String) {
         val row = rule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIPS_ROW)
-        (listOf("AUTO") + visibleTransportOrder(homeComparisonEngineOrder).map { it.name }).forEachIndexed { index, id ->
+        val chips = listOf("AUTO") + visibleTransportOrder(homeComparisonEngineOrder).map { it.name }
+        chips.forEachIndexed { index, id ->
             row.performScrollToIndex(index)
             val chip = rule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIP_PREFIX + id).assertIsDisplayed()
             if (id == selected) chip.assertIsSelected()

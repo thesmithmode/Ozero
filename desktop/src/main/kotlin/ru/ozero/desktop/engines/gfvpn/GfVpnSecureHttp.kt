@@ -250,8 +250,10 @@ internal fun gfVpnBootstrapDns(secure: Dns): Dns = object : Dns {
 internal fun publicSourceRedirectAllowed(uri: URI): Boolean = GfVpnPublicSource.isPublicHttpUrl(uri.toString())
 
 internal fun publicSourceRedirectAllowed(current: URI, next: URI): Boolean =
-    publicSourceRedirectAllowed(current) && publicSourceRedirectAllowed(next) &&
-        current.host.equals(next.host, ignoreCase = true) && current.rawPath == next.rawPath
+    publicSourceRedirectAllowed(current) &&
+        publicSourceRedirectAllowed(next) &&
+        current.host.equals(next.host, ignoreCase = true) &&
+        current.rawPath == next.rawPath
 
 internal fun publicSourceDns(delegate: Dns): Dns = object : Dns {
     override fun lookup(hostname: String): List<InetAddress> {

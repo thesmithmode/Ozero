@@ -26,7 +26,9 @@ internal fun DesktopByeDpiPortableSettings.toDesktop(): DesktopByeDpiSettings = 
     args = args,
     hostsMode = DesktopByeDpiHostsMode.valueOf(hostsMode),
     hosts = hosts,
-    savedStrategies = savedStrategies.map { DesktopSavedByeDpiStrategy(it.id, it.name, it.args, it.pinned, it.addedAtMillis) },
+    savedStrategies = savedStrategies.map {
+        DesktopSavedByeDpiStrategy(it.id, it.name, it.args, it.pinned, it.addedAtMillis)
+    },
     useUiMode = useUiMode,
     uiSettings = uiSettings,
     dnsServers = dnsServers,

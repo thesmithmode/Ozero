@@ -127,7 +127,9 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
                 assertTrue(entered.await(5, TimeUnit.SECONDS))
                 assertEquals(group, store.load().single())
                 release.countDown()
-                awaitState { renderedState.profileSaveError == "Обновите выбор sing-box: сервер из подписки изменился." }
+                awaitState {
+                    renderedState.profileSaveError == "Обновите выбор sing-box: сервер из подписки изменился."
+                }
                 openSingboxMore("Локальный профиль")
                 awaitMessage("Обновите выбор sing-box: сервер из подписки изменился.")
                 closeSingboxDialog()

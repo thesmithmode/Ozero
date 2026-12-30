@@ -54,7 +54,10 @@ class RemoteRuleSetConflictComposeTest {
                         draft = draft.value,
                         availableEngineIds = emptyList(),
                         directAllowed = true,
-                        onDraftChange = { changes += it; draft.value = it },
+                        onDraftChange = {
+                            changes += it
+                            draft.value = it
+                        },
                         onCancel = {},
                         onSave = { saved = draft.value.toGroup() },
                     )

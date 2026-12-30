@@ -21,11 +21,14 @@ import ru.ozero.enginescore.settings.ByeDpiUiSettings
 internal class DesktopBackupPortableByeDpiTest {
     @Test
     fun `archive versions retain their published values`() {
-        assertEquals(listOf(6, 11, 12, 15, 16, 17, 18, 21, 22), listOf(
-            BYEDPI_FORMAT_VERSION, STANDALONE_TRANSPORT_VERSION, ROUTING_VERSION, SAVED_BYEDPI_VERSION,
-            WARP_METADATA_VERSION, BYEDPI_UI_VERSION, WARP_TRANSPORT_CHOICE_VERSION, BYEDPI_DNS_VERSION,
-            SINGBOX_POLICY_VERSION,
-        ))
+        assertEquals(
+            listOf(6, 11, 12, 15, 16, 17, 18, 21, 22),
+            listOf(
+                BYEDPI_FORMAT_VERSION, STANDALONE_TRANSPORT_VERSION, ROUTING_VERSION, SAVED_BYEDPI_VERSION,
+                WARP_METADATA_VERSION, BYEDPI_UI_VERSION, WARP_TRANSPORT_CHOICE_VERSION, BYEDPI_DNS_VERSION,
+                SINGBOX_POLICY_VERSION,
+            ),
+        )
         assertEquals(BYEDPI_DNS_VERSION, DesktopBackupVersions.BYEDPI_DNS_VERSION)
     }
 
@@ -126,7 +129,9 @@ internal class DesktopBackupPortableByeDpiTest {
         assertEquals(ByeDpiUiSettings.DEFAULT, DesktopBackupByeDpiDecoder.decodeSection(valid, 17).settings.uiSettings)
         val malformed = listOf(
             document().apply { getJSONObject("byeDpiSettings").getJSONObject("uiSettings").remove("maxConnections") },
-            document().apply { getJSONObject("byeDpiSettings").getJSONObject("uiSettings").put("maxConnections", "512") },
+            document().apply {
+                getJSONObject("byeDpiSettings").getJSONObject("uiSettings").put("maxConnections", "512")
+            },
             document().apply { getJSONObject("byeDpiSettings").getJSONObject("uiSettings").put("noDomain", "false") },
         )
         malformed.forEach { assertThrows(IOException::class.java) { DesktopBackupByeDpiDecoder.decodeSection(it, 17) } }

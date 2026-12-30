@@ -19,10 +19,20 @@ class AndroidRoutingImportCompilerTest {
     fun `import preserves ordered rules when compiled for Android`() {
         val config = RoutingConfig(
             groups = listOf(
-                RoutingGroup("block", "Block", true, RoutingGroupAction.Block,
-                    RoutingGroupSources(domains = listOf("blocked.example"))),
-                RoutingGroup("direct", "Direct", true, RoutingGroupAction.Direct,
-                    RoutingGroupSources(processNames = listOf("org.example.app"))),
+                RoutingGroup(
+                    "block",
+                    "Block",
+                    true,
+                    RoutingGroupAction.Block,
+                    RoutingGroupSources(domains = listOf("blocked.example")),
+                ),
+                RoutingGroup(
+                    "direct",
+                    "Direct",
+                    true,
+                    RoutingGroupAction.Direct,
+                    RoutingGroupSources(processNames = listOf("org.example.app")),
+                ),
             ),
             finalAction = RoutingGroupAction.Auto,
             privateDirect = false,
