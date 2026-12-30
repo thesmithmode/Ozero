@@ -6,6 +6,7 @@ import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.ViewRootForTest
@@ -31,6 +32,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -104,6 +106,7 @@ class SingboxImportComparisonScreenshotTest {
         compose.mainClock.autoAdvance = false
         compose.onNodeWithText("Add subscription").performClick()
         compose.mainClock.advanceTimeBy(300)
+        finishDialogLayout("Subscription")
         try {
             compose.onNodeWithText("New subscription").assertIsDisplayed()
         } catch (failure: AppNotIdleException) {
@@ -133,6 +136,7 @@ class SingboxImportComparisonScreenshotTest {
         compose.mainClock.advanceTimeBy(300)
         compose.onNodeWithText("Add links manually").performClick()
         compose.mainClock.advanceTimeBy(300)
+        finishDialogLayout("Manual links")
         compose.onNodeWithText("Add links manually").assertIsDisplayed()
         saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "manual-links-dialog")
         compose.onNodeWithText("Cancel").performClick()
@@ -211,5 +215,24 @@ class SingboxImportComparisonScreenshotTest {
         val root = view as? ViewRootForTest ?: return null
         return " pendingMeasureOrLayout=${root.hasPendingMeasureOrLayout}" +
             " lifecycleResumed=${root.isLifecycleInResumedState}"
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    private fun finishDialogLayout(label: String) {
+        compose.runOnUiThread {
+            val dialog = requireNotNull(ShadowDialog.getLatestDialog())
+            val root = requireNotNull(findComposeRoot(requireNotNull(dialog.window).decorView))
+            root.measureAndLayoutForTest()
+            assertFalse("$label dialog must finish layout before semantics assertions", root.hasPendingMeasureOrLayout)
+        }
+    }
+
+    private fun findComposeRoot(view: View): ViewRootForTest? {
+        if (view is ViewRootForTest) return view
+        if (view !is ViewGroup) return null
+        for (index in 0 until view.childCount) {
+            findComposeRoot(view.getChildAt(index))?.let { return it }
+        }
+        return null
     }
 }
