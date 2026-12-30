@@ -183,6 +183,14 @@ class SingboxBackupStoreFailureTest : SingboxBackupStoreTestFixture() {
             { doc -> doc.put("autoExcludedCountries", JSONObject().put(group.toString(), JSONArray().put("de"))) },
             { doc -> doc.put("missingPinnedProfile", true) },
             { doc ->
+                doc.remove("selected")
+                doc.put("missingPinnedProfile", false)
+            },
+            { doc ->
+                doc.remove("selected")
+                doc.put("pinnedProfile", id).put("missingPinnedProfile", true)
+            },
+            { doc ->
                 val profile = doc.getJSONArray("groups").getJSONObject(0)
                     .getJSONArray("profiles").getJSONObject(0).getJSONObject("profile")
                 doc.remove("selected")

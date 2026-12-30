@@ -16,6 +16,20 @@ class AndroidRuleSetEnvelopeBoundaryTest {
     lateinit var directory: File
 
     @Test
+    fun `rejects a second compressed stream after a valid rule set`() {
+        val file = File(directory, "concatenated.srs")
+        val valid = testRuleSetBytes()
+        val cache = RuleSetValidationCache()
+        file.writeBytes(valid)
+        assertTrue(isValidRuleSet(file))
+        assertTrue(cache.isValid(file))
+        file.writeBytes(valid + valid.copyOfRange(4, valid.size))
+        assertFalse(isValidRuleSet(file))
+        assertFalse(cache.isValid(file))
+        assertFalse(cache.isValid(file))
+    }
+
+    @Test
     fun `rejects trailing data beyond the inflater input buffer`() {
         val file = File(directory, "boundary.srs")
         val cache = RuleSetValidationCache()
