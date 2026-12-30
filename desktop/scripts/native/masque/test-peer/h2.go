@@ -4,14 +4,41 @@ package main
 
 import (
 	"bufio"
+	"crypto/tls"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"time"
 
 	"github.com/quic-go/quic-go/quicvarint"
+	"golang.org/x/net/http2"
+	"golang.zx2c4.com/wireguard/tun"
 	"golang.zx2c4.com/wireguard/tun/netstack"
 )
+
+func startH2Server(address string, tlsConfig *tls.Config) (int, func()) {
+	tcp := must(net.Listen("tcp4", address))
+	port := tcp.Addr().(*net.TCPAddr).Port
+	server := &http.Server{
+		TLSConfig: tlsConfig.Clone(), Handler: http.HandlerFunc(handleH2Tunnel),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	if err := http2.ConfigureServer(server, &http2.Server{}); err != nil {
+		_ = tcp.Close()
+		_ = server.Close()
+		panic("fixture HTTP/2 setup failed")
+	}
+	go func() {
+		if err := server.ServeTLS(tcp, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			event("ERROR serve")
+		}
+	}()
+	return port, func() {
+		_ = server.Close()
+	}
+}
 
 // The pinned DialH2 uses ordinary CONNECT, not Extended CONNECT. Its type 0
 // capsules contain the raw IP packet, with no RFC 9297 datagram Context ID.
@@ -54,45 +81,43 @@ func handleH2Tunnel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	event("CONNECT")
-	go func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			go echo(conn)
-		}
-	}()
+	go serveEcho(listener)
 	writerDone = make(chan struct{})
 	go func() {
 		defer close(writerDone)
-		buf := make([]byte, 1280)
-		sizes := make([]int, 1)
-		for {
-			_, err := dev.Read([][]byte{buf}, sizes, 0)
-			if err != nil {
-				return
-			}
-			frame := quicvarint.Append(nil, 0)
-			frame = quicvarint.Append(frame, uint64(sizes[0]))
-			frame = append(frame, buf[:sizes[0]]...)
-			// A closed or non-reading peer must not leave the handler waiting.
-			if err := controller.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
-				return
-			}
-			if n, err := w.Write(frame); err != nil || n != len(frame) {
-				return
-			}
-			if err := controller.Flush(); err != nil {
-				return
-			}
-			_ = controller.SetWriteDeadline(time.Time{})
-		}
+		writeH2Capsules(w, controller, dev)
 	}()
+	readH2Capsules(r.Body, dev)
+}
 
-	// Parse bounded capsule records, including fragmented/coalesced HTTP/2
-	// DATA frames. Never accept arbitrary payloads or an external destination.
-	reader := bufio.NewReader(r.Body)
+func writeH2Capsules(w io.Writer, controller *http.ResponseController, dev tun.Device) {
+	buf := make([]byte, 1280)
+	sizes := make([]int, 1)
+	for {
+		_, err := dev.Read([][]byte{buf}, sizes, 0)
+		if err != nil {
+			return
+		}
+		frame := quicvarint.Append(nil, 0)
+		frame = quicvarint.Append(frame, uint64(sizes[0]))
+		frame = append(frame, buf[:sizes[0]]...)
+		// A closed or non-reading peer must not leave the handler waiting.
+		if err := controller.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			return
+		}
+		if n, err := w.Write(frame); err != nil || n != len(frame) {
+			return
+		}
+		if err := controller.Flush(); err != nil {
+			return
+		}
+		_ = controller.SetWriteDeadline(time.Time{})
+	}
+}
+
+// Parse bounded capsule records across fragmented or coalesced HTTP/2 DATA frames.
+func readH2Capsules(body io.Reader, dev tun.Device) {
+	reader := bufio.NewReader(body)
 	packet := make([]byte, 1280)
 	for {
 		capsuleType, err := quicvarint.Read(reader)

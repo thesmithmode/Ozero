@@ -31,7 +31,6 @@ import (
 
 	connectip "github.com/Diniboy1123/connect-ip-go"
 	"github.com/quic-go/quic-go/http3"
-	"golang.org/x/net/http2"
 	"github.com/yosida95/uritemplate/v3"
 	"golang.zx2c4.com/wireguard/tun/netstack"
 )
@@ -116,6 +115,16 @@ func echo(conn net.Conn) {
 	}
 }
 
+func serveEcho(listener net.Listener) {
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		go echo(conn)
+	}
+}
+
 // The inherited Unix channel reaches a runner relay restricted to github.com:443.
 // The peer itself has no external route. Only one TCP connection is admitted.
 func forwardHTTPS(conn net.Conn) {
@@ -189,15 +198,7 @@ func handleTunnel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	event("CONNECT")
-	go func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			go echo(conn)
-		}
-	}()
+	go serveEcho(listener)
 	go func() {
 		buf := make([]byte, 1280)
 		sizes := make([]int, 1)
@@ -226,49 +227,53 @@ func handleTunnel(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func main() {
-	if len(os.Args) != 3 || (os.Args[2] != "h3" && os.Args[2] != "h2") {
-		os.Exit(1)
+func configureHTTPSRelay(fdText string) {
+	if fdText == "" {
+		return
 	}
-	useH2 := os.Args[2] == "h2"
-	if fdText := os.Getenv("OZERO_MASQUE_HTTPS_FD"); fdText != "" {
-		fd := must(strconv.Atoi(fdText))
-		file := os.NewFile(uintptr(fd), "https-channel")
-		if file == nil {
-			panic("missing fixture channel")
-		}
-		channel := must(net.FileConn(file))
-		_ = file.Close()
-		if _, ok := channel.(*net.UnixConn); !ok {
-			_ = channel.Close()
-			panic("invalid fixture channel")
-		}
-		httpsChannel = channel
-		destinationPort = 443
+	fd := must(strconv.Atoi(fdText))
+	file := os.NewFile(uintptr(fd), "https-channel")
+	if file == nil {
+		panic("missing fixture channel")
 	}
-	if os.Getenv("OZERO_MASQUE_POLICY_FIXTURE") == "1" {
-		interfaces := must(net.Interfaces())
-		peer := must(net.InterfaceByName("lab1"))
-		addresses := must(peer.Addrs())
-		found := false
-		for _, address := range addresses {
-			if address.String() == "192.0.2.2/30" {
-				found = true
-			}
-		}
-		if httpsChannel == nil || len(interfaces) != 2 || !found {
-			panic("policy fixture requires an isolated peer namespace")
-		}
-		policyFixture = true
-		listenHost = "192.0.2.2"
-		clientIP = netip.MustParseAddr("10.254.254.2")
-		serverIP = netip.MustParseAddr("203.0.113.14")
+	channel := must(net.FileConn(file))
+	_ = file.Close()
+	if _, ok := channel.(*net.UnixConn); !ok {
+		_ = channel.Close()
+		panic("invalid fixture channel")
 	}
+	httpsChannel = channel
+	destinationPort = 443
+}
+
+func configurePolicyFixture() {
+	if os.Getenv("OZERO_MASQUE_POLICY_FIXTURE") != "1" {
+		return
+	}
+	interfaces := must(net.Interfaces())
+	peer := must(net.InterfaceByName("lab1"))
+	addresses := must(peer.Addrs())
+	found := false
+	for _, address := range addresses {
+		if address.String() == "192.0.2.2/30" {
+			found = true
+		}
+	}
+	if httpsChannel == nil || len(interfaces) != 2 || !found {
+		panic("policy fixture requires an isolated peer namespace")
+	}
+	policyFixture = true
+	listenHost = "192.0.2.2"
+	clientIP = netip.MustParseAddr("10.254.254.2")
+	serverIP = netip.MustParseAddr("203.0.113.14")
+}
+
+func fixtureTLSConfig(dir string) *tls.Config {
 	client := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
 	server := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
 	wrong := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
-	writeConfig(os.Args[1], "valid.json", client, server)
-	writeConfig(os.Args[1], "wrong.json", client, wrong)
+	writeConfig(dir, "valid.json", client, server)
+	writeConfig(dir, "wrong.json", client, wrong)
 	now := time.Now()
 	certTemplate := &x509.Certificate{
 		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "local MASQUE fixture"},
@@ -276,7 +281,7 @@ func main() {
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
 	der := must(x509.CreateCertificate(rand.Reader, certTemplate, certTemplate, &server.PublicKey, server))
-	tlsConfig := &tls.Config{
+	return &tls.Config{
 		MinVersion: tls.VersionTLS13,
 		Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: server}},
 		ClientAuth: tls.RequireAnyClientCert,
@@ -299,71 +304,72 @@ func main() {
 			return nil, nil
 		},
 	}
-	var serverHTTP *http3.Server
-	var serverHTTP2 *http.Server
-	var udp net.PacketConn
-	port := 0
-	start := func() {
-		if useH2 {
-			tcp := must(net.Listen("tcp4", net.JoinHostPort(listenHost, strconv.Itoa(port))))
-			port = tcp.Addr().(*net.TCPAddr).Port
-			serverHTTP2 = &http.Server{
-				TLSConfig: tlsConfig.Clone(), Handler: http.HandlerFunc(handleH2Tunnel),
-				ReadHeaderTimeout: 5 * time.Second,
-			}
-			if err := http2.ConfigureServer(serverHTTP2, &http2.Server{}); err != nil {
-				_ = tcp.Close()
-				panic("fixture HTTP/2 setup failed")
-			}
-			current := serverHTTP2
-			go func() {
-				if err := current.ServeTLS(tcp, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
-					event("ERROR serve")
-				}
-			}()
-			event("READY %d", port)
-			return
-		}
-		udp = must(net.ListenPacket("udp4", net.JoinHostPort(listenHost, strconv.Itoa(port))))
-		port = udp.LocalAddr().(*net.UDPAddr).Port
-		serverHTTP = &http3.Server{
-			TLSConfig: tlsConfig, EnableDatagrams: true,
-			AdditionalSettings: map[uint64]uint64{0x276: 1},
-			Handler: http.HandlerFunc(handleTunnel),
-		}
-		current, packetConn := serverHTTP, udp
-		go func() {
-			if err := current.Serve(packetConn); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				event("ERROR serve")
-			}
-		}()
-		event("READY %d", port)
+}
+
+func startH3Server(address string, tlsConfig *tls.Config) (int, func()) {
+	udp := must(net.ListenPacket("udp4", address))
+	port := udp.LocalAddr().(*net.UDPAddr).Port
+	server := &http3.Server{
+		TLSConfig: tlsConfig, EnableDatagrams: true,
+		AdditionalSettings: map[uint64]uint64{0x276: 1},
+		Handler: http.HandlerFunc(handleTunnel),
 	}
-	stop := func() {
-		if serverHTTP2 != nil {
-			_ = serverHTTP2.Close()
-			serverHTTP2 = nil
+	go func() {
+		if err := server.Serve(udp); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			event("ERROR serve")
 		}
-		if serverHTTP != nil {
-			_ = serverHTTP.Close()
-			_ = udp.Close()
-			serverHTTP, udp = nil, nil
-		}
+	}()
+	return port, func() {
+		_ = server.Close()
+		_ = udp.Close()
 	}
-	defer stop()
-	start()
+}
+
+type fixtureServer struct {
+	port      int
+	startOn   func(string, *tls.Config) (int, func())
+	tlsConfig *tls.Config
+	close     func()
+}
+
+func (s *fixtureServer) start() {
+	address := net.JoinHostPort(listenHost, strconv.Itoa(s.port))
+	s.port, s.close = s.startOn(address, s.tlsConfig)
+	event("READY %d", s.port)
+}
+
+func (s *fixtureServer) stop() {
+	if s.close != nil {
+		s.close()
+		s.close = nil
+	}
+}
+
+func main() {
+	if len(os.Args) != 3 || (os.Args[2] != "h3" && os.Args[2] != "h2") {
+		os.Exit(1)
+	}
+	startOn := startH3Server
+	if os.Args[2] == "h2" {
+		startOn = startH2Server
+	}
+	configureHTTPSRelay(os.Getenv("OZERO_MASQUE_HTTPS_FD"))
+	configurePolicyFixture()
+	server := fixtureServer{startOn: startOn, tlsConfig: fixtureTLSConfig(os.Args[1])}
+	defer server.stop()
+	server.start()
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {
 		switch scanner.Text() {
 		case "stop":
-			stop()
+			server.stop()
 			event("STOPPED")
 		case "start":
-			if serverHTTP != nil || serverHTTP2 != nil {
+			if server.close != nil {
 				event("ERROR duplicate-start")
 				return
 			}
-			start()
+			server.start()
 		case "quit":
 			return
 		default:

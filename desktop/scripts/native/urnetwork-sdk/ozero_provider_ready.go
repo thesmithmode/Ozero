@@ -24,6 +24,10 @@ func (self *ConnectViewController) OzeroProviderReady(expectedJSON string) bool 
 		(self.connectionStatus != Connecting && self.connectionStatus != Connected) {
 		return false
 	}
+	return grid.ozeroHasActiveProvider()
+}
+
+func (grid *ConnectGrid) ozeroHasActiveProvider() bool {
 	grid.stateLock.Lock()
 	defer grid.stateLock.Unlock()
 	if grid.ctx == nil || grid.ctx.Err() != nil {

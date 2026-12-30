@@ -33,7 +33,17 @@ func TestOzeroControlPins(t *testing.T) {
     if !ok { t.Fatal("valid snapshot rejected") }
     second, ok := ozeroParseControlPins(ozeroFixturePins("192.0.2.2"), key, values)
     if !ok { t.Fatal("second valid snapshot rejected") }
-    for _, invalid := range []string{"{}", ozeroFixturePins("not-an-ip"), ozeroFixturePins("0.0.0.0")} {
+    ozeroTestControlPinParsing(t, key, values)
+    ozeroTestControlPinLimits(t, key, values)
+    ozeroTestPinnedManager(t, first, key)
+    ozeroTestAlternateControlPin(t, key, values)
+    ozeroTestControlPinCache(t, first, values, "192.0.2.1")
+    ozeroTestControlPinCache(t, second, values, "192.0.2.2")
+}
+
+func ozeroTestControlPinParsing(t *testing.T, key *NetworkSpaceKey, values *NetworkSpaceValues) {
+    t.Helper()
+    for _, invalid := range []string{"{}", ozeroFixturePins("not-an-ip"), ozeroFixturePins("0.0.0.0"), ozeroFixturePins("fe80::1%test")} {
         if _, ok := ozeroParseControlPins(invalid, key, values); ok { t.Fatal("invalid pins accepted") }
     }
     ipv6, ok := ozeroParseControlPins(ozeroFixturePins("2001:db8::1"), key, values)
@@ -41,21 +51,17 @@ func TestOzeroControlPins(t *testing.T) {
     if _, ok := ozeroParseControlPins(ozeroFixturePins("2001:0db8:0:0:0:0:0:1"), key, values); ok {
         t.Fatal("noncanonical IPv6 accepted")
     }
-    ozeroTestPinnedManager(t, first, key)
+}
+
+func ozeroTestAlternateControlPin(t *testing.T, key *NetworkSpaceKey, values *NetworkSpaceValues) {
+    t.Helper()
     alternate := ozeroFixturePins("192.0.2.1")
     var altMap map[string][]string
     if err := json.Unmarshal([]byte(alternate), &altMap); err != nil { t.Fatal(err) }
     altMap["alt.bringyour.com"] = []string{"198.51.100.4"}
-    encoded, err := json.Marshal(altMap)
-    if err != nil { t.Fatal(err) }
-    withAlt, ok := ozeroParseControlPins(string(encoded), key, values)
+    withAlt, ok := ozeroParseControlPins(ozeroEncodeTestPins(t, altMap), key, values)
     if !ok || withAlt["alt.bringyour.com"][0] != "198.51.100.4" { t.Fatal("alternate pin rejected") }
-    altSettings := (&NetworkSpace{ozeroControlPins: withAlt}).ozeroDohSettings(values)
-    altSettings.DnsResolverSettings.EnableRemoteDoh = false
-    altSettings.DnsResolverSettings.EnableLocalDoh = false
-    altSettings.DnsResolverSettings.EnableRemoteDns = false
-    altSettings.DnsResolverSettings.EnableLocalDns = false
-    altCache := connect.NewDohCache(altSettings)
+    altCache := connect.NewDohCache(ozeroOfflinePinSettings(withAlt, values))
     alt, authoritative := altCache.QueryResult(context.Background(), "A", "alt.bringyour.com")
     if !authoritative || len(alt) != 1 || alt[0] != netip.MustParseAddr("198.51.100.4") {
         t.Fatal("alternate pin was not served")
@@ -64,30 +70,82 @@ func TestOzeroControlPins(t *testing.T) {
     if !authoritative || len(altV6) != 0 { t.Fatal("empty alternate IPv6 fell through") }
     altCache.Close()
     altMap["alt.ur.network"] = []string{"198.51.100.5"}
-    encoded, err = json.Marshal(altMap)
-    if err != nil { t.Fatal(err) }
-    if _, ok := ozeroParseControlPins(string(encoded), key, values); ok { t.Fatal("unknown host accepted") }
-    // No network transports are enabled: even a regression cannot contact a resolver.
-    for _, tc := range []struct{ pins map[string][]string; want string }{{first, "192.0.2.1"}, {second, "192.0.2.2"}} {
-        space := &NetworkSpace{ozeroControlPins: tc.pins}
-        settings := space.ozeroDohSettings(values)
-        settings.DnsResolverSettings.EnableRemoteDoh = false
-        settings.DnsResolverSettings.EnableLocalDoh = false
-        settings.DnsResolverSettings.EnableRemoteDns = false
-        settings.DnsResolverSettings.EnableLocalDns = false
-        cache := connect.NewDohCache(settings)
-        got, authoritative := cache.QueryResult(context.Background(), "A", "api.bringyour.com")
-        if !authoritative || len(got) != 1 || got[0] != netip.MustParseAddr(tc.want) {
-            t.Fatalf("incorrect pinned A result: %v", got)
-        }
-        empty, authoritative := cache.QueryResult(context.Background(), "AAAA", "api.bringyour.com")
-        if !authoritative || len(empty) != 0 { t.Fatal("empty family fell through") }
-        missing, authoritative := cache.QueryResult(context.Background(), "A", "api.ur.network")
-        if !authoritative || len(missing) != 0 { t.Fatal("empty host fell through") }
-        alt, authoritative := cache.QueryResult(context.Background(), "A", "alt.bringyour.com")
-        if !authoritative || len(alt) != 0 { t.Fatal("empty alternate host fell through") }
-        cache.Close()
+    if _, ok := ozeroParseControlPins(ozeroEncodeTestPins(t, altMap), key, values); ok { t.Fatal("unknown host accepted") }
+}
+
+// No network transports are enabled: even a regression cannot contact a resolver.
+func ozeroOfflinePinSettings(pins map[string][]string, values *NetworkSpaceValues) *connect.DohSettings {
+    settings := (&NetworkSpace{ozeroControlPins: pins}).ozeroDohSettings(values)
+    settings.DnsResolverSettings.EnableRemoteDoh = false
+    settings.DnsResolverSettings.EnableLocalDoh = false
+    settings.DnsResolverSettings.EnableRemoteDns = false
+    settings.DnsResolverSettings.EnableLocalDns = false
+    return settings
+}
+
+func ozeroTestControlPinCache(t *testing.T, pins map[string][]string, values *NetworkSpaceValues, want string) {
+    t.Helper()
+    cache := connect.NewDohCache(ozeroOfflinePinSettings(pins, values))
+    defer cache.Close()
+    got, authoritative := cache.QueryResult(context.Background(), "A", "api.bringyour.com")
+    if !authoritative || len(got) != 1 || got[0] != netip.MustParseAddr(want) {
+        t.Fatalf("incorrect pinned A result: %v", got)
     }
+    empty, authoritative := cache.QueryResult(context.Background(), "AAAA", "api.bringyour.com")
+    if !authoritative || len(empty) != 0 { t.Fatal("empty family fell through") }
+    missing, authoritative := cache.QueryResult(context.Background(), "A", "api.ur.network")
+    if !authoritative || len(missing) != 0 { t.Fatal("empty host fell through") }
+    alt, authoritative := cache.QueryResult(context.Background(), "A", "alt.bringyour.com")
+    if !authoritative || len(alt) != 0 { t.Fatal("empty alternate host fell through") }
+}
+
+func ozeroTestControlPinLimits(t *testing.T, key *NetworkSpaceKey, values *NetworkSpaceValues) {
+    t.Helper()
+    raw := ozeroFixturePins("192.0.2.1")
+    maxBytes := raw + strings.Repeat(" ", 65536-len(raw))
+    var pins map[string][]string
+    if err := json.Unmarshal([]byte(raw), &pins); err != nil {
+        t.Fatal(err)
+    }
+    addresses := make([]string, 65)
+    for i := range addresses {
+        addresses[i] = "192.0.2.1"
+    }
+    pins["api.bringyour.com"] = addresses[:64]
+    maxAddresses := ozeroEncodeTestPins(t, pins)
+    pins["api.bringyour.com"] = addresses
+    excessAddresses := ozeroEncodeTestPins(t, pins)
+    pins["api.bringyour.com"] = nil
+    missingAPI := ozeroEncodeTestPins(t, pins)
+    pins["api.bringyour.com"] = addresses[:1]
+    pins["connect.bringyour.com"] = nil
+    missingConnect := ozeroEncodeTestPins(t, pins)
+
+    for _, tc := range []struct {
+        name, raw string
+        valid bool
+    }{
+        {"65536 bytes", maxBytes, true},
+        {"65537 bytes", maxBytes + " ", false},
+        {"64 addresses", maxAddresses, true},
+        {"65 addresses", excessAddresses, false},
+        {"missing API address", missingAPI, false},
+        {"missing connect address", missingConnect, false},
+        {"unknown host replacing an allowed host", strings.Replace(raw, `"api.ur.network"`, `"api.other.invalid"`, 1), false},
+    } {
+        if _, ok := ozeroParseControlPins(tc.raw, key, values); ok != tc.valid {
+            t.Errorf("%s: accepted = %t, want %t", tc.name, ok, tc.valid)
+        }
+    }
+}
+
+func ozeroEncodeTestPins(t *testing.T, pins map[string][]string) string {
+    t.Helper()
+    encoded, err := json.Marshal(pins)
+    if err != nil {
+        t.Fatal(err)
+    }
+    return string(encoded)
 }
 
 // A cancelled context and a disabled upstream extender client forbid network I/O.
@@ -132,8 +190,15 @@ func ozeroTestPinnedManager(t *testing.T, pins map[string][]string, key *Network
     persisted, err := os.ReadFile(file)
     if err != nil { t.Fatal(err) }
     if strings.Contains(string(persisted), "192.0.2.1") { t.Fatal("pins leaked to persisted space") }
+    ozeroTestRestoredPinnedManager(t, ctx, storage, file, pins, key, values)
+    ozeroTestIncompatiblePinnedRestore(t, ctx, storage, file, pins, key, values)
+}
+
+func ozeroTestRestoredPinnedManager(t *testing.T, ctx context.Context, storage, file string, pins map[string][]string, key *NetworkSpaceKey, values *NetworkSpaceValues) {
+    t.Helper()
     restored := ozeroNewNetworkSpaceManager(ctx, storage, true, pins)
     if restored == nil { t.Fatal("previous Ozero space rejected") }
+    defer restored.Close()
     restoredSpace := restored.GetNetworkSpace(key)
     if restoredSpace == nil { t.Fatal("previous Ozero space not restored") }
     ozeroAssertApiPins(t, restoredSpace, "192.0.2.1")
@@ -152,7 +217,10 @@ func ozeroTestPinnedManager(t *testing.T, pins map[string][]string, key *Network
     afterUpdate, err := os.ReadFile(file)
     if err != nil || string(afterUpdate) != string(beforeUpdate) { t.Fatal("rejected update changed stored state") }
     ozeroAssertApiPins(t, restored.GetNetworkSpace(key), "192.0.2.1")
-    restored.Close()
+}
+
+func ozeroTestIncompatiblePinnedRestore(t *testing.T, ctx context.Context, storage, file string, pins map[string][]string, key *NetworkSpaceKey, values *NetworkSpaceValues) {
+    t.Helper()
     incompatible := networkSpaceManagerState{NetworkSpaces: []*networkSpaceState{
         {Key: *key, Values: *values},
         {Key: *key, Values: NetworkSpaceValues{MigrationHostName: "bringyour.com", ApiUrl: "https://other.invalid"}},

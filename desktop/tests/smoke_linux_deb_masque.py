@@ -122,6 +122,18 @@ def transfer(port):
         require(receive(sock, len(payload) + 5) == b"ECHO:" + payload, "Tunnel echo mismatch")
 
 
+def verify_rejected_commands(peer, directory, transport):
+    for command, expected in (("start", "ERROR duplicate-start"), ("invalid", "ERROR command")):
+        result = subprocess.run(
+            [str(peer), str(directory), transport], cwd=directory,
+            input=f"{command}\nstop\n", text=True, capture_output=True, timeout=10,
+        )
+        lines = result.stdout.splitlines()
+        require(result.returncode == 0, f"Peer failed after {command}")
+        require(len(lines) == 2 and lines[0].startswith("READY ") and lines[1] == expected,
+                f"Peer did not reject {command} and exit after startup")
+
+
 def run(peer, directory, transport):
     require(transport in {"h2", "h3"}, "Unknown MASQUE fixture transport")
     require(os.geteuid() != 0, "Smoke must run without root")
@@ -209,7 +221,9 @@ def main():
     peer = Path(sys.argv[1]).resolve(strict=True)
     for transport in ("h3", "h2"):
         with tempfile.TemporaryDirectory(prefix="ozero-masque-" + transport + "-") as directory:
-            run(peer, Path(directory), transport)
+            fixture_dir = Path(directory)
+            run(peer, fixture_dir, transport)
+            verify_rejected_commands(peer, fixture_dir, transport)
         marker = "OZERO_INSTALLED_LINUX_MASQUE_" + transport.upper() + "_CONNECT_OK"
         print(marker, flush=True)
     print("OZERO_INSTALLED_LINUX_MASQUE_CONNECT_OK")

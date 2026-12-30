@@ -124,15 +124,18 @@ func TestMarkerWriteRecoveryKeepsOtherSessionIntact(t *testing.T) {
 		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != status || (status == 1 && len(output) != 0) {
 			t.Fatalf("expected exit %d: %v %q", status, err, output)
 		}
-		if contents, err := os.ReadFile(other); err != nil || string(contents) != "pending" {
-			t.Fatalf("other session changed: %q %v", contents, err)
-		}
+		requireReadyHookFile(t, other, "pending", "other session changed")
 		if status == 1 {
-			if contents, err := os.ReadFile(session); err != nil || string(contents) != "pending" {
-				t.Fatalf("blocking file changed: %q %v", contents, err)
-			}
-		} else if contents, err := os.ReadFile(filepath.Join(dir, marker)); err != nil || string(contents) != "ready" {
-			t.Fatalf("retry failed: %q %v", contents, err)
+			requireReadyHookFile(t, session, "pending", "blocking file changed")
+		} else {
+			requireReadyHookFile(t, filepath.Join(dir, marker), "ready", "retry failed")
 		}
+	}
+}
+
+func requireReadyHookFile(t *testing.T, path, want, failure string) {
+	t.Helper()
+	if contents, err := os.ReadFile(path); err != nil || string(contents) != want {
+		t.Fatalf("%s: %q %v", failure, contents, err)
 	}
 }

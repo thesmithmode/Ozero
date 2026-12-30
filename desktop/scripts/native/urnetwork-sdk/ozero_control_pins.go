@@ -29,7 +29,11 @@ func (self *NetworkSpace) OzeroSetControlPins(raw string) bool {
 func ozeroCompatibleControlSpace(key *NetworkSpaceKey, values *NetworkSpaceValues) bool {
     return key != nil && values != nil && key.HostName == "ur.network" &&
         NormalEnvName(key.EnvName) == "main" && values.MigrationHostName == "bringyour.com" &&
-        values.ApiUrl == "" && values.PlatformUrl == "" && values.AltUrl == "" &&
+        ozeroHasDefaultControlEndpoints(values)
+}
+
+func ozeroHasDefaultControlEndpoints(values *NetworkSpaceValues) bool {
+    return values.ApiUrl == "" && values.PlatformUrl == "" && values.AltUrl == "" &&
         values.ExtenderDnsName == "" && values.GossipUrl == "" && values.NetExtender == nil && values.SnChain == nil &&
         len(values.ExtenderHosts) == 0 && len(values.ExtenderSeedMirrors) == 0 && values.Vless == nil &&
         len(values.ControlDohUrlsIpv4) == 0 && len(values.ControlDohUrlsIpv6) == 0
@@ -55,29 +59,39 @@ func ozeroParseControlPins(raw string, key *NetworkSpaceKey, values *NetworkSpac
     if len(raw) == 0 || len(raw) > 65536 || !ozeroCompatibleControlSpace(key, values) { return nil, false }
     var pins map[string][]string
     if json.Unmarshal([]byte(raw), &pins) != nil { return nil, false }
-    allowed := map[string]bool{}
-    for _, domain := range []string{key.HostName, values.MigrationHostName} {
-        allowed[domain] = true
-        for _, service := range []string{"api", "api-v4", "api-v6", "connect", "connect-v4", "connect-v6", "extender", "gossip"} {
-            allowed[service+"."+domain] = true
-        }
-    }
-    allowed["ur.io"] = true
-    allowed["alt.bringyour.com"] = true
+    allowed := ozeroControlPinHosts(key.HostName, values.MigrationHostName)
     if len(pins) != len(allowed) { return nil, false }
     for host, addresses := range pins {
-        if !allowed[host] || len(addresses) > 64 { return nil, false }
-        for _, address := range addresses {
-            parsed, err := netip.ParseAddr(address)
-            if err != nil || parsed.Zone() != "" || parsed.IsUnspecified() || parsed.String() != address {
-                return nil, false
-            }
+        if !allowed[host] || !ozeroValidControlPinAddresses(addresses) {
+            return nil, false
         }
     }
     for _, service := range []string{"api", "connect"} {
         if len(pins[ServiceHostName(key, values, service)]) == 0 { return nil, false }
     }
     return pins, true
+}
+
+func ozeroControlPinHosts(host, migrationHost string) map[string]bool {
+    allowed := map[string]bool{"ur.io": true, "alt.bringyour.com": true}
+    for _, domain := range []string{host, migrationHost} {
+        allowed[domain] = true
+        for _, service := range []string{"api", "api-v4", "api-v6", "connect", "connect-v4", "connect-v6", "extender", "gossip"} {
+            allowed[service+"."+domain] = true
+        }
+    }
+    return allowed
+}
+
+func ozeroValidControlPinAddresses(addresses []string) bool {
+    if len(addresses) > 64 { return false }
+    for _, address := range addresses {
+        parsed, err := netip.ParseAddr(address)
+        if err != nil || parsed.Zone() != "" || parsed.IsUnspecified() || parsed.String() != address {
+            return false
+        }
+    }
+    return true
 }
 
 func (self *NetworkSpace) ozeroDohSettings(values *NetworkSpaceValues) *connect.DohSettings {

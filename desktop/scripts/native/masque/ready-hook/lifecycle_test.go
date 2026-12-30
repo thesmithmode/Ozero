@@ -40,18 +40,8 @@ func TestLateEventsCannotPublishIntoRetiredSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	invoke("connect", old, 0)
-	if b, err := os.ReadFile(old); err != nil || string(b) != "ready" {
-		t.Fatalf("first marker: %q %v", b, err)
-	}
-	if err := os.Remove(old); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(old + ".revision"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(oldDir); err != nil {
-		t.Fatal(err)
-	}
+	requireReadyHookFile(t, old, "ready", "first marker")
+	retireReadySession(t, old)
 	if err := os.Mkdir(newDir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +53,14 @@ func TestLateEventsCannotPublishIntoRetiredSession(t *testing.T) {
 	}
 	invoke("connect", next, 0)
 	invoke("disconnect", old, 1)
-	if b, err := os.ReadFile(next); err != nil || string(b) != "ready" {
-		t.Fatalf("replacement marker: %q %v", b, err)
+	requireReadyHookFile(t, next, "ready", "replacement marker")
+}
+
+func retireReadySession(t *testing.T, marker string) {
+	t.Helper()
+	for _, path := range []string{marker, marker + ".revision", filepath.Dir(marker)} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
