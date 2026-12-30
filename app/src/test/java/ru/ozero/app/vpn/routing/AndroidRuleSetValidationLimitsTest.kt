@@ -78,6 +78,51 @@ class AndroidRuleSetValidationLimitsTest {
         }
     }
 
+    @Test
+    fun `empty fields need another condition and cannot be repeated`() {
+        val file = File(directory, "empty-fields.srs")
+        val cache = RuleSetValidationCache()
+        for (item in listOf(0, 1, 18, 21, 22)) {
+            val empty = bytes(item, 0)
+            val populated = bytes(19)
+            val cases = listOf(
+                Pair(bytes(1, 0) + empty + bytes(255, 0), false),
+                Pair(bytes(1, 0) + empty + populated + bytes(255, 0), true),
+                Pair(bytes(1, 0) + populated + empty + bytes(255, 0), true),
+                Pair(bytes(1, 0) + empty + populated + empty + bytes(255, 0), false),
+            )
+            for ((payload, accepted) in cases) {
+                file.writeBytes(testRuleSetBytes(4, payload))
+                assertTrue(isValidRuleSet(file) == accepted, "item=$item accepted=$accepted")
+                assertTrue(cache.isValid(file) == accepted, "cache item=$item accepted=$accepted")
+            }
+        }
+    }
+
+    @Test
+    fun `port ranges enforce both bounds including omitted endpoints`() {
+        val file = File(directory, "range-boundaries.srs")
+        val cases = listOf(
+            "0:65535" to true,
+            "65535:65535" to true,
+            ":0" to true,
+            "65535:" to true,
+            "65536:" to false,
+            ":65536" to false,
+            "65535:65534" to false,
+            "1:2:3" to false,
+        )
+        for (item in listOf(8, 10)) {
+            for ((range, accepted) in cases) {
+                val data = range.toByteArray(Charsets.US_ASCII)
+                val payload = bytes(1, 0, item, 1, data.size) + data + bytes(255, 0)
+                file.writeBytes(testRuleSetBytes(payload = payload))
+                assertTrue(isValidRuleSet(file) == accepted, "item=$item range=$range")
+                assertTrue(RuleSetValidationCache().isValid(file) == accepted, "cache item=$item range=$range")
+            }
+        }
+    }
+
     private fun bytes(vararg values: Int): ByteArray = ByteArray(values.size) { values[it].toByte() }
 
     private fun unsigned(value: Int): ByteArray {
