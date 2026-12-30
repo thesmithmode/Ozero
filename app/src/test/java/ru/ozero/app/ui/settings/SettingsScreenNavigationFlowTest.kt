@@ -124,15 +124,22 @@ class SettingsScreenNavigationFlowTest {
         )
         row(SettingsTestTags.TRAFFIC_MODE_PROXY).performClick()
         row(SettingsTestTags.TRAFFIC_MODE_PROXY).assertIsSelected()
+        row(SettingsTestTags.TRAFFIC_MODE_TUN).assertIsNotSelected()
         row(SettingsTestTags.TRAFFIC_MODE_TUN).performClick()
         row(SettingsTestTags.TRAFFIC_MODE_TUN).assertIsSelected()
+        row(SettingsTestTags.TRAFFIC_MODE_PROXY).assertIsNotSelected()
         listOf(EngineId.BYEDPI, EngineId.URNETWORK, EngineId.FPTN).forEach { engine ->
             row(SettingsTestTags.MANUAL_ENGINE_PREFIX + engine.name).performClick()
             row(SettingsTestTags.MANUAL_ENGINE_PREFIX + engine.name).assertIsSelected()
+            row(SettingsTestTags.MANUAL_ENGINE_AUTO).assertIsNotSelected()
+            listOf(EngineId.BYEDPI, EngineId.URNETWORK, EngineId.FPTN)
+                .filterNot { it == engine }
+                .forEach { row(SettingsTestTags.MANUAL_ENGINE_PREFIX + it.name).assertIsNotSelected() }
             assertEquals(engine, repository.current.manualEngine)
         }
         row(SettingsTestTags.MANUAL_ENGINE_AUTO).performClick()
         row(SettingsTestTags.MANUAL_ENGINE_AUTO).assertIsSelected()
+        row(SettingsTestTags.MANUAL_ENGINE_PREFIX + EngineId.FPTN.name).assertIsNotSelected()
         listOf(SettingsTestTags.IPV6_SWITCH, SettingsTestTags.AUTO_START_SWITCH, SettingsTestTags.KILLSWITCH_SWITCH)
             .forEach { tag ->
                 row(tag)
