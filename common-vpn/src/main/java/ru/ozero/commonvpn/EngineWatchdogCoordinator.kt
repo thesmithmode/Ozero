@@ -178,21 +178,29 @@ class EngineWatchdogCoordinator(
                 is ProbeResult.Success -> consecutiveFailures = 0
                 is ProbeResult.Failure -> {
                     consecutiveFailures += 1
-                    PersistentLoggers.warn(
-                        TAG,
-                        "routed probe failed engine=$engineId " +
-                            "($consecutiveFailures/$ROUTED_PROBE_WATCHDOG_MAX_FAILURES): ${result.reason}",
-                    )
-                    if (consecutiveFailures >= ROUTED_PROBE_WATCHDOG_MAX_FAILURES) {
-                        if (generation != watcherGeneration.get() || stopping.get()) return
-                        if (!retryOnce(engineId)) {
-                            handleEngineFailure(engineId, "routed probe failed: ${result.reason}")
-                        }
-                        return
-                    }
+                    if (handleRoutedProbeFailure(engineId, generation, consecutiveFailures, result)) return
                 }
             }
         }
+    }
+
+    private fun handleRoutedProbeFailure(
+        engineId: EngineId,
+        generation: Long,
+        consecutiveFailures: Int,
+        result: ProbeResult.Failure,
+    ): Boolean {
+        PersistentLoggers.warn(
+            TAG,
+            "routed probe failed engine=$engineId " +
+                "($consecutiveFailures/$ROUTED_PROBE_WATCHDOG_MAX_FAILURES): ${result.reason}",
+        )
+        if (consecutiveFailures < ROUTED_PROBE_WATCHDOG_MAX_FAILURES) return false
+        if (generation != watcherGeneration.get() || stopping.get()) return true
+        if (!retryOnce(engineId)) {
+            handleEngineFailure(engineId, "routed probe failed: ${result.reason}")
+        }
+        return true
     }
 
     fun startStagnationWatchdog(engineId: EngineId) {
@@ -216,28 +224,33 @@ class EngineWatchdogCoordinator(
             if (tunnelController.stagnant.value) {
                 consecutivePolls++
                 if (consecutivePolls * STAGNATION_POLL_MS >= STAGNATION_RECOVER_THRESHOLD_MS) {
-                    PersistentLoggers.warn(
-                        TAG,
-                        "stagnation watchdog: traffic flat ${STAGNATION_RECOVER_THRESHOLD_MS / 1000}s → recover",
-                    )
-                    val result = runCatching { plugin.recover() }.getOrElse { t ->
-                        if (t is CancellationException) throw t
-                        EnginePlugin.RecoverResult.Failed("recover threw: ${t.message}")
-                    }
-                    when (result) {
-                        EnginePlugin.RecoverResult.Success -> consecutivePolls = 0
-                        EnginePlugin.RecoverResult.NotSupported -> return
-                        is EnginePlugin.RecoverResult.Failed -> {
-                            PersistentLoggers.warn(TAG, "stagnation recover failed: ${result.reason}")
-                            consecutivePolls = 0
-                        }
-                    }
+                    if (!recoverStagnation(plugin)) return
+                    consecutivePolls = 0
                     delay(STAGNATION_RECOVER_GRACE_MS)
                 }
             } else {
                 consecutivePolls = 0
             }
             delay(STAGNATION_POLL_MS)
+        }
+    }
+
+    private suspend fun recoverStagnation(plugin: EnginePlugin): Boolean {
+        PersistentLoggers.warn(
+            TAG,
+            "stagnation watchdog: traffic flat ${STAGNATION_RECOVER_THRESHOLD_MS / 1000}s → recover",
+        )
+        val result = runCatching { plugin.recover() }.getOrElse { t ->
+            if (t is CancellationException) throw t
+            EnginePlugin.RecoverResult.Failed("recover threw: ${t.message}")
+        }
+        return when (result) {
+            EnginePlugin.RecoverResult.Success -> true
+            EnginePlugin.RecoverResult.NotSupported -> false
+            is EnginePlugin.RecoverResult.Failed -> {
+                PersistentLoggers.warn(TAG, "stagnation recover failed: ${result.reason}")
+                true
+            }
         }
     }
 
