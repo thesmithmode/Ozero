@@ -28,7 +28,7 @@ import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
 import org.robolectric.shadow.api.Shadow;
-import org.robolectric.shadows.ShadowArscAssetManager9;
+import org.robolectric.shadows.ShadowArscAssetManager14;
 import org.robolectric.shadows.ShadowBuild;
 import org.robolectric.util.reflector.Direct;
 import org.robolectric.util.reflector.ForType;
@@ -224,7 +224,7 @@ public class GfVpnBundledSdkArchiveTest {
     }
 
     @Implements(AssetManager.class)
-    public static class StreamingAssets extends ShadowArscAssetManager9 {
+    public static class StreamingAssets extends ShadowArscAssetManager14 {
         @RealObject private AssetManager assets;
         private File source;
 
