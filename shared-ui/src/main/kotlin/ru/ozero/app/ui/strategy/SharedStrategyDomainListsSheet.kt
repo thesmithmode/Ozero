@@ -109,52 +109,7 @@ fun SharedStrategyDomainListsSheet(
                 }
             }
             lists.forEach { list ->
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("domain_list_card_${list.id}"),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(
-                            modifier = Modifier.testTag("domain_list_toggle_${list.id}"),
-                            checked = list.isActive,
-                            onCheckedChange = { if (enabled) onToggle(list.id) },
-                            enabled = enabled,
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(text = list.name, style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                text = labels.count(list.domains.size),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            if (list.domains.isNotEmpty()) {
-                                Text(
-                                    text = list.domains.take(3).joinToString(", "),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        if (!list.isBuiltIn && onDelete != null) {
-                            TextButton(
-                                onClick = { onDelete(list.id) },
-                                enabled = enabled,
-                                modifier = Modifier.testTag("domain_list_delete_${list.id}"),
-                            ) {
-                                Text(labels.delete)
-                            }
-                        }
-                    }
-                }
+                DomainListCard(labels, list, onToggle, onDelete, enabled)
             }
         }
     }
@@ -221,4 +176,57 @@ private fun AddDomainListDialog(
             }
         },
     )
+}
+
+@Composable
+private fun DomainListCard(
+    labels: StrategyDomainListLabels, list: DomainList, onToggle: (String) -> Unit,
+    onDelete: ((String) -> Unit)?, enabled: Boolean,
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("domain_list_card_${list.id}"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(
+                modifier = Modifier.testTag("domain_list_toggle_${list.id}"),
+                checked = list.isActive,
+                onCheckedChange = { if (enabled) onToggle(list.id) },
+                enabled = enabled,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = list.name, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text = labels.count(list.domains.size),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (list.domains.isNotEmpty()) {
+                    Text(
+                        text = list.domains.take(3).joinToString(", "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (!list.isBuiltIn && onDelete != null) {
+                TextButton(
+                    onClick = { onDelete(list.id) },
+                    enabled = enabled,
+                    modifier = Modifier.testTag("domain_list_delete_${list.id}"),
+                ) {
+                    Text(labels.delete)
+                }
+            }
+        }
+    }
 }

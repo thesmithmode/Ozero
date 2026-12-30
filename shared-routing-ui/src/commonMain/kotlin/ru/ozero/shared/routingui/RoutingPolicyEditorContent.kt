@@ -82,71 +82,14 @@ fun RoutingPolicyEditorContent(
     onExport: (RoutingPolicyModel) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var importExpanded by remember { mutableStateOf(false) }
-    var importJson by remember { mutableStateOf("") }
-
     Column(modifier = modifier.fillMaxSize().testTag(RoutingPolicyEditorTags.SCREEN)) {
         Text(
             text = labels.title,
             style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
         )
-        Card(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
-                .testTag(RoutingPolicyEditorTags.DEFAULT_ACTION),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(labels.defaultAction, style = MaterialTheme.typography.titleMedium)
-                RoutingPolicyActionEditor(
-                    target = policy.defaultAction,
-                    engineOptions = engineOptions,
-                    labels = labels,
-                    editable = editable,
-                    onTargetChange = { onPolicyChange(policy.copy(defaultAction = it)) },
-                )
-            }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.End,
-        ) {
-            TextButton(
-                onClick = { importExpanded = !importExpanded },
-                enabled = editable,
-                modifier = Modifier.testTag(RoutingPolicyEditorTags.IMPORT),
-            ) {
-                Text(labels.import)
-            }
-            TextButton(
-                onClick = { onExport(policy) },
-                modifier = Modifier.testTag(RoutingPolicyEditorTags.EXPORT),
-            ) {
-                Text(labels.export)
-            }
-        }
-        if (importExpanded) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = importJson,
-                    onValueChange = { importJson = it },
-                    label = { Text(labels.importJsonHint) },
-                    minLines = 4,
-                    enabled = editable,
-                    modifier = Modifier.fillMaxWidth().testTag(RoutingPolicyEditorTags.IMPORT_JSON),
-                )
-                TextButton(
-                    onClick = { onImportJson(importJson) },
-                    enabled = editable && importJson.isNotBlank(),
-                    modifier = Modifier.align(Alignment.End).testTag(RoutingPolicyEditorTags.APPLY_IMPORT),
-                ) {
-                    Text(labels.applyImport)
-                }
-            }
-        }
+        RoutingPolicyDefaultAction(policy, engineOptions, labels, editable, onPolicyChange)
+        RoutingPolicyImportExport(policy, labels, editable, onImportJson, onExport)
         if (policy.rules.isEmpty()) {
             Text(
                 text = labels.noRules,
@@ -184,6 +127,84 @@ fun RoutingPolicyEditorContent(
                 .testTag(RoutingPolicyEditorTags.ADD_RULE),
         ) {
             Text(labels.addRule)
+        }
+    }
+}
+
+@Composable
+private fun RoutingPolicyImportExport(
+    policy: RoutingPolicyModel,
+    labels: RoutingPolicyEditorLabels,
+    editable: Boolean,
+    onImportJson: (String) -> Unit,
+    onExport: (RoutingPolicyModel) -> Unit,
+) {
+    var importExpanded by remember { mutableStateOf(false) }
+    var importJson by remember { mutableStateOf("") }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.End,
+    ) {
+        TextButton(
+            onClick = { importExpanded = !importExpanded },
+            enabled = editable,
+            modifier = Modifier.testTag(RoutingPolicyEditorTags.IMPORT),
+        ) {
+            Text(labels.import)
+        }
+        TextButton(
+            onClick = { onExport(policy) },
+            modifier = Modifier.testTag(RoutingPolicyEditorTags.EXPORT),
+        ) {
+            Text(labels.export)
+        }
+    }
+    if (importExpanded) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = importJson,
+                onValueChange = { importJson = it },
+                label = { Text(labels.importJsonHint) },
+                minLines = 4,
+                enabled = editable,
+                modifier = Modifier.fillMaxWidth().testTag(RoutingPolicyEditorTags.IMPORT_JSON),
+            )
+            TextButton(
+                onClick = { onImportJson(importJson) },
+                enabled = editable && importJson.isNotBlank(),
+                modifier = Modifier.align(Alignment.End).testTag(RoutingPolicyEditorTags.APPLY_IMPORT),
+            ) {
+                Text(labels.applyImport)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoutingPolicyDefaultAction(
+    policy: RoutingPolicyModel,
+    engineOptions: List<RoutingEngineOption>,
+    labels: RoutingPolicyEditorLabels,
+    editable: Boolean,
+    onPolicyChange: (RoutingPolicyModel) -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+            .testTag(RoutingPolicyEditorTags.DEFAULT_ACTION),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(labels.defaultAction, style = MaterialTheme.typography.titleMedium)
+            RoutingPolicyActionEditor(
+                target = policy.defaultAction,
+                engineOptions = engineOptions,
+                labels = labels,
+                editable = editable,
+                onTargetChange = { onPolicyChange(policy.copy(defaultAction = it)) },
+            )
         }
     }
 }

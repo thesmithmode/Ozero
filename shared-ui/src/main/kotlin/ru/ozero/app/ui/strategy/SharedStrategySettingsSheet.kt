@@ -98,69 +98,25 @@ fun SharedStrategySettingsSheet(
             text = labels.title,
             style = MaterialTheme.typography.titleMedium,
         )
-        OutlinedTextField(
-            value = requestsPerDomainDraft,
-            onValueChange = {
-                requestsPerDomainDraft = it
-                requestsError = it.isBlank()
-            },
-            enabled = enabled,
-            isError = requestsError,
-            supportingText = if (requestsError) {
-                { Text(labels.empty) }
-            } else {
-                null
-            },
-            label = { Text(labels.requestsPerDomain) },
-            modifier = Modifier.fillMaxWidth().testTag("settings_requests_per_domain"),
+        StrategyNumberField(
+            value = requestsPerDomainDraft, onValueChange = { requestsPerDomainDraft = it; requestsError = it.isBlank() },
+            error = requestsError, enabled = enabled, label = labels.requestsPerDomain, empty = labels.empty,
+            tag = "settings_requests_per_domain",
         )
-        OutlinedTextField(
-            value = concurrentLimitDraft,
-            onValueChange = {
-                concurrentLimitDraft = it
-                concurrentError = it.isBlank()
-            },
-            enabled = enabled,
-            isError = concurrentError,
-            supportingText = if (concurrentError) {
-                { Text(labels.empty) }
-            } else {
-                null
-            },
-            label = { Text(labels.concurrentLimit) },
-            modifier = Modifier.fillMaxWidth().testTag("settings_concurrent_limit"),
+        StrategyNumberField(
+            value = concurrentLimitDraft, onValueChange = { concurrentLimitDraft = it; concurrentError = it.isBlank() },
+            error = concurrentError, enabled = enabled, label = labels.concurrentLimit, empty = labels.empty,
+            tag = "settings_concurrent_limit",
         )
-        OutlinedTextField(
-            value = timeoutSecondsDraft,
-            onValueChange = {
-                timeoutSecondsDraft = it
-                timeoutError = it.isBlank()
-            },
-            enabled = enabled,
-            isError = timeoutError,
-            supportingText = if (timeoutError) {
-                { Text(labels.empty) }
-            } else {
-                null
-            },
-            label = { Text(labels.timeout) },
-            modifier = Modifier.fillMaxWidth().testTag("settings_timeout"),
+        StrategyNumberField(
+            value = timeoutSecondsDraft, onValueChange = { timeoutSecondsDraft = it; timeoutError = it.isBlank() },
+            error = timeoutError, enabled = enabled, label = labels.timeout, empty = labels.empty,
+            tag = "settings_timeout",
         )
-        OutlinedTextField(
-            value = delayBetweenMsDraft,
-            onValueChange = {
-                delayBetweenMsDraft = it
-                delayError = it.isBlank()
-            },
-            enabled = enabled,
-            isError = delayError,
-            supportingText = if (delayError) {
-                { Text(labels.empty) }
-            } else {
-                null
-            },
-            label = { Text(labels.delay) },
-            modifier = Modifier.fillMaxWidth().testTag("settings_delay"),
+        StrategyNumberField(
+            value = delayBetweenMsDraft, onValueChange = { delayBetweenMsDraft = it; delayError = it.isBlank() },
+            error = delayError, enabled = enabled, label = labels.delay, empty = labels.empty,
+            tag = "settings_delay",
         )
         if (!settings.evolutionMode) {
             CustomStrategiesSection(
@@ -195,4 +151,20 @@ fun SharedStrategySettingsSheet(
             Text(labels.save)
         }
     }
+}
+
+@Composable
+private fun StrategyNumberField(
+    value: String, onValueChange: (String) -> Unit, error: Boolean, enabled: Boolean,
+    label: String, empty: String, tag: String,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        enabled = enabled,
+        isError = error,
+        supportingText = if (error) { { Text(empty) } } else { null },
+        label = { Text(label) },
+        modifier = Modifier.fillMaxWidth().testTag(tag),
+    )
 }

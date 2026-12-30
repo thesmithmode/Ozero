@@ -111,85 +111,21 @@ fun SharedSavedStrategiesSheet(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SectionHeader(
-                    title = labels.savedTitle,
-                    expanded = savedExpanded,
-                    onToggle = { savedExpanded = !savedExpanded },
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    enabled = editable,
-                    onClick = { editState = EditDialogState(id = null, name = "", command = "") },
-                    modifier = Modifier.testTag("add_manual_button"),
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = null)
-                    Text(labels.addButton)
-                }
-            }
+            SavedStrategiesHeader(
+                labels, savedExpanded, editable, { savedExpanded = !savedExpanded },
+                { editState = EditDialogState(id = null, name = "", command = "") },
+            )
             actionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            if (savedExpanded) {
-                if (strategies.isEmpty()) {
-                    Text(
-                        text = labels.empty,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
-                    )
-                }
-                val sorted = strategies.sortedWith(
-                    compareByDescending<SavedStrategy> { it.isPinned }.thenByDescending { it.addedAt },
-                )
-                sorted.forEach { saved ->
-                    SavedStrategyCard(
-                        labels = labels,
-                        saved = saved,
-                        currentNetworkId = currentNetworkId,
-                        editable = editable,
-                        isActive = saved.command == activeCommand,
-                        onApply = { onApply(saved.command) },
-                        onDelete = { onDelete(saved.id) },
-                        onPin = { onPin(saved.id, !saved.isPinned) },
-                        onEdit = {
-                            editState = EditDialogState(
-                                id = saved.id,
-                                name = saved.name ?: "",
-                                command = saved.command,
-                            )
-                        },
-                    )
-                }
-            }
+            SavedStrategiesList(
+                labels, strategies, currentNetworkId, editable, activeCommand, savedExpanded,
+                onApply, onDelete, onPin,
+                onEditSaved = { saved ->
+                    editState = EditDialogState(id = saved.id, name = saved.name ?: "", command = saved.command)
+                },
+            )
 
             if (usageHistory == null) return@Column
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-            SectionHeader(
-                title = labels.historyTitle,
-                expanded = historyExpanded,
-                onToggle = { historyExpanded = !historyExpanded },
-            )
-            if (historyExpanded) {
-                if (usageHistory.isEmpty()) {
-                    Text(
-                        text = labels.historyEmpty,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
-                    )
-                }
-                usageHistory.forEachIndexed { idx, entry ->
-                    HistoryEntryRow(
-                        labels = labels,
-                        entry = entry,
-                        index = idx,
-                        onApply = { onApply(entry.command) },
-                    )
-                }
-            }
+            SavedStrategyHistory(labels, usageHistory, historyExpanded, { historyExpanded = !historyExpanded }, onApply)
         }
     }
 }
@@ -300,44 +236,7 @@ private fun SavedStrategyCard(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = saved.name ?: saved.command.take(30),
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                IconButton(
-                    enabled = editable,
-                    onClick = onEdit,
-                    modifier = Modifier.testTag("saved_edit_${saved.id}"),
-                ) {
-                    Icon(
-                        Icons.Filled.Edit,
-                        contentDescription = labels.editTitle,
-                    )
-                }
-                IconButton(
-                    enabled = editable,
-                    onClick = onPin,
-                    modifier = Modifier.testTag("saved_pin_${saved.id}"),
-                ) {
-                    Icon(
-                        if (saved.isPinned) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                        contentDescription = if (saved.isPinned) labels.unpin else labels.pin,
-                        tint = if (saved.isPinned) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                        },
-                    )
-                }
-            }
+            SavedStrategyCardHeader(labels, saved, editable, onEdit, onPin)
             Text(
                 text = saved.command,
                 style = MaterialTheme.typography.bodySmall,
@@ -459,5 +358,142 @@ private fun formatRelativeTime(labels: StrategySavedLabels, epochMs: Long): Stri
         mins < 60 -> labels.minutesAgo(mins)
         hours < 24 -> labels.hoursAgo(hours)
         else -> labels.daysAgo(days)
+    }
+}
+
+@Composable
+private fun SavedStrategyHistory(
+    labels: StrategySavedLabels, usageHistory: List<UsageEntry>, historyExpanded: Boolean,
+    onToggle: () -> Unit, onApply: (String) -> Unit,
+) {
+    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+    SectionHeader(
+        title = labels.historyTitle,
+        expanded = historyExpanded,
+        onToggle = onToggle,
+    )
+    if (historyExpanded) {
+        if (usageHistory.isEmpty()) {
+            Text(
+                text = labels.historyEmpty,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
+            )
+        }
+        usageHistory.forEachIndexed { idx, entry ->
+            HistoryEntryRow(
+                labels = labels,
+                entry = entry,
+                index = idx,
+                onApply = { onApply(entry.command) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SavedStrategyCardHeader(
+    labels: StrategySavedLabels, saved: SavedStrategy, editable: Boolean,
+    onEdit: () -> Unit, onPin: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = saved.name ?: saved.command.take(30),
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        IconButton(
+            enabled = editable,
+            onClick = onEdit,
+            modifier = Modifier.testTag("saved_edit_${saved.id}"),
+        ) {
+            Icon(
+                Icons.Filled.Edit,
+                contentDescription = labels.editTitle,
+            )
+        }
+        IconButton(
+            enabled = editable,
+            onClick = onPin,
+            modifier = Modifier.testTag("saved_pin_${saved.id}"),
+        ) {
+            Icon(
+                if (saved.isPinned) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                contentDescription = if (saved.isPinned) labels.unpin else labels.pin,
+                tint = if (saved.isPinned) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SavedStrategiesList(
+    labels: StrategySavedLabels, strategies: List<SavedStrategy>, currentNetworkId: String?,
+    editable: Boolean, activeCommand: String?, savedExpanded: Boolean, onApply: (String) -> Unit,
+    onDelete: (String) -> Unit, onPin: (String, Boolean) -> Unit, onEditSaved: (SavedStrategy) -> Unit,
+) {
+    if (savedExpanded) {
+        if (strategies.isEmpty()) {
+            Text(
+                text = labels.empty,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
+            )
+        }
+        val sorted = strategies.sortedWith(
+            compareByDescending<SavedStrategy> { it.isPinned }.thenByDescending { it.addedAt },
+        )
+        sorted.forEach { saved ->
+            SavedStrategyCard(
+                labels = labels,
+                saved = saved,
+                currentNetworkId = currentNetworkId,
+                editable = editable,
+                isActive = saved.command == activeCommand,
+                onApply = { onApply(saved.command) },
+                onDelete = { onDelete(saved.id) },
+                onPin = { onPin(saved.id, !saved.isPinned) },
+                onEdit = { onEditSaved(saved) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SavedStrategiesHeader(
+    labels: StrategySavedLabels, savedExpanded: Boolean, editable: Boolean,
+    onToggle: () -> Unit, onAdd: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SectionHeader(
+            title = labels.savedTitle,
+            expanded = savedExpanded,
+            onToggle = onToggle,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(
+            enabled = editable,
+            onClick = onAdd,
+            modifier = Modifier.testTag("add_manual_button"),
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = null)
+            Text(labels.addButton)
+        }
     }
 }

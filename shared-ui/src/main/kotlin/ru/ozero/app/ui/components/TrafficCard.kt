@@ -238,21 +238,7 @@ private fun LiveTrafficChart(
                 drawTrafficPlot(history, niceMax, dataAvailable, density, gridColor, borderColor, colorRx, colorTx)
             }
         }
-        val timeLabels = if (compact || largeText) {
-            listOf(
-                chartTimeAgo(seconds),
-                chartTimeAgo(seconds / 2),
-                "now",
-            )
-        } else {
-            listOf(
-                chartTimeAgo(seconds),
-                chartTimeAgo(seconds * 3 / 4),
-                chartTimeAgo(seconds / 2),
-                chartTimeAgo(seconds / 4),
-                "now",
-            )
-        }
+        val timeLabels = trafficTimeLabels(seconds, compact || largeText)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -265,6 +251,22 @@ private fun LiveTrafficChart(
             }
         }
     }
+}
+
+private fun trafficTimeLabels(seconds: Int, compact: Boolean): List<String> = if (compact) {
+    listOf(
+        chartTimeAgo(seconds),
+        chartTimeAgo(seconds / 2),
+        "now",
+    )
+} else {
+    listOf(
+        chartTimeAgo(seconds),
+        chartTimeAgo(seconds * 3 / 4),
+        chartTimeAgo(seconds / 2),
+        chartTimeAgo(seconds / 4),
+        "now",
+    )
 }
 
 private fun DrawScope.drawTrafficPlot(

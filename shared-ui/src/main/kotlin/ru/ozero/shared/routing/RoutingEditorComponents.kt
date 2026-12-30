@@ -93,132 +93,178 @@ fun RoutingRegionSelector(
         if (dialogOpen) pickerFocus.requestFocus()
     }
     Column(modifier.fillMaxWidth().testTag(tag)) {
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(localizedText("routing_region_title"), style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        selectedName?.let { "$it (${selectedCode?.uppercase()})" }
-                            ?: localizedText("routing_region_none"),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    if (selectedCode != null) {
-                        Text(
-                            localizedText(
-                                if (selectedGroup?.action?.kind == RoutingGroupActionKind.DIRECT) {
-                                    "routing_region_direct"
-                                } else {
-                                    "routing_region_vpn"
-                                },
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                }
-                TextButton(
-                    enabled = enabled,
-                    onClick = {
-                        query = ""
-                        selectionError = null
-                        dialogOpen = true
-                    },
-                    modifier = Modifier.testTag("$tag.open"),
-                ) { Text(localizedText("routing_region_choose")) }
-            }
+        RoutingRegionSummary(selectedCode, selectedName, selectedGroup?.action?.kind, enabled, tag, localizedText) {
+            query = ""
+            selectionError = null
+            dialogOpen = true
         }
         if (dialogOpen) {
-            val normalizedQuery = query.trim()
-            val matches = countries.filter { (code, name) ->
-                normalizedQuery.isBlank() ||
-                    code.contains(normalizedQuery, ignoreCase = true) ||
-                    name.contains(normalizedQuery, ignoreCase = true)
-            }.sortedWith(
-                compareByDescending<Pair<String, String>> { it.first.equals(normalizedQuery, ignoreCase = true) }
-                    .thenBy { it.second.lowercase(Locale.ROOT) },
+            RoutingRegionPicker(
+                countries, query, selectionError, regionNotice, enabled, tag, pickerFocus, localizedText,
+                onQueryChange = { query = it; selectionError = null },
+                onClose = { dialogOpen = false },
+                onSelect = { code ->
+                    val result = RoutingRegionSelection.prepare(config, code, directAllowed)
+                    selectionError = result.error?.let(::localizedRegionError)
+                    if (result.error == null) {
+                        if (onChange(result.config)) dialogOpen = false
+                        else selectionError = "routing_region_save_failed"
+                    }
+                },
             )
-            Card(
-                Modifier.fillMaxWidth().testTag("$tag.dialog")
-                    .onPreviewKeyEvent { event ->
-                        if (event.key == Key.Escape && event.type == KeyEventType.KeyUp) {
-                            dialogOpen = false
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    .focusRequester(pickerFocus).focusable(),
-            ) {
-                Column(
-                    Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(localizedText("routing_region_dialog_title"), style = MaterialTheme.typography.titleMedium)
-                    regionNotice?.let {
-                        Text(localizedText(it), style = MaterialTheme.typography.bodySmall)
-                    }
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = {
-                            query = it
-                            selectionError = null
-                        },
-                        label = { Text(localizedText("routing_region_search_hint")) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("$tag.search"),
-                    )
-                    LazyColumn(
-                        Modifier.fillMaxWidth().height(240.dp),
-                    ) {
-                        items(matches, key = { it.first }) { (code, name) ->
-                            TextButton(
-                                enabled = enabled,
-                                onClick = {
-                                    val result = RoutingRegionSelection.prepare(config, code, directAllowed)
-                                    selectionError = result.error?.let(::localizedRegionError)
-                                    if (result.error == null) {
-                                        if (onChange(result.config)) {
-                                            dialogOpen = false
-                                        } else {
-                                            selectionError = "routing_region_save_failed"
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth().testTag("$tag.country.$code"),
-                            ) { Text("$name ($code)") }
-                        }
-                    }
-                    if (matches.isEmpty()) {
-                        Text(localizedText("routing_region_no_results"), style = MaterialTheme.typography.bodySmall)
-                    }
-                    selectionError?.let { Text(localizedText(it), color = MaterialTheme.colorScheme.error) }
-                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        TextButton(
-                            enabled = enabled,
-                            onClick = {
-                                val result = RoutingRegionSelection.prepare(config, null, directAllowed)
-                                selectionError = result.error?.let(::localizedRegionError)
-                                if (result.error == null) {
-                                    if (onChange(result.config)) {
-                                        dialogOpen = false
-                                    } else {
-                                        selectionError = "routing_region_save_failed"
-                                    }
-                                }
+        }
+    }
+}
+
+@Composable
+private fun RoutingRegionSummary(
+    selectedCode: String?,
+    selectedName: String?,
+    selectedActionKind: RoutingGroupActionKind?,
+    enabled: Boolean,
+    tag: String,
+    localizedText: (String) -> String,
+    onOpen: () -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(localizedText("routing_region_title"), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    selectedName?.let { "$it (${selectedCode?.uppercase()})" }
+                        ?: localizedText("routing_region_none"),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (selectedCode != null) {
+                    Text(
+                        localizedText(
+                            if (selectedActionKind == RoutingGroupActionKind.DIRECT) {
+                                "routing_region_direct"
+                            } else {
+                                "routing_region_vpn"
                             },
-                            modifier = Modifier.testTag("$tag.clear"),
-                        ) { Text(localizedText("routing_region_none")) }
-                        TextButton(
-                            onClick = { dialogOpen = false },
-                            modifier = Modifier.testTag("$tag.cancel"),
-                        ) { Text(localizedText("routing_region_cancel")) }
-                    }
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
                 }
             }
+            TextButton(
+                enabled = enabled,
+                onClick = onOpen,
+                modifier = Modifier.testTag("$tag.open"),
+            ) { Text(localizedText("routing_region_choose")) }
         }
+    }
+}
+
+@Composable
+private fun RoutingRegionPicker(
+    countries: List<Pair<String, String>>,
+    query: String,
+    selectionError: String?,
+    regionNotice: String?,
+    enabled: Boolean,
+    tag: String,
+    pickerFocus: FocusRequester,
+    localizedText: (String) -> String,
+    onQueryChange: (String) -> Unit,
+    onClose: () -> Unit,
+    onSelect: (String?) -> Unit,
+) {
+    val normalizedQuery = query.trim()
+    val matches = countries.filter { (code, name) ->
+        normalizedQuery.isBlank() ||
+            code.contains(normalizedQuery, ignoreCase = true) ||
+            name.contains(normalizedQuery, ignoreCase = true)
+    }.sortedWith(
+        compareByDescending<Pair<String, String>> { it.first.equals(normalizedQuery, ignoreCase = true) }
+            .thenBy { it.second.lowercase(Locale.ROOT) },
+    )
+    Card(
+        Modifier.fillMaxWidth().testTag("$tag.dialog")
+            .onPreviewKeyEvent { event ->
+                if (event.key == Key.Escape && event.type == KeyEventType.KeyUp) {
+                    onClose()
+                    true
+                } else {
+                    false
+                }
+            }
+            .focusRequester(pickerFocus).focusable(),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(localizedText("routing_region_dialog_title"), style = MaterialTheme.typography.titleMedium)
+            regionNotice?.let {
+                Text(localizedText(it), style = MaterialTheme.typography.bodySmall)
+            }
+            OutlinedTextField(
+                value = query,
+                onValueChange = {
+                    onQueryChange(it)
+                },
+                label = { Text(localizedText("routing_region_search_hint")) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("$tag.search"),
+            )
+            RoutingRegionMatches(matches, enabled, tag, onSelect)
+            if (matches.isEmpty()) {
+                Text(localizedText("routing_region_no_results"), style = MaterialTheme.typography.bodySmall)
+            }
+            selectionError?.let { Text(localizedText(it), color = MaterialTheme.colorScheme.error) }
+            RoutingRegionPickerActions(enabled, tag, localizedText, onSelect, onClose)
+        }
+    }
+}
+
+@Composable
+private fun RoutingRegionMatches(
+    matches: List<Pair<String, String>>,
+    enabled: Boolean,
+    tag: String,
+    onSelect: (String?) -> Unit,
+) {
+    LazyColumn(
+        Modifier.fillMaxWidth().height(240.dp),
+    ) {
+        items(matches, key = { it.first }) { (code, name) ->
+            TextButton(
+                enabled = enabled,
+                onClick = {
+                    onSelect(code)
+                },
+                modifier = Modifier.fillMaxWidth().testTag("$tag.country.$code"),
+            ) { Text("$name ($code)") }
+        }
+    }
+}
+
+@Composable
+private fun RoutingRegionPickerActions(
+    enabled: Boolean,
+    tag: String,
+    localizedText: (String) -> String,
+    onSelect: (String?) -> Unit,
+    onClose: () -> Unit,
+) {
+    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+        TextButton(
+            enabled = enabled,
+            onClick = {
+                onSelect(null)
+            },
+            modifier = Modifier.testTag("$tag.clear"),
+        ) { Text(localizedText("routing_region_none")) }
+        TextButton(
+            onClick = { onClose() },
+            modifier = Modifier.testTag("$tag.cancel"),
+        ) { Text(localizedText("routing_region_cancel")) }
     }
 }
 
@@ -245,13 +291,7 @@ fun RoutingActionSelector(
     val variants = transports.filterKeys { it in engines }
     val visibleTransport = selected.engineId?.takeIf { it in variants } ?: variants.keys.firstOrNull()
     val visibleEngines = engines.filter { it !in variants || it == visibleTransport }
-    val choices = buildList {
-        add(RoutingGroupAction.Auto)
-        visibleEngines.distinct().forEach { add(RoutingGroupAction.engine(it)) }
-        if (selected.kind == RoutingGroupActionKind.ENGINE && selected !in this) add(selected)
-        if (directAllowed || selected.kind == RoutingGroupActionKind.DIRECT) add(RoutingGroupAction.Direct)
-        add(RoutingGroupAction.Block)
-    }
+    val choices = routingActionChoices(selected, visibleEngines, directAllowed)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         choices.forEach { action ->
             FilterChip(
@@ -282,6 +322,20 @@ fun RoutingActionSelector(
     }
     if (selected.kind == RoutingGroupActionKind.DIRECT && !directAllowed) {
         Text(routingEditorText("direct_missing", languageTag), color = MaterialTheme.colorScheme.error)
+    }
+}
+
+private fun routingActionChoices(
+    selected: RoutingGroupAction,
+    visibleEngines: List<String>,
+    directAllowed: Boolean,
+): List<RoutingGroupAction> {
+    return buildList {
+        add(RoutingGroupAction.Auto)
+        visibleEngines.distinct().forEach { add(RoutingGroupAction.engine(it)) }
+        if (selected.kind == RoutingGroupActionKind.ENGINE && selected !in this) add(selected)
+        if (directAllowed || selected.kind == RoutingGroupActionKind.DIRECT) add(RoutingGroupAction.Direct)
+        add(RoutingGroupAction.Block)
     }
 }
 

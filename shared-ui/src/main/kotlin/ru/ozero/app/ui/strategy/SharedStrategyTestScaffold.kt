@@ -101,54 +101,10 @@ fun SharedStrategyTestScaffold(
             contentPadding = PaddingValues(8.dp),
         ) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (onModeChange != null) {
-                        ScanModeSelector(
-                            labels = labels,
-                            isDeep = isDeepMode,
-                            enabled = !isRunning,
-                            onModeChange = onModeChange,
-                        )
-                    }
-                    Button(
-                        onClick = onRunToggle,
-                        enabled = runEnabled,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag(
-                                if (isRunning) "strategy_test_stop_btn" else "strategy_test_start_btn",
-                            ),
-                    ) {
-                        Text(
-                            if (isRunning) labels.stop else labels.start,
-                        )
-                    }
-                    if (isRunning && !isDeepMode && strategies.isEmpty()) {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("strategy_test_running_progress"),
-                        )
-                    }
-                    if (runSummary.isNotBlank()) {
-                        Text(
-                            text = runSummary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (isDeepMode) {
-                        evolutionState?.let { evo ->
-                            EvolutionStateCard(
-                                labels = labels,
-                                state = evo,
-                                savedStrategies = savedStrategies,
-                                onApply = onApply,
-                                onToggleSave = onToggleSave,
-                            )
-                        }
-                    }
-                }
+                StrategyRunControls(
+                    labels, isDeepMode, isRunning, strategies, onModeChange, onRunToggle, runEnabled,
+                    runSummary, evolutionState, savedStrategies, onApply, onToggleSave,
+                )
             }
             if (!isDeepMode) {
                 itemsIndexed(
@@ -415,46 +371,112 @@ private fun StrategyRow(
             )
             presentation?.saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             HorizontalDivider()
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = if (item.isCompleted && (presentation == null || item.totalRequests > 0)) {
-                        "${item.successCount}/${item.totalRequests} · ${item.successPercentage}%"
-                    } else if (item.totalRequests > 0) {
-                        "${item.currentProgress}/${item.totalRequests}"
-                    } else {
-                        "—"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
+            StrategyRowActions(labels, index, item, presentation, isSaved, onApply, onToggleSave)
+        }
+    }
+}
+
+@Composable
+private fun StrategyRunControls(
+    labels: StrategyScaffoldLabels, isDeepMode: Boolean, isRunning: Boolean,
+    strategies: List<StrategyResult>, onModeChange: ((Boolean) -> Unit)?, onRunToggle: () -> Unit,
+    runEnabled: Boolean, runSummary: String, evolutionState: EvolutionUiState?,
+    savedStrategies: List<SavedStrategy>, onApply: (String) -> Unit, onToggleSave: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (onModeChange != null) {
+            ScanModeSelector(
+                labels = labels,
+                isDeep = isDeepMode,
+                enabled = !isRunning,
+                onModeChange = onModeChange,
+            )
+        }
+        Button(
+            onClick = onRunToggle,
+            enabled = runEnabled,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(
+                    if (isRunning) "strategy_test_stop_btn" else "strategy_test_start_btn",
+                ),
+        ) {
+            Text(
+                if (isRunning) labels.stop else labels.start,
+            )
+        }
+        if (isRunning && !isDeepMode && strategies.isEmpty()) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("strategy_test_running_progress"),
+            )
+        }
+        if (runSummary.isNotBlank()) {
+            Text(
+                text = runSummary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (isDeepMode) {
+            evolutionState?.let { evo ->
+                EvolutionStateCard(
+                    labels = labels,
+                    state = evo,
+                    savedStrategies = savedStrategies,
+                    onApply = onApply,
+                    onToggleSave = onToggleSave,
                 )
-                if (presentation?.actionsAvailable != false) {
-                    Row {
-                        IconButton(
-                            onClick = onToggleSave,
-                            enabled = presentation?.saveEnabled != false,
-                            modifier = Modifier.testTag("strategy_save_$index"),
-                        ) {
-                            Icon(
-                                Icons.Filled.Star,
-                                contentDescription = labels.save,
-                                tint = if (isSaved) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                                },
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = onApply,
-                            enabled = presentation?.actionsEnabled != false,
-                            modifier = Modifier.testTag("strategy_apply_$index"),
-                        ) {
-                            Text(labels.apply)
-                        }
-                    }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StrategyRowActions(
+    labels: StrategyScaffoldLabels, index: Int, item: StrategyResult,
+    presentation: StrategyResultPresentation?, isSaved: Boolean,
+    onApply: () -> Unit, onToggleSave: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = if (item.isCompleted && (presentation == null || item.totalRequests > 0)) {
+                "${item.successCount}/${item.totalRequests} · ${item.successPercentage}%"
+            } else if (item.totalRequests > 0) {
+                "${item.currentProgress}/${item.totalRequests}"
+            } else {
+                "—"
+            },
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        if (presentation?.actionsAvailable != false) {
+            Row {
+                IconButton(
+                    onClick = onToggleSave,
+                    enabled = presentation?.saveEnabled != false,
+                    modifier = Modifier.testTag("strategy_save_$index"),
+                ) {
+                    Icon(
+                        Icons.Filled.Star,
+                        contentDescription = labels.save,
+                        tint = if (isSaved) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                        },
+                    )
+                }
+                OutlinedButton(
+                    onClick = onApply,
+                    enabled = presentation?.actionsEnabled != false,
+                    modifier = Modifier.testTag("strategy_apply_$index"),
+                ) {
+                    Text(labels.apply)
                 }
             }
         }
