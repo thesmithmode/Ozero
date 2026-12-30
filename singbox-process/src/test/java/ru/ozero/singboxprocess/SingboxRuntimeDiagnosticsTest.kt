@@ -219,6 +219,20 @@ class SingboxRuntimeDiagnosticsTest {
     }
 
     @Test
+    fun `native failure categories preserve precedence for overlapping keywords`() {
+        val cases = listOf(
+            "protect dns timeout error" to NativeFailureCategory.PROTECT_FAILED,
+            "default interface dns timeout error" to NativeFailureCategory.DEFAULT_INTERFACE,
+            "dns reality handshake timeout error" to NativeFailureCategory.DNS,
+            "reality tls handshake timeout error" to NativeFailureCategory.REALITY_HANDSHAKE,
+            "tls handshake timeout reset error" to NativeFailureCategory.TLS,
+            "timeout reset connect error" to NativeFailureCategory.TIMEOUT,
+            "reset connect error" to NativeFailureCategory.REMOTE_CLOSED,
+        )
+        cases.forEach { (message, category) -> assertEquals(category, nativeFailureCategory(message), message) }
+    }
+
+    @Test
     fun `native failure diagnostics stay bounded per session`() {
         val emitted = mutableListOf<String>()
         val diagnostics = NativeFailureDiagnostics(emitted::add)

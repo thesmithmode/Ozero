@@ -642,25 +642,17 @@ internal fun nativeFailureCategory(message: String): NativeFailureCategory? {
     return when {
         "protect" in normalized -> NativeFailureCategory.PROTECT_FAILED
         "default interface" in normalized -> NativeFailureCategory.DEFAULT_INTERFACE
-        "dns" in normalized ||
-            "resolve" in normalized -> NativeFailureCategory.DNS
+        listOf("dns", "resolve").any(normalized::contains) -> NativeFailureCategory.DNS
         "reality" in normalized &&
             "handshake" in normalized -> NativeFailureCategory.REALITY_HANDSHAKE
         "certificate" in normalized ||
             "tls" in normalized &&
             "handshake" in normalized -> NativeFailureCategory.TLS
-        "timeout" in normalized ||
-            "timed out" in normalized -> NativeFailureCategory.TIMEOUT
-        "eof" in normalized ||
-            "reset" in normalized ||
-            "closed" in normalized ||
-            "broken pipe" in normalized ->
+        listOf("timeout", "timed out").any(normalized::contains) -> NativeFailureCategory.TIMEOUT
+        listOf("eof", "reset", "closed", "broken pipe").any(normalized::contains) ->
             NativeFailureCategory.REMOTE_CLOSED
-        "connect" in normalized ||
-            "refused" in normalized ||
-            "dial" in normalized ||
-            "no route" in normalized ||
-            "route" in normalized -> NativeFailureCategory.CONNECT
+        listOf("connect", "refused", "dial", "no route", "route").any(normalized::contains) ->
+            NativeFailureCategory.CONNECT
         else -> null
     }
 }
