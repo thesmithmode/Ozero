@@ -241,22 +241,37 @@ class SingboxImportComparisonScreenshotTest {
     @OptIn(ExperimentalComposeUiApi::class)
     private fun finishDialogLayout(label: String) {
         compose.runOnUiThread {
-            phase("$label: idle looper")
-            drainReadyDialogTasks(label)
-            phase("$label: measure decor")
             val dialog = requireNotNull(ShadowDialog.getLatestDialog())
             val window = requireNotNull(dialog.window)
             val decor = window.decorView
             val root = requireNotNull(findComposeRoot(decor))
             assertTrue("$label dialog must be showing", dialog.isShowing && root.view.isAttachedToWindow)
             val viewport = compose.activity.window.decorView
+            val originalWidth = window.attributes.width
+            val originalHeight = window.attributes.height
+            val widthSpec = dialogMeasureSpec(viewport.width, originalWidth)
+            val heightSpec = dialogMeasureSpec(viewport.height, originalHeight)
+            decor.measure(widthSpec, heightSpec)
+            val naturalWidth = decor.measuredWidth
+            assertTrue("$label dialog must have a positive width", naturalWidth > 0)
+            try {
+                window.setLayout(naturalWidth, originalHeight)
+                phase("$label: idle looper")
+                drainReadyDialogTasks(label)
+            } finally {
+                window.setLayout(originalWidth, originalHeight)
+            }
+            phase("$label: idle looper after restoring width")
+            drainReadyDialogTasks(label)
+            phase("$label: measure decor")
             root.view.requestLayout()
             decor.measure(
-                dialogMeasureSpec(viewport.width, window.attributes.width),
-                dialogMeasureSpec(viewport.height, window.attributes.height),
+                widthSpec,
+                heightSpec,
             )
             val measuredWidth = decor.measuredWidth
             val measuredHeight = decor.measuredHeight
+            assertEquals("$label dialog natural width must remain stable", naturalWidth, measuredWidth)
             decor.layout(decor.left, decor.top, decor.left + decor.measuredWidth, decor.top + decor.measuredHeight)
             phase("$label: measure root")
             root.measureAndLayoutForTest()
