@@ -176,7 +176,6 @@ private fun ProxyCategoryCard(
 }
 
 @Composable
-@Suppress("LongMethod")
 private fun DesyncCategoryCard(
     settings: ByeDpiUiSettings,
     onChange: (ByeDpiUiSettings) -> Unit,
@@ -239,29 +238,7 @@ private fun DesyncCategoryCard(
             )
         }
 
-        if (settings.desyncMethod == DesyncMethod.FAKE) {
-            IntFieldWithHint(
-                label = uiLabel("byedpi_ui_fake_ttl"),
-                hint = uiLabel("byedpi_ui_fake_ttl_hint"),
-                value = settings.fakeTtl,
-                onChange = { onChange(settings.copy(fakeTtl = it)) },
-                testTag = "byedpi_ui_fake_ttl",
-            )
-            IntFieldWithHint(
-                label = uiLabel("byedpi_ui_fake_offset"),
-                hint = uiLabel("byedpi_ui_fake_offset_hint"),
-                value = settings.fakeOffset,
-                onChange = { onChange(settings.copy(fakeOffset = it)) },
-                testTag = "byedpi_ui_fake_offset",
-            )
-            TextFieldWithHint(
-                label = uiLabel("byedpi_ui_fake_sni"),
-                hint = uiLabel("byedpi_ui_fake_sni_hint"),
-                value = settings.fakeSni,
-                onChange = { onChange(settings.copy(fakeSni = it)) },
-                testTag = "byedpi_ui_fake_sni",
-            )
-        }
+        FakeDesyncFields(settings, onChange)
 
         if (settings.desyncMethod == DesyncMethod.OOB ||
             settings.desyncMethod == DesyncMethod.DISOOB
@@ -274,6 +251,33 @@ private fun DesyncCategoryCard(
                 testTag = "byedpi_ui_oob_char",
             )
         }
+    }
+}
+
+@Composable
+private fun FakeDesyncFields(settings: ByeDpiUiSettings, onChange: (ByeDpiUiSettings) -> Unit) {
+    if (settings.desyncMethod == DesyncMethod.FAKE) {
+        IntFieldWithHint(
+            label = uiLabel("byedpi_ui_fake_ttl"),
+            hint = uiLabel("byedpi_ui_fake_ttl_hint"),
+            value = settings.fakeTtl,
+            onChange = { onChange(settings.copy(fakeTtl = it)) },
+            testTag = "byedpi_ui_fake_ttl",
+        )
+        IntFieldWithHint(
+            label = uiLabel("byedpi_ui_fake_offset"),
+            hint = uiLabel("byedpi_ui_fake_offset_hint"),
+            value = settings.fakeOffset,
+            onChange = { onChange(settings.copy(fakeOffset = it)) },
+            testTag = "byedpi_ui_fake_offset",
+        )
+        TextFieldWithHint(
+            label = uiLabel("byedpi_ui_fake_sni"),
+            hint = uiLabel("byedpi_ui_fake_sni_hint"),
+            value = settings.fakeSni,
+            onChange = { onChange(settings.copy(fakeSni = it)) },
+            testTag = "byedpi_ui_fake_sni",
+        )
     }
 }
 

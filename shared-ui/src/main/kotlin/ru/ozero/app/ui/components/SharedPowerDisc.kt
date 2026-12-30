@@ -46,24 +46,8 @@ fun SharedPowerDisc(
     animateHalo: Boolean = true,
     logo: @Composable (Modifier) -> Unit,
 ) {
-    val haloColor = when {
-        neutral -> colors.violet.copy(alpha = 0.35f)
-        else -> when (state) {
-            PowerDiscState.Off -> Color.Transparent
-            PowerDiscState.Connecting -> colors.connecting.copy(alpha = 0.50f)
-            PowerDiscState.Switching -> colors.amber.copy(alpha = 0.60f)
-            PowerDiscState.Connected -> colors.connected.copy(alpha = 0.55f)
-        }
-    }
-    val edgeColor = when {
-        neutral -> colors.violet.copy(alpha = 0.45f)
-        else -> when (state) {
-            PowerDiscState.Off -> colors.glassEdge
-            PowerDiscState.Connecting -> colors.connecting.copy(alpha = 0.40f)
-            PowerDiscState.Switching -> colors.amber.copy(alpha = 0.50f)
-            PowerDiscState.Connected -> colors.connected.copy(alpha = 0.45f)
-        }
-    }
+    val haloColor = powerDiscHaloColor(state, neutral, colors)
+    val edgeColor = powerDiscEdgeColor(state, neutral, colors)
     val breathing = animateIdle && state == PowerDiscState.Off
     val pulsing = animateHalo && state.hasAnimatedHalo
     var breathScale = 1f
@@ -106,5 +90,27 @@ fun SharedPowerDisc(
         logo = logo,
     )
 }
+
+private fun powerDiscHaloColor(state: PowerDiscState, neutral: Boolean, colors: PowerDiscColors): Color =
+    when {
+        neutral -> colors.violet.copy(alpha = 0.35f)
+        else -> when (state) {
+            PowerDiscState.Off -> Color.Transparent
+            PowerDiscState.Connecting -> colors.connecting.copy(alpha = 0.50f)
+            PowerDiscState.Switching -> colors.amber.copy(alpha = 0.60f)
+            PowerDiscState.Connected -> colors.connected.copy(alpha = 0.55f)
+        }
+    }
+
+private fun powerDiscEdgeColor(state: PowerDiscState, neutral: Boolean, colors: PowerDiscColors): Color =
+    when {
+        neutral -> colors.violet.copy(alpha = 0.45f)
+        else -> when (state) {
+            PowerDiscState.Off -> colors.glassEdge
+            PowerDiscState.Connecting -> colors.connecting.copy(alpha = 0.40f)
+            PowerDiscState.Switching -> colors.amber.copy(alpha = 0.50f)
+            PowerDiscState.Connected -> colors.connected.copy(alpha = 0.45f)
+        }
+    }
 
 const val POWER_DISC_TEST_TAG: String = "power_disc"

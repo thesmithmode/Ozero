@@ -111,33 +111,7 @@ fun SharedByeDpiSettingsScreen(
                         modifier = Modifier.weight(1f).testTag("byedpi_reset_btn"),
                     ) { Text(labels.reset) }
                 }
-                dns.let { value ->
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                    Text(value.title, style = MaterialTheme.typography.titleSmall)
-                    Text(value.description, style = MaterialTheme.typography.bodySmall)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item {
-                            FilterChip(
-                                enabled = enabled,
-                                selected = value.text.isBlank(), onClick = { value.onPreset(emptyList()) },
-                                label = { Text(value.automatic) },
-                                modifier = Modifier.testTag("byedpi_dns_preset_auto"),
-                            )
-                        }
-                        items(BYEDPI_DNS_PRESETS) { (label, servers) ->
-                            FilterChip(
-                                enabled = enabled,
-                                selected = value.text.trim() == servers.joinToString(", "),
-                                onClick = { value.onPreset(servers) }, label = { Text(label) },
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value.text, value.onChange, Modifier.fillMaxWidth().testTag("byedpi_dns_field"),
-                        enabled = enabled,
-                        label = { Text(value.fieldLabel) }, singleLine = true,
-                    )
-                }
+                ByeDpiDnsFields(dns, enabled)
                 onStrategy?.let {
                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
                     Button(
@@ -159,4 +133,33 @@ fun SharedByeDpiSettingsScreen(
     } else {
         Content(PaddingValues())
     }
+}
+
+@Composable
+private fun ByeDpiDnsFields(dns: ByeDpiDnsState, enabled: Boolean) {
+    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+    Text(dns.title, style = MaterialTheme.typography.titleSmall)
+    Text(dns.description, style = MaterialTheme.typography.bodySmall)
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            FilterChip(
+                enabled = enabled,
+                selected = dns.text.isBlank(), onClick = { dns.onPreset(emptyList()) },
+                label = { Text(dns.automatic) },
+                modifier = Modifier.testTag("byedpi_dns_preset_auto"),
+            )
+        }
+        items(BYEDPI_DNS_PRESETS) { (label, servers) ->
+            FilterChip(
+                enabled = enabled,
+                selected = dns.text.trim() == servers.joinToString(", "),
+                onClick = { dns.onPreset(servers) }, label = { Text(label) },
+            )
+        }
+    }
+    OutlinedTextField(
+        dns.text, dns.onChange, Modifier.fillMaxWidth().testTag("byedpi_dns_field"),
+        enabled = enabled,
+        label = { Text(dns.fieldLabel) }, singleLine = true,
+    )
 }

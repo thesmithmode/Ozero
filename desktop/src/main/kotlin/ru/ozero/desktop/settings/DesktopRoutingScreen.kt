@@ -124,37 +124,9 @@ internal fun DesktopRoutingScreen(
         nameFieldModifier = Modifier.bringIntoViewRequester(editorNameField),
         defaults = desktopRoutingDefaults(state, availableEngineIds, regionLanguageTag),
         presets = desktopRoutingPresets(state, editor, regionLanguageTag),
-        groups = RoutingPolicyGroupOptions(
-            engines = availableEngineIds.filterNot(::removedDesktopEngine),
-            directAllowed = state.directAllowed,
-            languageTag = regionLanguageTag,
-            labels = RoutingPolicyGroupLabels(
-                heading = desktopString("routing_groups_heading"),
-                add = desktopString("routing_groups_add"),
-                priority = { DesktopStrings.get("routing_groups_priority", regionLanguageTag, it) },
-                summary = { item ->
-                    desktopRoutingGroupSummary(item, state, editing?.original?.id, editingError, regionLanguageTag)
-                },
-                action = { routingActionLabel(it, regionLanguageTag) },
-                editorTitle = desktopString("routing_group_editor_title"),
-                name = desktopString("routing_group_name"),
-                actionTitle = desktopString("routing_group_action"),
-                edit = desktopString("routing_group_edit"),
-                remove = desktopString("domain_list_delete"),
-            ),
-            canEnable = {
-                !it.sources.isEmpty() && (state.directAllowed || it.action.kind != RoutingGroupActionKind.DIRECT)
-            },
-            groupTag = { DesktopRoutingScreenTags.GROUP + it },
-            switchTag = { DesktopRoutingScreenTags.GROUP_SWITCH + it },
-            addTag = DesktopRoutingScreenTags.ADD_GROUP,
-            editorTags = RoutingGroupEditorTags(
-                DesktopRoutingScreenTags.EDITOR,
-                DesktopRoutingScreenTags.CATALOG_SEARCH, DesktopRoutingScreenTags.CATALOG_ENTRY,
-            ),
-            transports = warpTransports,
-            errorText = { routingFeedbackText(it, regionLanguageTag) },
-        ),
+        groups = desktopRoutingGroupOptions(state, availableEngineIds, regionLanguageTag) { item ->
+            desktopRoutingGroupSummary(item, state, editing?.original?.id, editingError, regionLanguageTag)
+        },
         actions = desktopRoutingGroupActions(state, editor, regionLanguageTag),
         slots = RoutingPolicyScreenSlots(
             header = {
@@ -542,3 +514,39 @@ private fun saveDraft(
     state.showMessage(null)
     return error
 }
+
+@Composable
+private fun desktopRoutingGroupOptions(
+    state: DesktopRoutingEditorState,
+    availableEngineIds: List<String>,
+    regionLanguageTag: String,
+    summary: (RoutingGroupListItem) -> String,
+): RoutingPolicyGroupOptions = RoutingPolicyGroupOptions(
+    engines = availableEngineIds.filterNot(::removedDesktopEngine),
+    directAllowed = state.directAllowed,
+    languageTag = regionLanguageTag,
+    labels = RoutingPolicyGroupLabels(
+        heading = desktopString("routing_groups_heading"),
+        add = desktopString("routing_groups_add"),
+        priority = { DesktopStrings.get("routing_groups_priority", regionLanguageTag, it) },
+        summary = summary,
+        action = { routingActionLabel(it, regionLanguageTag) },
+        editorTitle = desktopString("routing_group_editor_title"),
+        name = desktopString("routing_group_name"),
+        actionTitle = desktopString("routing_group_action"),
+        edit = desktopString("routing_group_edit"),
+        remove = desktopString("domain_list_delete"),
+    ),
+    canEnable = {
+        !it.sources.isEmpty() && (state.directAllowed || it.action.kind != RoutingGroupActionKind.DIRECT)
+    },
+    groupTag = { DesktopRoutingScreenTags.GROUP + it },
+    switchTag = { DesktopRoutingScreenTags.GROUP_SWITCH + it },
+    addTag = DesktopRoutingScreenTags.ADD_GROUP,
+    editorTags = RoutingGroupEditorTags(
+        DesktopRoutingScreenTags.EDITOR,
+        DesktopRoutingScreenTags.CATALOG_SEARCH, DesktopRoutingScreenTags.CATALOG_ENTRY,
+    ),
+    transports = warpTransports,
+    errorText = { routingFeedbackText(it, regionLanguageTag) },
+)

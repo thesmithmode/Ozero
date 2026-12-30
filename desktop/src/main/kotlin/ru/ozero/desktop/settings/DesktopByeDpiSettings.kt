@@ -329,17 +329,7 @@ fun DesktopByeDpiSettingsEditor(
     val dirty = argsChanged || modeChanged || uiChanged || dnsText != savedDns
     var validationError by remember(settings) { mutableStateOf<String?>(null) }
     SharedByeDpiSettingsScreen(
-        labels = ByeDpiScreenLabels(
-            modeTitle = desktopString("byedpi_mode_title"),
-            simple = desktopString("byedpi_mode_segment_ui"),
-            command = desktopString("byedpi_mode_segment_cmd"),
-            uiHint = desktopString("byedpi_mode_ui_hint"),
-            commandHint = desktopString("byedpi_mode_cmd_hint"),
-            argsDescription = desktopString("byedpi_args_description"),
-            save = desktopString("byedpi_save"), reset = desktopString("byedpi_reset"),
-            strategy = desktopString("strategy_test_open"),
-            strategySummary = desktopString("strategy_test_summary"),
-        ),
+        labels = desktopByeDpiScreenLabels(),
         uiLabels = desktopByeDpiUiLabels(uiSettings),
         useUiMode = !commandLineMode, uiSettings = uiSettings, args = args,
         enabled = enabled, saveEnabled = enabled && (dirty || error != null),
@@ -358,14 +348,7 @@ fun DesktopByeDpiSettingsEditor(
         },
         onSave = {
             runCatching {
-                val candidate = settings.copy(
-                    args = args.trim().ifBlank { DesktopByeDpiSettings.DEFAULT_ARGS },
-                    useUiMode = !commandLineMode,
-                    uiSettings = uiSettings,
-                    dnsServers = dnsText.split(',').map(String::trim).filter(String::isNotEmpty),
-                )
-                candidate.persistedJson()
-                candidate
+                desktopByeDpiCandidate(settings, args, commandLineMode, uiSettings, dnsText)
             }.onSuccess {
                 validationError = null
                 args = it.args
@@ -380,11 +363,7 @@ fun DesktopByeDpiSettingsEditor(
         },
         onBack = onBack, onStrategy = onStrategy, modifier = modifier,
         error = validationError ?: error,
-        commandStatus = if (usingDefault) {
-            desktopString("byedpi_using_default_fmt", DesktopByeDpiSettings.DEFAULT_ARGS)
-        } else {
-            desktopString("byedpi_using_override")
-        },
+        commandStatus = desktopByeDpiCommandStatus(usingDefault),
         dns = ByeDpiDnsState(
             text = dnsText,
             title = desktopString("byedpi_dns_label"),
@@ -401,4 +380,43 @@ fun DesktopByeDpiSettingsEditor(
             },
         ),
     )
+}
+
+@Composable
+private fun desktopByeDpiScreenLabels(): ByeDpiScreenLabels =
+    ByeDpiScreenLabels(
+        modeTitle = desktopString("byedpi_mode_title"),
+        simple = desktopString("byedpi_mode_segment_ui"),
+        command = desktopString("byedpi_mode_segment_cmd"),
+        uiHint = desktopString("byedpi_mode_ui_hint"),
+        commandHint = desktopString("byedpi_mode_cmd_hint"),
+        argsDescription = desktopString("byedpi_args_description"),
+        save = desktopString("byedpi_save"), reset = desktopString("byedpi_reset"),
+        strategy = desktopString("strategy_test_open"),
+        strategySummary = desktopString("strategy_test_summary"),
+    )
+
+@Composable
+private fun desktopByeDpiCommandStatus(usingDefault: Boolean): String =
+    if (usingDefault) {
+        desktopString("byedpi_using_default_fmt", DesktopByeDpiSettings.DEFAULT_ARGS)
+    } else {
+        desktopString("byedpi_using_override")
+    }
+
+private fun desktopByeDpiCandidate(
+    settings: DesktopByeDpiSettings,
+    args: String,
+    commandLineMode: Boolean,
+    uiSettings: ByeDpiUiSettings,
+    dnsText: String,
+): DesktopByeDpiSettings {
+    val candidate = settings.copy(
+        args = args.trim().ifBlank { DesktopByeDpiSettings.DEFAULT_ARGS },
+        useUiMode = !commandLineMode,
+        uiSettings = uiSettings,
+        dnsServers = dnsText.split(',').map(String::trim).filter(String::isNotEmpty),
+    )
+    candidate.persistedJson()
+    return candidate
 }
