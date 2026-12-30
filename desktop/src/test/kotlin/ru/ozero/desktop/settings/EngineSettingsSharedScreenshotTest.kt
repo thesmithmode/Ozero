@@ -68,7 +68,10 @@ class EngineSettingsSharedScreenshotTest {
         setContent {
             OzeroDesktopTheme(languageTag = "ru") {
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
-                    Surface(Modifier.size(360.dp, 640.dp).testTag("gfvpn-production-360"), color = OzeroDesktopPalette.Bg0) {
+                    Surface(
+                        Modifier.size(360.dp, 640.dp).testTag("gfvpn-production-360"),
+                        color = OzeroDesktopPalette.Bg0,
+                    ) {
                         Column {
                             DesktopHeader(
                                 title = desktopScreenTitle(DesktopTab.Settings, SettingsDestination.GfVpn),
