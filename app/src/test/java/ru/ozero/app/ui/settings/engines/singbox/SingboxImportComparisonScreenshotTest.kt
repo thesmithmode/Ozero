@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -29,6 +30,8 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,6 +50,20 @@ import ru.ozero.singboxroom.entity.SubscriptionGroup
 class SingboxImportComparisonScreenshotTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private lateinit var view: View
+
+    @Test
+    fun idleDiagnosticReportsComposeRootFlags() {
+        compose.setContent { view = LocalView.current }
+        compose.runOnIdle {
+            val root = view as ViewRootForTest
+            assertEquals(
+                " pendingMeasureOrLayout=${root.hasPendingMeasureOrLayout}" +
+                    " lifecycleResumed=${root.isLifecycleInResumedState}",
+                composeRootFlags(view),
+            )
+            assertNull(composeRootFlags(compose.activity.window.decorView))
+        }
+    }
 
     @Test
     @LooperMode(LooperMode.Mode.PAUSED)
@@ -171,6 +188,8 @@ class SingboxImportComparisonScreenshotTest {
                         append(" size=${node.width}x${node.height}")
                         append(" measured=${node.measuredWidth}x${node.measuredHeight}")
                         append(" layoutRequested=${node.isLayoutRequested} attached=${node.isAttachedToWindow}")
+                        append(" visibility=${node.visibility}")
+                        composeRootFlags(node)?.let { append(it) }
                         if (node is ViewGroup && depth < 8) {
                             for (i in 0 until minOf(node.childCount, 16)) record(node.getChildAt(i), depth + 1)
                         }
@@ -186,5 +205,11 @@ class SingboxImportComparisonScreenshotTest {
         } catch (diagnosticFailure: Throwable) {
             failure.addSuppressed(AssertionError("Idle diagnostic failed: ${diagnosticFailure.javaClass.name}"))
         }
+    }
+
+    private fun composeRootFlags(view: View): String? {
+        val root = view as? ViewRootForTest ?: return null
+        return " pendingMeasureOrLayout=${root.hasPendingMeasureOrLayout}" +
+            " lifecycleResumed=${root.isLifecycleInResumedState}"
     }
 }

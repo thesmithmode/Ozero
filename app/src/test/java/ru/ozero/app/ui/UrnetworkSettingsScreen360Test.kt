@@ -156,6 +156,11 @@ class UrnetworkSettingsScreen360Test {
         rule.waitForIdle()
         val readyBounds = viewport.fetchSemanticsNode().boundsInRoot
         rule.runOnIdle { saveComparisonScreenshot(view, readyBounds, "urnetwork-ready-360.png") }
+        checkNetworkAndModeChoices(app, settings)
+        checkLocationsAndNavigation(app, locations, germany, query, { trafficOpens }, { backs })
+    }
+
+    private fun checkNetworkAndModeChoices(app: Application, settings: UrnetworkEngineSettingsViewModel) {
         val scroll = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
         val wifi = app.getString(R.string.urnetwork_provide_network_mode_wifi)
         val all = app.getString(R.string.urnetwork_provide_network_mode_all)
@@ -169,6 +174,9 @@ class UrnetworkSettingsScreen360Test {
         scroll.performScrollToNode(hasText(quality))
         rule.onNodeWithText(quality).performClick().assertIsSelected()
         verify(exactly = 1) { settings.selectWindowType(UrnetworkWindowType.QUALITY) }
+        val speed = app.getString(R.string.urnetwork_mode_speed)
+        rule.onNodeWithText(speed).performClick().assertIsSelected()
+        verify(exactly = 1) { settings.selectWindowType(UrnetworkWindowType.SPEED) }
         val fixed = rule.onNode(isToggleable() and hasAnyAncestor(hasTestTag("urnetwork_toggle_fixed_ip")))
         val privacy = rule.onNode(
             isToggleable() and hasAnyAncestor(hasTestTag("urnetwork_toggle_enhanced_anonymization")),
@@ -177,10 +185,21 @@ class UrnetworkSettingsScreen360Test {
         privacy.performScrollTo().assertIsOn().performClick().assertIsOff()
         verify(exactly = 1) { settings.toggleFixedIpSize(true) }
         verify(exactly = 1) { settings.toggleAllowDirect(true) }
+    }
+
+    private fun checkLocationsAndNavigation(
+        app: Application,
+        locations: UrnetworkLocationsViewModel,
+        germany: UrnetworkSdkBridge.LocationToken,
+        query: MutableStateFlow<String>,
+        trafficOpens: () -> Int,
+        backs: () -> Int,
+    ) {
+        val scroll = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
         val traffic = app.getString(R.string.urnetwork_shared_traffic_title)
         scroll.performScrollToNode(hasText(traffic))
         rule.onNodeWithText(traffic).performClick()
-        rule.runOnIdle { assertEquals(1, trafficOpens) }
+        rule.runOnIdle { assertEquals(1, trafficOpens()) }
         scroll.performScrollToNode(hasSetTextAction())
         rule.onNode(hasSetTextAction()).performTextReplacement("Berlin")
         rule.runOnIdle { assertEquals("Berlin", query.value) }
@@ -193,6 +212,6 @@ class UrnetworkSettingsScreen360Test {
         rule.onNodeWithText("Germany").performClick()
         verify(exactly = 1) { locations.selectLocation(germany) }
         rule.onNodeWithTag("urnetwork_back").performClick()
-        rule.runOnIdle { assertEquals(1, backs) }
+        rule.runOnIdle { assertEquals(1, backs()) }
     }
 }

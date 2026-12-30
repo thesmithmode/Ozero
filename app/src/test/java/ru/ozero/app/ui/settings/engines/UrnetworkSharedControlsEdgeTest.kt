@@ -171,6 +171,54 @@ class UrnetworkSharedControlsEdgeTest {
     }
 
     @Test
+    @Config(qualifiers = "w600dp-h1600dp-mdpi")
+    fun sharedSettingsCardShowsAndClearsDesktopSaveAndOpenErrors() {
+        val saveError = mutableStateOf(false)
+        val openError = mutableStateOf(false)
+        var checks = 0
+        var selectedMode = "auto"
+        rule.setContent {
+            OzeroTheme {
+                UrnetworkSettingsCard(
+                    state = UrnetworkSettingsState(
+                        provide = null, trafficTitle = "Traffic", trafficValue = "0 B",
+                        modeLabels = UrnetworkModeLabels(
+                            "Mode", listOf("auto" to "Auto", "speed" to "Speed"),
+                            "Choose mode", "Fixed IP", "Anonymous",
+                        ),
+                        selectedMode = "auto", fixedIp = false, allowDirect = false,
+                        modeError = if (saveError.value) "Mode unavailable" else null,
+                        checkIpLabel = "Check IP", checkIpTag = "check_ip",
+                        checkIpError = if (openError.value) "IP check failed" else null,
+                    ),
+                    actions = UrnetworkSettingsActions(
+                        selectMode = {
+                            selectedMode = it
+                            saveError.value = it == "speed"
+                        },
+                        toggleFixedIp = {}, toggleAllowDirect = {},
+                        checkIp = { openError.value = ++checks == 1 },
+                    ),
+                )
+            }
+        }
+        rule.onNodeWithText("Mode unavailable").assertDoesNotExist()
+        rule.onNodeWithText("IP check failed").assertDoesNotExist()
+        rule.onNodeWithText("Speed").performClick()
+        rule.onNodeWithTag("check_ip").performClick()
+        rule.onNodeWithText("Mode unavailable").assertExists()
+        rule.onNodeWithText("IP check failed").assertExists()
+        rule.onNodeWithText("Auto").performClick()
+        rule.onNodeWithTag("check_ip").performClick()
+        rule.onNodeWithText("Mode unavailable").assertDoesNotExist()
+        rule.onNodeWithText("IP check failed").assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals("auto", selectedMode)
+            assertEquals(2, checks)
+        }
+    }
+
+    @Test
     fun balanceLegendAndRowsRemainPresentAtZeroAndWithPendingTraffic() {
         val used = mutableStateOf(0L)
         val pending = mutableStateOf(0L)

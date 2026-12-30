@@ -11,6 +11,7 @@ class MainScreenUrnetworkTogglesSentinelTest {
 
     private val mainScreenSource: String by lazy { locateFile(MAIN_SCREEN).readText() }
     private val sharedHomeSource: String by lazy { locateFile(SHARED_HOME).readText() }
+    private val sharedLayoutSource: String by lazy { locateFile(SHARED_LAYOUT).readText() }
     private val exitNodeSource: String by lazy { locateFile(EXIT_NODE).readText() }
     private val engineSettingsSource: String by lazy { locateFile(ENGINE_SETTINGS).readText() }
     private val stringsSource: String by lazy { locateFile(STRINGS_RU).readText() }
@@ -115,26 +116,44 @@ class MainScreenUrnetworkTogglesSentinelTest {
     }
 
     @Test
-    fun `IpInfoCard call-site использует isUrnetworkVisibleInMain — peer column виден и в auto-mode`() {
-        val regex = Regex(
-            """ipInfoModel\([\s\S]*?urnetworkPeerCount\s*=\s*if\s*\(urnetworkActive\)""",
+    fun `общая карточка показывает данные URnetwork также в auto-mode`() {
+        val screen = section(mainScreenSource, "internal fun ExpertMainContent(", "private fun expertStatusModel(")
+        val model = section(mainScreenSource, "private fun expertStatusModel(", "internal fun resolveUiSelectedEngine(")
+        val ipModel = section(model, "ip = if (visualConnected) {", "\n        } else {")
+        val layout = section(sharedLayoutSource, "internal fun SharedHomeScreen(", "private fun CompactHomeLayout(")
+        val compact = section(sharedLayoutSource, "private fun CompactHomeLayout(", "private fun RegularHomeLayout(")
+        val regular = section(sharedLayoutSource, "private fun RegularHomeLayout(", "private fun HomeCards(")
+        val cards = section(sharedLayoutSource, "private fun HomeCards(", "private fun HomePowerPlacement(")
+        assertTrue(
+            screen.contains("cards = expertStatusModel(") &&
+                model.contains(
+                    "val urnetworkActive = isUrnetworkVisibleInMain(" +
+                        "state.tunnelState, state.switching, state.manualEngine)",
+                ) &&
+                ipModel.contains("ipInfoModel(") &&
+                ipModel.contains("urnetworkPeerCount = if (urnetworkActive) state.urnetworkPeerCount else null") &&
+                ipModel.contains(
+                    "urnetworkSearchSeconds = if (urnetworkActive) state.urnetworkPeerSearchSeconds else null",
+                ),
+            "Данные пиров и время поиска должны передаваться в модель карточки только при активном URnetwork",
         )
         assertTrue(
-            regex.containsMatchIn(mainScreenSource),
-            "IpInfoCard call-site обязан гейтить peer column по isUrnetworkVisibleInMain(tunnelState, manualEngine), " +
-                "не по `manualEngine == EngineId.URNETWORK` — auto-mode иначе теряет правую колонку.",
+            layout.contains("CompactHomeLayout(scrollState, status, power, cards, dock, engineSelector)") &&
+                layout.contains("RegularHomeLayout(status, power, cards, dock, engineSliderVisible, engineSelector)") &&
+                compact.contains("HomeCards(cards, compact = true)") &&
+                regular.contains("HomeCards(cards, compact = false)") &&
+                cards.contains("ip = cards.ip") &&
+                sharedHomeSource.contains("if (ip != null) HomeIpCard(ip,"),
+            "Модель карточки должна доходить до общей карточки в обоих вариантах экрана",
         )
-        assertTrue(
-            mainScreenSource.contains(
-                "urnetworkSearchSeconds = if (urnetworkActive) urnetworkPeerSearchSeconds else null",
-            ),
-            "Время поиска также должно зависеть от активности URnetwork",
-        )
-        assertTrue(
-            mainScreenSource.contains("val urnetworkActive = isUrnetworkVisibleInMain("),
-            "MainScreen обязан вычислять urnetworkActive через isUrnetworkVisibleInMain " +
-                "(см. предыдущий тест `isUrnetworkVisibleInMain true для Connected URnetwork без manualEngine`).",
-        )
+    }
+
+    private fun section(source: String, start: String, end: String): String {
+        val startIndex = source.indexOf(start)
+        assertTrue(startIndex >= 0, "Не найдено начало: $start")
+        val endIndex = source.indexOf(end, startIndex + start.length)
+        assertTrue(endIndex >= 0, "Не найден конец: $end")
+        return source.substring(startIndex, endIndex)
     }
 
     @Test
@@ -185,6 +204,7 @@ class MainScreenUrnetworkTogglesSentinelTest {
     private companion object {
         const val MAIN_SCREEN = "app/src/main/java/ru/ozero/app/ui/MainScreen.kt"
         const val SHARED_HOME = "shared-ui/src/main/kotlin/ru/ozero/app/ui/components/HomeStatus.kt"
+        const val SHARED_LAYOUT = "shared-ui/src/main/kotlin/ru/ozero/app/ui/components/HomeLayout.kt"
         const val EXIT_NODE = "shared-ui/src/main/kotlin/ru/ozero/app/ui/components/ExitNodeCard.kt"
         const val ENGINE_SETTINGS =
             "app/src/main/java/ru/ozero/app/ui/settings/engines/UrnetworkEngineSettingsScreen.kt"
