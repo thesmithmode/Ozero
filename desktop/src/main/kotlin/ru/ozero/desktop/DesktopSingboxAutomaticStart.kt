@@ -17,8 +17,8 @@ internal fun DesktopAppState.automaticCompatibleSingboxPlan(
 ) = singboxAutomaticPlan(order) { profile ->
     if (profile.importedXhttpJson == null) {
         true
-    } else if (nativeOnly || userPreferences.desktopProxyChainEnabled ||
-        userPreferences.singboxChainProfileIds.isNotEmpty()
+    } else if (
+        nativeOnly || userPreferences.desktopProxyChainEnabled || userPreferences.singboxChainProfileIds.isNotEmpty()
     ) {
         false
     } else {
@@ -41,7 +41,9 @@ internal fun DesktopAppState.startAutomaticSingboxTargets(
     val protected = cancellation?.protectedAutoStart != null
     return startSingboxAutomaticCandidates(targets, { cancellation?.isCancelled == true }, { !protected }) { target ->
         startOwnedSingboxCandidate(cancellation) {
-            startAutomaticSingboxTarget(target, protected, consentHandover, handoverRoute, cancellation, selectionCurrent)
+            startAutomaticSingboxTarget(
+                target, protected, consentHandover, handoverRoute, cancellation, selectionCurrent,
+            )
         }
     }
 }
@@ -70,21 +72,36 @@ private fun DesktopAppState.startAutomaticSingboxTarget(
                 reason = DesktopEngineStartOutcome.FailureReason.INPUT_CHANGED,
             ),
         )
-    } else when (target) {
-        is DesktopSingboxAutomaticTarget.Native -> {
-            val profile = if (protected) resolveConfiguredSingbox(attempt = cancellation).getOrNull()
-            else target.profile
-            if (profile == null) failedBeforeStart(importedXhttpStartupFailure())
-            else startSingboxProfile(profile, consentHandover, handoverRoute, cancellation)
-        }
-        is DesktopSingboxAutomaticTarget.Xhttp -> {
-            val bean = if (protected) null else runCatching {
-                checkNotNull(target.profile.importedXhttpBean()).also {
-                    validateImportedXhttpPreflight(it, GfVpnV2Runtime.bundled())
+    } else {
+        when (target) {
+            is DesktopSingboxAutomaticTarget.Native -> {
+                val profile = if (protected) {
+                    resolveConfiguredSingbox(attempt = cancellation).getOrNull()
+                } else {
+                    target.profile
                 }
-            }.getOrNull()
-            if (bean == null) failedBeforeStart(importedXhttpStartupFailure())
-            else startImportedXhttp(bean, consentHandover, handoverRoute, cancellation, true, selectionCurrent)
+                if (profile == null) {
+                    failedBeforeStart(importedXhttpStartupFailure())
+                } else {
+                    startSingboxProfile(profile, consentHandover, handoverRoute, cancellation)
+                }
+            }
+            is DesktopSingboxAutomaticTarget.Xhttp -> {
+                val bean = if (protected) {
+                    null
+                } else {
+                    runCatching {
+                        checkNotNull(target.profile.importedXhttpBean()).also {
+                            validateImportedXhttpPreflight(it, GfVpnV2Runtime.bundled())
+                        }
+                    }.getOrNull()
+                }
+                if (bean == null) {
+                    failedBeforeStart(importedXhttpStartupFailure())
+                } else {
+                    startImportedXhttp(bean, consentHandover, handoverRoute, cancellation, true, selectionCurrent)
+                }
+            }
         }
     }
 
@@ -100,7 +117,9 @@ internal fun <T> startSingboxAutomaticCandidates(
         val started = try {
             start(candidates[index])
         } catch (_: Throwable) {
-            return CompletableFuture.completedFuture(DesktopEngineStartOutcome.Failed(false, importedXhttpStartupFailure()))
+            return CompletableFuture.completedFuture(
+                DesktopEngineStartOutcome.Failed(false, importedXhttpStartupFailure()),
+            )
         }
         return started.handle { result, failure ->
             if (failure != null) DesktopEngineStartOutcome.Failed(false, importedXhttpStartupFailure()) else result
@@ -109,8 +128,8 @@ internal fun <T> startSingboxAutomaticCandidates(
                 result is DesktopEngineStartOutcome.Failed && !result.cleanupComplete ->
                     CompletableFuture.completedFuture(result)
                 cancelled() -> CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
-                result is DesktopEngineStartOutcome.Failed && result.cleanupComplete && result.reason == null && mayRetry() &&
-                    index + 1 < candidates.size -> attempt(index + 1)
+                result is DesktopEngineStartOutcome.Failed && result.cleanupComplete && result.reason == null &&
+                    mayRetry() && index + 1 < candidates.size -> attempt(index + 1)
                 else -> CompletableFuture.completedFuture(result)
             }
         }

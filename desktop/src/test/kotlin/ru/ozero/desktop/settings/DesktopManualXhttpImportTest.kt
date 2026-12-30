@@ -10,7 +10,9 @@ import org.junit.jupiter.api.Test
 class DesktopManualXhttpImportTest {
     @Test
     fun `manual XHTTP link persists as an imported profile`() {
-        val store = DesktopSubscriptionStore(Files.createTempDirectory("manual-xhttp-only").resolve("subscriptions.json"))
+        val store = DesktopSubscriptionStore(
+            Files.createTempDirectory("manual-xhttp-only").resolve("subscriptions.json"),
+        )
         val link = "vless://b831381d-6324-4d53-ad4f-8cda48b30811@node.example:443" +
             "?type=splithttp&security=tls&path=%2Fsingle#Single"
         val groups = importDesktopManualSingboxGroup(store, emptyList(), "Local", link)
@@ -35,7 +37,9 @@ class DesktopManualXhttpImportTest {
         assertNotNull(profiles[0].importedXhttpJson)
         assertNull(profiles[1].importedXhttpJson)
         assertThrows(DesktopSingboxShareImportException::class.java) {
-            importDesktopManualSingboxGroup(store, groups, "Unsafe", "$normal\n${xhttp.replace("#XHTTP", "&allowInsecure=1#XHTTP")}")
+            importDesktopManualSingboxGroup(
+                store, groups, "Unsafe", "$normal\n${xhttp.replace("#XHTTP", "&allowInsecure=1#XHTTP")}",
+            )
         }
         assertEquals(groups, store.load())
     }

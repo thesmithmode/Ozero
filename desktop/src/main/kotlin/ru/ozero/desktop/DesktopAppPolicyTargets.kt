@@ -244,9 +244,8 @@ internal fun DesktopAppState.connectPolicyProxyEngine(
     val resources = listOfNotNull(engine as? AutoCloseable)
     if (!routingEditor.valid) return rejectInvalidRouting(resources)
     val runtimeConfig = try {
-        if (routingEngineId == "singbox" && !ipv6Enabled && engine !is DesktopEnterpriseVpnEngine &&
-            engine !is ImportedXhttpDesktopEngine
-        ) {
+        val nativeSingbox = engine !is DesktopEnterpriseVpnEngine && engine !is ImportedXhttpDesktopEngine
+        if (routingEngineId == "singbox" && !ipv6Enabled && nativeSingbox) {
             SingboxDesktopProfile.parse(config).runtimeJson(false)
         } else {
             config

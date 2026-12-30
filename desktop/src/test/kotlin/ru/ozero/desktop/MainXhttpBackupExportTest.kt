@@ -28,12 +28,17 @@ internal class MainXhttpBackupExportTest : MainOrchestrationFixture() {
         val store = DesktopSingboxProfileStore()
         store.save(SingboxDesktopProfile.parse(local))
         DesktopSubscriptionStore().save(listOf(group))
-        DesktopPreferencesStore().save(DesktopUserPreferences(
-            manualEngineId = "SINGBOX", lastEngineId = "singbox", selectedServerId = selection,
-            singboxSelectionId = selection, singboxAutoSelect = false,
-        ))
+        DesktopPreferencesStore().save(
+            DesktopUserPreferences(
+                manualEngineId = "SINGBOX", lastEngineId = "singbox", selectedServerId = selection,
+                singboxSelectionId = selection, singboxAutoSelect = false,
+            ),
+        )
         val target = home.resolve("xhttp-export.ozbk")
-        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = MainBackupTestDialogs(target))) {
+        app(
+            SettingsDestination.Backup,
+            DesktopAppTestFixture(home, backupDialogLauncher = MainBackupTestDialogs(target)),
+        ) {
             confirmBackupExport()
             awaitMessage("Зашифрованная резервная копия сохранена.")
         }
@@ -42,7 +47,10 @@ internal class MainXhttpBackupExportTest : MainOrchestrationFixture() {
         assertEquals(local, backup.localSingboxProfileJson)
         assertEquals(profile, backup.subscriptionGroups.single().profiles.single())
         store.save(null)
-        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = MainBackupTestDialogs(target))) {
+        app(
+            SettingsDestination.Backup,
+            DesktopAppTestFixture(home, backupDialogLauncher = MainBackupTestDialogs(target)),
+        ) {
             confirmBackupImport()
             awaitMessage(MAIN_BACKUP_RESTORED)
         }

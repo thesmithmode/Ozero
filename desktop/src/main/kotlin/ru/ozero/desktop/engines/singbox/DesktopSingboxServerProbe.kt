@@ -62,8 +62,8 @@ internal fun probeRunningXhttpSession(session: ProxyEngineSession, timeoutMs: In
         },
     )
     return runCancellableXhttpProbe(timeoutMs) { cancellation, deadline ->
-        session.isAlive() && client.probeUntil(session.port, deadline, cancellation) is RoutedProbeResult.Success &&
-            session.isAlive()
+        session.isAlive() &&
+            client.probeUntil(session.port, deadline, cancellation) is RoutedProbeResult.Success && session.isAlive()
     }
 }
 
@@ -78,7 +78,10 @@ internal fun runCancellableXhttpProbe(
         probe(cancellation, deadline)
     }
     return try {
-        Thread(task, "ozero-xhttp-start-probe").apply { isDaemon = true; start() }
+        Thread(task, "ozero-xhttp-start-probe").apply {
+            isDaemon = true
+            start()
+        }
         val remaining = deadline - System.nanoTime()
         if (remaining <= 0) false else task.get(remaining, TimeUnit.NANOSECONDS)
     } catch (_: TimeoutException) {
@@ -197,7 +200,9 @@ internal class DesktopSingboxServerProbe(
             check(!closing.get()) { "Приложение закрывается." }
             val distinct = profiles.distinctBy(DesktopSubscriptionProfile::id)
             if (distinct.isEmpty()) return false
-            val (candidates, rejected) = planDesktopServerProbes(distinct.filter { it.importedXhttpJson == null }, ipv6Enabled)
+            val (candidates, rejected) = planDesktopServerProbes(
+                distinct.filter { it.importedXhttpJson == null }, ipv6Enabled,
+            )
             if (rejected.isNotEmpty()) onResults(rejected)
             if (candidates.isNotEmpty() && !scan.cancellation.isCancelled()) {
                 val runtime = extract().also { scan.runtime = it }
@@ -215,21 +220,25 @@ internal class DesktopSingboxServerProbe(
             )
             if (candidates.isEmpty() && !xhttpSupported) return false
         } finally {
-            scan.worker.detach()
-            scan.cancelSockets()
-            // runInterruptible may have interrupted this thread. Always attempt owned cleanup.
-            val interrupted = Thread.interrupted()
-            try {
-                scan.runFinished.set(true)
-                if (!scan.pendingXhttp.get()) {
-                    check(cleanup(scan)) { "Не удалось остановить тестовый sing-box. Повторите остановку." }
-                }
-            } finally {
-                scan.finished.countDown()
-                if (interrupted) Thread.currentThread().interrupt()
-            }
+            finishScan(scan)
         }
         return !scan.cancelRequested
+    }
+
+    private fun finishScan(scan: Scan) {
+        scan.worker.detach()
+        scan.cancelSockets()
+        // runInterruptible may have interrupted this thread. Always attempt owned cleanup.
+        val interrupted = Thread.interrupted()
+        try {
+            scan.runFinished.set(true)
+            if (!scan.pendingXhttp.get()) {
+                check(cleanup(scan)) { "Не удалось остановить тестовый sing-box. Повторите остановку." }
+            }
+        } finally {
+            scan.finished.countDown()
+            if (interrupted) Thread.currentThread().interrupt()
+        }
     }
 
     private fun runXhttpProfiles(
@@ -287,19 +296,19 @@ internal class DesktopSingboxServerProbe(
     private fun cleanup(scan: Scan): Boolean {
         if (scan.pendingXhttp.get()) return false
         val result = synchronized(scan) {
-        if (active.get() !== scan) return@synchronized true
-        if (runCatching { scan.xhttpOwner?.close?.invoke() }.isFailure) return@synchronized false
-        scan.xhttpOwner = null
-        if (scan.process?.stop()?.let { it !is DesktopSingboxProcess.State.Stopped } == true) {
-            return@synchronized false
-        }
-        scan.process = null
-        val closed = runCatching { scan.runtime?.close() }.isSuccess
-        if (closed) {
-            scan.runtime = null
-            active.compareAndSet(scan, null)
-        }
-        closed
+            if (active.get() !== scan) return@synchronized true
+            if (runCatching { scan.xhttpOwner?.close?.invoke() }.isFailure) return@synchronized false
+            scan.xhttpOwner = null
+            if (scan.process?.stop()?.let { it !is DesktopSingboxProcess.State.Stopped } == true) {
+                return@synchronized false
+            }
+            scan.process = null
+            val closed = runCatching { scan.runtime?.close() }.isSuccess
+            if (closed) {
+                scan.runtime = null
+                active.compareAndSet(scan, null)
+            }
+            closed
         }
         if (result) notifyIdle()
         return result

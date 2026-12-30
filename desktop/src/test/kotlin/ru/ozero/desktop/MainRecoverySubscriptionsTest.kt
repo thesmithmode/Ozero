@@ -53,7 +53,8 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
         server.createContext("/") { exchange ->
             exchange.use {
                 requests.incrementAndGet()
-                requestHeaders += exchange.requestURI.path to exchange.requestHeaders.getFirst("Cache-Control").orEmpty()
+                requestHeaders +=
+                    exchange.requestURI.path to exchange.requestHeaders.getFirst("Cache-Control").orEmpty()
                 if (exchange.requestURI.path == "/wait") {
                     entered.countDown()
                     check(release.await(30, TimeUnit.SECONDS))
@@ -116,7 +117,10 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
             assertEquals("http", failed.lastRefreshErrorCode)
             assertEquals(if (retain) before else before.copy(singboxSelectionId = null), preferences.load())
             assertEquals(6, requests.get())
-            assertEquals(listOf("", "no-cache", "", "no-cache"), requestHeaders.filter { it.first == "/fresh" }.map { it.second })
+            assertEquals(
+                listOf("", "no-cache", "", "no-cache"),
+                requestHeaders.filter { it.first == "/fresh" }.map { it.second },
+            )
             assertEquals(listOf("", ""), requestHeaders.filter { it.first == "/fail" }.map { it.second })
         }
     }

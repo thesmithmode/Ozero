@@ -95,7 +95,11 @@ private fun DesktopBackupData.singboxSelection(): RestoredSingbox {
         null
     }
     val importedSelected = selectedSubscription?.importedXhttpJson != null
-    val local = if (preferences.lastEngineId != SINGBOX_ENGINE_ID || importedSelected) explicit ?: selectedLocal else selectedLocal
+    val local = if (preferences.lastEngineId != SINGBOX_ENGINE_ID || importedSelected) {
+        explicit ?: selectedLocal
+    } else {
+        selectedLocal
+    }
     val active = selectedSubscription?.parseSingboxOrValidateXhttp()
     return RestoredSingbox(local, selectedLocal ?: active, importedSelected)
 }

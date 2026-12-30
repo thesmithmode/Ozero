@@ -97,7 +97,10 @@ internal class DesktopSingboxAutomaticHandoverTest : MainDesktopActionFixture() 
             userPreferences = userPreferences.copy(manualEngineId = "SINGBOX", singboxAutoSelect = true)
             val handover = KaringHandover(
                 linuxPreflight = { owner }, snapshot = { setOf(owner) },
-                send = { commands += it; true }, windows = { false }, pause = { error("Unexpected disconnect") },
+                send = {
+                    commands += it
+                    true
+                }, windows = { false }, pause = { error("Unexpected disconnect") },
             )
             val result = handover.start(
                 consent = true, systemVpn = true,

@@ -26,7 +26,9 @@ internal class DesktopSingboxServerProbeTest {
 
     @Test
     fun `stuck xhttp cleanup fails the scan within a bounded time and releases idle callbacks only after close`() {
-        val bean = V2RayFmt.parseVLESS("vless://b831381d-6324-4d53-ad4f-8cda48b30811@node.example:443?type=xhttp&security=tls")
+        val bean = V2RayFmt.parseVLESS(
+            "vless://b831381d-6324-4d53-ad4f-8cda48b30811@node.example:443?type=xhttp&security=tls",
+        )
         val first = DesktopSubscriptionProfile.importedXhttp("group", "first", bean)
         val second = first.copy(id = "second")
         val entered = CountDownLatch(1)
@@ -37,7 +39,11 @@ internal class DesktopSingboxServerProbeTest {
         val results = java.util.concurrent.ConcurrentHashMap<String, DesktopServerProbeResult>()
         val controller = DesktopSingboxServerProbe(createXhttp = { _, _ ->
             entered.countDown()
-            while (release.count != 0L) try { release.await() } catch (_: InterruptedException) { }
+            while (release.count != 0L) {
+                try {
+                    release.await()
+                } catch (_: InterruptedException) { }
+            }
             DesktopXhttpProbeOwner({ error("Late owner must not start") }, { closed.set(true) })
         })
         val executor = Executors.newSingleThreadExecutor()
@@ -53,7 +59,11 @@ internal class DesktopSingboxServerProbeTest {
             assertEquals(setOf(first.id), results.keys)
             assertEquals(RoutedProbeResult.Reason.TIMEOUT, results.getValue(first.id).reason)
             assertTrue(controller.busy)
-            controller.whenIdle { assertTrue(closed.get()); callbacks.incrementAndGet(); idle.countDown() }
+            controller.whenIdle {
+                assertTrue(closed.get())
+                callbacks.incrementAndGet()
+                idle.countDown()
+            }
             assertEquals(0, callbacks.get())
             release.countDown()
             assertTrue(idle.await(5, TimeUnit.SECONDS))
@@ -68,7 +78,9 @@ internal class DesktopSingboxServerProbeTest {
 
     @Test
     fun `timed out xhttp finishes cleanup before the next profile is measured`() {
-        val bean = V2RayFmt.parseVLESS("vless://b831381d-6324-4d53-ad4f-8cda48b30811@node.example:443?type=xhttp&security=tls")
+        val bean = V2RayFmt.parseVLESS(
+            "vless://b831381d-6324-4d53-ad4f-8cda48b30811@node.example:443?type=xhttp&security=tls",
+        )
         val first = DesktopSubscriptionProfile.importedXhttp("group", "first", bean)
         val second = first.copy(id = "second")
         val entered = CountDownLatch(1)
@@ -81,13 +93,20 @@ internal class DesktopSingboxServerProbeTest {
                 if (!entered.await(0, TimeUnit.SECONDS)) {
                     entered.countDown()
                     DesktopXhttpProbeOwner({
-                        while (release.count != 0L) try { release.await() } catch (_: InterruptedException) { }
+                        while (release.count != 0L) {
+                            try {
+                                release.await()
+                            } catch (_: InterruptedException) { }
+                        }
                         ProxyEngineSession("127.0.0.1", 12345, socksCredentials = SocksCredentials("u", "p")) { }
                     }, { closed.set(true) })
                 } else {
                     assertTrue(closed.get())
                     secondStarted.set(true)
-                    DesktopXhttpProbeOwner({ ProxyEngineSession("127.0.0.1", 12345, socksCredentials = SocksCredentials("u", "p")) { } }, {})
+                    DesktopXhttpProbeOwner(
+                        { ProxyEngineSession("127.0.0.1", 12345, socksCredentials = SocksCredentials("u", "p")) { } },
+                        {},
+                    )
                 }
             },
             probe = { _, _, _, _ -> DesktopServerProbeResult(latencyMs = 42) },
@@ -160,14 +179,19 @@ internal class DesktopSingboxServerProbeTest {
             createXhttp = { _, _ ->
                 entered.countDown()
                 while (release.count != 0L) {
-                    try { release.await() } catch (_: InterruptedException) { }
+                    try {
+                        release.await()
+                    } catch (_: InterruptedException) { }
                 }
                 DesktopXhttpProbeOwner({
                     started.set(true)
                     error("Late owner must not start")
                 }, { closed.countDown() })
             },
-            probe = { _, _, _, _ -> probed.set(true); error("Late owner must not be probed") },
+            probe = { _, _, _, _ ->
+                probed.set(true)
+                error("Late owner must not be probed")
+            },
         )
         val results = linkedMapOf<String, DesktopServerProbeResult>()
         val executor = Executors.newSingleThreadExecutor()
@@ -202,12 +226,17 @@ internal class DesktopSingboxServerProbeTest {
                 DesktopXhttpProbeOwner({
                     entered.countDown()
                     while (release.count != 0L) {
-                        try { release.await() } catch (_: InterruptedException) { }
+                        try {
+                            release.await()
+                        } catch (_: InterruptedException) { }
                     }
                     ProxyEngineSession("127.0.0.1", 12345, socksCredentials = SocksCredentials("u", "p")) { }
                 }, { closed.countDown() })
             },
-            probe = { _, _, _, _ -> probed.set(true); error("Late session must not be probed") },
+            probe = { _, _, _, _ ->
+                probed.set(true)
+                error("Late session must not be probed")
+            },
         )
         val results = linkedMapOf<String, DesktopServerProbeResult>()
         val executor = Executors.newSingleThreadExecutor()

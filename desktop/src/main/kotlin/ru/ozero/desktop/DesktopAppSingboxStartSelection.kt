@@ -14,7 +14,8 @@ internal fun selectedImportedXhttp(
     val selected = groups.asSequence().flatMap { it.profiles.asSequence() }.firstOrNull { it.id == selectedId }
         ?: return null
     if (selected.importedXhttpJson == null) return null
-    require(!automatic && manualSingbox && !chainEnabled && chainIds.isEmpty() && (pinnedId == null || pinnedId == selectedId)) {
+    val pinMatches = pinnedId == null || pinnedId == selectedId
+    require(!automatic && manualSingbox && !chainEnabled && chainIds.isEmpty() && pinMatches) {
         DesktopStrings.getExact("desktop_start_chain_invalid", "ru")
     }
     require(selected.profileJson.isEmpty()) { importedXhttpStartupFailure() }
@@ -22,17 +23,21 @@ internal fun selectedImportedXhttp(
 }
 
 internal val DesktopAppState.selectedImportedXhttpRecord
-    get() = if (singboxAutomaticSelected) null else subscriptionGroups.asSequence()
-        .flatMap { it.profiles.asSequence() }
-        .firstOrNull { it.id == userPreferences.selectedSingboxSubscriptionId() && it.importedXhttpJson != null }
+    get() = if (singboxAutomaticSelected) {
+        null
+    } else {
+        subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }
+            .firstOrNull { it.id == userPreferences.selectedSingboxSubscriptionId() && it.importedXhttpJson != null }
+    }
 
-internal fun DesktopAppState.selectedImportedXhttp(): VLESSBean? = selectedImportedXhttp(
-    subscriptionGroups, userPreferences.selectedSingboxSubscriptionId(), userPreferences.singboxPinnedProfileId,
-    singboxAutomaticSelected, userPreferences.effectiveManualEngineId().let {
-        it == null || it == DesktopEngineOption.SINGBOX.name
-    },
-    userPreferences.desktopProxyChainEnabled, userPreferences.singboxChainProfileIds,
-)
+internal fun DesktopAppState.selectedImportedXhttp(): VLESSBean? =
+    selectedImportedXhttp(
+        subscriptionGroups, userPreferences.selectedSingboxSubscriptionId(), userPreferences.singboxPinnedProfileId,
+        singboxAutomaticSelected, userPreferences.effectiveManualEngineId().let {
+            it == null || it == DesktopEngineOption.SINGBOX.name
+        },
+        userPreferences.desktopProxyChainEnabled, userPreferences.singboxChainProfileIds,
+    )
 
 internal val DesktopAppState.singboxAutomaticSelected: Boolean
     get() = userPreferences.singboxAutoSelect && userPreferences.singboxPinnedProfileId == null
@@ -67,6 +72,9 @@ internal val DesktopAppState.manualSingboxProfileForStart: SingboxDesktopProfile
     }
 
 internal val DesktopAppState.singboxConfiguredForStart: Boolean
-    get() = if (singboxAutomaticSelected) singboxAutomaticPlan.isSuccess else
+    get() = if (singboxAutomaticSelected) {
+        singboxAutomaticPlan.isSuccess
+    } else {
         manualSingboxProfileForStart != null ||
             runCatching { selectedImportedXhttpRecord?.importedXhttpBean() != null }.getOrDefault(false)
+    }

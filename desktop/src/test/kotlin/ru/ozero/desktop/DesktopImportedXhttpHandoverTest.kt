@@ -31,7 +31,10 @@ internal class DesktopImportedXhttpHandoverTest : MainDesktopActionFixture() {
             )
             val handover = KaringHandover(
                 linuxPreflight = { owner }, snapshot = { setOf(owner) },
-                send = { commands += it; true }, windows = { false }, pause = { error("Unexpected disconnect") },
+                send = {
+                    commands += it
+                    true
+                }, windows = { false }, pause = { error("Unexpected disconnect") },
             )
             val reason = checkNotNull(karingStartupSetupFailure("SINGBOX") { missing })
             assertEquals(DesktopStrings.getExact("desktop_start_failed", "ru"), reason)
@@ -53,6 +56,7 @@ internal class DesktopImportedXhttpHandoverTest : MainDesktopActionFixture() {
             assertEquals("SINGBOX", userPreferences.manualEngineId)
         }
     }
+
     @Test
     fun `missing xray or invalid configuration fails before disconnect`() = runBlocking {
         val owner = DesktopVpnRouteOwner("tun0", "karing", 7)
@@ -61,7 +65,10 @@ internal class DesktopImportedXhttpHandoverTest : MainDesktopActionFixture() {
         val handover = KaringHandover(
             linuxPreflight = { owner },
             snapshot = { setOf(owner) },
-            send = { commands += it; true },
+            send = {
+                commands += it
+                true
+            },
             windows = { false },
             pause = { error("Unexpected disconnect") },
         )

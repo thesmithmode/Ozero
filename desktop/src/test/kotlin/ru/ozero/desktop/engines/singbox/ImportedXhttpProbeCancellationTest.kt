@@ -32,7 +32,10 @@ internal class ImportedXhttpProbeCancellationTest {
                         true
                     }
                 }
-            }.apply { isDaemon = true; start() }
+            }.apply {
+                isDaemon = true
+                start()
+            }
             assertTrue(entered.await(3, TimeUnit.SECONDS))
             if (stop) caller.interrupt()
             caller.join(3_000)
@@ -43,24 +46,35 @@ internal class ImportedXhttpProbeCancellationTest {
 
     @Test
     fun `stop and deadline close stalled socks and tls connections`() {
-        for (tls in listOf(false, true)) for (stop in listOf(true, false)) {
-            StalledSocksFixture(tls).use { fixture ->
-                val session = ProxyEngineSession(
-                    "127.0.0.1", fixture.port, socksCredentials = SocksCredentials("user", "password"),
-                ) {}
-                val success = AtomicBoolean(true)
-                val caller = Thread {
-                    success.set(runCatching {
-                        probeRunningXhttpSession(session, if (stop) 5_000 else 1_000)
-                    }.getOrDefault(false))
-                }.apply { isDaemon = true; start() }
-                assertTrue(fixture.entered.await(3, TimeUnit.SECONDS))
-                if (stop) caller.interrupt()
-                caller.join(3_000)
-                assertFalse(caller.isAlive)
-                assertFalse(success.get())
-                assertTrue(fixture.disconnected.await(3, TimeUnit.SECONDS))
+        for (tls in listOf(false, true)) {
+            for (stop in listOf(true, false)) {
+                assertStalledConnectionClosed(tls, stop)
             }
+        }
+    }
+
+    private fun assertStalledConnectionClosed(tls: Boolean, stop: Boolean) {
+        StalledSocksFixture(tls).use { fixture ->
+            val session = ProxyEngineSession(
+                "127.0.0.1", fixture.port, socksCredentials = SocksCredentials("user", "password"),
+            ) {}
+            val success = AtomicBoolean(true)
+            val caller = Thread {
+                success.set(
+                    runCatching {
+                        probeRunningXhttpSession(session, if (stop) 5_000 else 1_000)
+                    }.getOrDefault(false),
+                )
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            assertTrue(fixture.entered.await(3, TimeUnit.SECONDS))
+            if (stop) caller.interrupt()
+            caller.join(3_000)
+            assertFalse(caller.isAlive)
+            assertFalse(success.get())
+            assertTrue(fixture.disconnected.await(3, TimeUnit.SECONDS))
         }
     }
 }
@@ -80,7 +94,10 @@ private class StalledSocksFixture(private val tls: Boolean) : AutoCloseable {
             while (input.read() != -1) Unit
             disconnected.countDown()
         }
-    }.apply { isDaemon = true; start() }
+    }.apply {
+        isDaemon = true
+        start()
+    }
 
     private fun negotiate(socket: Socket, input: DataInputStream) {
         val output = socket.getOutputStream()

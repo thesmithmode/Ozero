@@ -43,14 +43,21 @@ internal class DesktopXhttpProbe(
                 val remaining = remainingMillis()
                 val outcome = probe(session.port, remaining, checkNotNull(session.socksCredentials), token)
                 remainingMillis()
-                measured = if (session.isAlive()) outcome else DesktopServerProbeResult(reason = RoutedProbeResult.Reason.CONNECT)
+                measured = if (session.isAlive()) {
+                    outcome
+                } else {
+                    DesktopServerProbeResult(reason = RoutedProbeResult.Reason.CONNECT)
+                }
             } catch (error: Exception) {
                 failure = error
             } finally {
                 worker.cleanup {
                     val closeFailure = runCatching { scan.xhttpOwner?.close?.invoke() }.exceptionOrNull()
-                    if (closeFailure == null) scan.xhttpOwner = null
-                    else if (failure == null) failure = IllegalStateException("XHTTP cleanup failed", closeFailure)
+                    if (closeFailure == null) {
+                        scan.xhttpOwner = null
+                    } else if (failure == null) {
+                        failure = IllegalStateException("XHTTP cleanup failed", closeFailure)
+                    }
                 }
                 worker.detach()
                 scan.pendingXhttp.set(false)
@@ -73,9 +80,13 @@ internal class DesktopXhttpProbe(
         } catch (_: TimeoutException) {
             DesktopServerProbeResult(reason = RoutedProbeResult.Reason.TIMEOUT)
         } catch (_: ExecutionException) {
-            DesktopServerProbeResult(reason = if (System.nanoTime() >= deadline) {
-                RoutedProbeResult.Reason.TIMEOUT
-            } else RoutedProbeResult.Reason.CONNECT)
+            DesktopServerProbeResult(
+                reason = if (System.nanoTime() >= deadline) {
+                    RoutedProbeResult.Reason.TIMEOUT
+                } else {
+                    RoutedProbeResult.Reason.CONNECT
+                },
+            )
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             DesktopServerProbeResult(reason = RoutedProbeResult.Reason.CONNECT)

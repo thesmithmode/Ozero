@@ -33,7 +33,9 @@ import ru.ozero.singboxfmt.V2RayFmt
 internal class MainSingboxProbeActionsTest : MainDesktopActionFixture() {
     @Test
     fun `late xhttp cleanup releases the scan reservation automatically`() {
-        val bean = V2RayFmt.parseVLESS("vless://b831381d-6324-4d53-ad4f-8cda48b30811@node.example:443?type=xhttp&security=tls")
+        val bean = V2RayFmt.parseVLESS(
+            "vless://b831381d-6324-4d53-ad4f-8cda48b30811@node.example:443?type=xhttp&security=tls",
+        )
         val group = autoSubscription("node.example")
         val profile = DesktopSubscriptionProfile.importedXhttp(group.id, "node", bean)
         val entered = CountDownLatch(1)
@@ -42,7 +44,11 @@ internal class MainSingboxProbeActionsTest : MainDesktopActionFixture() {
         val controller = DesktopSingboxServerProbe(createXhttp = { _, _ ->
             DesktopXhttpProbeOwner({
                 entered.countDown()
-                while (release.count != 0L) try { release.await() } catch (_: InterruptedException) { }
+                while (release.count != 0L) {
+                    try {
+                        release.await()
+                    } catch (_: InterruptedException) { }
+                }
                 ProxyEngineSession("127.0.0.1", 12345, socksCredentials = SocksCredentials("u", "p")) { }
             }, { closed.countDown() })
         })

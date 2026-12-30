@@ -80,7 +80,9 @@ internal object DesktopSingboxPresets {
             val preset = identities.singleOrNull { it.key == group.builtinPresetKey }
             if (preset == null || preset.previousUrls.none { it.trim() == group.url.trim() }) {
                 group
-            } else if (subscriptions.count { it.builtinPresetKey == preset.key } != 1 ||
+            } else if (subscriptions.count { it.builtinPresetKey == preset.key } != 1) {
+                group
+            } else if (
                 subscriptions.any { other ->
                     val matchingUrl = other.url.trim() == preset.url.trim() ||
                         preset.previousUrls.any { it.trim() == other.url.trim() }

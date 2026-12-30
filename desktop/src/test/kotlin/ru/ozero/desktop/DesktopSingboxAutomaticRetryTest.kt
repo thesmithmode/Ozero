@@ -12,8 +12,11 @@ internal class DesktopSingboxAutomaticRetryTest {
         val result = startSingboxAutomaticCandidates(listOf(1, 2), { false }) { candidate ->
             attempted += candidate
             CompletableFuture.completedFuture(
-                if (candidate == 1) DesktopEngineStartOutcome.Failed(true, "failed")
-                else DesktopEngineStartOutcome.Started,
+                if (candidate == 1) {
+                    DesktopEngineStartOutcome.Failed(true, "failed")
+                } else {
+                    DesktopEngineStartOutcome.Started
+                },
             )
         }.join()
         assertEquals(DesktopEngineStartOutcome.Started, result)
@@ -26,7 +29,11 @@ internal class DesktopSingboxAutomaticRetryTest {
         val changed = DesktopEngineStartOutcome.Failed(
             true, "changed", reason = DesktopEngineStartOutcome.FailureReason.INPUT_CHANGED,
         )
-        for (outcome in listOf(unclean, changed, DesktopEngineStartOutcome.Cancelled, DesktopEngineStartOutcome.Rejected)) {
+        for (
+            outcome in listOf(
+                unclean, changed, DesktopEngineStartOutcome.Cancelled, DesktopEngineStartOutcome.Rejected,
+            )
+        ) {
             val attempted = mutableListOf<Int>()
             val result = startSingboxAutomaticCandidates(listOf(1, 2), { false }) { candidate ->
                 attempted += candidate

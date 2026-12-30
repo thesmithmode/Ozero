@@ -46,7 +46,10 @@ class DesktopSubscriptionBatchBoundaryTest {
         )
         assertEquals(now, result.first().lastAttemptAt)
         assertNull(result.first().lastRefreshErrorCode)
-        assertEquals(emptyList<DesktopSubscriptionGroup>(), dueDesktopSubscriptions(listOf(result.first()), now + 60_000L))
+        assertEquals(
+            emptyList<DesktopSubscriptionGroup>(),
+            dueDesktopSubscriptions(listOf(result.first()), now + 60_000L),
+        )
         assertEquals(other, result.last())
     }
 
@@ -54,7 +57,8 @@ class DesktopSubscriptionBatchBoundaryTest {
     fun `expired candidate retains fresh quota within real store size limit`() {
         val store = DesktopSubscriptionStore(temp.resolve("subscriptions.json"), DesktopProtectedStoreCodec(null))
         val groupId = DesktopSubscriptionStore.newGroupId()
-        val base = """{"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],"outbounds":[{"type":"socks","server":"node.example","server_port":443}]}"""
+        val base = """{"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],""" +
+            """"outbounds":[{"type":"socks","server":"node.example","server_port":443}]}"""
         val profiles = (0 until 6).map { index ->
             val json = base + " ".repeat(2_096_750 - base.length + index)
             DesktopSubscriptionProfile(DesktopSubscriptionStore.profileId(groupId, json), "Node $index", json)

@@ -31,9 +31,12 @@ internal class DesktopImportedXhttpGlobalAutoTest : MainDesktopActionFixture() {
                     "SINGBOX", false, null, DesktopSelection(autoPriority = userPreferences.engineAutoPriority),
                 ),
             )
-            assertEquals("SINGBOX", DesktopAutoPass(userPreferences.engineAutoPriority).next("FPTN") {
-                it == "SINGBOX" || it == "WARP"
-            })
+            assertEquals(
+                "SINGBOX",
+                DesktopAutoPass(userPreferences.engineAutoPriority).next("FPTN") {
+                    it == "SINGBOX" || it == "WARP"
+                },
+            )
             assertEquals("WARP", DesktopAutoPass(userPreferences.engineAutoPriority).next("SINGBOX") { true })
             assertEquals(null, userPreferences.manualEngineId)
 

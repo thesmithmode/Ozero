@@ -18,8 +18,10 @@ internal class DesktopSingboxAutomaticXhttpTest {
         )
         val imported = (1..51).map { DesktopSubscriptionProfile.importedXhttp(nativeGroup.id, "Node $it", bean) }
         val group = nativeGroup.copy(profiles = imported + nativeGroup.profiles)
-        val plan = createDesktopSingboxAutomaticPlan(listOf(group), emptyList(), false, group.id,
-            profileFilter = { it.importedXhttpJson == null })
+        val plan = createDesktopSingboxAutomaticPlan(
+            listOf(group), emptyList(), false, group.id,
+            profileFilter = { it.importedXhttpJson == null },
+        )
         assertEquals(1, plan.candidateCount)
         assertEquals(1, plan.targets.size)
         org.junit.jupiter.api.Assertions.assertTrue(plan.targets.single() is DesktopSingboxAutomaticTarget.Native)

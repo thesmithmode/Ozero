@@ -28,7 +28,10 @@ class ImportedXhttpPolicyTargetTest {
         val session = ProxyEngineSession("127.0.0.1", 1234) { closed++ }
         var seen: ProxyEngineSession? = null
         assertThrows(IllegalStateException::class.java) {
-            verifyAutomaticXhttpSession(session) { seen = it; false }
+            verifyAutomaticXhttpSession(session) {
+                seen = it
+                false
+            }
         }
         assertTrue(seen === session)
         assertEquals(1, closed)
@@ -91,8 +94,8 @@ class ImportedXhttpPolicyTargetTest {
 
     @Test
     fun `mismatched bypass or routing identity fails before startup and closes owner`(@TempDir temp: Path) {
-        for ((index, parameters) in
-            listOf(
+        for (
+            (index, parameters) in listOf(
                 Triple(listOf(hosts[0]), "singbox", ""),
                 Triple(hosts, "gfvpn", ""),
                 Triple(hosts, "singbox", "{}"),

@@ -65,7 +65,10 @@ class ImportedXhttpTrafficTest {
             profiles.forEach { bean ->
                 assertEquals(mode, bean.splithttpMode)
                 val config = temp.resolve("validate-$group.json")
-                Files.writeString(config, ImportedXhttpXrayConfig.build(bean, support.freePort(), SocksCredentials("u", "p")))
+                Files.writeString(
+                    config,
+                    ImportedXhttpXrayConfig.build(bean, support.freePort(), SocksCredentials("u", "p")),
+                )
                 val validation = ProcessBuilder(binary.toString(), "run", "-test", "-c", config.toString())
                     .redirectErrorStream(true).redirectOutput(temp.resolve("validate-$group.log").toFile()).start()
                 if (!validation.waitFor(15, TimeUnit.SECONDS)) {
@@ -87,7 +90,10 @@ class ImportedXhttpTrafficTest {
                 val session = engine.startImported(bean)
                 try {
                     val payload = "xhttp-$group-${UUID.randomUUID()}".toByteArray()
-                    assertArrayEquals(payload, support.socksRoundTrip(session.port, session.socksCredentials!!, echoPort, payload))
+                    assertArrayEquals(
+                        payload,
+                        support.socksRoundTrip(session.port, session.socksCredentials!!, echoPort, payload),
+                    )
                     transferred++
                     assertTrue(peer.isAlive)
                 } finally {
@@ -118,18 +124,40 @@ class ImportedXhttpTrafficTest {
     private fun writeServerConfig(temp: Path, certificate: Path, uuid: String, serverPort: Int) {
         val serverConfig = JSONObject()
             .put("log", JSONObject().put("loglevel", "warning"))
-            .put("inbounds", JSONArray().put(JSONObject()
-                .put("listen", "127.0.0.1").put("port", serverPort).put("protocol", "vless")
-                .put("settings", JSONObject().put("clients", JSONArray().put(JSONObject().put("id", uuid)))
-                    .put("decryption", "none"))
-                .put("streamSettings", JSONObject().put("network", "xhttp").put("security", "tls")
-                    .put("xhttpSettings", JSONObject().put("path", "/fixture"))
-                    .put("tlsSettings", JSONObject().put("certificates", JSONArray().put(JSONObject()
-                        .put("certificateFile", certificate.toString())
-                        .put("keyFile", temp.resolve("peer.key").toString())))))))
-            .put("outbounds", JSONArray().put(JSONObject().put("protocol", "freedom")
-                .put("settings", JSONObject().put("finalRules", JSONArray().put(JSONObject()
-                    .put("action", "allow").put("ip", JSONArray().put("127.0.0.0/8")))))))
+            .put(
+                "inbounds", JSONArray().put(
+                    JSONObject()
+                        .put("listen", "127.0.0.1").put("port", serverPort).put("protocol", "vless")
+                        .put(
+                            "settings", JSONObject().put("clients", JSONArray().put(JSONObject().put("id", uuid)))
+                                .put("decryption", "none"),
+                        )
+                        .put(
+                            "streamSettings", JSONObject().put("network", "xhttp").put("security", "tls")
+                                .put("xhttpSettings", JSONObject().put("path", "/fixture"))
+                                .put(
+                                    "tlsSettings", JSONObject().put(
+                                        "certificates", JSONArray().put(
+                                            JSONObject().put("certificateFile", certificate.toString())
+                                                .put("keyFile", temp.resolve("peer.key").toString()),
+                                        ),
+                                    ),
+                                ),
+                        ),
+                ),
+            )
+            .put(
+                "outbounds", JSONArray().put(
+                    JSONObject().put("protocol", "freedom")
+                        .put(
+                            "settings", JSONObject().put(
+                                "finalRules", JSONArray().put(
+                                    JSONObject().put("action", "allow").put("ip", JSONArray().put("127.0.0.0/8")),
+                                ),
+                            ),
+                        ),
+                ),
+            )
         Files.writeString(temp.resolve("server.json"), serverConfig.toString())
     }
 
@@ -139,7 +167,9 @@ class ImportedXhttpTrafficTest {
             server.enqueue(MockResponse().setBody(source.joinToString("\n")))
             val subscription = DesktopSubscriptionGroup(id = group, name = group, url = server.url("/sub").toString())
             val refreshed = DesktopSubscriptionClient().refresh(subscription, now = 100L)
-            val store = DesktopSubscriptionStore(temp.resolve("subscription-$group.json"), DesktopProtectedStoreCodec(null))
+            val store = DesktopSubscriptionStore(
+                temp.resolve("subscription-$group.json"), DesktopProtectedStoreCodec(null),
+            )
             store.save(listOf(refreshed))
             val restored = store.load().single()
             assertEquals(group, restored.id)
@@ -210,7 +240,9 @@ class ImportedXhttpTrafficTest {
                 "\n-----END $label-----\n"
         val cert = temp.resolve("peer.crt")
         Files.writeString(cert, pem("CERTIFICATE", keys.getCertificate("peer").encoded))
-        Files.writeString(temp.resolve("peer.key"), pem("PRIVATE KEY", keys.getKey("peer", password.toCharArray()).encoded))
+        Files.writeString(
+            temp.resolve("peer.key"), pem("PRIVATE KEY", keys.getKey("peer", password.toCharArray()).encoded),
+        )
         return cert
     }
 }

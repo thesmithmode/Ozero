@@ -34,7 +34,9 @@ data class DesktopSubscriptionProfile(
     companion object {
         internal fun importedXhttp(groupId: String, name: String, bean: VLESSBean): DesktopSubscriptionProfile {
             val encoded = ImportedXhttpProfileCodec.encode(bean)
-            return DesktopSubscriptionProfile(DesktopSubscriptionStore.xhttpProfileId(groupId, encoded), name, "", encoded)
+            return DesktopSubscriptionProfile(
+                DesktopSubscriptionStore.xhttpProfileId(groupId, encoded), name, "", encoded,
+            )
         }
     }
 }
@@ -323,9 +325,11 @@ class DesktopSubscriptionStore internal constructor(
             for (index in 0 until profilesJson.length()) {
                 val item = profilesJson.optJSONObject(index) ?: throw IOException("Subscription profile is invalid")
                 val fields = item.keys().asSequence().toSet()
-                if (fields != PROFILE_FIELDS && fields != PROFILE_FIELDS + "importedXhttpJson" ||
+                val validFields = fields == PROFILE_FIELDS || fields == PROFILE_FIELDS + "importedXhttpJson"
+                if (
+                    !validFields ||
                     PROFILE_FIELDS.any { item.opt(it) !is String } ||
-                    item.has("importedXhttpJson") && item.opt("importedXhttpJson") !is String
+                    (item.has("importedXhttpJson") && item.opt("importedXhttpJson") !is String)
                 ) {
                     throw IOException("Subscription profile has unsupported fields")
                 }

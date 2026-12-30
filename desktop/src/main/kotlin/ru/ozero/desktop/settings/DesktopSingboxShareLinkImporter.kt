@@ -60,12 +60,7 @@ internal object DesktopSingboxShareLinkImporter {
             return parseManualProfile(beans)
         }
 
-        if (beans.any { (it as? StandardV2RayBean)?.allowInsecure == true }) {
-            throw DesktopSingboxShareImportException(
-                ERROR_INSECURE_TLS,
-                "Ссылка отключает проверку TLS-сертификата. Такой профиль не импортирован.",
-            )
-        }
+        validateSecureTls(beans)
 
         var skippedUnsupportedCount = rejectedModern
         val profiles = try {
@@ -120,6 +115,15 @@ internal object DesktopSingboxShareLinkImporter {
             )
         }
         return Parsed(profiles, skippedUnsupportedCount)
+    }
+
+    private fun validateSecureTls(beans: List<AbstractBean>) {
+        if (beans.any { (it as? StandardV2RayBean)?.allowInsecure == true }) {
+            throw DesktopSingboxShareImportException(
+                ERROR_INSECURE_TLS,
+                "Ссылка отключает проверку TLS-сертификата. Такой профиль не импортирован.",
+            )
+        }
     }
 
     private fun parseBeans(text: String): Pair<List<AbstractBean>, Int> {

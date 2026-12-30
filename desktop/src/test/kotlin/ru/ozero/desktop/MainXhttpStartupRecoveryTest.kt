@@ -21,10 +21,14 @@ internal class MainXhttpStartupRecoveryTest : MainOrchestrationFixture() {
         )
         val profile = DesktopSubscriptionProfile.importedXhttp("group", "Node", bean)
         val selection = "sb-${profile.id}"
-        DesktopSubscriptionStore().save(listOf(DesktopSubscriptionGroup("group", "Group", "https://example.test/sub", profiles = listOf(profile))))
+        DesktopSubscriptionStore().save(
+            listOf(DesktopSubscriptionGroup("group", "Group", "https://example.test/sub", profiles = listOf(profile))),
+        )
         DesktopPreferencesStore().save(
-            DesktopUserPreferences(manualEngineId = "SINGBOX", lastEngineId = "singbox", selectedServerId = selection,
-                singboxSelectionId = selection, singboxAutoSelect = false),
+            DesktopUserPreferences(
+                manualEngineId = "SINGBOX", lastEngineId = "singbox", selectedServerId = selection,
+                singboxSelectionId = selection, singboxAutoSelect = false,
+            ),
         )
         app(SettingsDestination.Singbox) {
             assertEquals(profile.id, renderedState.selectedSubscriptionProfileId)

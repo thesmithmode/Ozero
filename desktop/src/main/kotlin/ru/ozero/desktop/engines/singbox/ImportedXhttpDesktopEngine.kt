@@ -24,7 +24,11 @@ internal class ImportedXhttpDesktopEngine(
     override fun start(configJson: String): ProxyEngineSession {
         require(configJson.isEmpty()) { "An imported XHTTP target cannot use another profile" }
         val session = staged.engine.startImported(bean)
-        return if (verifyRunningSession) verifyAutomaticXhttpSession(session) { probeRunningXhttpSession(it) } else session
+        return if (verifyRunningSession) {
+            verifyAutomaticXhttpSession(session) { probeRunningXhttpSession(it) }
+        } else {
+            session
+        }
     }
 
     fun policyUpstreamHosts(): List<String> = staged.engine.policyUpstreamHosts(upstreamHosts)

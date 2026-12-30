@@ -43,26 +43,39 @@ class DesktopImportedXhttpStorageTest {
         bean.splithttpExtra = "{}"
         assertEquals(profile.id, DesktopSubscriptionProfile.importedXhttp("group", "Example", bean).id)
         bean.splithttpExtra = ""
-        val group = DesktopSubscriptionGroup(id = "group", name = "Group", url = "https://example.test/sub", profiles = listOf(profile))
+        val group = DesktopSubscriptionGroup(
+            id = "group", name = "Group", url = "https://example.test/sub", profiles = listOf(profile),
+        )
         val store = DesktopSubscriptionStore(temp.resolve("subscriptions.json"), DesktopProtectedStoreCodec(null))
         store.save(listOf(group))
         assertEquals(group, store.load().single())
         store.save(store.load())
-        val restored = DesktopBackupSubscriptionSections.decode(DesktopBackupSubscriptionSections.encode(store.load())).single()
+        val restored =
+            DesktopBackupSubscriptionSections.decode(DesktopBackupSubscriptionSections.encode(store.load())).single()
         assertEquals(group, restored)
         assertEquals("packet-up", restored.profiles.single().importedXhttpBean()?.splithttpMode)
         assertEquals(profile.id, DesktopSubscriptionProfile.importedXhttp("group", "Renamed", bean).id)
         assertNotEquals(profile.id, DesktopSubscriptionProfile.importedXhttp("other", "Example", bean).id)
-        assertNotEquals(profile.id, DesktopSubscriptionProfile.importedXhttp("group", "Example", bean.apply { path = "/b" }).id)
-        val legacyJson = """{"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],"outbounds":[{"type":"socks","server":"node.example","server_port":443}]}"""
-        val legacy = DesktopSubscriptionProfile(DesktopSubscriptionStore.profileId("group", legacyJson), "Legacy", legacyJson)
+        assertNotEquals(
+            profile.id,
+            DesktopSubscriptionProfile.importedXhttp("group", "Example", bean.apply { path = "/b" }).id,
+        )
+        val legacyJson = """{"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],""" +
+            """"outbounds":[{"type":"socks","server":"node.example","server_port":443}]}"""
+        val legacy = DesktopSubscriptionProfile(
+            DesktopSubscriptionStore.profileId("group", legacyJson), "Legacy", legacyJson,
+        )
         assertNull(legacy.importedXhttpBean())
         store.save(listOf(group.copy(profiles = listOf(legacy, profile))))
         assertEquals(listOf(legacy, profile), store.load().single().profiles)
-        assertThrows(IllegalArgumentException::class.java) { store.save(listOf(group.copy(profiles = listOf(profile.copy(profileJson = legacyJson))))) }
+        assertThrows(IllegalArgumentException::class.java) {
+            store.save(listOf(group.copy(profiles = listOf(profile.copy(profileJson = legacyJson)))))
+        }
         val malformed = "{\"kind\":\"vless\",\"values\":{\"type\":\"splithttp\"}}"
         val invalid = profile.copy(importedXhttpJson = malformed)
-        assertThrows(IllegalArgumentException::class.java) { store.save(listOf(group.copy(profiles = listOf(invalid)))) }
+        assertThrows(IllegalArgumentException::class.java) {
+            store.save(listOf(group.copy(profiles = listOf(invalid))))
+        }
         assertEquals(listOf(legacy, profile), store.load().single().profiles)
         val backup = DesktopBackupSubscriptionSections.encode(listOf(group))
         backup.getJSONObject(0).getJSONArray("profiles").getJSONObject(0).put("importedXhttpJson", JSONObject.NULL)

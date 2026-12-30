@@ -12,15 +12,21 @@ internal object ImportedXhttpProfileCodec {
         val values = PortableProfileJson.encode(bean).getJSONObject("values")
         values.remove("name")
         val settings = XhttpSettings.parse(bean.splithttpMode, bean.splithttpExtra)
-        if (settings.mode == "auto") values.remove("splithttpMode")
-        else values.put("splithttpMode", settings.mode)
+        if (settings.mode == "auto") {
+            values.remove("splithttpMode")
+        } else {
+            values.put("splithttpMode", settings.mode)
+        }
         val extra = listOfNotNull(
             settings.noGRPCHeader?.let { "\"noGRPCHeader\":$it" },
             settings.noSSEHeader?.let { "\"noSSEHeader\":$it" },
             settings.xPaddingObfsMode?.let { "\"xPaddingObfsMode\":$it" },
         )
-        if (extra.isEmpty()) values.remove("splithttpExtra")
-        else values.put("splithttpExtra", extra.joinToString(",", "{", "}"))
+        if (extra.isEmpty()) {
+            values.remove("splithttpExtra")
+        } else {
+            values.put("splithttpExtra", extra.joinToString(",", "{", "}"))
+        }
         return values.keys().asSequence().sorted().joinToString(",", "{", "}") { key ->
             "${JSONObject.quote(key)}:${JSONObject.valueToString(values.get(key))}"
         }
@@ -42,7 +48,7 @@ internal object ImportedXhttpProfileCodec {
             val json = JSONObject(encoded)
             require(json.keys().asSequence().toSet() == setOf("kind", "values"))
             val bean = PortableProfileJson.decode(json) as? VLESSBean
-                ?: throw IllegalArgumentException()
+                ?: throw IllegalArgumentException("Invalid imported XHTTP profile")
             ImportedXhttpXrayConfig.node(bean)
             bean
         } catch (_: Exception) {

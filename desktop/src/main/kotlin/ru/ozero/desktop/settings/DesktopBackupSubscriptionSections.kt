@@ -134,10 +134,12 @@ internal object DesktopBackupSubscriptionSections {
         if (fields != SUBSCRIPTION_PROFILE_FIELDS && fields != SUBSCRIPTION_PROFILE_FIELDS + "importedXhttpJson") {
             throw IOException("Backup subscription profile format is not supported")
         }
-        if (profile.opt("id") !is String ||
+        val invalidXhttp = profile.has("importedXhttpJson") && profile.opt("importedXhttpJson") !is String
+        if (
+            profile.opt("id") !is String ||
             profile.opt("name") !is String ||
             profile.opt("profileJson") !is String ||
-            profile.has("importedXhttpJson") && profile.opt("importedXhttpJson") !is String
+            invalidXhttp
         ) {
             throw IOException("Backup subscription profile format is not supported")
         }

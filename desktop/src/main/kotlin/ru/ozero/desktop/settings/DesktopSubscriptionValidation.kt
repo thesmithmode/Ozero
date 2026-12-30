@@ -66,7 +66,11 @@ private fun validateProfile(group: DesktopSubscriptionGroup, profile: DesktopSub
     require(HEX_256.matches(profile.id)) { "Subscription profile ID is invalid" }
     val xhttp = profile.importedXhttpJson
     val content = xhttp ?: profile.profileJson
-    val expectedId = if (xhttp == null) profileId(group.id, content) else DesktopSubscriptionStore.xhttpProfileId(group.id, content)
+    val expectedId = if (xhttp == null) {
+        profileId(group.id, content)
+    } else {
+        DesktopSubscriptionStore.xhttpProfileId(group.id, content)
+    }
     require(profile.id == expectedId) {
         "Subscription profile ID does not match its data"
     }
@@ -77,5 +81,7 @@ private fun validateProfile(group: DesktopSubscriptionGroup, profile: DesktopSub
         "Subscription profile exceeds the size limit"
     }
     val parsed = profile.parseSingboxOrValidateXhttp()
-    require(parsed == null || group.local || !parsed.manualOnly) { "Remote subscriptions cannot contain manual profiles" }
+    require(parsed == null || group.local || !parsed.manualOnly) {
+        "Remote subscriptions cannot contain manual profiles"
+    }
 }
