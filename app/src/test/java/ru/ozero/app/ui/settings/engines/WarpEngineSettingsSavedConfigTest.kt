@@ -1,0 +1,100 @@
+package ru.ozero.app.ui.settings.engines
+
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class WarpEngineSettingsSavedConfigTest : WarpEngineSettingsTestFixtures() {
+
+    @Test
+    fun `onSaveEdit rebuilds rawIniOverride from updated config`() = runTest {
+        val rawIni = "[Interface]\nPrivateKey = priv\n\n[Peer]\nPublicKey = peer\n"
+        val id = store.addSlot("S", sampleConfig, rawIni)
+        advanceUntilIdle()
+        vm.onStartEdit(id)
+        vm.onEditDraftChange(
+            vm.uiState.value.editDraft!!.copy(
+                dns = "176.99.11.77, 80.78.247.254",
+                endpoint = "162.159.192.1:4500",
+            ),
+        )
+        vm.onSaveEdit()
+        advanceUntilIdle()
+        val updatedRaw = store.lastUpdateRawIni ?: error("rawIni missing")
+        assertTrue(updatedRaw.contains("DNS = 176.99.11.77, 80.78.247.254"))
+        assertTrue(updatedRaw.contains("Endpoint = 162.159.192.1:4500"))
+        assertTrue(updatedRaw.contains("PrivateKey = ${sampleConfig.privateKey}"))
+    }
+
+    @Test
+    fun `onSaveEdit preserves imported allowedIps in config and rawIniOverride`() = runTest {
+        val restrictedAllowedIps = listOf("192.0.2.0/24", "2001:db8::/32")
+        val rawIni = "[Interface]\nPrivateKey = priv\n\n[Peer]\n" +
+            "PublicKey = peer\nAllowedIPs = 192.0.2.0/24, 2001:db8::/32\n"
+        val id = store.addSlot("S", sampleConfig.copy(allowedIps = restrictedAllowedIps), rawIni)
+        advanceUntilIdle()
+        vm.onStartEdit(id)
+        vm.onEditDraftChange(vm.uiState.value.editDraft!!.copy(name = "Renamed"))
+        vm.onSaveEdit()
+        advanceUntilIdle()
+
+        assertEquals(restrictedAllowedIps, store.lastUpdateCall?.third?.allowedIps)
+        assertTrue(store.lastUpdateRawIni?.contains("AllowedIPs = 192.0.2.0/24, 2001:db8::/32") == true)
+    }
+
+    @Test
+    fun `onSaveEdit preserves endpointList from existing slot`() = runTest {
+        val endpoints = listOf("162.159.193.10:2408", "162.159.195.10:2408")
+        val id = store.addSlot("S", sampleConfig, endpointList = endpoints)
+        advanceUntilIdle()
+        vm.onStartEdit(id)
+        vm.onEditDraftChange(vm.uiState.value.editDraft!!.copy(name = "Renamed"))
+        vm.onSaveEdit()
+        advanceUntilIdle()
+
+        assertEquals(endpoints, store.lastUpdateEndpointList)
+    }
+
+    @Test
+    fun `onSaveEdit replaces endpointList when endpoint changes`() = runTest {
+        val endpoints = listOf("162.159.193.10:2408", "162.159.195.10:2408")
+        val id = store.addSlot("S", sampleConfig, endpointList = endpoints)
+        advanceUntilIdle()
+        vm.onStartEdit(id)
+        vm.onEditDraftChange(vm.uiState.value.editDraft!!.copy(endpoint = "9.9.9.9:2408"))
+        vm.onSaveEdit()
+        advanceUntilIdle()
+
+        assertEquals(listOf("9.9.9.9:2408"), store.lastUpdateEndpointList)
+    }
+
+    @Test
+    fun `onSaveEdit preserves unmodeled peer fields from rawIniOverride`() = runTest {
+        val rawIni = "[Interface]\nPrivateKey = priv\nAddress = 10.0.0.1/32\nDNS = 1.1.1.1\n" +
+            "[Peer]\nPublicKey = peer\nPresharedKey = very-secret\nEndpoint = engage.cloudflareclient.com:2408\n"
+        val id = store.addSlot("S", sampleConfig, rawIni)
+        advanceUntilIdle()
+        vm.onStartEdit(id)
+        vm.onSaveEdit()
+        advanceUntilIdle()
+
+        val updatedRaw = store.lastUpdateRawIni ?: error("rawIni missing")
+        assertTrue(updatedRaw.contains("PresharedKey = very-secret"), "unmodeled peer field must be preserved")
+        assertTrue(updatedRaw.contains("PrivateKey = ${sampleConfig.privateKey}"))
+    }
+
+    @Test
+    fun `onSaveEdit для слота без rawIniOverride передаёт null`() = runTest {
+        val id = store.addSlot("S", sampleConfig, null)
+        advanceUntilIdle()
+        vm.onStartEdit(id)
+        vm.onSaveEdit()
+        advanceUntilIdle()
+        assertNull(store.lastUpdateRawIni)
+    }
+}
