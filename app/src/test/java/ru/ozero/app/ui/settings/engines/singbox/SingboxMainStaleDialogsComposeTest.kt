@@ -18,6 +18,33 @@ import ru.ozero.app.R
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SingboxMainStaleDialogsComposeTest : SingboxProfilesComposeFixture() {
     @Test
+    fun cancelledCountryDraftDoesNotLeakIntoAnotherGroup() {
+        val other = group.copy(id = 9, name = "Other")
+        render(
+            state.value.copy(
+                groups = listOf(group, other),
+                excludedCountriesByGroup = mapOf(group.id to setOf("DE"), other.id to setOf("FR")),
+            ),
+        )
+        compose.onNodeWithTag("singbox-group-menu-${group.id}").performClick()
+        text(R.string.singbox_exclude_countries).performClick()
+        compose.onNodeWithTag("singbox-country-DE").assertIsOn().performClick().assertIsOff()
+        text(R.string.singbox_cancel).performClick()
+        verify(exactly = 0) { model.onSetExcludedCountries(any(), any()) }
+
+        compose.onNodeWithTag("singbox-group-menu-${other.id}").performClick()
+        text(R.string.singbox_exclude_countries).performClick()
+        compose.onNodeWithTag("singbox-country-FR").assertIsOn().performClick().assertIsOff()
+        text(R.string.singbox_save_button).performClick()
+        verify(exactly = 1) { model.onSetExcludedCountries(other.id, emptySet()) }
+        verify(exactly = 0) { model.onSetExcludedCountries(group.id, any()) }
+
+        compose.onNodeWithTag("singbox-group-menu-${group.id}").performClick()
+        text(R.string.singbox_exclude_countries).performClick()
+        compose.onNodeWithTag("singbox-country-DE").assertIsOn()
+    }
+
+    @Test
     fun removingGroupWhileCountryDraftIsOpenDoesNotSaveIt() {
         render(state.value.copy(excludedCountriesByGroup = mapOf(group.id to setOf("DE"))))
         compose.onNodeWithTag("singbox-group-menu-${group.id}").performClick()

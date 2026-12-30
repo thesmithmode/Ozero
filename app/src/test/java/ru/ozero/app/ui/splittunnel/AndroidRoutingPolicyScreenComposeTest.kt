@@ -11,10 +11,12 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -45,6 +47,38 @@ import ru.ozero.shared.routingui.RoutingGroupSources
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AndroidRoutingPolicyScreenComposeTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun defaultActionDnsAndLocalNetworkCanChangeIndependently() {
+        val group = RoutingGroup(
+            "work", "Работа", true, RoutingGroupAction.Block,
+            RoutingGroupSources(domains = listOf("example.org")),
+        )
+        val original = RoutingConfig(groups = listOf(group), privateDirect = false)
+        val config = mutableStateOf(original)
+        compose.setContent {
+            OzeroTheme {
+                AndroidRoutingPolicyScreen(
+                    AndroidRoutingPolicyState(config = config.value, loaded = true),
+                    apps = emptyList(), editable = true, onBack = {},
+                    onChange = { config.value = it }, onReset = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Напрямую").performScrollTo().performClick()
+        compose.onNodeWithTag("routing_dns_provider_google").performScrollTo().performClick()
+        compose.onNode(isToggleable() and hasAnyAncestor(hasTestTag("android_routing_group_work")))
+            .assertIsOn()
+        compose.onNodeWithText("Прямой доступ к локальным сетям").performScrollTo()
+        compose.onNode(isToggleable() and hasAnySibling(hasText("Прямой доступ к локальным сетям")))
+            .performScrollTo().assertIsOff().performClick().assertIsOn()
+        compose.runOnIdle {
+            assertEquals(
+                original.copy(finalAction = RoutingGroupAction.Direct, dnsProvider = DnsProvider.GOOGLE, privateDirect = true),
+                config.value,
+            )
+        }
+    }
 
     @Test
     fun customPreviewClearsItsResultWhenThePreviewSourceChanges() {
