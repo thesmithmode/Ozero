@@ -61,6 +61,29 @@ def read_exact(stream, size):
     return bytes(result)
 
 
+def _wait_for_child_connection(peer, child):
+    deadline = time.monotonic() + 3
+    while not owns_connection(peer, child.pid):
+        if time.monotonic() >= deadline or child.poll() is not None:
+            raise RuntimeError("packet fixture PID ownership was not confirmed")
+        time.sleep(0.025)
+
+
+def _exchange_fragmented_packet(peer):
+    packet = bytearray(20)
+    packet[0], packet[3], packet[19] = 0x45, 20, 0x17
+    frame = struct.pack("!I", len(packet)) + packet
+    # Fragmenting the header and body verifies stream reassembly.
+    for part in (frame[:2], frame[2:9], frame[9:]):
+        peer.sendall(part)
+    if struct.unpack("!I", read_exact(peer, 4))[0] != 20:
+        raise RuntimeError("packet fixture returned an invalid frame")
+    expected = bytearray(packet)
+    expected[19] = 0x29
+    if read_exact(peer, 20) != expected:
+        raise RuntimeError("packet fixture returned an invalid packet")
+
+
 def exercise(binary, valid):
     secret = secrets.token_bytes(32)
     with socket.socket() as listener:
@@ -74,25 +97,10 @@ def exercise(binary, valid):
             child.stdin.flush()
             with listener.accept()[0] as peer:
                 peer.settimeout(10)
-                deadline = time.monotonic() + 3
-                while not owns_connection(peer, child.pid):
-                    if time.monotonic() >= deadline or child.poll() is not None:
-                        raise RuntimeError("packet fixture PID ownership was not confirmed")
-                    time.sleep(0.025)
+                _wait_for_child_connection(peer, child)
                 peer.sendall(secret if valid else bytes(32))
                 if valid:
-                    packet = bytearray(20)
-                    packet[0], packet[3], packet[19] = 0x45, 20, 0x17
-                    frame = struct.pack("!I", len(packet)) + packet
-                    # Fragmenting the header and body verifies stream reassembly.
-                    for part in (frame[:2], frame[2:9], frame[9:]):
-                        peer.sendall(part)
-                    if struct.unpack("!I", read_exact(peer, 4))[0] != 20:
-                        raise RuntimeError("packet fixture returned an invalid frame")
-                    expected = bytearray(packet)
-                    expected[19] = 0x29
-                    if read_exact(peer, 20) != expected:
-                        raise RuntimeError("packet fixture returned an invalid packet")
+                    _exchange_fragmented_packet(peer)
             result = child.wait(timeout=10)
             if result != (0 if valid else 2):
                 raise RuntimeError("packet fixture returned an unexpected status")

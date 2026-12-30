@@ -2,7 +2,10 @@ import ast
 import base64
 import importlib.util
 from pathlib import Path
+import sys
+from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
 
 SOURCE = Path(__file__).resolve().parents[1] / "linux/ozero-tray.py"
 SPEC = importlib.util.spec_from_file_location("ozero_tray_test_source", SOURCE)
@@ -50,6 +53,41 @@ class LinuxNativeTrayTest(unittest.TestCase):
                         b"START\t1\t/w==\tYQ==\tYQ==\tYQ==", b"START"):
             with self.subTest(payload=payload), self.assertRaises(ValueError):
                 TRAY.parse_update(payload)
+
+    def test_pipe_reassembles_fragmented_update_and_retires_on_oversized_input(self):
+        menu_labels = ["Show", "Cancel", "Quit"]
+        prefix = line("CANCEL", "1", [*menu_labels, ""])
+        tooltip = "x" * (3 * ((TRAY.MAX_UPDATE - len(prefix)) // 4))
+        update = line("CANCEL", "1", [*menu_labels, tooltip])
+        oversized = line("CANCEL", "1", [*menu_labels, tooltip + "xxx"])
+        self.assertLessEqual(len(update), TRAY.MAX_UPDATE)
+        self.assertGreater(len(oversized), TRAY.MAX_UPDATE)
+        gtk = Mock(init_check=Mock(return_value=(True, [])))
+        icon = Mock()
+        glib = Mock(IOCondition=SimpleNamespace(IN=1, HUP=2, ERR=4))
+        repository = SimpleNamespace(GdkPixbuf=Mock(), Gtk=gtk, GLib=glib, XApp=Mock())
+        repository.XApp.StatusIcon.return_value = icon
+
+        def dispatch():
+            receive = glib.io_add_watch.call_args.args[-1]
+            self.assertTrue(receive(None, glib.IOCondition.IN))
+            icon.set_tooltip_text.assert_not_called()
+            self.assertTrue(receive(None, glib.IOCondition.IN))
+            self.assertTrue(receive(None, glib.IOCondition.IN))
+            self.assertFalse(receive(None, glib.IOCondition.IN))
+            icon.set_tooltip_text.assert_called_once_with(tooltip)
+
+        gtk.main.side_effect = dispatch
+        modules = {"gi": Mock(), "gi.repository": repository}
+        chunks = [
+            update[:13], update[13:] + b"\n",
+            oversized[:TRAY.MAX_UPDATE], oversized[TRAY.MAX_UPDATE:] + b"\n",
+        ]
+        with patch.dict(sys.modules, modules), patch.object(TRAY.signal, "alarm"), \
+                patch.object(TRAY.os, "read", side_effect=chunks):
+            self.assertEqual(0, TRAY.main())
+        gtk.main_quit.assert_called_once_with()
+        icon.set_visible.assert_called_with(False)
 
 
 if __name__ == "__main__":

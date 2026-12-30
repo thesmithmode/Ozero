@@ -57,161 +57,187 @@ class Attempt:
     first_line: int = 0
 
 
-def summarize(lines, run_filter=None):
-    attempts = {}
-    unscoped_blocks = {}
-    scoped_blocks = {}
+class _EvidenceLog:
+    def __init__(self, run_filter):
+        self.run_filter = run_filter
+        self.attempts = {}
+        self.unscoped_blocks = {}
+        self.scoped_blocks = {}
 
-    def entry_for(key, line_number):
-        return attempts.setdefault(key, Attempt(first_line=line_number))
+    def _entry_for(self, run, attempt, line_number):
+        return self.attempts.setdefault((run, int(attempt)), Attempt(first_line=line_number))
 
-    for line_number, line in enumerate(lines, start=1):
+    def add(self, line, line_number):
         prefix = PREFIX.fullmatch(line)
         if prefix is None:
             if re.search(r'(?:^|\] )proof(?:\s|$)', line) or '] connect phase=' in line:
                 raise EvidenceError('malformed')
-            continue
+            return
         level, component, message = prefix.groups()
         if message == 'proof' or message.startswith('proof '):
-            match = PROOF.fullmatch(message)
-            if not match or level != 'INFO':
-                raise EvidenceError('malformed')
-            run, attempt, step, engine, policy, path, subject, status = match.groups()
-            if (engine not in (*ENGINES, 'OTHER') or policy not in VALID_POLICIES
-                    or status not in STATUSES[subject]):
-                raise EvidenceError('malformed')
-            expected_path = 'unknown' if policy == 'none' else 'chain' if policy == 'byedpi-singbox' else 'single'
-            if path != expected_path:
-                raise EvidenceError('malformed')
-            if run_filter is not None and run != run_filter:
-                continue
-            entry = entry_for((run, int(attempt)), line_number)
-            entry.components.add(component)
-            index = int(step)
-            if index in entry.events:
-                entry.invalid = True
-            else:
-                entry.events[index] = (engine, policy, path, subject, status)
+            self._add_proof(level, component, message, line_number)
         elif message.startswith('connect_blocked '):
-            engine_match = re.match(r'connect_blocked reason=[a-z_]+ engine=([A-Z]+)(?=;| |$)', message)
-            if not engine_match:
-                continue
-            engine = engine_match.group(1)
-            if engine not in ENGINES:
-                continue
-            if component != LABELS[engine] or level not in {'WARN', 'ERROR'}:
-                unscoped_blocks[engine] = line_number
-                continue
-            block = re.match(
-                r'connect_blocked reason=[a-z_]+ engine=[A-Z]+(?: run=([0-9a-f]{12}))?(?:;|$)', message,
-            )
-            run = block.group(1) if block else None
-            if run is None:
-                unscoped_blocks[engine] = line_number
-            else:
-                scoped_blocks[(engine, run)] = line_number
-        elif message.startswith('connect phase=SELECTION '):
-            continue
-        elif message.startswith('connect phase='):
-            if LEGACY_PHASE.fullmatch(message):
-                continue
-            match = PHASE.fullmatch(message)
-            if not match:
-                raise EvidenceError('malformed')
-            phase, outcome, attempt, run, _elapsed = match.groups()
-            if ((outcome in {'failed', 'rejected'} and level not in {'WARN', 'ERROR'})
-                    or (outcome not in {'failed', 'rejected'} and level != 'INFO')):
-                raise EvidenceError('malformed')
-            if run_filter is not None and run != run_filter:
-                continue
-            entry = entry_for((run, int(attempt)), line_number)
-            entry.components.add(component)
-            if phase == 'PREPARING' and outcome == 'begin':
-                entry.began = True
-            if outcome in {'completed', 'failed', 'cancelled', 'rejected', 'cancel_requested'}:
-                entry.outcomes.append((phase, outcome))
+            self._add_block(level, component, message, line_number)
+        elif message.startswith('connect phase=') and not message.startswith('connect phase=SELECTION '):
+            self._add_phase(level, component, message, line_number)
 
-    results = {engine: (None, 'нет попытки') for engine in ENGINES}
+    def _add_proof(self, level, component, message, line_number):
+        match = PROOF.fullmatch(message)
+        if not match or level != 'INFO':
+            raise EvidenceError('malformed')
+        run, attempt, step, engine, policy, path, subject, status = match.groups()
+        if (engine not in (*ENGINES, 'OTHER') or policy not in VALID_POLICIES
+                or status not in STATUSES[subject]):
+            raise EvidenceError('malformed')
+        expected_path = 'unknown' if policy == 'none' else 'chain' if policy == 'byedpi-singbox' else 'single'
+        if path != expected_path:
+            raise EvidenceError('malformed')
+        if self.run_filter is not None and run != self.run_filter:
+            return
+        entry = self._entry_for(run, attempt, line_number)
+        entry.components.add(component)
+        index = int(step)
+        if index in entry.events:
+            entry.invalid = True
+        else:
+            entry.events[index] = (engine, policy, path, subject, status)
+
+    def _add_block(self, level, component, message, line_number):
+        engine_match = re.match(r'connect_blocked reason=[a-z_]+ engine=([A-Z]+)(?=;| |$)', message)
+        if not engine_match:
+            return
+        engine = engine_match.group(1)
+        if engine not in ENGINES:
+            return
+        if component != LABELS[engine] or level not in {'WARN', 'ERROR'}:
+            self.unscoped_blocks[engine] = line_number
+            return
+        block = re.match(
+            r'connect_blocked reason=[a-z_]+ engine=[A-Z]+(?: run=([0-9a-f]{12}))?(?:;|$)', message,
+        )
+        run = block.group(1) if block else None
+        if run is None:
+            self.unscoped_blocks[engine] = line_number
+        else:
+            self.scoped_blocks[(engine, run)] = line_number
+
+    def _add_phase(self, level, component, message, line_number):
+        if LEGACY_PHASE.fullmatch(message):
+            return
+        match = PHASE.fullmatch(message)
+        if not match:
+            raise EvidenceError('malformed')
+        phase, outcome, attempt, run, _elapsed = match.groups()
+        if ((outcome in {'failed', 'rejected'} and level not in {'WARN', 'ERROR'})
+                or (outcome not in {'failed', 'rejected'} and level != 'INFO')):
+            raise EvidenceError('malformed')
+        if self.run_filter is not None and run != self.run_filter:
+            return
+        entry = self._entry_for(run, attempt, line_number)
+        entry.components.add(component)
+        if phase == 'PREPARING' and outcome == 'begin':
+            entry.began = True
+        if outcome in {'completed', 'failed', 'cancelled', 'rejected', 'cancel_requested'}:
+            entry.outcomes.append((phase, outcome))
+
+    def latest_scoped_block(self, engine):
+        return max((number for (name, run), number in self.scoped_blocks.items()
+                    if name == engine and (self.run_filter is None or run == self.run_filter)), default=0)
+
+
+def _attempts_by_engine(attempts):
     candidates = {engine: [] for engine in ENGINES}
     for identity, entry in attempts.items():
         event_engines = {event[0] for event in entry.events.values()}.intersection(ENGINES)
         component_engines = {engine for engine, label in LABELS.items() if label in entry.components}
         for engine in event_engines | component_engines:
             candidates[engine].append((identity, entry))
+    return candidates
 
-    def note(engine, detail, identity=None):
-        results[engine] = (identity, detail)
 
-    for engine, entries in candidates.items():
-        if not entries:
-            relevant_blocks = [number for (name, run), number in scoped_blocks.items()
-                               if name == engine and (run_filter is None or run == run_filter)]
-            if engine in unscoped_blocks:
-                note(engine, 'зарегистрирован отказ без идентификатора запуска')
-            elif relevant_blocks:
-                note(engine, 'отклонено до проверки')
-            continue
-        # Compare the first retained event of each attempt across processes.
-        # Within one process the monotone attempt number is authoritative even if writes race.
-        run_latest = {}
-        for (run, _attempt), entry in entries:
-            run_latest[run] = max(run_latest.get(run, 0), entry.first_line)
-        latest_run = max(run_latest, key=run_latest.get)
-        identity, entry = max((item for item in entries if item[0][0] == latest_run),
-                              key=lambda item: item[0][1])
-        unscoped = unscoped_blocks.get(engine, 0)
-        scoped = max((number for (name, run), number in scoped_blocks.items()
-                      if name == engine and (run_filter is None or run == run_filter)), default=0)
-        if unscoped > entry.first_line and unscoped >= scoped:
-            note(engine, 'позже зарегистрирован отказ без идентификатора запуска')
-            continue
-        if scoped > entry.first_line:
-            note(engine, 'позже отклонено до проверки')
-            continue
-        event_engines = {event[0] for event in entry.events.values()}
-        if event_engines and event_engines != {engine}:
-            note(engine, 'противоречивые записи')
-            continue
-        if entry.invalid or entry.components != {LABELS[engine]}:
-            note(engine, 'противоречивые записи')
-            continue
-        steps = sorted(entry.events)
-        if steps and steps != list(range(1, len(steps) + 1)):
-            note(engine, 'неполные или противоречивые записи')
-            continue
-        events = [entry.events[step] for step in steps]
-        if any(policy == 'none' for _, policy, _, _, _ in events):
-            confirmed_karing = any(subject == 'karing' and status == 'confirmed'
-                                   for _, _, _, subject, status in events)
-            note(engine, 'неизвестен владелец policy' if confirmed_karing else 'Karing не подтверждён')
-            continue
-        if any(path != 'single' or policy != POLICIES[engine]
-               for _, policy, path, _, _ in events):
-            note(engine, 'цепочка или другой владелец')
-            continue
-        observed = {subject: [(index, status) for index, (_, _, _, s, status)
-                              in enumerate(events, start=1) if s == subject]
-                    for subject in STATUSES}
-        if any(len(values) > 1 for values in observed.values()):
-            note(engine, 'противоречивые записи')
-            continue
-        handover, internet, restore = (observed[name] for name in ('karing', 'https', 'restore'))
-        if restore and restore[0][1] in {'confirmed', 'failed'}:
-            note(engine, 'откат или ошибка восстановления')
-            continue
-        if not handover or handover[0][1] != 'confirmed':
-            note(engine, 'Karing не подтверждён')
-            continue
-        if not internet or internet[0][1] != 'confirmed' or handover[0][0] >= internet[0][0]:
-            note(engine, 'HTTPS не подтверждён после Karing')
-            continue
-        if (not entry.began or entry.outcomes != [('VERIFYING', 'completed')]
-                or len(restore) != 1 or restore[0][1] != 'finish_skipped'
-                or restore[0][0] <= internet[0][0]):
-            note(engine, 'попытка не завершена или итог противоречив')
-            continue
-        note(engine, 'подтверждено', identity)
-    return results
+def _latest_attempt(entries):
+    # Compare the first retained event of each attempt across processes.
+    # Within one process the monotone attempt number is authoritative even if writes race.
+    run_latest = {}
+    for (run, _attempt), entry in entries:
+        run_latest[run] = max(run_latest.get(run, 0), entry.first_line)
+    latest_run = max(run_latest, key=run_latest.get)
+    return max((item for item in entries if item[0][0] == latest_run), key=lambda item: item[0][1])
+
+
+def _policy_failure(engine, events):
+    if any(policy == 'none' for _, policy, _, _, _ in events):
+        confirmed_karing = any(subject == 'karing' and status == 'confirmed'
+                               for _, _, _, subject, status in events)
+        return 'неизвестен владелец policy' if confirmed_karing else 'Karing не подтверждён'
+    if any(path != 'single' or policy != POLICIES[engine]
+           for _, policy, path, _, _ in events):
+        return 'цепочка или другой владелец'
+    return None
+
+
+def _completion_failure(entry, observed):
+    if any(len(values) > 1 for values in observed.values()):
+        return 'противоречивые записи'
+    handover = observed['karing']
+    internet = observed['https']
+    restore = observed['restore']
+    if restore and restore[0][1] in {'confirmed', 'failed'}:
+        return 'откат или ошибка восстановления'
+    if not handover or handover[0][1] != 'confirmed':
+        return 'Karing не подтверждён'
+    if not internet or internet[0][1] != 'confirmed' or handover[0][0] >= internet[0][0]:
+        return 'HTTPS не подтверждён после Karing'
+    if (not entry.began or entry.outcomes != [('VERIFYING', 'completed')]
+            or len(restore) != 1 or restore[0][1] != 'finish_skipped'
+            or restore[0][0] <= internet[0][0]):
+        return 'попытка не завершена или итог противоречив'
+    return None
+
+
+def _attempt_result(engine, identity, entry):
+    event_engines = {event[0] for event in entry.events.values()}
+    if event_engines and event_engines != {engine}:
+        return None, 'противоречивые записи'
+    if entry.invalid or entry.components != {LABELS[engine]}:
+        return None, 'противоречивые записи'
+    steps = sorted(entry.events)
+    if steps and steps != list(range(1, len(steps) + 1)):
+        return None, 'неполные или противоречивые записи'
+    events = [entry.events[step] for step in steps]
+    detail = _policy_failure(engine, events)
+    if detail is not None:
+        return None, detail
+    observed = {subject: [(index, status) for index, (_, _, _, s, status)
+                          in enumerate(events, start=1) if s == subject]
+                for subject in STATUSES}
+    detail = _completion_failure(entry, observed)
+    return (None, detail) if detail is not None else (identity, 'подтверждено')
+
+
+def _engine_result(engine, entries, log):
+    unscoped = log.unscoped_blocks.get(engine, 0)
+    scoped = log.latest_scoped_block(engine)
+    if not entries:
+        if unscoped:
+            return None, 'зарегистрирован отказ без идентификатора запуска'
+        if scoped:
+            return None, 'отклонено до проверки'
+        return None, 'нет попытки'
+    identity, entry = _latest_attempt(entries)
+    if unscoped > entry.first_line and unscoped >= scoped:
+        return None, 'позже зарегистрирован отказ без идентификатора запуска'
+    if scoped > entry.first_line:
+        return None, 'позже отклонено до проверки'
+    return _attempt_result(engine, identity, entry)
+
+
+def summarize(lines, run_filter=None):
+    log = _EvidenceLog(run_filter)
+    for line_number, line in enumerate(lines, start=1):
+        log.add(line, line_number)
+    candidates = _attempts_by_engine(log.attempts)
+    return {engine: _engine_result(engine, entries, log) for engine, entries in candidates.items()}
 
 
 def evaluate(lines, run_filter=None):

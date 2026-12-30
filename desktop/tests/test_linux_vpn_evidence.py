@@ -157,6 +157,18 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(set(), evidence.evaluate(success(run=first) + [mismatched], first))
         self.assertEqual({'WARP'}, evidence.evaluate([block] + success(run=first), first))
 
+    def test_latest_applicable_block_selects_its_own_diagnostic(self):
+        run = 'a123456789ab'
+        other = 'b123456789ab'
+        unscoped = record('connect_blocked reason=engine_not_configured engine=WARP', 'WARP', 'WARN')
+        scoped = record(f'connect_blocked reason=engine_not_configured engine=WARP run={other}', 'WARP', 'WARN')
+        self.assertEqual((None, 'отклонено до проверки'), evidence.summarize([scoped])['WARP'])
+        self.assertEqual((None, 'позже отклонено до проверки'),
+                         evidence.summarize(success() + [unscoped, scoped])['WARP'])
+        expected = (None, 'позже зарегистрирован отказ без идентификатора запуска')
+        self.assertEqual(expected, evidence.summarize(success() + [scoped, unscoped])['WARP'])
+        self.assertEqual(expected, evidence.summarize(success() + [unscoped, scoped], run)['WARP'])
+
     def test_later_failure_of_another_engine_cannot_borrow_a_previous_engine_proof(self):
         warp = success('WARP', attempt=1)
         fptn = [phase(attempt=2, component='FPTN'),

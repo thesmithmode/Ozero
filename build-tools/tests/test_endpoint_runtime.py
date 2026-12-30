@@ -12,6 +12,12 @@ import yaml
 from scripts import stage_endpoint, verify_manual_runtimes
 
 
+def write_apk(apk, files, changed):
+    with zipfile.ZipFile(apk, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, b"wrong" if changed == name else data)
+
+
 class EndpointRuntimeTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -87,26 +93,28 @@ class EndpointRuntimeTest(unittest.TestCase):
             with self.subTest(workflow=workflow):
                 source = github / "workflows" / f"{workflow}.yml"
                 steps = yaml.safe_load(source.read_text(encoding="utf-8"))["jobs"][job]["steps"]
-                staged = set()
-                for step in steps:
-                    command = step.get("run", "")
-                    if "assembleDebug" in command or "assembleRelease" in command:
-                        expected = {"arm64-v8a"}
-                        if "-Pozero.soak.x86_64=true" in command:
-                            expected.add("x86_64")
-                        self.assertEqual(expected, staged)
-                        break
-                    if step.get("uses") == "./.github/actions/prepare-app-native":
-                        action = github / "actions/prepare-app-native/action.yml"
-                        nested = yaml.safe_load(action.read_text(encoding="utf-8"))["runs"]["steps"]
-                    else:
-                        nested = [step]
-                    for item in nested:
-                        if item.get("uses") == "./.github/actions/stage-manual-runtimes":
-                            self.assertTrue(item["with"]["ndk-path"])
-                            staged.add(item["with"]["target"])
-                else:
-                    self.fail("APK build step is missing")
+                self.assert_android_abi_staging(github, steps)
+
+    def assert_android_abi_staging(self, github, steps):
+        staged = set()
+        for step in steps:
+            command = step.get("run", "")
+            if "assembleDebug" in command or "assembleRelease" in command:
+                expected = {"arm64-v8a"}
+                if "-Pozero.soak.x86_64=true" in command:
+                    expected.add("x86_64")
+                self.assertEqual(expected, staged)
+                return
+            if step.get("uses") == "./.github/actions/prepare-app-native":
+                action = github / "actions/prepare-app-native/action.yml"
+                nested = yaml.safe_load(action.read_text(encoding="utf-8"))["runs"]["steps"]
+            else:
+                nested = [step]
+            for item in nested:
+                if item.get("uses") == "./.github/actions/stage-manual-runtimes":
+                    self.assertTrue(item["with"]["ndk-path"])
+                    staged.add(item["with"]["target"])
+        self.fail("APK build step is missing")
 
     def test_checksum_failure_never_publishes_an_executable(self):
         with self.assertRaisesRegex(RuntimeError, "SHA-256 mismatch"):
@@ -145,9 +153,7 @@ class EndpointRuntimeTest(unittest.TestCase):
         }
         for changed in (None, *files):
             with self.subTest(changed=changed):
-                with zipfile.ZipFile(apk, "w") as archive:
-                    for name, data in files.items():
-                        archive.writestr(name, b"wrong" if changed == name else data)
+                write_apk(apk, files, changed)
                 if changed is None:
                     verify_manual_runtimes.verify(apk, "arm64-v8a", self.root)
                 else:

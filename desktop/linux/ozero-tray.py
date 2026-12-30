@@ -43,6 +43,22 @@ def main():
     except (ImportError, ValueError, OSError):
         return 1
 
+    return _run_tray(Gtk, GLib, XApp, icon_path)
+
+
+def _pending_updates(pending):
+    while b"\n" in pending:
+        index = pending.index(b"\n")
+        if index > MAX_UPDATE:
+            raise ValueError("Oversized tray presentation")
+        update = parse_update(bytes(pending[:index]))
+        del pending[:index + 1]
+        yield update
+    if len(pending) > MAX_UPDATE:
+        raise ValueError("Oversized tray presentation")
+
+
+def _run_tray(Gtk, GLib, XApp, icon_path):
     current = None
     enabled = False
     pending = bytearray()
@@ -83,32 +99,24 @@ def main():
 
     def receive(_source, condition):
         nonlocal current, enabled
-        if condition & GLib.IOCondition.IN:
-            chunk = os.read(0, MAX_UPDATE)
-            if chunk:
-                pending.extend(chunk)
-                try:
-                    while b"\n" in pending:
-                        index = pending.index(b"\n")
-                        if index > MAX_UPDATE:
-                            raise ValueError("Oversized tray presentation")
-                        current, enabled, labels = parse_update(bytes(pending[:index]))
-                        del pending[:index + 1]
-                        show.set_label(labels[0])
-                        power.set_label(labels[1])
-                        quit_item.set_label(labels[2])
-                        icon.set_tooltip_text(labels[3])
-                        power.set_sensitive(enabled)
-                        icon.set_visible(True)
-                    if len(pending) > MAX_UPDATE:
-                        raise ValueError("Oversized tray presentation")
-                except (ValueError, UnicodeError, binascii.Error):
-                    Gtk.main_quit()
-                    return False
-                return True
-        # EOF/HUP also retires the icon when the JVM is killed or exits unexpectedly.
-        Gtk.main_quit()
-        return False
+        chunk = os.read(0, MAX_UPDATE) if condition & GLib.IOCondition.IN else b""
+        if not chunk:
+            # EOF/HUP also retires the icon when the JVM is killed or exits unexpectedly.
+            Gtk.main_quit()
+            return False
+        pending.extend(chunk)
+        try:
+            for current, enabled, labels in _pending_updates(pending):
+                show.set_label(labels[0])
+                power.set_label(labels[1])
+                quit_item.set_label(labels[2])
+                icon.set_tooltip_text(labels[3])
+                power.set_sensitive(enabled)
+                icon.set_visible(True)
+        except (ValueError, UnicodeError, binascii.Error):
+            Gtk.main_quit()
+            return False
+        return True
 
     GLib.io_add_watch(0, GLib.PRIORITY_DEFAULT, GLib.IOCondition.IN | GLib.IOCondition.HUP | GLib.IOCondition.ERR, receive)
     signal.alarm(0)
