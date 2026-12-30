@@ -31,19 +31,7 @@ class WindowsNetworkLeaseServiceWarpActivationJournalFailureTest {
                 events += "route-clear"
             }
         }
-        val warpJournal = object : WindowsWarpTunnelJournal {
-            override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) {
-                events += "warp-pending"
-            }
-            override fun markWarpActive(leaseId: UUID) {
-                events += "warp-active"
-                throw IOException("WARP active state could not be persisted")
-            }
-            override fun clearWarp(leaseId: UUID) {
-                events += "warp-clear"
-            }
-            override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
-        }
+        val warpJournal = failingWarpActivationJournal(events)
         val backend = object : WindowsWarpTunnelBackend {
             override fun validateAndBuildPlan(
                 configIni: String,
@@ -82,13 +70,7 @@ class WindowsNetworkLeaseServiceWarpActivationJournalFailureTest {
         }
 
         assertEquals("WARP active state could not be persisted", failure.message)
-        assertEquals(
-            listOf(
-                "warp-pending", "route-pending", "route-activate", "route-active", "warp-active",
-                "tunnel-close", "route-close", "warp-clear", "route-clear",
-            ),
-            events,
-        )
+        assertActivationCleanupEvents(events)
         assertEquals(
             listOf(
                 WindowsWarpStartupStage.WARP_ACTIVATION_JOURNAL_STARTED,
@@ -153,5 +135,30 @@ class WindowsNetworkLeaseServiceWarpActivationJournalFailureTest {
         }
         service.stop(caller, leaseId)
         assertEquals(listOf("close", "clear", "clear"), events)
+    }
+
+    private fun failingWarpActivationJournal(events: MutableList<String>): WindowsWarpTunnelJournal =
+        object : WindowsWarpTunnelJournal {
+            override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) {
+                events += "warp-pending"
+            }
+            override fun markWarpActive(leaseId: UUID) {
+                events += "warp-active"
+                throw IOException("WARP active state could not be persisted")
+            }
+            override fun clearWarp(leaseId: UUID) {
+                events += "warp-clear"
+            }
+            override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
+        }
+
+    private fun assertActivationCleanupEvents(events: List<String>) {
+        assertEquals(
+            listOf(
+                "warp-pending", "route-pending", "route-activate", "route-active", "warp-active",
+                "tunnel-close", "route-close", "warp-clear", "route-clear",
+            ),
+            events,
+        )
     }
 }

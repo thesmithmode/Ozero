@@ -57,7 +57,6 @@ class WindowsNetworkServiceHostRecoveryStagesTest {
         val journal = WindowsNetworkServiceJournal(temp)
         prepareRecoveryJournals(journal)
         val events = mutableListOf<String>()
-        var tunnelRecoveryAttempts = 0
         var networkRecoveryAttempts = 0
         var clientsAccepted = false
         var currentDns = WindowsDnsSnapshot(emptyList(), emptyList())
@@ -75,22 +74,7 @@ class WindowsNetworkServiceHostRecoveryStagesTest {
                 currentDns = WindowsDnsSnapshot(ipv4, ipv6)
             }
         }
-        val warpBackend = object : WindowsWarpTunnelBackend {
-            override fun validateAndBuildPlan(
-                configIni: String,
-                tunnelName: String,
-                bypassLan: Boolean,
-                egressOnly: Boolean,
-            ): RoutePlan = error("not used")
-
-            override fun install(configIni: String, tunnelName: String): AutoCloseable = error("not used")
-
-            override fun recover(tunnelName: String) {
-                tunnelRecoveryAttempts++
-                events += "warp-recovery-$tunnelRecoveryAttempts"
-                if (tunnelRecoveryAttempts == 1) error("tunnel cleanup is still pending")
-            }
-        }
+        val warpBackend = retryingWarpBackend(events)
         val leases = WindowsNetworkLeaseService(
             configurator = object : RouteConfigurator {
                 override fun activate(plan: RoutePlan): AutoCloseable = error("not used")
@@ -168,5 +152,25 @@ class WindowsNetworkServiceHostRecoveryStagesTest {
             ),
             events,
         )
+    }
+
+    private fun retryingWarpBackend(events: MutableList<String>): WindowsWarpTunnelBackend {
+        var tunnelRecoveryAttempts = 0
+        return object : WindowsWarpTunnelBackend {
+            override fun validateAndBuildPlan(
+                configIni: String,
+                tunnelName: String,
+                bypassLan: Boolean,
+                egressOnly: Boolean,
+            ): RoutePlan = error("not used")
+
+            override fun install(configIni: String, tunnelName: String): AutoCloseable = error("not used")
+
+            override fun recover(tunnelName: String) {
+                tunnelRecoveryAttempts++
+                events += "warp-recovery-$tunnelRecoveryAttempts"
+                if (tunnelRecoveryAttempts == 1) error("tunnel cleanup is still pending")
+            }
+        }
     }
 }

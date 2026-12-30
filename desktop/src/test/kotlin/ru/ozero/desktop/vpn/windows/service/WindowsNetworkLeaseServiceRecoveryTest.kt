@@ -277,19 +277,7 @@ class WindowsNetworkLeaseServiceRecoveryTest {
 
         service.retryDisconnectedOwnerCleanup()
 
-        assertEquals(
-            listOf(
-                "warp-persist:$initialLeaseId",
-                "tunnel-install:1",
-                "route-persist:$initialLeaseId",
-                "tunnel-close:1",
-                "tunnel-close:2",
-                "route-close-pending",
-                "route-clear:$initialLeaseId",
-                "warp-clear:$initialLeaseId",
-            ),
-            events,
-        )
+        assertRetriedRollbackEvents(events, initialLeaseId)
         val nextLeaseId = UUID.randomUUID()
         service.startWarp(caller, nextLeaseId, "profile", bypassLan = false, egressOnly = false)
         assertThrows(IllegalArgumentException::class.java) {
@@ -360,6 +348,22 @@ class WindowsNetworkLeaseServiceRecoveryTest {
                 "tunnel-install:1",
                 "route-persist:$initialLeaseId",
                 "tunnel-close:1",
+            ),
+            events,
+        )
+    }
+
+    private fun assertRetriedRollbackEvents(events: List<String>, initialLeaseId: UUID) {
+        assertEquals(
+            listOf(
+                "warp-persist:$initialLeaseId",
+                "tunnel-install:1",
+                "route-persist:$initialLeaseId",
+                "tunnel-close:1",
+                "tunnel-close:2",
+                "route-close-pending",
+                "route-clear:$initialLeaseId",
+                "warp-clear:$initialLeaseId",
             ),
             events,
         )

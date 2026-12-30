@@ -60,20 +60,18 @@ class WindowsNetworkServiceHostServeOnePipeMatrixTest {
             false,
             false,
         )
-        val frames = listOf(
-            start,
-            stop,
-            health,
-            warp,
-            badStart.copy(plan = routePlan.copy(interfaceName = "invalid")),
-            denied,
-            generic,
-            warpGeneric,
+        val input = encodeRequests(
+            listOf(
+                start,
+                stop,
+                health,
+                warp,
+                badStart.copy(plan = routePlan.copy(interfaceName = "invalid")),
+                denied,
+                generic,
+                warpGeneric,
+            ),
         )
-            .map(WindowsNetworkBrokerProtocol::encode)
-        val input = ByteArrayOutputStream().also { bytes ->
-            DataOutputStream(bytes).use { out -> frames.forEach { WindowsNetworkBrokerProtocol.writeFrame(out, it) } }
-        }.toByteArray()
         val output = ByteArrayOutputStream()
         val pipe = Pointer(0x2222)
         val events = mutableListOf<String>()
@@ -97,13 +95,7 @@ class WindowsNetworkServiceHostServeOnePipeMatrixTest {
             ),
             responses,
         )
-        assertEquals(
-            listOf("start", "stop", "health", "startWarp", "start", "start", "start", "startWarp"),
-            operations.calls,
-        )
-        assertEquals(caller, operations.disconnectedCaller)
-        assertPipeEvents(events)
-        assertTrue(operations.calls.size == 8)
+        assertPipeCleanup(operations, caller, events)
     }
 
     @Test
@@ -485,4 +477,25 @@ class WindowsNetworkServiceHostServeOnePipeMatrixTest {
         bypassRoutes = listOf("198.51.100.1/32"),
         fwmark = null,
     )
+
+    private fun encodeRequests(requests: List<Request>): ByteArray {
+        val frames = requests.map(WindowsNetworkBrokerProtocol::encode)
+        return ByteArrayOutputStream().also { bytes ->
+            DataOutputStream(bytes).use { out -> frames.forEach { WindowsNetworkBrokerProtocol.writeFrame(out, it) } }
+        }.toByteArray()
+    }
+
+    private fun assertPipeCleanup(
+        operations: OperationsFake,
+        caller: WindowsPipeCaller,
+        events: List<String>,
+    ) {
+        assertEquals(
+            listOf("start", "stop", "health", "startWarp", "start", "start", "start", "startWarp"),
+            operations.calls,
+        )
+        assertEquals(caller, operations.disconnectedCaller)
+        assertPipeEvents(events)
+        assertTrue(operations.calls.size == 8)
+    }
 }
