@@ -87,6 +87,49 @@ internal class DesktopByeDpiStrategyScreenTest {
     }
 
     @Test
+    fun `late history preserves manual selection and VPN lock blocks applying and saving results`() = runComposeUiTest {
+        val state = mutableStateOf(DesktopByeDpiStrategyState())
+        val unlocked = mutableStateOf(false)
+        val starts = mutableListOf<String>()
+        val applied = mutableListOf<DesktopByeDpiStrategyResult>()
+        val result = DesktopByeDpiStrategyResult(
+            DesktopByeDpiStrategyCandidate("-s1", "-s1"),
+            listOf(DesktopByeDpiSiteResult("example.com", 24, 206)),
+        )
+        setContent {
+            OzeroDesktopTheme(languageTag = "en") {
+                Box(Modifier.size(360.dp, 640.dp)) {
+                    DesktopByeDpiStrategyScreen(
+                        Modifier, state.value, canStart = unlocked.value, canApply = unlocked.value,
+                        onBack = {}, onStart = starts::add, onStop = {}, onApply = applied::add,
+                    )
+                }
+            }
+        }
+        onNodeWithTag("domain_lists_btn").performClick()
+        onNodeWithTag("domain_list_toggle_general").performScrollTo().performClick()
+        onNodeWithTag("domain_lists_sheet").performSemanticsAction(SemanticsActions.Dismiss)
+        runOnIdle {
+            state.value = DesktopByeDpiStrategyState(groupId = "general", total = 1, results = listOf(result))
+        }
+        val warning = DesktopStrings.get("strategy_test_vpn_running_error", "en")
+        onNodeWithText(warning).assertIsDisplayed()
+        onNodeWithTag("strategy_test_start_btn").assertIsNotEnabled()
+        onNodeWithTag("strategy_apply_0").performScrollTo().assertIsNotEnabled()
+        onNodeWithTag("strategy_save_0").assertIsNotEnabled()
+        runOnIdle { unlocked.value = true }
+        onNodeWithText(warning).assertDoesNotExist()
+        onNodeWithTag("strategy_save_0").assertIsEnabled()
+        onNodeWithTag("strategy_apply_0").performClick()
+        onNodeWithTag("strategy_test_start_btn").performScrollTo().performClick()
+        runOnIdle {
+            val selected = DesktopByeDpiStrategyCatalog.defaultGroups - "general"
+            assertEquals(listOf(DesktopByeDpiStrategyCatalog.selectionId(selected)), starts)
+            assertEquals(listOf(result), applied)
+        }
+    }
+
+    @Test
     fun `shared rows show the last site without extra details or unsuccessful actions`() = runComposeUiTest {
         val added = mutableListOf<String>()
         val success = DesktopByeDpiStrategyResult(

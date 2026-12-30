@@ -40,83 +40,48 @@ internal fun DesktopByeDpiStrategyScreen(
     loadGroups: () -> List<DesktopByeDpiProbeDomainList> = DesktopByeDpiStrategyCatalog::domainLists,
 ) {
     val availableGroups = remember(loadGroups) { runCatching(loadGroups).getOrNull() }
-    var selectedGroups by remember { mutableStateOf(DesktopByeDpiStrategyCatalog.defaultGroups) }
-    var groupsPicked by remember { mutableStateOf(false) }
-    LaunchedEffect(state.groupId, groupsPicked, availableGroups) {
-        historicalSelection(state.groupId, groupsPicked, availableGroups)?.let { selectedGroups = it }
-    }
-    val groupId = availableGroups?.let { DesktopByeDpiStrategyCatalog.selectionId(selectedGroups, it) }.orEmpty()
-    val group = availableGroups?.let { DesktopByeDpiStrategyCatalog.selectedGroup(groupId, it) }
+    val selection = rememberStrategySelection(state.groupId, availableGroups)
+    val group = selection.group(availableGroups)
     val busy = state.running || state.cleanupPending
     val editable = canApply && !busy
     var sheet by remember { mutableStateOf<SheetTarget?>(null) }
-    var failedCommand by remember { mutableStateOf<String?>(null) }
     val failure = desktopString("desktop_bye_strategy_library_failed")
-    val ranked = remember(state.results) { state.results.sortedWith(desktopByeDpiStrategyRank) }
+    val rows = strategyRows(state.results, editable, failure, saved, onApply)
     val library = remember(saved.entries) { savedStrategies(saved) }
-    val unsupported = desktopString("desktop_bye_strategy_unsupported")
-    val startFailed = desktopString("desktop_bye_strategy_start_failed")
-    val results = remember(ranked, unsupported, startFailed) { strategyResults(ranked, unsupported, startFailed) }
-    val presentation = remember(ranked, editable, failedCommand, failure) {
-        strategyPresentation(ranked, editable, failedCommand, failure)
-    }
 
     SharedStrategyTestScaffold(
         modifier = modifier,
         isRunning = busy,
-        strategies = results,
+        strategies = rows.results,
         savedStrategies = library,
         evolutionState = null,
         settings = null,
         onModeChange = null,
         labels = strategyLabels(),
-        runSummary = strategySummary(state, selectedGroups, group, availableGroups != null, canStart),
+        runSummary = strategySummary(state, selection.selected, group, availableGroups != null, canStart),
         runEnabled = busy || (canStart && group != null),
         domainListsEnabled = !busy && availableGroups != null,
         onBack = onBack,
         onShowSheet = { sheet = it },
-        onRunToggle = { if (busy) onStop() else onStart(groupId) },
-        onApply = { command ->
-            ranked.singleOrNull { it.candidate.arguments == command && it.successfulSites > 0 }
-                ?.takeIf { editable }?.let(onApply)
-        },
-        onToggleSave = { command ->
-            if (presentation[command]?.saveEnabled == true && presentation[command]?.actionsAvailable == true) {
-                failedCommand = if (toggleSavedStrategy(saved, command)) null else command
-            }
-        },
-        resultPresentation = presentation,
+        onRunToggle = { if (busy) onStop() else group?.let { onStart(it.id) } },
+        onApply = rows.apply,
+        onToggleSave = rows.toggleSave,
+        resultPresentation = rows.presentation,
     )
     if (sheet == SheetTarget.DomainLists && availableGroups != null) {
         SharedStrategyDomainListsSheet(
             onDismiss = { sheet = null },
             labels = domainLabels(),
-            lists = availableGroups.map {
-                DomainList(it.id, it.name, it.domains, isActive = it.id in selectedGroups, isBuiltIn = true)
-            },
+            lists = selection.lists(availableGroups),
             enabled = !busy,
-            onToggle = { id ->
-                selectedGroups = if (id in selectedGroups) selectedGroups - id else selectedGroups + id
-                groupsPicked = true
-            },
+            onToggle = selection::toggle,
             onAdd = null,
             onDelete = null,
-            onReset = {
-                selectedGroups = DesktopByeDpiStrategyCatalog.defaultGroups
-                groupsPicked = true
-            },
+            onReset = selection::reset,
         )
     }
     if (sheet == SheetTarget.Saved) {
-        var actionFailed by remember { mutableStateOf(false) }
-        var editFailed by remember { mutableStateOf(false) }
-        val edit: (String?, String, String) -> Unit = { id, name, args ->
-            editFailed = !saved.edit(id, name, args)
-            if (!editFailed) {
-                actionFailed = false
-                failedCommand = null
-            }
-        }
+        val editor = remember { StrategyEditorState() }
         SharedSavedStrategiesSheet(
             onDismiss = { sheet = null },
             labels = savedLabels(),
@@ -126,17 +91,73 @@ internal fun DesktopByeDpiStrategyScreen(
             activeCommand = saved.activeArgs,
             editable = editable,
             editorLimits = StrategyEditorLimits(name = 80, command = 16_384),
-            onApply = { command ->
-                saved.entries.singleOrNull { it.args == command }?.let { actionFailed = !saved.apply(it.id) }
-            },
-            onDelete = { actionFailed = !saved.delete(it) },
-            onPin = { id, pin -> actionFailed = !saved.pin(id, pin) },
-            onEdit = edit,
-            onAddManual = { name, args -> edit(null, name, args) },
-            saveError = { failure.takeIf { editFailed } },
-            actionError = failure.takeIf { actionFailed },
+            onApply = { editor.apply(saved, it) },
+            onDelete = { editor.actionFailed = !saved.delete(it) },
+            onPin = { id, pin -> editor.actionFailed = !saved.pin(id, pin) },
+            onEdit = { id, name, args -> editor.edited(saved.edit(id, name, args), rows.clearError) },
+            onAddManual = { name, args -> editor.edited(saved.edit(null, name, args), rows.clearError) },
+            saveError = { failure.takeIf { editor.editFailed } },
+            actionError = failure.takeIf { editor.actionFailed },
         )
     }
+}
+
+private class StrategyEditorState {
+    var actionFailed by mutableStateOf(false)
+    var editFailed by mutableStateOf(false)
+        private set
+
+    fun apply(saved: DesktopSavedByeDpiPanel, command: String) {
+        saved.entries.singleOrNull { it.args == command }?.let { actionFailed = !saved.apply(it.id) }
+    }
+
+    fun edited(success: Boolean, clearError: () -> Unit) {
+        editFailed = !success
+        if (success) {
+            actionFailed = false
+            clearError()
+        }
+    }
+}
+
+private class StrategyRows(
+    val results: List<StrategyResult>,
+    val presentation: Map<String, StrategyResultPresentation>,
+    val apply: (String) -> Unit,
+    val toggleSave: (String) -> Unit,
+    val clearError: () -> Unit,
+)
+
+@Composable
+private fun strategyRows(
+    measured: List<DesktopByeDpiStrategyResult>,
+    editable: Boolean,
+    failure: String,
+    saved: DesktopSavedByeDpiPanel,
+    onApply: (DesktopByeDpiStrategyResult) -> Unit,
+): StrategyRows {
+    var failedCommand by remember { mutableStateOf<String?>(null) }
+    val ranked = remember(measured) { measured.sortedWith(desktopByeDpiStrategyRank) }
+    val unsupported = desktopString("desktop_bye_strategy_unsupported")
+    val startFailed = desktopString("desktop_bye_strategy_start_failed")
+    val results = remember(ranked, unsupported, startFailed) { strategyResults(ranked, unsupported, startFailed) }
+    val presentation = remember(ranked, editable, failedCommand, failure) {
+        strategyPresentation(ranked, editable, failedCommand, failure)
+    }
+    return StrategyRows(
+        results, presentation,
+        apply = { command ->
+            ranked.singleOrNull { it.candidate.arguments == command && it.successfulSites > 0 }
+                ?.takeIf { editable }?.let(onApply)
+        },
+        toggleSave = { command ->
+            val row = presentation[command]
+            if (row != null && row.saveEnabled && row.actionsAvailable) {
+                failedCommand = if (toggleSavedStrategy(saved, command)) null else command
+            }
+        },
+        clearError = { failedCommand = null },
+    )
 }
 
 private fun savedStrategies(saved: DesktopSavedByeDpiPanel): List<SavedStrategy> = saved.entries.map {
@@ -184,13 +205,48 @@ private fun strategyPresentation(
     )
 }
 
-private fun historicalSelection(
+@Composable
+private fun rememberStrategySelection(
     groupId: String?,
-    groupsPicked: Boolean,
     availableGroups: List<DesktopByeDpiProbeDomainList>?,
-): Set<String>? {
-    if (groupsPicked || groupId == null || availableGroups == null) return null
-    return DesktopByeDpiStrategyCatalog.selectedGroup(groupId, availableGroups)?.id?.split("+")?.toSet()
+): StrategyGroupSelection {
+    val selection = remember { StrategyGroupSelection() }
+    LaunchedEffect(groupId, availableGroups) {
+        if (groupId != null && availableGroups != null) selection.restore(groupId, availableGroups)
+    }
+    return selection
+}
+
+private class StrategyGroupSelection {
+    var selected by mutableStateOf(DesktopByeDpiStrategyCatalog.defaultGroups)
+        private set
+    private var picked = false
+
+    fun restore(id: String, groups: List<DesktopByeDpiProbeDomainList>) {
+        if (!picked && DesktopByeDpiStrategyCatalog.selectedGroup(id, groups) != null) {
+            selected = id.split("+").toSet()
+        }
+    }
+
+    fun group(groups: List<DesktopByeDpiProbeDomainList>?): DesktopByeDpiProbeDomainList? {
+        if (groups == null) return null
+        val id = DesktopByeDpiStrategyCatalog.selectionId(selected, groups)
+        return DesktopByeDpiStrategyCatalog.selectedGroup(id, groups)
+    }
+
+    fun lists(groups: List<DesktopByeDpiProbeDomainList>) = groups.map {
+        DomainList(it.id, it.name, it.domains, isActive = it.id in selected, isBuiltIn = true)
+    }
+
+    fun toggle(id: String) {
+        selected = if (id in selected) selected - id else selected + id
+        picked = true
+    }
+
+    fun reset() {
+        selected = DesktopByeDpiStrategyCatalog.defaultGroups
+        picked = true
+    }
 }
 
 @Composable
@@ -202,18 +258,7 @@ private fun strategySummary(
     canStart: Boolean,
 ): String {
     val lines = mutableListOf<String>()
-    val showSelection = state.running
-    if (assetsAvailable && showSelection) {
-        lines += DesktopByeDpiStrategyCatalog.choices.firstOrNull { selected == setOf(it.first) }?.second
-            ?: "${desktopString("domain_lists_title")} (${selected.size})"
-    }
-    when {
-        group != null && showSelection -> desktopString("domain_list_sites_count", group.domains.size)
-        !assetsAvailable -> desktopString("desktop_bye_strategy_assets_missing")
-        selected.isEmpty() -> desktopString("strategy_test_no_sites")
-        group == null -> desktopString("desktop_bye_strategy_site_limit", DesktopByeDpiStrategyScan.MAX_HOSTS)
-        else -> ""
-    }.takeIf { it.isNotEmpty() }?.let { lines += it }
+    lines += selectionSummary(selected, group, assetsAvailable, state.running)
     if (!state.running && !state.cleanupPending && !canStart) lines += desktopString("strategy_test_vpn_running_error")
     if (state.running && state.total > 0) {
         lines += "${state.groupName.orEmpty()} · ${state.results.size} / ${state.total}"
@@ -229,6 +274,27 @@ private fun strategySummary(
     if (state.cleanupPending) lines += desktopString("desktop_bye_strategy_cleanup")
     state.error?.let { lines += it }
     return lines.joinToString("\n")
+}
+
+@Composable
+private fun selectionSummary(
+    selected: Set<String>,
+    group: DesktopByeDpiProbeDomainList?,
+    assetsAvailable: Boolean,
+    running: Boolean,
+): List<String> {
+    if (!assetsAvailable) return listOf(desktopString("desktop_bye_strategy_assets_missing"))
+    val title = if (running) {
+        DesktopByeDpiStrategyCatalog.choices.firstOrNull { selected == setOf(it.first) }?.second
+            ?: "${desktopString("domain_lists_title")} (${selected.size})"
+    } else null
+    val detail = when {
+        group != null && running -> desktopString("domain_list_sites_count", group.domains.size)
+        selected.isEmpty() -> desktopString("strategy_test_no_sites")
+        group == null -> desktopString("desktop_bye_strategy_site_limit", DesktopByeDpiStrategyScan.MAX_HOSTS)
+        else -> null
+    }
+    return listOfNotNull(title, detail)
 }
 
 @Composable
