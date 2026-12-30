@@ -56,7 +56,6 @@ abstract class ByeDpiEngineFixture {
         proxyRunning.countDown()
         unmockkObject(ByeDpiProxy.Companion)
     }
-
 }
 
 class ByeDpiEngineTest : ByeDpiEngineFixture() {
@@ -164,7 +163,6 @@ class ByeDpiEngineTest : ByeDpiEngineFixture() {
 
         assertIs<StartResult.Failure>(result)
     }
-
 }
 
 class ByeDpiProbeTest : ByeDpiEngineFixture() {
@@ -229,7 +227,6 @@ class ByeDpiProbeTest : ByeDpiEngineFixture() {
         assertIs<ProbeResult.Failure>(result)
         assertEquals("движок не запущен", result.reason)
     }
-
 }
 
 class ByeDpiHostArgumentsTest : ByeDpiEngineFixture() {
@@ -337,7 +334,6 @@ class ByeDpiHostArgumentsTest : ByeDpiEngineFixture() {
             )
         }
     }
-
 }
 
 class ByeDpiLifecycleTest : ByeDpiEngineFixture() {

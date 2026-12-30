@@ -143,5 +143,4 @@ class WarpEngineSettingsEditTest : WarpEngineSettingsTestFixtures() {
         advanceUntilIdle()
         assertEquals(WarpConfig.DEFAULT_DNS, store.lastUpdateCall?.third?.dnsServers)
     }
-
 }

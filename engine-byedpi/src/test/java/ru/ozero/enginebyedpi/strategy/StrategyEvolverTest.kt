@@ -16,7 +16,6 @@ abstract class StrategyEvolverFixture {
         pool = GenePool(listOf("-a -b -c -d", "-e -f -g -h", "-i -j -k -l"))
         evolver = StrategyEvolver(pool)
     }
-
 }
 
 class StrategyEvolverTest : StrategyEvolverFixture() {
@@ -183,7 +182,6 @@ class StrategyEvolverTest : StrategyEvolverFixture() {
         }
         assertTrue(hasInterleaved, "crossover should use uniform or two-point operator at least once in 100 runs")
     }
-
 }
 
 class StrategyMutationTest : StrategyEvolverFixture() {
@@ -322,7 +320,6 @@ class StrategyMutationTest : StrategyEvolverFixture() {
         assertTrue(results.any { it.size == chromosome.size })
         assertTrue(results.all { it.isNotEmpty() })
     }
-
 }
 
 class StrategySelectionTest : StrategyEvolverFixture() {
@@ -415,7 +412,6 @@ class StrategySelectionTest : StrategyEvolverFixture() {
         assertEquals(1, picked.size)
         assertTrue(picked.first().isNotEmpty())
     }
-
 }
 
 class StrategyGeneOperationsTest : StrategyEvolverFixture() {

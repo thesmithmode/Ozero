@@ -16,7 +16,6 @@ abstract class EvolutionEngineFixture {
         "-K -r1+s -An",
         "-K -s1 -q1",
     )
-
 }
 
 class EvolutionEngineTest : EvolutionEngineFixture() {
@@ -401,7 +400,6 @@ class EvolutionEngineTest : EvolutionEngineFixture() {
         makeEngine(slowProbe).evolve(seedStrategies = seeds, onGeneration = { slowFitness = it.bestFitness })
         assertTrue(fastFitness > slowFitness, "fast probe fitness=$fastFitness should exceed slow=$slowFitness")
     }
-
 }
 
 class EvolutionFitnessScoringTest : EvolutionEngineFixture() {
@@ -549,7 +547,6 @@ class EvolutionFitnessScoringTest : EvolutionEngineFixture() {
         assertEquals(0.0, engine.computeFitness(0.0, 50.0))
         assertEquals(0.0, engine.computeFitness(0.0, 0.0))
     }
-
 }
 
 class EvolutionPopulationTest : EvolutionEngineFixture() {

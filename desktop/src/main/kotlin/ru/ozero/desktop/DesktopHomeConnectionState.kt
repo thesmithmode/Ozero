@@ -109,7 +109,8 @@ internal fun desktopHomeBackdropState(
     return when {
         warp.state == DesktopWarpConnection.State.VERIFIED && !proxy.isStoppingPolicyFor("WARP") ->
             OzeroDesktopBackdropState.Connected
-        proxy.state == DesktopVpnController.State.VERIFIED && !proxy.disconnecting -> OzeroDesktopBackdropState.Connected
+        proxy.state == DesktopVpnController.State.VERIFIED && !proxy.disconnecting ->
+            OzeroDesktopBackdropState.Connected
         singbox.showsVerifiedOnHome(proxy) -> OzeroDesktopBackdropState.Connected
         proxy.disconnecting || proxy.state == DesktopVpnController.State.STOPPING || singbox.disconnecting ->
             OzeroDesktopBackdropState.Off

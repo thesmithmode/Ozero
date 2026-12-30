@@ -47,7 +47,9 @@ private fun sharedRoute(path: String, host: String, target: String): RequiredRou
 private fun homeAndEngineRoutes(): List<RequiredRoute> = listOf(
     androidRoute("servers/ServersScreen.kt", "ServersScreenContent", "ru.ozero.app.ui.servers.SharedServersScreen"),
     desktopRoute("settings/DesktopServersAdapter.kt", "DesktopServers", "ru.ozero.app.ui.servers.SharedServersScreen"),
-    androidRoute("settings/SettingsScreen.kt", "SettingsScreenContent", "ru.ozero.app.ui.settings.SettingsScreenRenderer"),
+    androidRoute(
+        "settings/SettingsScreen.kt", "SettingsScreenContent", "ru.ozero.app.ui.settings.SettingsScreenRenderer",
+    ),
     desktopRoute("DesktopSettingsPage.kt", "SettingsPage", "ru.ozero.app.ui.settings.SettingsScreenRenderer"),
     sharedRoute(
         "settings/SettingsScreenFrame.kt", "SettingsScreenRenderer",
@@ -67,7 +69,9 @@ private fun homeAndEngineRoutes(): List<RequiredRoute> = listOf(
     ),
     androidRoute("MainScreen.kt", "IpInfoCard", "ru.ozero.app.ui.components.HomeIpCard"),
     androidRoute("settings/engines/GfVpnSettingsScreen.kt", "GfVpnSettingsScreen", ENGINES_UI + "gfVpnMainScreen"),
-    desktopRoute("settings/DesktopGfVpnSettingsScreen.kt", "DesktopGfVpnSettingsScreen", ENGINES_UI + "gfVpnMainScreen"),
+    desktopRoute(
+        "settings/DesktopGfVpnSettingsScreen.kt", "DesktopGfVpnSettingsScreen", ENGINES_UI + "gfVpnMainScreen",
+    ),
     androidRoute(
         "settings/engines/singbox/SingboxEngineSettingsScreen.kt",
         "SingboxEngineSettingsScreen",
@@ -126,7 +130,9 @@ private fun settingsDestinationRoutes(): List<RequiredRoute> = listOf(
     sharedRoute("onboarding/OnboardingPages.kt", "OnboardingBackup", "ru.ozero.app.ui.backup.SharedBackupScreen"),
     androidRoute("backup/BackupScreen.kt", "BackupScreen", "ru.ozero.app.ui.backup.SharedBackupScreen"),
     desktopRoute("DesktopBackupScreen.kt", "DesktopBackupScreen", "ru.ozero.app.ui.backup.SharedBackupScreen"),
-    androidRoute("settings/LanguageScreen.kt", "LanguageScreenContent", "ru.ozero.app.ui.settings.SharedLanguageScreen"),
+    androidRoute(
+        "settings/LanguageScreen.kt", "LanguageScreenContent", "ru.ozero.app.ui.settings.SharedLanguageScreen",
+    ),
     desktopRoute(
         "settings/DesktopLanguageScreen.kt",
         "DesktopLanguageScreen",

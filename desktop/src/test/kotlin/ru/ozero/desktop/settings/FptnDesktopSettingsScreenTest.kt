@@ -84,7 +84,9 @@ class FptnDesktopSettingsScreenTest {
         onNodeWithTag("fptn_token_edit").assertIsNotEnabled()
         onNodeWithText("Отключить FPTN").assertDoesNotExist()
         runOnIdle {
-            assertEquals(listOf("save-token", "select:Primary server", "save-sni", "reset-sni"), scenario.events.toList())
+            assertEquals(
+                listOf("save-token", "select:Primary server", "save-sni", "reset-sni"), scenario.events.toList(),
+            )
         }
         scenario.operationPending = true
         waitForIdle()

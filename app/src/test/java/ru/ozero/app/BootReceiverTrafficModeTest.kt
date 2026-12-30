@@ -355,7 +355,10 @@ class BootReceiverTrafficModeTest {
     }
 
     private companion object {
-        fun scenarios(): List<Scenario> = bootDispatchScenarios() + vpnPermissionScenarios() + legacyTrafficModeScenarios()
+        fun scenarios(): List<Scenario> =
+            bootDispatchScenarios() +
+                vpnPermissionScenarios() +
+                legacyTrafficModeScenarios()
 
         private fun bootDispatchScenarios(): List<Scenario> = listOf(
             Scenario(

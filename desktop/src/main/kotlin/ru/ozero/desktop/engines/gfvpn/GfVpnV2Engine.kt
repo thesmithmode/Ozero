@@ -143,15 +143,7 @@ class GfVpnV2Engine(
             attempt++
             lifecycle("attempt=$attempt runtime=${node.protocol.runtime.name.lowercase(Locale.ROOT)}")
             try {
-                val session = startNode(node, runtimeNode, deadline)
-                try {
-                    remainingMillis(deadline)
-                    round.succeeded(node, runtimeNode)
-                    return session
-                } catch (failure: Throwable) {
-                    cleanupFailedStart()
-                    throw failure
-                }
+                return startCandidate(node, runtimeNode, round, deadline)
             } catch (exit: GfVpnRuntimeExit) {
                 lifecycle("runtime exited during startup")
                 remainingMillis(deadline)
@@ -176,6 +168,23 @@ class GfVpnV2Engine(
         throw IllegalStateException(
             "Не удалось подключиться к серверу gfVPN: " + safeStartReason(lastFailure),
         )
+    }
+
+    private fun startCandidate(
+        node: GfVpnNode,
+        runtimeNode: GfVpnNode,
+        round: GfVpnAttemptHistory.Round,
+        deadline: Long,
+    ): ProxyEngineSession {
+        val session = startNode(node, runtimeNode, deadline)
+        try {
+            remainingMillis(deadline)
+            round.succeeded(node, runtimeNode)
+            return session
+        } catch (failure: Throwable) {
+            cleanupFailedStart()
+            throw failure
+        }
     }
 
     private fun safeStartReason(failure: Exception?): String {

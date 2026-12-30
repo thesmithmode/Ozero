@@ -507,5 +507,4 @@ class InstalledLinuxVpnHandoverSmokeTest {
         assertFalse(ports.active)
         assertEquals(null, ports.owner)
     }
-
 }

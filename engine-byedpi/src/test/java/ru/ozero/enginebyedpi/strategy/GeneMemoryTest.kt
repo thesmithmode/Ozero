@@ -41,7 +41,6 @@ abstract class GeneMemoryFixture {
         val mean = values.average()
         return values.sumOf { (it - mean) * (it - mean) } / samples
     }
-
 }
 
 class GeneMemoryTest : GeneMemoryFixture() {
@@ -164,7 +163,6 @@ class GeneMemoryTest : GeneMemoryFixture() {
             assertTrue(s.isFinite() && s > 0.0, "sample for -t$idx must be finite positive after concurrent record: $s")
         }
     }
-
 }
 
 class GeneMemoryPersistenceTest : GeneMemoryFixture() {
@@ -295,7 +293,6 @@ class GeneMemoryPersistenceTest : GeneMemoryFixture() {
 
         assertFalse(mem.hasData())
     }
-
 }
 
 class GeneMemoryPosteriorTest : GeneMemoryFixture() {
@@ -330,7 +327,6 @@ class GeneMemoryPosteriorTest : GeneMemoryFixture() {
             "concentrated posterior must have small variance, got $variance",
         )
     }
-
 }
 
 class GeneMemoryThresholdTest : GeneMemoryFixture() {
@@ -359,5 +355,4 @@ class GeneMemoryThresholdTest : GeneMemoryFixture() {
         assertFalse(source.contains("EXPLORE_WEIGHT"), "UCB exploration weight constant must be removed")
         assertFalse(source.contains("SCORE_UNEXPLORED"), "UCB unexplored-score constant must be removed")
     }
-
 }

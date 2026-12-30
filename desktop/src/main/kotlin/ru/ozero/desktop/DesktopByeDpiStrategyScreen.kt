@@ -287,7 +287,9 @@ private fun selectionSummary(
     val title = if (running) {
         DesktopByeDpiStrategyCatalog.choices.firstOrNull { selected == setOf(it.first) }?.second
             ?: "${desktopString("domain_lists_title")} (${selected.size})"
-    } else null
+    } else {
+        null
+    }
     val detail = when {
         group != null && running -> desktopString("domain_list_sites_count", group.domains.size)
         selected.isEmpty() -> desktopString("strategy_test_no_sites")

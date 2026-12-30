@@ -183,7 +183,9 @@ internal class WarpRoutedSocksTcpTest {
             { true },
             destinationAllowed = { true },
             warpTargetSocketConnector = WarpTargetSocketConnector { target, _ ->
-                if (target.address != InetAddress.getByName(WARP_SOCKS_TEST_TELEGRAM_ENDPOINT) || target.port != WARP_SOCKS_TEST_TELEGRAM_WSS_PORT) {
+                if (target.address != InetAddress.getByName(WARP_SOCKS_TEST_TELEGRAM_ENDPOINT) ||
+                    target.port != WARP_SOCKS_TEST_TELEGRAM_WSS_PORT
+                ) {
                     throw IOException("Only exact Telegram TCP/443 targets can receive a WARP flow lease")
                 }
                 flowOpens.incrementAndGet()

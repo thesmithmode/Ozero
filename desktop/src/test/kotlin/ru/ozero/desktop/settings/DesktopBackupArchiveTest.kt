@@ -1291,10 +1291,3 @@ private val WARP_CONFIG = """
             Endpoint = 198.51.100.1:2408
             PersistentKeepalive = 25
         """
-private const val SINGBOX_JSON = """
-            {
-              "inbounds": [{"type": "socks", "listen": "127.0.0.1", "listen_port": 1080}],
-              "outbounds": [{"type": "vless", "server": "proxy.example.com", "server_port": 443,
-                "uuid": "$SINGBOX_UUID"}]
-            }
-        """

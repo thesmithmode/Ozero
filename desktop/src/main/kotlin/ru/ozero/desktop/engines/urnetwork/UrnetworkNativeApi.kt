@@ -16,7 +16,10 @@ import ru.ozero.desktop.settings.DesktopExecutableWorkspace
 
 // JNA entry points mirror the pinned C symbols; snake_case names are part of that ABI.
 @Suppress("ktlint:standard:function-naming", "FunctionNaming")
-internal interface UrnetworkNativeApi : Library, UrnetworkNativeBootstrapApi, UrnetworkNativeTunnelApi,
+internal interface UrnetworkNativeApi :
+    Library,
+    UrnetworkNativeBootstrapApi,
+    UrnetworkNativeTunnelApi,
     UrnetworkNativeServiceApi {
     fun urnet_abi_version(): Int
     fun urnet_version(): Pointer?

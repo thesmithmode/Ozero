@@ -144,7 +144,9 @@ class DesktopWarpConnectionStartupAttemptTest {
                 DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
                 attempt.get(2, TimeUnit.SECONDS),
             )
-            awaitStartupAttemptSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
+            awaitStartupAttemptSnapshot(connection) {
+                !it.operationPending && it.state == DesktopWarpConnection.State.FAILED
+            }
             assertEquals("startup failed", connection.snapshot().diagnosticFailure?.message)
             assertFalse(connection.snapshot().sessionPresent)
             assertTrue(connection.stopAndClose())
@@ -167,11 +169,15 @@ class DesktopWarpConnectionStartupAttemptTest {
             DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
             connection.connect(startupAttemptProfile(), "Primary").get(2, TimeUnit.SECONDS),
         )
-        awaitStartupAttemptSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
+        awaitStartupAttemptSnapshot(connection) {
+            !it.operationPending && it.state == DesktopWarpConnection.State.FAILED
+        }
 
         try {
             connection.disconnect()
-            awaitStartupAttemptSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED }
+            awaitStartupAttemptSnapshot(connection) {
+                !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED
+            }
             assertFalse(connection.snapshot().sessionPresent)
             assertTrue(connection.stopAndClose())
             assertEquals(connection.snapshot(), connection.observedState.value.snapshot)
@@ -200,7 +206,9 @@ class DesktopWarpConnectionStartupAttemptTest {
                 DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
                 connection.connect(startupAttemptProfile(), "Primary").get(2, TimeUnit.SECONDS),
             )
-            awaitStartupAttemptSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
+            awaitStartupAttemptSnapshot(connection) {
+                !it.operationPending && it.state == DesktopWarpConnection.State.FAILED
+            }
             assertFalse(connection.snapshot().sessionPresent)
 
             assertEquals(
@@ -229,7 +237,9 @@ class DesktopWarpConnectionStartupAttemptTest {
                 DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
                 connection.connect(startupAttemptProfile(), "Primary").get(2, TimeUnit.SECONDS),
             )
-            awaitStartupAttemptSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
+            awaitStartupAttemptSnapshot(connection) {
+                !it.operationPending && it.state == DesktopWarpConnection.State.FAILED
+            }
             assertFalse(connection.snapshot().sessionPresent)
 
             connection.clearRecoverableFailure()
@@ -261,7 +271,9 @@ class DesktopWarpConnectionStartupAttemptTest {
                 DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending,
                 connection.connect(startupAttemptProfile(), "Primary").get(2, TimeUnit.SECONDS),
             )
-            awaitStartupAttemptSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
+            awaitStartupAttemptSnapshot(connection) {
+                !it.operationPending && it.state == DesktopWarpConnection.State.FAILED
+            }
             assertTrue(connection.snapshot().sessionPresent)
 
             connection.clearRecoverableFailure()
@@ -395,7 +407,9 @@ class DesktopWarpConnectionStartupAttemptTest {
             assertFalse(pending.errorMessage.orEmpty().contains("private cancellation cleanup detail"))
 
             connection.disconnect()
-            awaitStartupAttemptSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED }
+            awaitStartupAttemptSnapshot(connection) {
+                !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED
+            }
             assertEquals(2, closeAttempts.get())
             assertFalse(connection.snapshot().sessionPresent)
         } finally {
@@ -530,9 +544,13 @@ class DesktopWarpConnectionStartupAttemptTest {
                 DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending,
                 attempt.get(2, TimeUnit.SECONDS),
             )
-            awaitStartupAttemptSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
+            awaitStartupAttemptSnapshot(connection) {
+                !it.operationPending && it.state == DesktopWarpConnection.State.FAILED
+            }
             connection.disconnect()
-            awaitStartupAttemptSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED }
+            awaitStartupAttemptSnapshot(connection) {
+                !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED
+            }
 
             assertEquals(1, lease.closeCount.get())
             assertEquals(

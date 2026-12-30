@@ -567,5 +567,4 @@ class InstalledLinuxVpnLifecycleValidationMatrixTest {
             return helperExit
         }
     }
-
 }

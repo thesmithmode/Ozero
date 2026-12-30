@@ -36,7 +36,10 @@ internal object WarpStartupRoutingScenarios {
         )
         val verified = LinuxPolicyProbeResult.Verified(DesktopIpInfo("8.8.8.8", null, null, null))
         try {
-            assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, connection.connect(startupAttemptProfile(), "one").get())
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(startupAttemptProfile(), "one").get(),
+            )
             val first = checkNotNull(connection.windowsProbeLease())
             assertEquals(listOf("1.1.1.1", "2606:4700:4700::1111"), first.dnsServers)
             assertTrue(
@@ -44,15 +47,22 @@ internal object WarpStartupRoutingScenarios {
             )
             assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
             connection.disconnect()
-            awaitStartupAttemptSnapshot(connection) { it.state == DesktopWarpConnection.State.STOPPED && !it.operationPending }
-            assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, connection.connect(startupAttemptProfile(), "two").get())
+            awaitStartupAttemptSnapshot(connection) {
+                it.state == DesktopWarpConnection.State.STOPPED && !it.operationPending
+            }
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(startupAttemptProfile(), "two").get(),
+            )
             val second = checkNotNull(connection.windowsProbeLease())
             assertFalse(connection.completeWindowsProbe(first.generation, verified))
             assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
             assertTrue(connection.completeWindowsProbe(second.generation, verified))
             assertEquals(DesktopWarpConnection.State.VERIFIED, connection.snapshot().state)
             connection.disconnect()
-            awaitStartupAttemptSnapshot(connection) { it.state == DesktopWarpConnection.State.STOPPED && !it.operationPending }
+            awaitStartupAttemptSnapshot(connection) {
+                it.state == DesktopWarpConnection.State.STOPPED && !it.operationPending
+            }
             assertFalse(connection.withCurrentWindowsVerifiedProbe(second.generation) { error("stale proof") })
             assertFalse(connection.completeWindowsProbe(second.generation, verified))
         } finally {
@@ -81,7 +91,9 @@ internal object WarpStartupRoutingScenarios {
     }
 
     fun verifyEgressRouteOwnership() {
-        val plan = DesktopWarpRoutePlanFactory.create(startupAttemptProfile().config, linux = true, egressOnly = true).routePlan
+        val plan = DesktopWarpRoutePlanFactory.create(
+            startupAttemptProfile().config, linux = true, egressOnly = true,
+        ).routePlan
 
         assertTrue(plan.egressOnly)
         assertTrue(plan.tunnelRoutes.isEmpty())
@@ -167,7 +179,8 @@ internal object WarpStartupRoutingScenarios {
 
             assertEquals(
                 DesktopWarpConnection.StartupAttemptResult.Active,
-                connection.connectEgressOnly(startupAttemptProfile(), "Primary", consentHandover = true).get(2, TimeUnit.SECONDS),
+                connection.connectEgressOnly(startupAttemptProfile(), "Primary", consentHandover = true)
+                    .get(2, TimeUnit.SECONDS),
             )
             connection.closeEgressSession()
 
