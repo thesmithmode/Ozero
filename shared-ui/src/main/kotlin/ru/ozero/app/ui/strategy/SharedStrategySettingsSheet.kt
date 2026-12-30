@@ -123,7 +123,7 @@ fun SharedStrategySettingsSheet(
                 settings = settings, onSettingsChange = onSettingsChange, enabled = enabled, labels = labels,
             )
         }
-        Button(
+        StrategySettingsSaveButton(
             onClick = {
                 val requests = requestsPerDomainDraft.toIntOrNull()?.coerceIn(1, 20)
                 val concurrent = concurrentLimitDraft.toIntOrNull()?.coerceIn(1, 50)
@@ -146,10 +146,19 @@ fun SharedStrategySettingsSheet(
                 }
             },
             enabled = enabled,
-            modifier = Modifier.fillMaxWidth().testTag("settings_save_btn"),
-        ) {
-            Text(labels.save)
-        }
+            label = labels.save,
+        )
+    }
+}
+
+@Composable
+private fun StrategySettingsSaveButton(onClick: () -> Unit, enabled: Boolean, label: String) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().testTag("settings_save_btn"),
+    ) {
+        Text(label)
     }
 }
 
