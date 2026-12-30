@@ -1,6 +1,7 @@
 package ru.ozero.app.ui.settings.engines.singbox
 
 import android.app.Application
+import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -26,6 +27,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import androidx.core.view.drawToBitmap
 import androidx.test.espresso.AppNotIdleException
 import io.mockk.every
 import io.mockk.mockk
@@ -34,10 +36,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
@@ -117,8 +121,10 @@ class SingboxImportComparisonScreenshotTest {
         saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "subscription-empty-dialog")
         compose.onNodeWithTag("singbox_add_group_name").performTextInput("Fixture")
         compose.mainClock.advanceTimeByFrame()
+        finishDialogLayout("Subscription name")
         compose.onNodeWithTag("singbox_add_group_url").performTextInput("https://example.org/sub")
         compose.mainClock.advanceTimeByFrame()
+        finishDialogLayout("Subscription URL")
         compose.onNodeWithTag("singbox_add_group_name")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("Fixture")))
         compose.onNodeWithTag("singbox_add_group_url")
@@ -220,11 +226,30 @@ class SingboxImportComparisonScreenshotTest {
     @OptIn(ExperimentalComposeUiApi::class)
     private fun finishDialogLayout(label: String) {
         compose.runOnUiThread {
+            shadowOf(Looper.getMainLooper()).idle()
             val dialog = requireNotNull(ShadowDialog.getLatestDialog())
-            val root = requireNotNull(findComposeRoot(requireNotNull(dialog.window).decorView))
+            val window = requireNotNull(dialog.window)
+            val decor = window.decorView
+            val root = requireNotNull(findComposeRoot(decor))
+            assertTrue("$label dialog must be showing", dialog.isShowing && root.view.isAttachedToWindow)
+            val viewport = compose.activity.window.decorView
+            root.view.requestLayout()
+            decor.measure(
+                dialogMeasureSpec(viewport.width, window.attributes.width),
+                dialogMeasureSpec(viewport.height, window.attributes.height),
+            )
+            decor.layout(decor.left, decor.top, decor.left + decor.measuredWidth, decor.top + decor.measuredHeight)
             root.measureAndLayoutForTest()
+            assertTrue("$label dialog must have content bounds", root.view.width > 0 && root.view.height > 0)
+            decor.drawToBitmap().recycle()
+            if (root.hasPendingMeasureOrLayout) root.measureAndLayoutForTest()
             assertFalse("$label dialog must finish layout before semantics assertions", root.hasPendingMeasureOrLayout)
         }
+    }
+
+    private fun dialogMeasureSpec(available: Int, dimension: Int): Int {
+        val parentSpec = View.MeasureSpec.makeMeasureSpec(available, View.MeasureSpec.EXACTLY)
+        return ViewGroup.getChildMeasureSpec(parentSpec, 0, dimension)
     }
 
     private fun findComposeRoot(view: View): ViewRootForTest? {
