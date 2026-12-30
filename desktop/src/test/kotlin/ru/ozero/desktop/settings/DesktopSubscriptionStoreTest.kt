@@ -40,10 +40,13 @@ class DesktopSubscriptionStoreTest {
         val store = DesktopSubscriptionStore(path, DesktopProtectedStoreCodec(null))
         val preset = DesktopSingboxPresets.groups.first()
         val hash = requireNotNull(ru.ozero.singboxfmt.BuiltinSubscriptionPolicy.key(preset.url, listOf(preset.url)))
-        val original = JSONObject().put("version", 1).put("groups", JSONArray()).put("presetKeys", JSONArray(listOf(hash)))
+        val original = JSONObject().put("version", 1).put("groups", JSONArray())
+            .put("presetKeys", JSONArray(listOf(hash)))
         store.restore(original.toString().toByteArray())
         assertEquals(setOf("builtin:${preset.provider}:${preset.id}"), store.loadPresetKeys())
-        assertEquals(setOf("builtin:${preset.provider}:${preset.id}"), decodePresetKeys(JSONObject(Files.readString(path))))
+        assertEquals(
+            setOf("builtin:${preset.provider}:${preset.id}"), decodePresetKeys(JSONObject(Files.readString(path))),
+        )
         assertEquals(emptyList<DesktopSubscriptionGroup>(), store.load())
     }
 

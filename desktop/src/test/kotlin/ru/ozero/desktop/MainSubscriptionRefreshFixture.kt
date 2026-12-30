@@ -14,9 +14,10 @@ import org.junit.jupiter.api.BeforeEach
 import ru.ozero.desktop.settings.DesktopSubscriptionClient
 
 internal abstract class MainSubscriptionRefreshFixture : MainDesktopActionFixture() {
-    protected val source = cachedSource("Source")
-    protected val other = cachedSource("Other", 1)
+    protected val source = cachedSource("Source").let { it.copy(profiles = it.profiles.take(1), serverCount = 1) }
+    protected val other = cachedSource("Other", 1).let { it.copy(profiles = it.profiles.take(1), serverCount = 1) }
     protected val requests = CopyOnWriteArrayList<String>()
+    protected val requestCacheControls = CopyOnWriteArrayList<String>()
     protected val calls = CopyOnWriteArrayList<Call>()
     protected val insecureRequests = CopyOnWriteArrayList<String>()
     private lateinit var offline: DesktopSubscriptionClient
@@ -39,6 +40,7 @@ internal abstract class MainSubscriptionRefreshFixture : MainDesktopActionFixtur
         fun transport(insecure: Boolean) = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             requests += request.url.toString()
+            requestCacheControls += request.header("Cache-Control").orEmpty()
             if (insecure) insecureRequests += request.url.toString()
             val gate = releaseResponse
             calls += chain.call()

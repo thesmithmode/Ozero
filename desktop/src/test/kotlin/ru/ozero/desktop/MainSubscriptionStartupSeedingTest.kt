@@ -37,7 +37,10 @@ internal class MainSubscriptionPresetRestoreTest : MainDesktopActionFixture() {
                 val restored = subscriptionStore.load().last()
                 assertEquals("builtin:singbox:one", restored.builtinPresetKey)
                 val moved = preset.copy(url = current, previousUrls = listOf(old))
-                assertEquals(listOf(restored.copy(url = current)), DesktopSingboxPresets.seedMissing(listOf(restored), listOf(moved)))
+                assertEquals(
+                    listOf(restored.copy(url = current)),
+                    DesktopSingboxPresets.seedMissing(listOf(restored), listOf(moved)),
+                )
                 val manual = subscriptionStore.load().first().copy(url = old)
                 assertEquals(listOf(manual), DesktopSingboxPresets.seedMissing(listOf(manual), listOf(moved)))
             }

@@ -66,26 +66,34 @@ internal object ImportedXhttpXrayConfig {
             .getOrDefault(false)
         require(validKey) { "Invalid REALITY public key" }
         val shortId = bean.realityShortId
-        require(shortId.length <= 16 && shortId.length % 2 == 0 &&
-            shortId.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+        require(
+            shortId.length <= 16 && shortId.length % 2 == 0
+                && shortId.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' },
+        ) {
             "Invalid REALITY short ID"
         }
     }
 
     private fun validateTlsSettings(bean: VLESSBean) {
-        require(!bean.allowInsecure && bean.certificates.isEmpty() &&
-            bean.pinnedPeerCertificateChainSha256.isEmpty() && bean.pinnedPeerCertificatePublicKeySha256.isEmpty() &&
-            bean.pinnedPeerCertificateSha256.isEmpty() && !bean.echEnabled && bean.echConfig.isEmpty() &&
-            bean.mtlsCertificate.isEmpty() && bean.mtlsCertificatePrivateKey.isEmpty()) { "Unsupported TLS settings" }
-        require(!bean.realityDisableX25519Mlkem768 &&
-            (bean.security == "reality" || (bean.realityPublicKey.isEmpty() && bean.realityShortId.isEmpty()))) {
+        require(
+            !bean.allowInsecure && bean.certificates.isEmpty()
+                && bean.pinnedPeerCertificateChainSha256.isEmpty() && bean.pinnedPeerCertificatePublicKeySha256.isEmpty()
+                && bean.pinnedPeerCertificateSha256.isEmpty() && !bean.echEnabled && bean.echConfig.isEmpty()
+                && bean.mtlsCertificate.isEmpty() && bean.mtlsCertificatePrivateKey.isEmpty(),
+        ) { "Unsupported TLS settings" }
+        require(
+            !bean.realityDisableX25519Mlkem768
+                && (bean.security == "reality" || (bean.realityPublicKey.isEmpty() && bean.realityShortId.isEmpty())),
+        ) {
             "Unsupported REALITY settings"
         }
     }
 
     private fun validateOutboundSettings(bean: VLESSBean) {
-        require(!bean.mux && !bean.singMux && bean.packetEncoding in setOf("", "none") &&
-            !bean.wsUseBrowserForwarder && !bean.shUseBrowserForwarder && bean.maxEarlyData == 0 &&
-            bean.earlyDataHeaderName.isEmpty()) { "Unsupported outbound settings" }
+        require(
+            !bean.mux && !bean.singMux && bean.packetEncoding in setOf("", "none")
+                && !bean.wsUseBrowserForwarder && !bean.shUseBrowserForwarder && bean.maxEarlyData == 0
+                && bean.earlyDataHeaderName.isEmpty(),
+        ) { "Unsupported outbound settings" }
     }
 }

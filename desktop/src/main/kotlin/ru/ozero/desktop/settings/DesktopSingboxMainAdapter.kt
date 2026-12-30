@@ -135,7 +135,8 @@ internal class DesktopPendingGroupRefresh {
     fun take(expandedGroupId: String?, groups: List<DesktopSubscriptionGroup>, canRefresh: Boolean): String? {
         val id = pendingId ?: return null
         val group = groups.firstOrNull { it.id == id }
-        if (expandedGroupId != id || group == null || group.local || group.profiles.isNotEmpty()) {
+        val invalidGroup = group == null || group.local || group.profiles.isNotEmpty()
+        if (expandedGroupId != id || invalidGroup) {
             pendingId = null
             return null
         }

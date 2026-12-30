@@ -33,14 +33,24 @@ class DesktopSingboxPresetsTest {
             profiles = listOf(DesktopSubscriptionProfile("pinned", "Node", "{}")),
             builtinPresetKey = "builtin:singbox:one",
         )
-        assertEquals(listOf(original.copy(url = current)), DesktopSingboxPresets.seedMissing(listOf(original), listOf(preset)))
+        assertEquals(
+            listOf(original.copy(url = current)), DesktopSingboxPresets.seedMissing(listOf(original), listOf(preset)),
+        )
         val ambiguous = original.copy(builtinPresetKey = null)
         assertEquals(listOf(ambiguous), DesktopSingboxPresets.seedMissing(listOf(ambiguous), listOf(preset)))
         val occupied = DesktopSubscriptionGroup(id = "manual", name = "Same", url = current)
-        assertEquals(listOf(original, occupied), DesktopSingboxPresets.seedMissing(listOf(original, occupied), listOf(preset)))
+        assertEquals(
+            listOf(original, occupied), DesktopSingboxPresets.seedMissing(listOf(original, occupied), listOf(preset)),
+        )
         val conflicting = original.copy(id = "other")
-        assertEquals(listOf(original, conflicting), DesktopSingboxPresets.seedMissing(listOf(original, conflicting), listOf(preset)))
-        assertEquals("builtin:singbox:one", DesktopSingboxPresets.seedMissing(emptyList(), listOf(preset)).single().builtinPresetKey)
+        assertEquals(
+            listOf(original, conflicting),
+            DesktopSingboxPresets.seedMissing(listOf(original, conflicting), listOf(preset)),
+        )
+        assertEquals(
+            "builtin:singbox:one",
+            DesktopSingboxPresets.seedMissing(emptyList(), listOf(preset)).single().builtinPresetKey,
+        )
     }
 
     @Test
@@ -56,16 +66,25 @@ class DesktopSingboxPresetsTest {
         )
         assertEquals(listOf(active), DesktopSingboxPresets.seedMissing(listOf(active), presets))
         val oldHash = requireNotNull(BuiltinSubscriptionPolicy.key(old, listOf(old)))
-        assertEquals(emptyList<DesktopSubscriptionGroup>(), DesktopSingboxPresets.seedMissing(emptyList(), presets, setOf(oldHash)))
+        assertEquals(
+            emptyList<DesktopSubscriptionGroup>(),
+            DesktopSingboxPresets.seedMissing(emptyList(), presets, setOf(oldHash)),
+        )
     }
+
     @Test
     fun `legacy deleted marker and stable identity prevent automatic restoration`() {
         val preset = DesktopSingboxPresetGroup("same", "https://public.example/sub", "singbox", "one")
         val old = requireNotNull(BuiltinSubscriptionPolicy.key(preset.url, listOf(preset.url)))
         val manual = DesktopSubscriptionGroup(id = "manual", name = preset.name, url = "https://manual.example/sub")
         assertEquals(listOf(manual), DesktopSingboxPresets.seedMissing(listOf(manual), listOf(preset), setOf(old)))
-        assertEquals(listOf(manual), DesktopSingboxPresets.seedMissing(listOf(manual), listOf(preset), setOf("builtin:singbox:one")))
-        assertEquals(2, DesktopSingboxPresets.seedMissing(listOf(manual), listOf(preset), setOf("builtin:portal:one")).size)
+        assertEquals(
+            listOf(manual),
+            DesktopSingboxPresets.seedMissing(listOf(manual), listOf(preset), setOf("builtin:singbox:one")),
+        )
+        assertEquals(
+            2, DesktopSingboxPresets.seedMissing(listOf(manual), listOf(preset), setOf("builtin:portal:one")).size,
+        )
     }
 
     @Test
@@ -73,8 +92,11 @@ class DesktopSingboxPresetsTest {
         val presets = DesktopSingboxPresets.groups
         val hashes = presets.map { requireNotNull(BuiltinSubscriptionPolicy.key(it.url, listOf(it.url))) }.toSet()
         assertEquals(9, presets.size)
-        assertEquals(emptyList<DesktopSubscriptionGroup>(), DesktopSingboxPresets.seedMissing(emptyList(), presets, hashes))
+        assertEquals(
+            emptyList<DesktopSubscriptionGroup>(), DesktopSingboxPresets.seedMissing(emptyList(), presets, hashes),
+        )
     }
+
     @Test
     fun `catalog changes preserve old sources and cached profiles when adding a new preset`() {
         val old = DesktopSubscriptionGroup(

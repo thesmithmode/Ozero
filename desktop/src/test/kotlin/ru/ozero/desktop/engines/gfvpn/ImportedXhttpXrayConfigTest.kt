@@ -62,6 +62,7 @@ class ImportedXhttpXrayConfigTest {
         assertFalse(xhttp.getBoolean("xPaddingObfsMode"))
         assertFalse(xhttp.has("extra"))
     }
+
     @Test
     fun realityAndAliasPreserveParameters() {
         val bean = V2RayFmt.parseVLESS(

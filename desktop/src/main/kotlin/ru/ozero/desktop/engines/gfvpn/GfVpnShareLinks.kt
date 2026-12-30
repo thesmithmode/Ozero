@@ -35,7 +35,7 @@ object GfVpnShareLinks {
         val node = when (scheme) {
             "vmess" -> parseVmess(trimmed, forStorage)
             "vless" -> parseVless(UriParts.of(trimmed), forStorage)
-            "trojan" -> parseTrojan(UriParts.of(trimmed), forStorage)
+            "trojan" -> UriParts.of(trimmed).parseTrojan(forStorage)
             "hy2", "hysteria2" -> parseHysteria(UriParts.of(trimmed))
             else -> {
                 val uri = UriParts.of(trimmed)
@@ -66,12 +66,6 @@ object GfVpnShareLinks {
         require(encryption == "none") { "VLESS encryption поддерживается только «none»" }
         return streamNode(GfVpnProtocol.VLESS, uri, id, defaultSecurity = "none", forStorage = forStorage)
             .copy(encryption = encryption)
-    }
-
-    private fun parseTrojan(uri: UriParts, forStorage: Boolean): GfVpnNode {
-        val password = if (uri.password.isNotEmpty()) uri.user + ":" + uri.password else uri.user
-        require(password.isNotEmpty()) { "Пароль Trojan не указан" }
-        return streamNode(GfVpnProtocol.TROJAN, uri, password, defaultSecurity = "tls", forStorage = forStorage)
     }
 
     private fun streamNode(
@@ -250,6 +244,12 @@ object GfVpnShareLinks {
         val query: Map<String, String>,
         val name: String,
     ) {
+        fun parseTrojan(forStorage: Boolean): GfVpnNode {
+            val secret = if (password.isNotEmpty()) user + ":" + password else user
+            require(secret.isNotEmpty()) { "Пароль Trojan не указан" }
+            return streamNode(GfVpnProtocol.TROJAN, this, secret, defaultSecurity = "tls", forStorage = forStorage)
+        }
+
         companion object {
             fun of(link: String): UriParts {
                 val afterScheme = link.substringAfter("://")

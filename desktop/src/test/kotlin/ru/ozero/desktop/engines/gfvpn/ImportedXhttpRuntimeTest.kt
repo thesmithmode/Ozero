@@ -21,7 +21,10 @@ class ImportedXhttpRuntimeTest {
     @Test
     fun unsupportedBeanFailsBeforeStaging(@TempDir temp: Path) {
         var staging = 0
-        val engine = GfVpnV2Engine(binaries = { staging++; null }, workingRoot = temp)
+        val engine = GfVpnV2Engine(binaries = {
+            staging++
+            null
+        }, workingRoot = temp)
         val bean = V2RayFmt.parseVLESS(link).apply { flow = "xtls-rprx-vision" }
         assertThrows(IllegalArgumentException::class.java) { engine.startImported(bean) }
         assertEquals(0, staging)
@@ -60,7 +63,10 @@ class ImportedXhttpRuntimeTest {
     @Test
     fun missingAdmittedAddressDoesNotLaunch(@TempDir temp: Path) {
         var staging = 0
-        val engine = GfVpnV2Engine(binaries = { staging++; null }, workingRoot = temp, ipv4Hosts = emptyMap())
+        val engine = GfVpnV2Engine(binaries = {
+            staging++
+            null
+        }, workingRoot = temp, ipv4Hosts = emptyMap())
         assertThrows(IllegalArgumentException::class.java) { engine.startImported(V2RayFmt.parseVLESS(link)) }
         assertEquals(0, staging)
     }

@@ -600,7 +600,9 @@ internal const val DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX = "desktop-subscr
 internal class SubscriptionEditor {
     private var attempt = 0L
     fun nextAttempt(): Long = ++attempt
-    fun invalidateAttempt() { attempt++ }
+    fun invalidateAttempt() {
+        attempt++
+    }
     fun isCurrentAttempt(value: Long): Boolean = showDialog && attempt == value
     var name by mutableStateOf("")
     var url by mutableStateOf("")

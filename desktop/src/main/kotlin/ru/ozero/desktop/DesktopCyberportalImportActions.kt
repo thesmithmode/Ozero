@@ -11,7 +11,11 @@ import ru.ozero.enginescore.settings.CyberportalPack
 internal fun DesktopAppState.importCyberportalCatalog(
     isCurrent: () -> Boolean,
     completed: () -> Unit,
-    fetch: suspend () -> List<CyberportalPack> = { withContext(Dispatchers.IO) { DesktopCyberportalCatalog().fetch() } },
+    fetch: suspend () -> List<CyberportalPack> = {
+        withContext(Dispatchers.IO) {
+            DesktopCyberportalCatalog().fetch()
+        }
+    },
 ) {
     if (!canEditSubscriptionCatalog()) return
     addSubscriptionError = null
@@ -28,7 +32,10 @@ internal fun DesktopAppState.importCyberportalCatalog(
             val current = subscriptionGroups
             val groups = DesktopCyberportalCatalog().merge(current, packs, existingAtStart)
             runCatching { if (groups != current) subscriptionStore.save(groups) }
-                .onSuccess { subscriptionGroups = groups; completed() }
+                .onSuccess {
+                    subscriptionGroups = groups
+                    completed()
+                }
                 .onFailure { addSubscriptionErrorMessage.setResource("singbox_manual_links_error_storage") }
         }.onFailure { addSubscriptionErrorMessage.setResource("singbox_refresh_error_network") }
     }

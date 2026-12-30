@@ -23,6 +23,21 @@ import ru.ozero.desktop.settings.dueDesktopSubscriptions
 internal class MainSubscriptionRefreshActionsTest : MainSubscriptionRefreshFixture() {
 
     @Test
+    fun `a reduced subscription is confirmed with a no-cache request before it is saved`() {
+        with(desktop) {
+            val original = cachedSource("Reduced")
+            subscriptionGroups = listOf(original)
+            subscriptionStore.save(subscriptionGroups)
+            SwingUtilities.invokeAndWait { refreshSubscription(original.id, null) }
+            awaitUi { refreshingSubscriptionId == null }
+            assertEquals(listOf(original.url, original.url), requests.toList())
+            assertEquals(listOf("", "no-cache"), requestCacheControls.toList())
+            assertNull(subscriptionError)
+            assertEquals("Replacement", subscriptionStore.load().single().profiles.single().name)
+        }
+    }
+
+    @Test
     fun `single refresh error follows language and retains its safe type`() {
         with(desktop) {
             val failed = source.copy(url = "https://source.example/fail")
@@ -456,7 +471,7 @@ internal class MainSubscriptionRefreshActionsTest : MainSubscriptionRefreshFixtu
                 }
                 refreshingSubscriptionId = other.id
             }
-            awaitUi { subscriptionGroups.first().profiles.size == 1 }
+            awaitUi { subscriptionGroups.first().profiles.single().name == "Replacement" }
             assertEquals(other.id, refreshingSubscriptionId)
             assertEquals(listOf(source.url), requests.toList())
             assertEquals(other, subscriptionGroups.last())

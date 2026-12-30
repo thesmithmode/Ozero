@@ -3,7 +3,8 @@ package ru.ozero.desktop.engines.gfvpn
 import org.json.JSONObject
 import ru.ozero.enginescore.XhttpSettings
 
-internal class UnsupportedXhttpSettings(message: String, cause: Throwable? = null) : IllegalArgumentException(message, cause)
+internal class UnsupportedXhttpSettings(message: String, cause: Throwable? = null) :
+    IllegalArgumentException(message, cause)
 internal class MalformedXhttpLink(message: String, cause: Throwable? = null) : IllegalArgumentException(message, cause)
 
 internal object GfVpnXhttp {

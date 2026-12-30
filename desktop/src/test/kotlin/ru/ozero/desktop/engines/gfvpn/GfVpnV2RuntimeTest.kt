@@ -27,6 +27,7 @@ class GfVpnV2RuntimeTest {
         assertTrue(thrown === original)
         assertEquals(listOf(cleanup), thrown.suppressed.toList())
     }
+
     @TempDir
     lateinit var tempDir: Path
 

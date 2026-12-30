@@ -36,7 +36,9 @@ internal class DesktopCyberportalImportActionsTest : MainDesktopActionFixture() 
             }
             awaitUi { addSubscriptionError != null }
             val language = DesktopStrings.resolveTag(desktop.userPreferences.languageTag)
-            assertEquals(DesktopStrings.get("singbox_manual_links_error_storage", language), desktop.addSubscriptionError)
+            assertEquals(
+                DesktopStrings.get("singbox_manual_links_error_storage", language), desktop.addSubscriptionError,
+            )
             assertFalse(completed)
             assertTrue(desktop.subscriptionGroups.isEmpty())
         }
