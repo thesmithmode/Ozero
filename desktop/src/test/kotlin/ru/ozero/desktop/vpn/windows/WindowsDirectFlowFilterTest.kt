@@ -9,7 +9,7 @@ class WindowsDirectFlowFilterTest {
     fun `direct TCP and UDP permits contain the exact interface and five tuple`() {
         for ((protocol, port) in listOf(6 to 8443, 17 to 53)) {
             val flow = flow(protocol = protocol, remotePort = port)
-            val filter = WindowsEgressGuard.buildDirectFlowPermit(7, flow, interfaceLuid = 1234)
+            val filter = WindowsWfpConditions.buildDirectFlowPermit(7, flow, interfaceLuid = 1234)
             assertEquals(0x1002, filter.action)
             assertEquals(8, filter.flags)
             assertEquals(6, filter.conditions.size)
@@ -56,14 +56,14 @@ class WindowsDirectFlowFilterTest {
             flow(remoteAddress = "10.1.2.3"), flow(remoteAddress = "2606:4700:4700::1111"),
         )) {
             assertThrows(IllegalArgumentException::class.java) {
-                WindowsEgressGuard.buildDirectFlowPermit(7, candidate, interfaceLuid = 1234)
+                WindowsWfpConditions.buildDirectFlowPermit(7, candidate, interfaceLuid = 1234)
             }
         }
     }
 
     @Test
     fun `IPv6 direct permits are scoped to the physical interface and exact tuple`() {
-        val filter = WindowsEgressGuard.buildDirectFlowPermit(
+        val filter = WindowsWfpConditions.buildDirectFlowPermit(
             7,
             flow(localAddress = "2606:4700:4700::1001", remoteAddress = "2606:4700:4700::1111", protocol = 17),
             interfaceLuid = 1234,
@@ -77,7 +77,7 @@ class WindowsDirectFlowFilterTest {
             }.value.pointer!!.getLong(0),
         )
         assertThrows(IllegalArgumentException::class.java) {
-            WindowsEgressGuard.buildDirectFlowPermit(
+            WindowsWfpConditions.buildDirectFlowPermit(
                 7, flow(localAddress = "2606:4700:4700::1001", remoteAddress = "2001:db8::1"), 1234,
             )
         }

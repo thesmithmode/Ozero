@@ -67,7 +67,7 @@ class WindowsEgressGuardValidationDecisionMatrixTest {
         )
         for (candidate in invalid) {
             assertThrows(IllegalArgumentException::class.java) {
-                WindowsEgressGuard.buildUnderlayFlowPermit(7, candidate, interfaceLuid = 0x1234)
+                WindowsWfpConditions.buildUnderlayFlowPermit(7, candidate, interfaceLuid = 0x1234)
             }
         }
     }
@@ -127,12 +127,12 @@ class WindowsEgressGuardValidationDecisionMatrixTest {
 
         invalid.forEach { (label, candidate) ->
             assertThrows(IllegalArgumentException::class.java, {
-                WindowsEgressGuard.buildWarpTelegramFlowPermitForTest(candidate, interfaceLuid = 0x1234)
+                WindowsWfpConditions.buildWarpTelegramFlowPermitForTest(candidate, interfaceLuid = 0x1234)
             }, label)
         }
 
         assertDoesNotThrow {
-            WindowsEgressGuard.buildWarpTelegramFlowPermitForTest(valid, interfaceLuid = 0x1234)
+            WindowsWfpConditions.buildWarpTelegramFlowPermitForTest(valid, interfaceLuid = 0x1234)
         }
     }
 
@@ -141,7 +141,7 @@ class WindowsEgressGuardValidationDecisionMatrixTest {
         plannedInterfaces: Map<String, Int>,
         localAddresses: Set<String>,
         selectedName: String = "warp0",
-    ) = WindowsEgressGuard.validateWarpTelegramFlowForTest(
+    ) = WindowsWfpConditions.validateWarpTelegramFlowForTest(
         flow = flow,
         plannedInterfaces = plannedInterfaces,
         interfaceName = selectedName,

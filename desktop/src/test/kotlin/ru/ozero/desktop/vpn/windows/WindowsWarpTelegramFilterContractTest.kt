@@ -16,14 +16,14 @@ class WindowsWarpTelegramFilterContractTest {
             tunnelInterfaceIndex = POLICY_TUNNEL_INTERFACE_INDEX,
             endpoints = listOf(WindowsEgressGuard.WarpTelegramEndpoint(flow.remoteAddress, flow.interfaceIndex)),
         )
-        WindowsEgressGuard.validateWarpTelegramFlowForTest(
+        WindowsWfpConditions.validateWarpTelegramFlowForTest(
             flow = flow,
             plannedInterfaces = plannedInterfaces,
             interfaceName = WARP_INTERFACE,
             localAddresses = setOf(flow.localAddress),
         )
 
-        val tuplePermit = WindowsEgressGuard.buildWarpTelegramFlowPermitForTest(flow, WARP_INTERFACE_LUID)
+        val tuplePermit = WindowsWfpConditions.buildWarpTelegramFlowPermitForTest(flow, WARP_INTERFACE_LUID)
         val staticFilters = WindowsEgressGuard.buildFiltersForTest(
             tunnelInterfaceIndex = POLICY_TUNNEL_INTERFACE_INDEX,
             permittedEgressInterfaceIndices = listOf(flow.interfaceIndex),
@@ -89,7 +89,7 @@ class WindowsWarpTelegramFilterContractTest {
 
     @Test
     fun `invalid filter weight ranges fail before calling WFP`() {
-        val valid = WindowsEgressGuard.buildWarpTelegramFlowPermitForTest(flow(), WARP_INTERFACE_LUID)
+        val valid = WindowsWfpConditions.buildWarpTelegramFlowPermitForTest(flow(), WARP_INTERFACE_LUID)
         listOf(-1, 16, 255).forEach { weight ->
             assertThrows(IllegalArgumentException::class.java) {
                 WindowsEgressGuard.filterStructureForTest(valid.copy(weight = weight))
@@ -114,14 +114,14 @@ class WindowsWarpTelegramFilterContractTest {
             tunnelInterfaceIndex = POLICY_TUNNEL_INTERFACE_INDEX,
             endpoints = listOf(WindowsEgressGuard.WarpTelegramEndpoint(flow.remoteAddress, flow.interfaceIndex)),
         )
-        WindowsEgressGuard.validateWarpTelegramFlowForTest(
+        WindowsWfpConditions.validateWarpTelegramFlowForTest(
             flow = flow,
             plannedInterfaces = mapOf(flow.remoteAddress to flow.interfaceIndex),
             interfaceName = WARP_INTERFACE,
             localAddresses = setOf(flow.localAddress),
         )
 
-        val permit = WindowsEgressGuard.buildWarpTelegramFlowPermitForTest(flow, WARP_INTERFACE_LUID)
+        val permit = WindowsWfpConditions.buildWarpTelegramFlowPermitForTest(flow, WARP_INTERFACE_LUID)
         val endpointDeny = WindowsEgressGuard.buildFiltersForTest(
             tunnelInterfaceIndex = POLICY_TUNNEL_INTERFACE_INDEX,
             permittedEgressInterfaceIndices = emptyList(),
@@ -139,7 +139,7 @@ class WindowsWarpTelegramFilterContractTest {
         assertEquals(WindowsEgressGuard.FWP_ACTION_BLOCK, endpointDeny.action)
         assertTrue(permit.weight > endpointDeny.weight)
         assertThrows(IllegalArgumentException::class.java) {
-            WindowsEgressGuard.buildWarpTelegramFlowPermitForTest(
+            WindowsWfpConditions.buildWarpTelegramFlowPermitForTest(
                 flow.copy(remoteAddress = "1.0.0.1"),
                 WARP_INTERFACE_LUID,
             )
@@ -178,7 +178,7 @@ class WindowsWarpTelegramFilterContractTest {
         }
 
         assertThrows(IllegalArgumentException::class.java) {
-            WindowsEgressGuard.validateWarpTelegramFlowForTest(
+            WindowsWfpConditions.validateWarpTelegramFlowForTest(
                 flow = valid,
                 plannedInterfaces = plannedInterfaces,
                 interfaceName = WARP_INTERFACE,
@@ -188,7 +188,7 @@ class WindowsWarpTelegramFilterContractTest {
     }
 
     private fun validate(flow: WindowsEgressGuard.WarpTelegramFlow, plannedInterfaces: Map<String, Int>) {
-        WindowsEgressGuard.validateWarpTelegramFlowForTest(
+        WindowsWfpConditions.validateWarpTelegramFlowForTest(
             flow = flow,
             plannedInterfaces = plannedInterfaces,
             interfaceName = WARP_INTERFACE,
@@ -210,7 +210,7 @@ class WindowsWarpTelegramFilterContractTest {
         expectedAddress: String,
     ) {
         val address = filter.conditions.single { it.fieldKey.toString() == field }
-            .retained.single() as WindowsEgressGuard.V4AddressMask
+            .retained.single() as WindowsWfpNative.V4AddressMask
         val expectedBytes = InetAddress.getByName(expectedAddress).address
         assertEquals(ByteBuffer.wrap(expectedBytes).int, address.address)
         assertEquals(-1, address.mask)

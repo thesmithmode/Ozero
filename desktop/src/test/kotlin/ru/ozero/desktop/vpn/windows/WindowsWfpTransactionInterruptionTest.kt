@@ -19,7 +19,7 @@ class WindowsWfpTransactionInterruptionTest {
     private val engineHandle = Pointer(0x101L)
     private val record = Memory(4096).apply { clear() }
     private val enumHandle = Pointer(0x303L)
-    private val api = object : WindowsEgressGuard.WfpNativeApi {
+    private val api = object : WindowsWfpRuntime.WfpNativeApi {
         override fun fwpm(name: String, vararg args: Any?): Int {
             calls += name
             faults.remove(name)?.let { throw it }
@@ -55,7 +55,7 @@ class WindowsWfpTransactionInterruptionTest {
         val close = IOException("close failed")
         faults["FwpmTransactionAbort0"] = abort
         faults["FwpmEngineClose0"] = close
-        val engine = WindowsEgressGuard.WfpEngine(api = api)
+        val engine = WindowsWfpRuntime.WfpEngine(api = api)
         val result = assertThrows(CancellationException::class.java) {
             engine.use { it.transaction { throw cancelled } }
         }
@@ -76,7 +76,7 @@ class WindowsWfpTransactionInterruptionTest {
     fun `lost commit result aborts once and later transaction may commit independently`() {
         val interrupted = CancellationException("shutdown during commit")
         faults["FwpmTransactionCommit0"] = interrupted
-        WindowsEgressGuard.WfpEngine(api = api).use { engine ->
+        WindowsWfpRuntime.WfpEngine(api = api).use { engine ->
             var applied = 0
             assertSame(
                 interrupted,
@@ -93,8 +93,8 @@ class WindowsWfpTransactionInterruptionTest {
 
     @Test
     fun `existence probe frees only returned records and distinguishes concurrent deletion from native denial`() {
-        val key = WindowsEgressGuard.Guid.from(UUID.randomUUID())
-        WindowsEgressGuard.WfpEngine(api = api).use { engine ->
+        val key = WindowsWfpNative.Guid.from(UUID.randomUUID())
+        WindowsWfpRuntime.WfpEngine(api = api).use { engine ->
             assertTrue(engine.filterExists(key))
             statuses["FwpmFilterGetByKey0"] = 0x80320003.toInt()
             assertFalse(engine.filterExists(key))
@@ -108,7 +108,7 @@ class WindowsWfpTransactionInterruptionTest {
     @Test
     fun `empty enumeration releases its allocation before destroy failure and can be reopened`() {
         statuses["FwpmFilterDestroyEnumHandle0"] = 5
-        WindowsEgressGuard.WfpEngine(api = api).use { engine ->
+        WindowsWfpRuntime.WfpEngine(api = api).use { engine ->
             val failure = assertThrows(WindowsEgressGuardException::class.java) { engine.hasProviderFilters() }
             assertTrue(failure.message.orEmpty().contains("FwpmFilterDestroyEnumHandle0"))
             assertEquals(listOf("FwpmFreeMemory0", "FwpmFilterDestroyEnumHandle0"), calls.takeLast(2))

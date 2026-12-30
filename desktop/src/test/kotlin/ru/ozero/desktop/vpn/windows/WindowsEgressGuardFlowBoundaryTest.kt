@@ -119,7 +119,7 @@ class WindowsEgressGuardFlowBoundaryTest {
     @Test
     fun `invalid adapter index fails before native LUID resolution`() {
         val failure = assertThrows(IllegalArgumentException::class.java) {
-            guard.buildWarpTelegramFlowPermit(warp.copy(interfaceIndex = 0))
+            WindowsWfpConditions.buildWarpTelegramFlowPermit(warp.copy(interfaceIndex = 0))
         }
         assertEquals("Invalid network interface index", failure.message)
     }
@@ -131,7 +131,7 @@ class WindowsEgressGuardFlowBoundaryTest {
                 assertThrows(IllegalArgumentException::class.java) { call(guard, method, invalid) }
             }
             for (value in listOf(0, maximum)) {
-                val condition = call(guard, method, value) as WindowsEgressGuard.ConditionUnion
+                val condition = call(guard, method, value) as WindowsWfpNative.ConditionUnion
                 val encoded = if (maximum == 255) {
                     condition.getPointer().getByte(0).toInt()
                 } else {
@@ -140,7 +140,7 @@ class WindowsEgressGuardFlowBoundaryTest {
                 assertEquals(value, encoded and maximum)
             }
         }
-        val field = WindowsEgressGuard.Guid.NULL
+        val field = WindowsWfpNative.Guid.NULL
         for (invalid in listOf(0, 65536)) {
             val failure =
                 assertThrows(IllegalArgumentException::class.java) { call(guard, "portCondition", field, invalid) }
@@ -155,7 +155,7 @@ class WindowsEgressGuardFlowBoundaryTest {
     @Test
     fun `a missing WFP object is only benign for the matching lookup`() {
         var status = 0
-        val api = object : WindowsEgressGuard.WfpNativeApi {
+        val api = object : WindowsWfpRuntime.WfpNativeApi {
             override fun fwpm(name: String, vararg args: Any?): Int = when (name) {
                 "FwpmEngineOpen0" -> {
                     (args.last() as Memory).setPointer(0, Pointer(1))
@@ -167,7 +167,7 @@ class WindowsEgressGuardFlowBoundaryTest {
             }
             override fun fwpmVoid(name: String, vararg args: Any?) = error("No record was allocated")
         }
-        WindowsEgressGuard.WfpEngine(api = api).use { engine ->
+        WindowsWfpRuntime.WfpEngine(api = api).use { engine ->
             status = 0x80320005.toInt()
             assertFalse(engine.providerExists())
             assertThrows(WindowsEgressGuardException::class.java) { engine.sublayerExists() }
@@ -181,7 +181,7 @@ class WindowsEgressGuardFlowBoundaryTest {
     }
 
     private fun guardLease(lease: WindowsGuardLifecycle.Lease): AutoCloseable {
-        val type = guard.javaClass.declaredClasses.single { it.simpleName == "GuardLease" }
+        val type = WindowsWfpLease::class.java.declaredClasses.single { it.simpleName == "GuardLease" }
         val constructor = type.declaredConstructors.single().apply { isAccessible = true }
         return constructor.newInstance(lease, 7, 3, emptyMap<String, Int>()) as AutoCloseable
     }

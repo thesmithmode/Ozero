@@ -10,8 +10,8 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.routing.WindowsEgressGuardRequest
-import ru.ozero.desktop.vpn.windows.WindowsEgressGuard.Guid
-import ru.ozero.desktop.vpn.windows.WindowsEgressGuard.WfpFilter
+import ru.ozero.desktop.vpn.windows.WindowsWfpNative.Guid
+import ru.ozero.desktop.vpn.windows.WindowsWfpNative.WfpFilter
 import java.util.concurrent.atomic.AtomicBoolean
 
 class WindowsPersistentGuardInstallationTest {
@@ -42,7 +42,7 @@ class WindowsPersistentGuardInstallationTest {
     ) = WindowsEgressGuard.installPersistentGuard(
         candidate,
         lifecycle,
-        { WindowsEgressGuard.WfpEngine(api = api) },
+        { WindowsWfpRuntime.WfpEngine(api = api) },
         resolve,
     )
 
@@ -131,7 +131,7 @@ class WindowsPersistentGuardInstallationTest {
         assertFalse(active.get())
     }
 
-    private class RecordingWfpApi : WindowsEgressGuard.WfpNativeApi {
+    private class RecordingWfpApi : WindowsWfpRuntime.WfpNativeApi {
         val calls = mutableListOf<String>()
         val records = linkedMapOf<String, WfpFilter>()
         val deleted = mutableListOf<String>()

@@ -9,7 +9,7 @@ class WindowsEgressGuardJnaStructureTest {
     @Test
     fun `provider data structure supports JNA default and pointer construction`() {
         val structure = Class.forName(
-            "ru.ozero.desktop.vpn.windows.WindowsEgressGuard\$ByteBlob",
+            "ru.ozero.desktop.vpn.windows.WindowsWfpNative\$ByteBlob",
         )
         val constructors = structure.declaredConstructors
 

@@ -15,7 +15,7 @@ class WindowsEgressGuardPortableBoundaryMatrixTest {
             WindowsEgressGuard.attachRecoveryMarker(emptyList(), "payload")
         }
         assertEquals("Windows WFP guard needs a filter for recovery metadata", failure.message)
-        val first = WindowsEgressGuard.buildUnderlayFlowPermit(7, underlayFlow(), 0x1234)
+        val first = WindowsWfpConditions.buildUnderlayFlowPermit(7, underlayFlow(), 0x1234)
         val last = first.copy(key = java.util.UUID.randomUUID())
         val marked = WindowsEgressGuard.attachRecoveryMarker(listOf(first, last), "payload")
         assertEquals(first, marked.first())
@@ -62,10 +62,10 @@ class WindowsEgressGuardPortableBoundaryMatrixTest {
             }
             assertThrows(WindowsEgressGuardException::class.java) { WindowsEgressGuard.underlayInterfaceIndex() }
             assertThrows(IllegalArgumentException::class.java) {
-                WindowsEgressGuard.installDifferentialBlockForTest("149.154.175.50")
+                WindowsWfpTestSupport.installDifferentialBlockForTest("149.154.175.50")
             }
             assertThrows(IllegalArgumentException::class.java) {
-                WindowsEgressGuard.permitUnderlayFlowForTest(underlayFlow())
+                WindowsWfpTestSupport.permitUnderlayFlowForTest(underlayFlow())
             }
         } finally {
             if (originalOsName == null) {
@@ -78,7 +78,7 @@ class WindowsEgressGuardPortableBoundaryMatrixTest {
 
     @Test
     fun `marker filter carries recovery payload and filter marshaler covers empty and populated conditions`() {
-        val original = WindowsEgressGuard.buildUnderlayFlowPermit(
+        val original = WindowsWfpConditions.buildUnderlayFlowPermit(
             tunnelInterfaceIndex = 7,
             flow = underlayFlow(),
             interfaceLuid = 0x1234,
@@ -94,7 +94,7 @@ class WindowsEgressGuardPortableBoundaryMatrixTest {
         val emptyStructure = WindowsEgressGuard.filterStructureForTest(
             marker.copy(conditions = emptyList()),
             filterProvider = null,
-            filterSubLayer = WindowsEgressGuard.Guid.from("11111111-2222-4333-8444-555555555555"),
+            filterSubLayer = WindowsWfpNative.Guid.from("11111111-2222-4333-8444-555555555555"),
         ).first
         assertNull(emptyStructure.providerKey)
         assertEquals(0, emptyStructure.numFilterConditions)
@@ -102,7 +102,7 @@ class WindowsEgressGuardPortableBoundaryMatrixTest {
         assertEquals(marker.flags, emptyStructure.flags)
         assertEquals(marker.key, emptyStructure.filterKey.asUuid())
 
-        val permit = WindowsEgressGuard.buildUnderlayFlowPermit(
+        val permit = WindowsWfpConditions.buildUnderlayFlowPermit(
             tunnelInterfaceIndex = 7,
             flow = underlayFlow(),
             interfaceLuid = 0x1234,
@@ -112,6 +112,11 @@ class WindowsEgressGuardPortableBoundaryMatrixTest {
         assertEquals(permit.conditions.size, populatedStructure.numFilterConditions)
         assertNotNull(populatedStructure.filterCondition)
         assertTrue(retained.isNotEmpty())
+        permit.conditions.flatMap { it.retained }.forEach { nativeMemory ->
+            assertTrue(retained.any { it === nativeMemory })
+        }
+        assertTrue(retained.any { it === permit.layer })
+        assertTrue(retained.any { it is Array<*> && it.size == permit.conditions.size })
         assertEquals(permit.flags, populatedStructure.flags)
         assertFalse(retained.isEmpty())
     }

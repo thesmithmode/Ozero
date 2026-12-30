@@ -17,7 +17,7 @@ class WindowsGuardEnumerationCleanupTest {
     private var readFailure: Throwable? = null
     private var freeFailure: Throwable? = null
     private var destroyStatus = 0
-    private val native = object : WindowsEgressGuard.WfpNativeApi {
+    private val native = object : WindowsWfpRuntime.WfpNativeApi {
         override fun fwpm(name: String, vararg args: Any?): Int {
             when (name) {
                 "FwpmEngineOpen0" -> (args.last() as Pointer).setPointer(0, Pointer(10))
@@ -54,7 +54,7 @@ class WindowsGuardEnumerationCleanupTest {
     fun successfulCallWithoutHandleDoesNotReadOrDestroyAnUnknownEnumeration() {
         returnHandle = false
         val failure = assertThrows(WindowsEgressGuardException::class.java) {
-            WindowsEgressGuard.WfpEngine(api = native).use { it.hasProviderFilters() }
+            WindowsWfpRuntime.WfpEngine(api = native).use { it.hasProviderFilters() }
         }
         assertTrue(failure.message.orEmpty().contains("empty handle"))
         assertEquals(listOf("close"), events)
@@ -64,7 +64,7 @@ class WindowsGuardEnumerationCleanupTest {
     fun memoryReleaseFailureStillDestroysEnumerationBeforeClosingEngine() {
         freeFailure = IOException("release interrupted")
         val thrown = assertThrows(IOException::class.java) {
-            WindowsEgressGuard.WfpEngine(api = native).use { it.hasProviderFilters() }
+            WindowsWfpRuntime.WfpEngine(api = native).use { it.hasProviderFilters() }
         }
         assertSame(freeFailure, thrown)
         assertEquals(listOf("read", "free", "destroy", "close"), events)
@@ -74,7 +74,7 @@ class WindowsGuardEnumerationCleanupTest {
     fun cancellationRemainsPrimaryWhenEnumerationCleanupAlsoFails() {
         readFailure = CancellationException("stopping")
         destroyStatus = 5
-        WindowsEgressGuard.WfpEngine(api = native).use { engine ->
+        WindowsWfpRuntime.WfpEngine(api = native).use { engine ->
             val thrown = assertThrows(CancellationException::class.java) { engine.hasProviderFilters() }
             assertSame(readFailure, thrown)
             assertTrue(thrown.suppressed.single().message.orEmpty().contains("FwpmFilterDestroyEnumHandle0"))
@@ -91,7 +91,7 @@ class WindowsGuardEnumerationCleanupTest {
         freeFailure = IOException("free")
         destroyStatus = 6
         val error = assertThrows(IOException::class.java) {
-            WindowsEgressGuard.WfpEngine(api = native).use { it.hasProviderFilters() }
+            WindowsWfpRuntime.WfpEngine(api = native).use { it.hasProviderFilters() }
         }
         assertSame(freeFailure, error)
         assertTrue(error.suppressed.single().message.orEmpty().contains("0x6"))

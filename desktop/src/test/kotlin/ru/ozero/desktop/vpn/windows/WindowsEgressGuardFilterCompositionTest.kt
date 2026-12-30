@@ -9,6 +9,34 @@ import org.junit.jupiter.api.Test
 
 class WindowsEgressGuardFilterCompositionTest {
     @Test
+    fun `filter construction preserves policy and interface resolution order`() {
+        val resolved = mutableListOf<Int>()
+        val filters = WindowsEgressGuard.buildFiltersForTest(
+            tunnelInterfaceIndex = 7,
+            permittedEgressInterfaceIndices = listOf(3),
+            bypassEndpoints = listOf(WindowsEgressGuard.BypassEndpoint("1.1.1.1", 2, true)),
+            protectedNetworks = listOf("10.20.0.0/16"),
+            interfaceLuidResolver = { resolved.add(it); it.toLong() },
+            warpTelegramEndpoints = listOf(WindowsEgressGuard.WarpTelegramEndpoint("149.154.175.50", 12)),
+        )
+        assertEquals(listOf(7, 3, 3, 3, 3, 12, 2, 2), resolved)
+        assertEquals(
+            listOf(
+                "permit tunnel IPv4", "permit bridge egress interface 3 IPv4", "permit loopback IPv4",
+                "permit tunnel TCP/UDP IPv4", "permit bridge TCP/UDP egress interface 3 IPv4",
+                "permit TCP/UDP loopback IPv4", "permit tunnel IPv6", "permit bridge egress interface 3 IPv6",
+                "permit loopback IPv6", "permit tunnel TCP/UDP IPv6",
+                "permit bridge TCP/UDP egress interface 3 IPv6", "permit TCP/UDP loopback IPv6",
+                "block unleased WARP scoped TCP on interface 12", "permit upstream 1.1.1.1 on interface 2",
+                "permit upstream TCP/UDP 1.1.1.1 on interface 2",
+                "block routed network 10.20.0.0/16 outside tunnel",
+                "block routed TCP/UDP network 10.20.0.0/16 outside tunnel",
+            ),
+            filters.map { it.label },
+        )
+    }
+
+    @Test
     fun `combined dual stack policy scopes tunnel bridge endpoint WARP and protected network filters`() {
         val filters = WindowsEgressGuard.buildFiltersForTest(
             tunnelInterfaceIndex = 7,
@@ -103,9 +131,9 @@ class WindowsEgressGuardFilterCompositionTest {
         val expected = InetAddress.getByName(address).address
         val condition = filter.conditions.single { it.fieldKey.toString() == REMOTE_ADDRESS_CONDITION }
         return when (val mask = condition.retained.single()) {
-            is WindowsEgressGuard.V4AddressMask ->
+            is WindowsWfpNative.V4AddressMask ->
                 mask.address == ByteBuffer.wrap(expected).int && mask.mask == -1
-            is WindowsEgressGuard.V6AddressMask ->
+            is WindowsWfpNative.V6AddressMask ->
                 expected.contentEquals(mask.address) && (mask.prefixLength.toInt() and 0xFF) == 128
             else -> false
         }

@@ -20,7 +20,7 @@ class WindowsGuardNativeCoordinationTest {
             guard.acquireGuardSemaphore { throw problem }
         }
         val luid = assertThrows(WindowsEgressGuardException::class.java) {
-            guard.resolveInterfaceLuid(3) { throw problem }
+            WindowsWfpConditions.resolveInterfaceLuid(3) { throw problem }
         }
         assertSame(problem, semaphore.cause)
         assertSame(problem, luid.cause)
@@ -39,11 +39,11 @@ class WindowsGuardNativeCoordinationTest {
             }
             if (luid == 0L || status != 0) {
                 val failure = assertThrows(WindowsEgressGuardException::class.java) {
-                    guard.resolveInterfaceLuid(7) { kernel }
+                    WindowsWfpConditions.resolveInterfaceLuid(7) { kernel }
                 }
                 assertTrue(failure.message.orEmpty().contains(if (status == 0) "empty" else "status 5"))
             } else {
-                assertEquals(luid, guard.resolveInterfaceLuid(7) { kernel })
+                assertEquals(luid, WindowsWfpConditions.resolveInterfaceLuid(7) { kernel })
             }
         }
     }

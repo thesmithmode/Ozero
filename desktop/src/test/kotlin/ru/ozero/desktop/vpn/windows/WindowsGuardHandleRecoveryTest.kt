@@ -47,7 +47,7 @@ class WindowsGuardHandleRecoveryTest {
             }
             remove
         }
-        val type = WindowsEgressGuard::class.java.declaredClasses.single { it.simpleName == "GuardLease" }
+        val type = WindowsWfpLease::class.java.declaredClasses.single { it.simpleName == "GuardLease" }
         val constructor = type.getDeclaredConstructor(
             WindowsGuardLifecycle.Lease::class.java,
             Int::class.javaPrimitiveType,

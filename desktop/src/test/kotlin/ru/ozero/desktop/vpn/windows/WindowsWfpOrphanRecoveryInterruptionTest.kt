@@ -15,13 +15,13 @@ import org.junit.jupiter.api.Test
 
 class WindowsWfpOrphanRecoveryInterruptionTest {
     private val markerKey = WindowsEgressGuard.MARKER_FILTER_KEY
-    private val provider = WindowsEgressGuard.Guid.from("57a74d0b-7835-4d4e-8d45-747a7dbb6d91")
+    private val provider = WindowsWfpNative.Guid.from("57a74d0b-7835-4d4e-8d45-747a7dbb6d91")
     private val routes = listOf(
         WindowsEgressGuard.OwnedRoute("0.0.0.0/0", 7, "192.0.2.1", 0),
         WindowsEgressGuard.OwnedRoute("2001:db8::/32", 9, "2001:db8::1", 8),
     )
     private val calls = mutableListOf<String>()
-    private val record = WindowsEgressGuard.WfpFilter()
+    private val record = WindowsWfpNative.WfpFilter()
     private lateinit var description: Memory
     private var deleteError = 0
 
@@ -30,9 +30,9 @@ class WindowsWfpOrphanRecoveryInterruptionTest {
         val text = WindowsEgressGuard.RECOVERY_PREFIX + marker.encode()
         description = Memory((text.length + 1L) * Native.WCHAR_SIZE).also { it.setWideString(0, text) }
         record.apply {
-            filterKey = WindowsEgressGuard.Guid.from(markerKey)
+            filterKey = WindowsWfpNative.Guid.from(markerKey)
             providerKey = provider.pointer
-            subLayerKey = WindowsEgressGuard.Guid.from("78f469e2-e566-42ee-9f1a-6bc72d5d09bb")
+            subLayerKey = WindowsWfpNative.Guid.from("78f469e2-e566-42ee-9f1a-6bc72d5d09bb")
             flags = 1
             displayData.description = description
             displayData.write()
@@ -40,14 +40,14 @@ class WindowsWfpOrphanRecoveryInterruptionTest {
         }
     }
 
-    private val api = object : WindowsEgressGuard.WfpNativeApi {
+    private val api = object : WindowsWfpRuntime.WfpNativeApi {
         override fun fwpm(name: String, vararg args: Any?): Int {
             calls += name
             when (name) {
                 "FwpmEngineOpen0" -> (args.last() as Pointer).setPointer(0, Pointer(17L))
                 "FwpmFilterGetByKey0" -> (args.last() as Pointer).setPointer(0, record.pointer)
                 "FwpmFilterDeleteByKey0" -> {
-                    assertEquals(markerKey, WindowsEgressGuard.Guid(args[1] as Pointer).also { it.read() }.toString())
+                    assertEquals(markerKey, WindowsWfpNative.Guid(args[1] as Pointer).also { it.read() }.toString())
                     return deleteError
                 }
                 "FwpmTransactionBegin0", "FwpmTransactionCommit0", "FwpmTransactionAbort0", "FwpmEngineClose0" -> Unit
@@ -65,9 +65,9 @@ class WindowsWfpOrphanRecoveryInterruptionTest {
 
     private fun recover(restore: (WindowsEgressGuard.OwnedRoute) -> Unit) {
         val method = WindowsEgressGuard::class.java.getDeclaredMethod(
-            "recoverPreviousLease", WindowsEgressGuard.WfpEngine::class.java, Function1::class.java,
+            "recoverPreviousLease", WindowsWfpRuntime.WfpEngine::class.java, Function1::class.java,
         ).apply { isAccessible = true }
-        WindowsEgressGuard.WfpEngine(api = api).use { engine ->
+        WindowsWfpRuntime.WfpEngine(api = api).use { engine ->
             try {
                 method.invoke(WindowsEgressGuard, engine, restore)
             } catch (failure: InvocationTargetException) {

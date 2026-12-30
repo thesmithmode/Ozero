@@ -102,11 +102,11 @@ class WindowsEgressGuardPlatformBoundaryTest {
             System.setProperty("os.name", "Windows 11")
             for (address in listOf("127.0.0.1", "192.0.2.1", "2606:4700:4700:0:0:0:0:1111")) {
                 assertThrows(IllegalArgumentException::class.java) {
-                    guard.installDifferentialBlockForTest(address)
+                    WindowsWfpTestSupport.installDifferentialBlockForTest(address)
                 }
             }
             assertThrows(IllegalArgumentException::class.java) {
-                guard.permitUnderlayFlowForTest(
+                WindowsWfpTestSupport.permitUnderlayFlowForTest(
                     WindowsEgressGuard.UnderlayFlow(2, "192.168.1.10", 12345, "192.0.2.1", 443),
                 )
             }.also { assertEquals("Underlay flow remote address must be globally routable", it.message) }

@@ -21,10 +21,10 @@ class WindowsWfpEngineOwnershipRecoveryTest {
     @Test
     fun `adds persistent provider and sublayer with expected flags and priority`() {
         val api = FakeApi()
-        val engine = WindowsEgressGuard.WfpEngine(api = api)
+        val engine = WindowsWfpRuntime.WfpEngine(api = api)
         invokePrivate("ensureProviderAndSublayer", engine)
-        val provider = WindowsEgressGuard.WfpProvider(api.addedProvider!!).also { it.read() }
-        val sublayer = WindowsEgressGuard.WfpSublayer(api.addedSublayer!!).also { it.read() }
+        val provider = WindowsWfpNative.WfpProvider(api.addedProvider!!).also { it.read() }
+        val sublayer = WindowsWfpNative.WfpSublayer(api.addedSublayer!!).also { it.read() }
         assertEquals(1, provider.flags)
         assertEquals("57a74d0b-7835-4d4e-8d45-747a7dbb6d91", provider.providerKey.toString())
         assertUtf16(provider.displayData.name, "Ozero full-tunnel egress guard")
@@ -34,7 +34,7 @@ class WindowsWfpEngineOwnershipRecoveryTest {
         assertEquals("78f469e2-e566-42ee-9f1a-6bc72d5d09bb", sublayer.subLayerKey.toString())
         assertEquals(
             "57a74d0b-7835-4d4e-8d45-747a7dbb6d91",
-            WindowsEgressGuard.Guid(sublayer.providerKey!!).also { it.read() }.toString(),
+            WindowsWfpNative.Guid(sublayer.providerKey!!).also { it.read() }.toString(),
         )
         assertUtf16(sublayer.displayData.description, "Persistent egress guard filter sublayer")
         assertEquals(1, api.calls.count { it == "FwpmTransactionBegin0" })
@@ -46,7 +46,7 @@ class WindowsWfpEngineOwnershipRecoveryTest {
     fun `provider and sublayer add failures abort their transactions`() {
         listOf("FwpmProviderAdd0", "FwpmSubLayerAdd0").forEach { failingFunction ->
             val api = FakeApi().also { it.statuses[failingFunction] = 5 }
-            val engine = WindowsEgressGuard.WfpEngine(api = api)
+            val engine = WindowsWfpRuntime.WfpEngine(api = api)
             assertThrows(WindowsEgressGuardException::class.java) {
                 invokePrivate("ensureProviderAndSublayer", engine)
             }
@@ -62,7 +62,7 @@ class WindowsWfpEngineOwnershipRecoveryTest {
             providerRecord = provider()
             sublayerRecord = sublayer()
         }
-        WindowsEgressGuard.WfpEngine(api = api).use { engine ->
+        WindowsWfpRuntime.WfpEngine(api = api).use { engine ->
             assertTrue(engine.providerExists())
             assertTrue(engine.sublayerExists())
             invokePrivate("ensureProviderAndSublayer", engine)
@@ -79,7 +79,7 @@ class WindowsWfpEngineOwnershipRecoveryTest {
             write()
         }
         val providerApi = FakeApi().apply { providerRecord = wrongProvider }
-        WindowsEgressGuard.WfpEngine(api = providerApi).use { engine ->
+        WindowsWfpRuntime.WfpEngine(api = providerApi).use { engine ->
             assertThrows(WindowsEgressGuardException::class.java) { engine.providerExists() }
         }
 
@@ -88,7 +88,7 @@ class WindowsWfpEngineOwnershipRecoveryTest {
             write()
         }
         val sublayerApi = FakeApi().apply { sublayerRecord = wrongSublayer }
-        WindowsEgressGuard.WfpEngine(api = sublayerApi).use { engine ->
+        WindowsWfpRuntime.WfpEngine(api = sublayerApi).use { engine ->
             assertThrows(WindowsEgressGuardException::class.java) { engine.sublayerExists() }
         }
     }
@@ -103,7 +103,7 @@ class WindowsWfpEngineOwnershipRecoveryTest {
         val record = WindowsEgressGuard.RecoveryRecord(UUID.randomUUID(), keys, routes)
         val api = FakeApi().apply { markerRecord = filter(FILTER_KEY_MARKER, record) }
         val recovered = mutableListOf<WindowsEgressGuard.OwnedRoute>()
-        WindowsEgressGuard.WfpEngine(api = api).use { engine ->
+        WindowsWfpRuntime.WfpEngine(api = api).use { engine ->
             assertEquals(record, engine.readMarker())
             invokePrivate("recoverPreviousLease", engine) { route: WindowsEgressGuard.OwnedRoute ->
                 recovered += route
@@ -116,7 +116,7 @@ class WindowsWfpEngineOwnershipRecoveryTest {
 
     @Test
     fun `refuses foreign filter ownership and marker with wrong owner`() {
-        val foreignProvider = WindowsEgressGuard.Guid.from(OTHER_PROVIDER)
+        val foreignProvider = WindowsWfpNative.Guid.from(OTHER_PROVIDER)
         retainedNativeMemory += foreignProvider
         val foreign = filter(
             FILTER_KEY,
@@ -127,14 +127,14 @@ class WindowsWfpEngineOwnershipRecoveryTest {
                 write()
             }
         val api = FakeApi().apply { ownedFilter = foreign }
-        WindowsEgressGuard.WfpEngine(api = api).use { engine ->
+        WindowsWfpRuntime.WfpEngine(api = api).use { engine ->
             assertThrows(WindowsEgressGuardException::class.java) {
-                engine.deleteFilters(listOf(WindowsEgressGuard.Guid.from(FILTER_KEY)))
+                engine.deleteFilters(listOf(WindowsWfpNative.Guid.from(FILTER_KEY)))
             }
             assertEquals(0, api.calls.count { it == "FwpmFilterDeleteByKey0" })
         }
 
-        val foreignMarkerProvider = WindowsEgressGuard.Guid.from(OTHER_PROVIDER)
+        val foreignMarkerProvider = WindowsWfpNative.Guid.from(OTHER_PROVIDER)
         retainedNativeMemory += foreignMarkerProvider
         val foreignMarker = filter(
             FILTER_KEY_MARKER,
@@ -144,19 +144,19 @@ class WindowsWfpEngineOwnershipRecoveryTest {
                 providerKey = foreignMarkerProvider.pointer
                 write()
             }
-        WindowsEgressGuard.WfpEngine(api = FakeApi().apply { markerRecord = foreignMarker }).use { engine ->
+        WindowsWfpRuntime.WfpEngine(api = FakeApi().apply { markerRecord = foreignMarker }).use { engine ->
             assertThrows(WindowsEgressGuardException::class.java) { engine.readMarker() }
         }
     }
 
     @Test
     fun `missing marker returns null and unexpected lookup error propagates`() {
-        WindowsEgressGuard.WfpEngine(api = FakeApi()).use { engine ->
+        WindowsWfpRuntime.WfpEngine(api = FakeApi()).use { engine ->
             assertEquals(null, engine.readMarker())
-            assertFalse(engine.filterExists(WindowsEgressGuard.Guid.from(FILTER_KEY)))
+            assertFalse(engine.filterExists(WindowsWfpNative.Guid.from(FILTER_KEY)))
         }
         val errorApi = FakeApi().apply { statuses["FwpmFilterGetByKey0"] = 5 }
-        WindowsEgressGuard.WfpEngine(api = errorApi).use { engine ->
+        WindowsWfpRuntime.WfpEngine(api = errorApi).use { engine ->
             assertThrows(WindowsEgressGuardException::class.java) { engine.readMarker() }
         }
     }
@@ -168,7 +168,7 @@ class WindowsWfpEngineOwnershipRecoveryTest {
                 if (count != null) providerRecord = provider()
                 filtersFound = count ?: 0
             }
-            WindowsEgressGuard.WfpEngine(api = api).use { engine ->
+            WindowsWfpRuntime.WfpEngine(api = api).use { engine ->
                 fun recover() = invokePrivate("recoverPreviousLease", engine) { _: WindowsEgressGuard.OwnedRoute ->
                     error("No route should be recovered")
                 }
@@ -186,9 +186,9 @@ class WindowsWfpEngineOwnershipRecoveryTest {
 
     @Test
     fun `incompatible persistent objects free the record before refusing ownership`() {
-        val foreign = WindowsEgressGuard.Guid.from(OTHER_PROVIDER)
+        val foreign = WindowsWfpNative.Guid.from(OTHER_PROVIDER)
         retainedNativeMemory += foreign
-        val changes = listOf<WindowsEgressGuard.WfpSublayer.() -> Unit>(
+        val changes = listOf<WindowsWfpNative.WfpSublayer.() -> Unit>(
             { subLayerKey = foreign },
             { providerKey = null },
             { providerKey = foreign.pointer },
@@ -196,7 +196,7 @@ class WindowsWfpEngineOwnershipRecoveryTest {
         )
         for (change in changes) {
             val api = FakeApi().apply { sublayerRecord = sublayer().apply(change).apply { write() } }
-            WindowsEgressGuard.WfpEngine(api = api).use { engine ->
+            WindowsWfpRuntime.WfpEngine(api = api).use { engine ->
                 assertThrows(WindowsEgressGuardException::class.java) { engine.sublayerExists() }
             }
             assertEquals(1, api.calls.count { it == "FwpmFreeMemory0" })
@@ -207,7 +207,7 @@ class WindowsWfpEngineOwnershipRecoveryTest {
                 write()
             }
         }
-        WindowsEgressGuard.WfpEngine(api = api).use { engine ->
+        WindowsWfpRuntime.WfpEngine(api = api).use { engine ->
             assertThrows(WindowsEgressGuardException::class.java) { engine.providerExists() }
         }
         assertEquals(1, api.calls.count { it == "FwpmFreeMemory0" })
@@ -217,10 +217,10 @@ class WindowsWfpEngineOwnershipRecoveryTest {
     fun `filter mutations cannot trigger partial deletion or leave borrowed records allocated`() {
         val keys = listOf(FILTER_KEY_MARKER, FILTER_KEY)
         val record = WindowsEgressGuard.RecoveryRecord(UUID.randomUUID(), keys, emptyList())
-        val changes = listOf<WindowsEgressGuard.WfpFilter.() -> Unit>(
-            { filterKey = WindowsEgressGuard.Guid.from(OTHER_PROVIDER) },
+        val changes = listOf<WindowsWfpNative.WfpFilter.() -> Unit>(
+            { filterKey = WindowsWfpNative.Guid.from(OTHER_PROVIDER) },
             { providerKey = null },
-            { subLayerKey = WindowsEgressGuard.Guid.from(OTHER_PROVIDER) },
+            { subLayerKey = WindowsWfpNative.Guid.from(OTHER_PROVIDER) },
             { flags = 0 },
         )
         for (change in changes) {
@@ -228,9 +228,9 @@ class WindowsWfpEngineOwnershipRecoveryTest {
                 markerRecord = filter(FILTER_KEY_MARKER, record)
                 ownedFilter = filter(FILTER_KEY, record).apply(change).apply { write() }
             }
-            WindowsEgressGuard.WfpEngine(api = api).use { engine ->
+            WindowsWfpRuntime.WfpEngine(api = api).use { engine ->
                 assertThrows(WindowsEgressGuardException::class.java) {
-                    engine.deleteFilters(keys.map { WindowsEgressGuard.Guid.from(it) })
+                    engine.deleteFilters(keys.map { WindowsWfpNative.Guid.from(it) })
                 }
             }
             assertEquals(2, api.calls.count { it == "FwpmFreeMemory0" })
@@ -242,16 +242,16 @@ class WindowsWfpEngineOwnershipRecoveryTest {
     @Test
     fun `missing marker fields and foreign sublayer fail before recovery`() {
         val record = WindowsEgressGuard.RecoveryRecord(UUID.randomUUID(), listOf(FILTER_KEY_MARKER), emptyList())
-        val changes = listOf<WindowsEgressGuard.WfpFilter.() -> Unit>(
+        val changes = listOf<WindowsWfpNative.WfpFilter.() -> Unit>(
             { providerKey = null },
-            { subLayerKey = WindowsEgressGuard.Guid.from(OTHER_PROVIDER) },
+            { subLayerKey = WindowsWfpNative.Guid.from(OTHER_PROVIDER) },
             { displayData.description = null },
         )
         for (change in changes) {
             val api = FakeApi().apply {
                 markerRecord = filter(FILTER_KEY_MARKER, record).apply(change).apply { write() }
             }
-            WindowsEgressGuard.WfpEngine(api = api).use { engine ->
+            WindowsWfpRuntime.WfpEngine(api = api).use { engine ->
                 assertThrows(WindowsEgressGuardException::class.java) { engine.readMarker() }
             }
             assertEquals(1, api.calls.count { it == "FwpmFreeMemory0" })
@@ -260,9 +260,9 @@ class WindowsWfpEngineOwnershipRecoveryTest {
 
     @Test
     fun `deletion checks the input count before deduplication and deletes each key once`() {
-        val key = WindowsEgressGuard.Guid.from(FILTER_KEY)
+        val key = WindowsWfpNative.Guid.from(FILTER_KEY)
         val api = FakeApi().apply { statuses["FwpmFilterDeleteByKey0"] = 0 }
-        WindowsEgressGuard.WfpEngine(dynamicSession = true, api = api).use { engine ->
+        WindowsWfpRuntime.WfpEngine(dynamicSession = true, api = api).use { engine ->
             assertThrows(IllegalArgumentException::class.java) { engine.deleteFilters(emptyList()) }
             assertThrows(IllegalArgumentException::class.java) { engine.deleteFilters(List(1025) { key }) }
             engine.deleteFilters(List(1024) { key })
@@ -272,11 +272,11 @@ class WindowsWfpEngineOwnershipRecoveryTest {
         assertEquals(1, api.calls.count { it == "FwpmTransactionCommit0" })
     }
 
-    private fun invokePrivate(name: String, engine: WindowsEgressGuard.WfpEngine, callback: Any? = null) {
+    private fun invokePrivate(name: String, engine: WindowsWfpRuntime.WfpEngine, callback: Any? = null) {
         val params = if (callback == null) {
-            arrayOf(WindowsEgressGuard.WfpEngine::class.java)
+            arrayOf(WindowsWfpRuntime.WfpEngine::class.java)
         } else {
-            arrayOf(WindowsEgressGuard.WfpEngine::class.java, Function1::class.java)
+            arrayOf(WindowsWfpRuntime.WfpEngine::class.java, Function1::class.java)
         }
         val method = WindowsEgressGuard::class.java.getDeclaredMethod(name, *params)
         method.isAccessible = true
@@ -297,14 +297,14 @@ class WindowsWfpEngineOwnershipRecoveryTest {
         assertTrue(expectedBytes.contentEquals(actual), "expected null terminated UTF-16LE WFP string")
     }
 
-    private class FakeApi : WindowsEgressGuard.WfpNativeApi {
+    private class FakeApi : WindowsWfpRuntime.WfpNativeApi {
         val calls = mutableListOf<String>()
         val statuses = mutableMapOf<String, Int>()
         var filtersFound = 0
-        var providerRecord: WindowsEgressGuard.WfpProvider? = null
-        var sublayerRecord: WindowsEgressGuard.WfpSublayer? = null
-        var markerRecord: WindowsEgressGuard.WfpFilter? = null
-        var ownedFilter: WindowsEgressGuard.WfpFilter? = null
+        var providerRecord: WindowsWfpNative.WfpProvider? = null
+        var sublayerRecord: WindowsWfpNative.WfpSublayer? = null
+        var markerRecord: WindowsWfpNative.WfpFilter? = null
+        var ownedFilter: WindowsWfpNative.WfpFilter? = null
         var addedProvider: Pointer? = null
         var addedSublayer: Pointer? = null
 
@@ -319,7 +319,7 @@ class WindowsWfpEngineOwnershipRecoveryTest {
                 "FwpmProviderGetByKey0" -> output(args.last(), providerRecord, FWP_PROVIDER_NOT_FOUND)
                 "FwpmSubLayerGetByKey0" -> output(args.last(), sublayerRecord, FWP_SUBLAYER_NOT_FOUND)
                 "FwpmFilterGetByKey0" -> {
-                    val key = WindowsEgressGuard.Guid(args[1] as Pointer).also { it.read() }.toString()
+                    val key = WindowsWfpNative.Guid(args[1] as Pointer).also { it.read() }.toString()
                     val result = if (key == FILTER_KEY_MARKER) markerRecord else ownedFilter
                     output(args.last(), result, FWP_FILTER_NOT_FOUND)
                 }
@@ -331,7 +331,7 @@ class WindowsWfpEngineOwnershipRecoveryTest {
             "FwpmProviderGetByKey0" -> if (providerRecord == null) FWP_PROVIDER_NOT_FOUND else 0
             "FwpmSubLayerGetByKey0" -> if (sublayerRecord == null) FWP_SUBLAYER_NOT_FOUND else 0
             "FwpmFilterGetByKey0" -> {
-                val key = WindowsEgressGuard.Guid(args[1] as Pointer).also { it.read() }.toString()
+                val key = WindowsWfpNative.Guid(args[1] as Pointer).also { it.read() }.toString()
                 val record = if (key == FILTER_KEY_MARKER) markerRecord else ownedFilter
                 if (record != null) 0 else FWP_FILTER_NOT_FOUND
             }
@@ -357,15 +357,15 @@ class WindowsWfpEngineOwnershipRecoveryTest {
         const val FWP_FILTER_NOT_FOUND = 0x80320003.toInt()
         val nativeReferences = mutableListOf<Any>()
 
-        fun provider() = WindowsEgressGuard.WfpProvider().apply {
-            providerKey = WindowsEgressGuard.Guid.from("57a74d0b-7835-4d4e-8d45-747a7dbb6d91")
+        fun provider() = WindowsWfpNative.WfpProvider().apply {
+            providerKey = WindowsWfpNative.Guid.from("57a74d0b-7835-4d4e-8d45-747a7dbb6d91")
             flags = 1
             write()
         }
 
-        fun sublayer() = WindowsEgressGuard.WfpSublayer().apply {
-            subLayerKey = WindowsEgressGuard.Guid.from("78f469e2-e566-42ee-9f1a-6bc72d5d09bb")
-            val providerGuid = WindowsEgressGuard.Guid.from("57a74d0b-7835-4d4e-8d45-747a7dbb6d91")
+        fun sublayer() = WindowsWfpNative.WfpSublayer().apply {
+            subLayerKey = WindowsWfpNative.Guid.from("78f469e2-e566-42ee-9f1a-6bc72d5d09bb")
+            val providerGuid = WindowsWfpNative.Guid.from("57a74d0b-7835-4d4e-8d45-747a7dbb6d91")
             nativeReferences += providerGuid
             providerKey = providerGuid.pointer
             flags = 1
@@ -373,12 +373,12 @@ class WindowsWfpEngineOwnershipRecoveryTest {
             write()
         }
 
-        fun filter(key: String, record: WindowsEgressGuard.RecoveryRecord) = WindowsEgressGuard.WfpFilter().apply {
-            filterKey = WindowsEgressGuard.Guid.from(key)
-            val providerGuid = WindowsEgressGuard.Guid.from("57a74d0b-7835-4d4e-8d45-747a7dbb6d91")
+        fun filter(key: String, record: WindowsEgressGuard.RecoveryRecord) = WindowsWfpNative.WfpFilter().apply {
+            filterKey = WindowsWfpNative.Guid.from(key)
+            val providerGuid = WindowsWfpNative.Guid.from("57a74d0b-7835-4d4e-8d45-747a7dbb6d91")
             nativeReferences += providerGuid
             providerKey = providerGuid.pointer
-            subLayerKey = WindowsEgressGuard.Guid.from("78f469e2-e566-42ee-9f1a-6bc72d5d09bb")
+            subLayerKey = WindowsWfpNative.Guid.from("78f469e2-e566-42ee-9f1a-6bc72d5d09bb")
             flags = 1
             val description = WindowsEgressGuard.RECOVERY_PREFIX + record.encode()
             val descriptionMemory = Memory((description.length + 1L) * Native.WCHAR_SIZE).apply {

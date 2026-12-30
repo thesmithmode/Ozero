@@ -12,7 +12,7 @@ class WindowsUnderlayFlowFilterTest {
     @Test
     fun `underlay permit matches one TCP socket tuple on the requested interface`() {
         val flow = flow()
-        val filter = WindowsEgressGuard.buildUnderlayFlowPermit(
+        val filter = WindowsWfpConditions.buildUnderlayFlowPermit(
             tunnelInterfaceIndex = 7,
             flow = flow,
             interfaceLuid = 0x1234,
