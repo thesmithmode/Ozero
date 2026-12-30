@@ -15,35 +15,8 @@ class WindowsNetworkLeaseServiceFlowPermitFailureTest {
         val events = mutableListOf<String>()
         var permitAttempts = 0
         val caller = WindowsPipeCaller("S-1-5-21-1-2-3-1001", sessionId = 1, processId = 44, local = true)
-        val warpJournal = object : WindowsWarpTunnelJournal {
-            override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) {
-                events += "warp-pending"
-            }
-            override fun markWarpActive(leaseId: UUID) {
-                events += "warp-active"
-            }
-            override fun clearWarp(leaseId: UUID) {
-                events += "warp-clear"
-            }
-            override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
-        }
-        val backend = object : WindowsWarpTunnelBackend {
-            override fun validateAndBuildPlan(
-                configIni: String,
-                tunnelName: String,
-                bypassLan: Boolean,
-                egressOnly: Boolean,
-            ) = RoutePlan(
-                interfaceName = tunnelName,
-                fwmark = null,
-                tunnelRoutes = emptyList(),
-                bypassRoutes = listOf("198.51.100.8/32"),
-                egressOnly = true,
-                warpTelegramRoutes = listOf(WarpTelegramRoute(tunnelName, "149.154.175.50/32")),
-            )
-            override fun install(configIni: String, tunnelName: String) = AutoCloseable { events += "tunnel-close" }
-            override fun recover(tunnelName: String) = Unit
-        }
+        val warpJournal = permitFailureWarpJournal(events)
+        val backend = permitFailureBackend(events)
         val service = WindowsNetworkLeaseService(
             configurator = object : RouteConfigurator {
                 override fun activate(plan: RoutePlan): AutoCloseable = error("egress WARP owns no route lease")
@@ -132,4 +105,37 @@ class WindowsNetworkLeaseServiceFlowPermitFailureTest {
         flow.localPort,
         flow.remoteAddress,
     )
+
+    private fun permitFailureWarpJournal(events: MutableList<String>): WindowsWarpTunnelJournal =
+        object : WindowsWarpTunnelJournal {
+            override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) {
+                events += "warp-pending"
+            }
+            override fun markWarpActive(leaseId: UUID) {
+                events += "warp-active"
+            }
+            override fun clearWarp(leaseId: UUID) {
+                events += "warp-clear"
+            }
+            override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
+        }
+
+    private fun permitFailureBackend(events: MutableList<String>): WindowsWarpTunnelBackend =
+        object : WindowsWarpTunnelBackend {
+            override fun validateAndBuildPlan(
+                configIni: String,
+                tunnelName: String,
+                bypassLan: Boolean,
+                egressOnly: Boolean,
+            ) = RoutePlan(
+                interfaceName = tunnelName,
+                fwmark = null,
+                tunnelRoutes = emptyList(),
+                bypassRoutes = listOf("198.51.100.8/32"),
+                egressOnly = true,
+                warpTelegramRoutes = listOf(WarpTelegramRoute(tunnelName, "149.154.175.50/32")),
+            )
+            override fun install(configIni: String, tunnelName: String) = AutoCloseable { events += "tunnel-close" }
+            override fun recover(tunnelName: String) = Unit
+        }
 }

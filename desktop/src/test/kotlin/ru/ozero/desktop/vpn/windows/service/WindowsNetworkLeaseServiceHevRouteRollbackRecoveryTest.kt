@@ -46,15 +46,7 @@ class WindowsNetworkLeaseServiceHevRouteRollbackRecoveryTest {
                     )
                 }
             },
-            journal = object : WindowsNetworkLeaseJournal {
-                override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) {
-                    events += "journal-pending"
-                }
-                override fun markActive(leaseId: UUID) = error("failed activation cannot mark active")
-                override fun clear(leaseId: UUID) {
-                    events += "journal-clear"
-                }
-            },
+            journal = rollbackJournal(events),
             hevBackend = object : WindowsHevTunnelBackend {
                 override fun start(request: WindowsNetworkBrokerProtocol.Request.StartHev): WindowsHevServiceProcess {
                     processStarts++
@@ -114,4 +106,15 @@ class WindowsNetworkLeaseServiceHevRouteRollbackRecoveryTest {
             bypassRoutes = listOf("198.51.100.8/32"),
         ),
     )
+
+    private fun rollbackJournal(events: MutableList<String>): WindowsNetworkLeaseJournal =
+        object : WindowsNetworkLeaseJournal {
+            override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) {
+                events += "journal-pending"
+            }
+            override fun markActive(leaseId: UUID) = error("failed activation cannot mark active")
+            override fun clear(leaseId: UUID) {
+                events += "journal-clear"
+            }
+        }
 }

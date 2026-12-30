@@ -224,29 +224,8 @@ class WindowsNetworkLeaseServiceRecoveryTest {
         var tunnelInstalls = 0
         var tunnelCloses = 0
         var routeAttempts = 0
-        val networkJournal = object : WindowsNetworkLeaseJournal {
-            override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) {
-                events += "route-persist:$leaseId"
-            }
-            override fun markActive(leaseId: UUID) {
-                events += "route-active:$leaseId"
-            }
-            override fun clear(leaseId: UUID) {
-                events += "route-clear:$leaseId"
-            }
-        }
-        val warpJournal = object : WindowsWarpTunnelJournal {
-            override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) {
-                events += "warp-persist:$leaseId"
-            }
-            override fun markWarpActive(leaseId: UUID) {
-                events += "warp-active:$leaseId"
-            }
-            override fun clearWarp(leaseId: UUID) {
-                events += "warp-clear:$leaseId"
-            }
-            override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
-        }
+        val networkJournal = rollbackNetworkJournal(events)
+        val warpJournal = rollbackWarpJournal(events)
         val backend = object : WindowsWarpTunnelBackend {
             override fun validateAndBuildPlan(
                 configIni: String,
@@ -291,15 +270,7 @@ class WindowsNetworkLeaseServiceRecoveryTest {
         assertThrows(RouteConfigurationException::class.java) {
             service.startWarp(caller, initialLeaseId, "profile", bypassLan = false, egressOnly = false)
         }
-        assertEquals(
-            listOf(
-                "warp-persist:$initialLeaseId",
-                "tunnel-install:1",
-                "route-persist:$initialLeaseId",
-                "tunnel-close:1",
-            ),
-            events,
-        )
+        assertInitialRollbackEvents(events, initialLeaseId)
         assertThrows(IllegalStateException::class.java) {
             service.startWarp(otherCaller, UUID.randomUUID(), "profile", bypassLan = false, egressOnly = false)
         }
@@ -326,6 +297,37 @@ class WindowsNetworkLeaseServiceRecoveryTest {
         }
         service.stop(caller, nextLeaseId)
 
+        assertRollbackAndNextLeaseEvents(events, initialLeaseId, nextLeaseId)
+    }
+
+    private fun rollbackNetworkJournal(events: MutableList<String>): WindowsNetworkLeaseJournal =
+        object : WindowsNetworkLeaseJournal {
+            override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) {
+                events += "route-persist:$leaseId"
+            }
+            override fun markActive(leaseId: UUID) {
+                events += "route-active:$leaseId"
+            }
+            override fun clear(leaseId: UUID) {
+                events += "route-clear:$leaseId"
+            }
+        }
+
+    private fun rollbackWarpJournal(events: MutableList<String>): WindowsWarpTunnelJournal =
+        object : WindowsWarpTunnelJournal {
+            override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) {
+                events += "warp-persist:$leaseId"
+            }
+            override fun markWarpActive(leaseId: UUID) {
+                events += "warp-active:$leaseId"
+            }
+            override fun clearWarp(leaseId: UUID) {
+                events += "warp-clear:$leaseId"
+            }
+            override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
+        }
+
+    private fun assertRollbackAndNextLeaseEvents(events: List<String>, initialLeaseId: UUID, nextLeaseId: UUID) {
         assertEquals(
             listOf(
                 "warp-persist:$initialLeaseId",
@@ -346,6 +348,18 @@ class WindowsNetworkLeaseServiceRecoveryTest {
                 "route-close",
                 "route-clear:$nextLeaseId",
                 "warp-clear:$nextLeaseId",
+            ),
+            events,
+        )
+    }
+
+    private fun assertInitialRollbackEvents(events: List<String>, initialLeaseId: UUID) {
+        assertEquals(
+            listOf(
+                "warp-persist:$initialLeaseId",
+                "tunnel-install:1",
+                "route-persist:$initialLeaseId",
+                "tunnel-close:1",
             ),
             events,
         )

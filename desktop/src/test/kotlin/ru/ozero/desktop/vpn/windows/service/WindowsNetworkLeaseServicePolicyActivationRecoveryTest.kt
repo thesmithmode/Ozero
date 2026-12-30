@@ -141,46 +141,9 @@ class WindowsNetworkLeaseServicePolicyActivationRecoveryTest {
         val leaseId = UUID.randomUUID()
         var routeCloseAttempts = 0
         var flowPermits = 0
-        val journal = object : WindowsNetworkLeaseJournal {
-            override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) {
-                events += "policy-pending"
-            }
-            override fun markActive(leaseId: UUID) {
-                events += "policy-active"
-                throw IOException("policy active state could not be persisted")
-            }
-            override fun clear(leaseId: UUID) {
-                events += "policy-clear"
-            }
-        }
-        val warpJournal = object : WindowsWarpTunnelJournal {
-            override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) {
-                events += "warp-pending"
-            }
-            override fun markWarpActive(leaseId: UUID) {
-                events += "warp-active"
-            }
-            override fun clearWarp(leaseId: UUID) {
-                events += "warp-clear"
-            }
-            override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
-        }
-        val warpBackend = object : WindowsWarpTunnelBackend {
-            override fun validateAndBuildPlan(
-                configIni: String,
-                tunnelName: String,
-                bypassLan: Boolean,
-                egressOnly: Boolean,
-            ): RoutePlan {
-                return warpPlan(tunnelName, egressOnly)
-            }
-
-            override fun install(configIni: String, tunnelName: String) = AutoCloseable {
-                events += "warp-close"
-            }
-
-            override fun recover(tunnelName: String) = Unit
-        }
+        val journal = failingPolicyJournal(events)
+        val warpJournal = activationWarpJournal(events)
+        val warpBackend = activationWarpBackend(events)
         val service = WindowsNetworkLeaseService(
             configurator = object : RouteConfigurator {
                 override fun activate(plan: RoutePlan): AutoCloseable {
@@ -317,4 +280,50 @@ class WindowsNetworkLeaseServicePolicyActivationRecoveryTest {
         egressOnly = egressOnly,
         warpTelegramRoutes = listOf(WarpTelegramRoute(tunnelName, "149.154.175.50/32")),
     )
+
+    private fun failingPolicyJournal(events: MutableList<String>): WindowsNetworkLeaseJournal =
+        object : WindowsNetworkLeaseJournal {
+            override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) {
+                events += "policy-pending"
+            }
+            override fun markActive(leaseId: UUID) {
+                events += "policy-active"
+                throw IOException("policy active state could not be persisted")
+            }
+            override fun clear(leaseId: UUID) {
+                events += "policy-clear"
+            }
+        }
+
+    private fun activationWarpJournal(events: MutableList<String>): WindowsWarpTunnelJournal =
+        object : WindowsWarpTunnelJournal {
+            override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) {
+                events += "warp-pending"
+            }
+            override fun markWarpActive(leaseId: UUID) {
+                events += "warp-active"
+            }
+            override fun clearWarp(leaseId: UUID) {
+                events += "warp-clear"
+            }
+            override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
+        }
+
+    private fun activationWarpBackend(events: MutableList<String>): WindowsWarpTunnelBackend =
+        object : WindowsWarpTunnelBackend {
+            override fun validateAndBuildPlan(
+                configIni: String,
+                tunnelName: String,
+                bypassLan: Boolean,
+                egressOnly: Boolean,
+            ): RoutePlan {
+                return warpPlan(tunnelName, egressOnly)
+            }
+
+            override fun install(configIni: String, tunnelName: String) = AutoCloseable {
+                events += "warp-close"
+            }
+
+            override fun recover(tunnelName: String) = Unit
+        }
 }

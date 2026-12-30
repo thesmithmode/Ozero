@@ -41,18 +41,7 @@ class WindowsNetworkLeaseServiceHevActivationJournalRecoveryTest {
                     }
                 }
             },
-            journal = object : WindowsNetworkLeaseJournal {
-                override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) {
-                    events += "journal-pending"
-                }
-                override fun markActive(leaseId: UUID) {
-                    events += "journal-active"
-                    throw IOException("HEV active state could not be persisted")
-                }
-                override fun clear(leaseId: UUID) {
-                    events += "journal-clear"
-                }
-            },
+            journal = failingActivationJournal(events),
             hevBackend = object : WindowsHevTunnelBackend {
                 override fun start(request: WindowsNetworkBrokerProtocol.Request.StartHev): WindowsHevServiceProcess {
                     starts++
@@ -112,4 +101,18 @@ class WindowsNetworkLeaseServiceHevActivationJournalRecoveryTest {
             bypassRoutes = listOf("198.51.100.8/32"),
         ),
     )
+
+    private fun failingActivationJournal(events: MutableList<String>): WindowsNetworkLeaseJournal =
+        object : WindowsNetworkLeaseJournal {
+            override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) {
+                events += "journal-pending"
+            }
+            override fun markActive(leaseId: UUID) {
+                events += "journal-active"
+                throw IOException("HEV active state could not be persisted")
+            }
+            override fun clear(leaseId: UUID) {
+                events += "journal-clear"
+            }
+        }
 }
