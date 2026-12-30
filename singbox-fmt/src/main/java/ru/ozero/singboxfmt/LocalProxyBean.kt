@@ -13,19 +13,23 @@ class LocalProxyBean : ManualProfileBean() {
     fun isValid(): Boolean = serverAddress == "127.0.0.1" &&
         serverPort in 1..65535 &&
         when (protocol) {
-            "tor" -> propagationChannelId.isEmpty() &&
-                sponsorId.isEmpty() &&
-                targetServerEntry.isEmpty() &&
-                egressRegion.isEmpty()
-            "psiphon" -> listOf(propagationChannelId, sponsorId).all {
-                it.isNotBlank() && it.length <= 65536 && it.none(Char::isISOControl)
-            } &&
-                targetServerEntry.length in 32..65536 &&
-                targetServerEntry.length % 2 == 0 &&
-                targetServerEntry.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' } &&
-                (egressRegion.isEmpty() || Regex("[A-Z]{2}").matches(egressRegion))
+            "tor" -> validTorSettings()
+            "psiphon" -> validPsiphonSettings()
             else -> false
         }
+
+    private fun validTorSettings(): Boolean = propagationChannelId.isEmpty() &&
+        sponsorId.isEmpty() &&
+        targetServerEntry.isEmpty() &&
+        egressRegion.isEmpty()
+
+    private fun validPsiphonSettings(): Boolean = listOf(propagationChannelId, sponsorId).all {
+        it.isNotBlank() && it.length <= 65536 && it.none(Char::isISOControl)
+    } &&
+        targetServerEntry.length in 32..65536 &&
+        targetServerEntry.length % 2 == 0 &&
+        targetServerEntry.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' } &&
+        (egressRegion.isEmpty() || Regex("[A-Z]{2}").matches(egressRegion))
 
     fun toJson(): String {
         require(isValid()) { "Invalid local proxy profile" }

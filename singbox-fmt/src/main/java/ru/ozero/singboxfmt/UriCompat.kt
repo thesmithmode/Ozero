@@ -37,37 +37,35 @@ internal class UriCompat private constructor(private val raw: String) {
             val authority = raw.substring(schemeEnd + 3, authorityEnd)
             val atIdx = authority.lastIndexOf('@')
             val userInfo = if (atIdx >= 0) authority.take(atIdx) else null
-            var hostPort = if (atIdx >= 0) authority.substring(atIdx + 1) else authority
+            val hostPort = if (atIdx >= 0) authority.substring(atIdx + 1) else authority
 
             if (hostPort.isBlank()) return null
-
-            var host = hostPort
-            var port = -1
-            if (hostPort.startsWith("[")) {
-                val close = hostPort.indexOf(']')
-                if (close > 0) {
-                    host = hostPort.substring(1, close)
-                    if (hostPort.length > close + 1 && hostPort[close + 1] == ':') {
-                        val candidate = hostPort.substring(close + 2)
-                        port = candidate.toIntOrNull() ?: -1
-                    }
-                }
-            } else {
-                val lastColon = hostPort.lastIndexOf(':')
-                if (lastColon >= 0) {
-                    val candidate = hostPort.substring(lastColon + 1)
-                    if (candidate.isNotBlank() && candidate.all { it.isDigit() }) {
-                        port = candidate.toIntOrNull() ?: -1
-                        host = hostPort.substring(0, lastColon)
-                    }
-                }
-            }
+            val (host, port) = parseHostPort(hostPort)
 
             return ParsedAuthority(
                 userInfo = userInfo?.takeIf { it.isNotBlank() }?.let(::decodeUserInfo),
                 host = host.takeIf { it.isNotBlank() },
                 port = port,
             )
+        }
+
+        private fun parseHostPort(hostPort: String): Pair<String, Int> {
+            if (hostPort.startsWith("[")) {
+                val close = hostPort.indexOf(']')
+                if (close <= 0) return hostPort to -1
+                val host = hostPort.substring(1, close)
+                val port = if (hostPort.length > close + 1 && hostPort[close + 1] == ':') {
+                    hostPort.substring(close + 2).toIntOrNull() ?: -1
+                } else {
+                    -1
+                }
+                return host to port
+            }
+            val lastColon = hostPort.lastIndexOf(':')
+            if (lastColon < 0) return hostPort to -1
+            val candidate = hostPort.substring(lastColon + 1)
+            if (candidate.isBlank() || !candidate.all { it.isDigit() }) return hostPort to -1
+            return hostPort.substring(0, lastColon) to (candidate.toIntOrNull() ?: -1)
         }
 
         private fun UriCompat.rawQueryFallback(): String? {

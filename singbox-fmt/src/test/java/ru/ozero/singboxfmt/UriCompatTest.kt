@@ -7,6 +7,15 @@ import kotlin.test.assertNull
 class UriCompatTest {
 
     @Test
+    fun `fallback uses last at sign and rejects an overflowing IPv6 port`() {
+        val uri = UriCompat.parse("vless://first@second@[2001:db8::1]:999999999999?bad={x}")
+
+        assertEquals("first@second", uri.userInfo)
+        assertEquals("2001:db8::1", uri.host)
+        assertEquals(-1, uri.port)
+    }
+
+    @Test
     fun `parse exposes host port user info fragment and decoded query parameters`() {
         val uri = UriCompat.parse(
             "vless://user:pass@example.com:8443?host=front%2Eexample.com&path=%2Fws&empty#Server%201",
