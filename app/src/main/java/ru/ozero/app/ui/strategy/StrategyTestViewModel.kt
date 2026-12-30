@@ -363,31 +363,15 @@ class StrategyTestViewModel @Inject constructor(
             evaluatingTotal = snap.evolutionPopulationSize,
             isInitializing = true,
         )
+        val generationPresenter = EvolutionGenerationPresenter(
+            _evolutionState, _runSummary, maxGen, snap.evolutionPopulationSize,
+        )
         var lastBestFitness = 0.0
         val evaluatedCommands = LinkedHashSet<String>()
         val best = evolutionEngine.evolve(
             seedStrategies = seedCommands,
             onGeneration = { result ->
-                _evolutionState.update { current ->
-                    EvolutionUiState(
-                        phase = EvolutionUiPhase.Generation,
-                        generation = result.generation,
-                        maxGenerations = maxGen,
-                        bestFitness = result.bestFitness,
-                        bestSuccessRate = result.bestSuccessRate,
-                        topChromosomes = result.populationSuccessRates
-                            .sortedByDescending { it.second }
-                            .take(5)
-                            .map { it.first.toCommand() to it.second },
-                        isInitializing = false,
-                        evaluatingIndex = current?.evaluatingIndex ?: 0,
-                        evaluatingTotal = snap.evolutionPopulationSize,
-                        evaluatingCommand = current?.evaluatingCommand,
-                        stagnationCount = result.stagnationCount,
-                    )
-                }
-                val successPct = (result.bestSuccessRate * 100).toInt()
-                _runSummary.value = "Gen ${result.generation}/$maxGen · доступность $successPct%"
+                generationPresenter.onGeneration(result)
                 if (result.bestFitness > lastBestFitness) {
                     lastBestFitness = result.bestFitness
                 }
@@ -411,18 +395,26 @@ class StrategyTestViewModel @Inject constructor(
                 evaluatedCommands += command
             },
         )
-        val finalCmd = best.toCommand()
+        persistEvolutionResults(best.toCommand(), lastBestFitness, evaluatedCommands, network.id)
+        _evolutionState.update { it?.copy(phase = EvolutionUiPhase.Finished, stagnationCount = 0) }
+    }
+
+    private suspend fun persistEvolutionResults(
+        finalCmd: String,
+        bestFitness: Double,
+        evaluatedCommands: Set<String>,
+        networkId: String,
+    ) {
         withContext(ioDispatcher) {
             runCatching { savedStrategyStore.markVerified(evaluatedCommands, System.currentTimeMillis()) }
                 .onSuccess { _savedStrategies.value = it }
         }
-        if (finalCmd.isNotBlank() && lastBestFitness > 0.0) {
+        if (finalCmd.isNotBlank() && bestFitness > 0.0) {
             withContext(ioDispatcher) {
-                runCatching { savedStrategyStore.markBestOnNetwork(setOf(finalCmd), network.id) }
+                runCatching { savedStrategyStore.markBestOnNetwork(setOf(finalCmd), networkId) }
                     .onSuccess { _savedStrategies.value = it }
             }
         }
-        _evolutionState.update { it?.copy(phase = EvolutionUiPhase.Finished, stagnationCount = 0) }
     }
 
     private suspend fun runLoop(sites: List<String>) = coroutineScope {
