@@ -270,7 +270,10 @@ class AndroidRoutingPolicyScreenComposeTest {
                     apps = emptyList(),
                     editable = true,
                     onBack = {},
-                    onChange = { writes += it; config.value = it },
+                    onChange = {
+                        writes += it
+                        config.value = it
+                    },
                     onReset = {},
                 )
             }
@@ -403,7 +406,10 @@ class AndroidRoutingPolicyScreenComposeTest {
                     apps = emptyList(),
                     editable = true,
                     onBack = {},
-                    onChange = { writes += it; config.value = it },
+                    onChange = {
+                        writes += it
+                        config.value = it
+                    },
                     onReset = {},
                 )
             }

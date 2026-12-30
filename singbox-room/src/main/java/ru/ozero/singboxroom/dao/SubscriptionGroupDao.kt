@@ -10,24 +10,29 @@ import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 
-@Dao
-interface SubscriptionGroupDao {
+interface SubscriptionGroupInsertDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(group: SubscriptionGroup): Long
 
+    @Transaction
+    suspend fun insertWithProfiles(group: SubscriptionGroup, insertProfiles: suspend (Long) -> Unit) {
+        insertProfiles(insert(group))
+    }
+}
+
+@Dao
+interface SubscriptionGroupDao : SubscriptionGroupInsertDao {
     @Transaction
     suspend fun insertBuiltinIfAbsent(group: SubscriptionGroup): Long? =
         insertBuiltinIfAbsentChecked(group) { getByUrl(group.subscriptionUrl) != null }
 
     @Transaction
-    suspend fun insertBuiltinIfAbsentChecked(group: SubscriptionGroup, destinationOccupied: suspend () -> Boolean): Long? {
+    suspend fun insertBuiltinIfAbsentChecked(
+        group: SubscriptionGroup,
+        destinationOccupied: suspend () -> Boolean,
+    ): Long? {
         require(group.isBuiltin)
         return if (destinationOccupied()) null else insert(group)
-    }
-
-    @Transaction
-    suspend fun insertWithProfiles(group: SubscriptionGroup, insertProfiles: suspend (Long) -> Unit) {
-        insertProfiles(insert(group))
     }
 
     @Query("SELECT * FROM subscription_groups WHERE id = :id")
@@ -71,7 +76,8 @@ interface SubscriptionGroupDao {
         destinationOccupied: suspend () -> Boolean,
     ): Int {
         val group = getById(id) ?: return 0
-        if (!group.isBuiltin || group.subscriptionUrl != oldUrl || group.refreshGeneration != generation || generation == Long.MAX_VALUE) return 0
+        if (!group.isBuiltin || group.subscriptionUrl != oldUrl) return 0
+        if (group.refreshGeneration != generation || generation == Long.MAX_VALUE) return 0
         if (destinationOccupied()) return 0
         update(group.copy(subscriptionUrl = newUrl, refreshGeneration = generation + 1))
         return 1

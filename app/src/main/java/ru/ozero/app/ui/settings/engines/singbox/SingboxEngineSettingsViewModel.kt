@@ -444,7 +444,9 @@ class SingboxEngineSettingsViewModel @Inject constructor(
 
     fun onAddGroupFieldChanged(name: String? = null, url: String? = null) {
         val current = _uiState.value
-        if ((name != null && name != current.addGroupName) || (url != null && url != current.addGroupUrl)) {
+        val nameChanged = name != null && name != current.addGroupName
+        val urlChanged = url != null && url != current.addGroupUrl
+        if (nameChanged || urlChanged) {
             catalogImport.invalidate()
         }
         _uiState.update {

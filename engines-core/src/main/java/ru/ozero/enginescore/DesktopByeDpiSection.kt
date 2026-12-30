@@ -81,8 +81,8 @@ object DesktopByeDpiSection {
                 val value = actual.get(key)
                 val reference = expected.get(key)
                 when (reference) {
-                    is Number -> value is Number &&
-                        BigDecimal(value.toString()).compareTo(BigDecimal(reference.toString())) == 0
+                    is Number ->
+                        value is Number && BigDecimal(value.toString()).compareTo(BigDecimal(reference.toString())) == 0
                     is String -> value is String && value == reference
                     is Boolean -> value is Boolean && value == reference
                     else -> false

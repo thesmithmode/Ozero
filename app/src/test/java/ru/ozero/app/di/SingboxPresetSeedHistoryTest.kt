@@ -24,7 +24,9 @@ class SingboxPresetSeedHistoryTest {
         val groups = JSONObject(File("src/main/assets/singbox/preset_groups.json").readText()).getJSONArray("groups")
         val presets = (0 until groups.length()).map { index ->
             val group = groups.getJSONObject(index)
-            BuiltinSubscriptionIdentity.Preset(group.getString("provider"), group.getString("id"), group.getString("url"))
+            BuiltinSubscriptionIdentity.Preset(
+                group.getString("provider"), group.getString("id"), group.getString("url"),
+            )
         }
         val store = MemoryStore()
         val hashes = presets.map { requireNotNull(BuiltinSubscriptionPolicy.key(it.url, listOf(it.url))) }.toSet()
@@ -34,6 +36,7 @@ class SingboxPresetSeedHistoryTest {
         assertEquals(presets.map { it.key }.toSet(), history.keys())
         assertEquals(9, history.keys().size)
     }
+
     @Test
     fun `old url hash is read as provider scoped identity`() = runBlocking {
         val url = "https://public.example/sub"
@@ -44,7 +47,10 @@ class SingboxPresetSeedHistoryTest {
         val history = SingboxPresetSeedHistory(store, { listOf(preset) }) { listOf(url) }
         assertEquals(setOf(preset.key), history.keys())
         assertEquals(preset.key, history.keyFor(url))
-        assertEquals(setOf(preset.key), store.data.first()[stringSetPreferencesKey("builtin_subscription_seed_history")])
+        assertEquals(
+            setOf(preset.key),
+            store.data.first()[stringSetPreferencesKey("builtin_subscription_seed_history")],
+        )
     }
 
     @Test
@@ -62,10 +68,17 @@ class SingboxPresetSeedHistoryTest {
         val history = SingboxPresetSeedHistory(store, { listOf(identity) }) { listOf(current) }
         assertEquals(setOf(identity.key), history.keys())
         assertEquals(identity.key, history.keyFor(old))
-        assertEquals(setOf(identity.key), store.data.first()[stringSetPreferencesKey("builtin_subscription_seed_history")])
-        val later = SingboxPresetSeedHistory(store, { listOf(identity.copy(previousUrls = emptyList())) }) { listOf(current) }
+        assertEquals(
+            setOf(identity.key),
+            store.data.first()[stringSetPreferencesKey("builtin_subscription_seed_history")],
+        )
+        val later = SingboxPresetSeedHistory(
+            store,
+            { listOf(identity.copy(previousUrls = emptyList())) },
+        ) { listOf(current) }
         assertEquals(setOf(identity.key), later.keys())
     }
+
     @Test
     fun `trusted catalog is loaded once for multiple records`() = runBlocking {
         val catalog = listOf("https://first.example/sub", "https://second.example/sub")

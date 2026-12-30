@@ -1,5 +1,6 @@
 package ru.ozero.app.di
 
+import android.app.Application
 import androidx.room.Room
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -12,6 +13,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 import ru.ozero.enginescore.settings.CyberportalCatalog
 import ru.ozero.enginescore.settings.CyberportalPack
 import ru.ozero.singboxroom.SingboxDatabase
@@ -19,6 +21,7 @@ import ru.ozero.singboxroom.dao.SubscriptionGroupDao
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], application = Application::class)
 class AndroidCyberportalImportTest {
     private lateinit var db: SingboxDatabase
     private val first = CyberportalPack("CP-001", "first", "${CyberportalCatalog.ORIGIN}/CP-001")
@@ -27,7 +30,10 @@ class AndroidCyberportalImportTest {
     @Before fun setUp() {
         db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), SingboxDatabase::class.java).build()
     }
-    @After fun close() { db.close() }
+
+    @After fun close() {
+        db.close()
+    }
 
     @Test fun `failure to read initial groups is a storage error`() {
         val dao = mockk<SubscriptionGroupDao>()

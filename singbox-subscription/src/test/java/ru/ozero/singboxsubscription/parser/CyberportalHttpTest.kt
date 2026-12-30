@@ -70,7 +70,9 @@ class CyberportalHttpTest {
                         throw IOException("cancelled")
                     }
                     override fun timeout(): Timeout = Timeout.NONE
-                    override fun close() { closed.complete(Unit) }
+                    override fun close() {
+                        closed.complete(Unit)
+                    }
                 }
                 Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200)
                     .message("fixture").body(source.buffer().asResponseBody()).build()

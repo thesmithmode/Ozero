@@ -1,11 +1,14 @@
 package ru.ozero.app.di
 
+import android.content.Context
+import android.content.res.AssetManager
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,6 +34,10 @@ class SubscriptionSelectionReconcilerTest {
         for (selected in listOf(42L, 7L, null)) {
             val data = ImmediateStore()
             val groups = mockk<SubscriptionGroupDao>()
+            val context = mockk<Context>()
+            val assets = mockk<AssetManager>()
+            every { context.assets } returns assets
+            every { assets.open("singbox/preset_groups.json") } answers { """{"groups":[]}""".byteInputStream() }
             coEvery { groups.getBuiltins() } returns listOf(stale)
             coEvery { groups.getProfileIdsByGroupId(stale.id) } returns listOf(42L)
             coEvery { groups.deleteBuiltinGroupWithProfiles(stale) } returns Unit
@@ -40,7 +47,7 @@ class SubscriptionSelectionReconcilerTest {
                 it[SingboxProbeService.BEAN_KEY] = bean
             }
 
-            SingboxModule.provideGroupSeeder(groups, data, mockk()).seedPresets(emptyList())
+            SingboxModule.provideGroupSeeder(groups, data, context).seedPresets(emptyList())
 
             val prefs = data.data.first()
             assertEquals(selected?.takeUnless { it == 42L }, prefs[SingboxProbeService.SELECTED_PROFILE_KEY])

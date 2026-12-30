@@ -17,9 +17,13 @@ internal fun parseBundledSingboxGroups(data: String): List<GroupSeeder.PresetGro
         GroupSeeder.PresetGroup(
             name = group.getString("name"), url = group.getString("url"),
             provider = group.optString("provider"), id = group.optString("id"),
-            previousUrls = if (group.has("previousUrls")) group.getJSONArray("previousUrls").let { urls ->
-                (0 until urls.length()).map { urls.getString(it) }
-            } else emptyList(),
+            previousUrls = if (group.has("previousUrls")) {
+                group.getJSONArray("previousUrls").let { urls ->
+                    (0 until urls.length()).map { urls.getString(it) }
+                }
+            } else {
+                emptyList()
+            },
         )
     }
 }

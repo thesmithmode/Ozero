@@ -86,7 +86,9 @@ class SingboxStorageUpgradeTest {
                 return groups.migrateBuiltinUrl(id, oldUrl, newUrl, generation)
             }
         }
-        GroupSeeder(racing).seedPresetsAutomatically(listOf(GroupSeeder.PresetGroup("builtin", current, "singbox", "one", listOf(old))))
+        GroupSeeder(racing).seedPresetsAutomatically(
+            listOf(GroupSeeder.PresetGroup("builtin", current, "singbox", "one", listOf(old))),
+        )
         assertEquals(old, groups.getById(builtin)!!.subscriptionUrl)
         assertEquals(1, groups.getAll().count { it.subscriptionUrl == current })
         assertFalse(groups.getByUrl(current)!!.isBuiltin)

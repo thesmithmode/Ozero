@@ -49,7 +49,8 @@ class FakeSubscriptionGroupDao : SubscriptionGroupDao {
     override suspend fun migrateBuiltinUrl(id: Long, oldUrl: String, newUrl: String, generation: Long): Int {
         if (groups.any { it.subscriptionUrl == newUrl }) return 0
         val index = groups.indexOfFirst {
-            it.id == id && it.isBuiltin && it.subscriptionUrl == oldUrl && it.refreshGeneration == generation && generation < Long.MAX_VALUE
+            it.id == id && it.isBuiltin && it.subscriptionUrl == oldUrl &&
+                it.refreshGeneration == generation && generation < Long.MAX_VALUE
         }
         if (index < 0) return 0
         groups[index] = groups[index].copy(subscriptionUrl = newUrl, refreshGeneration = generation + 1)

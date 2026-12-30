@@ -31,12 +31,16 @@ class GroupSeederHistoryTest {
         val records = object : PresetSeedHistory {
             override fun keyFor(url: String): String? = stable.takeIf { url == old || url == current }
             override suspend fun keys(): Set<String> = saved.toSet()
-            override suspend fun remember(key: String) { saved += key }
+            override suspend fun remember(key: String) {
+                saved += key
+            }
         }
         val id = dao.insert(SubscriptionGroup(name = "builtin", subscriptionUrl = old, isBuiltin = true))
         val stale = requireNotNull(dao.getById(id))
         val seeder = GroupSeeder(dao, records)
-        seeder.seedPresetsAutomatically(listOf(GroupSeeder.PresetGroup("builtin", current, "singbox", "one", listOf(old))))
+        seeder.seedPresetsAutomatically(
+            listOf(GroupSeeder.PresetGroup("builtin", current, "singbox", "one", listOf(old))),
+        )
         var cleaned = false
         seeder.deleteGroup(stale) { cleaned = true }
         assertTrue(cleaned)
@@ -53,9 +57,13 @@ class GroupSeederHistoryTest {
         }
         val id = dao.insert(SubscriptionGroup(name = "item", subscriptionUrl = "other", isBuiltin = true))
         val seeder = GroupSeeder(dao, records)
-        seeder.deleteGroup(SubscriptionGroup(id = id, name = "item", subscriptionUrl = "old", isBuiltin = true)) { error("deleted different identity") }
+        seeder.deleteGroup(SubscriptionGroup(id = id, name = "item", subscriptionUrl = "old", isBuiltin = true)) {
+            error("deleted different identity")
+        }
         dao.update(requireNotNull(dao.getById(id)).copy(isBuiltin = false))
-        seeder.deleteGroup(SubscriptionGroup(id = id, name = "item", subscriptionUrl = "old", isBuiltin = false)) { error("deleted manual group") }
+        seeder.deleteGroup(SubscriptionGroup(id = id, name = "item", subscriptionUrl = "old", isBuiltin = false)) {
+            error("deleted manual group")
+        }
         assertEquals("other", dao.getById(id)?.subscriptionUrl)
     }
 
@@ -64,7 +72,9 @@ class GroupSeederHistoryTest {
         val old = "https://old.example/sub"
         val current = "https://new.example/sub"
         val manualId = dao.insert(SubscriptionGroup(name = "Same", subscriptionUrl = "https://manual.example/sub"))
-        val builtinId = dao.insert(SubscriptionGroup(name = "Old", subscriptionUrl = old, isBuiltin = true, autoUpdate = false))
+        val builtinId = dao.insert(
+            SubscriptionGroup(name = "Old", subscriptionUrl = old, isBuiltin = true, autoUpdate = false),
+        )
         dao.profileGroupIds.add(builtinId)
         val preset = GroupSeeder.PresetGroup("Same", current, "singbox", "one", listOf(old))
         val beforeManual = dao.getById(manualId)

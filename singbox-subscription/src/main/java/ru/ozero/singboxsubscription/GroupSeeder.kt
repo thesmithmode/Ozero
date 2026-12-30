@@ -46,7 +46,8 @@ class GroupSeeder(
         if (current.subscriptionUrl != group.subscriptionUrl) {
             val oldKey = history?.keyFor(group.subscriptionUrl)
             val currentKey = history?.keyFor(current.subscriptionUrl)
-            if (!current.isBuiltin || oldKey == null || !oldKey.startsWith("builtin:") || oldKey != currentKey) return
+            if (!current.isBuiltin || oldKey == null) return
+            if (!oldKey.startsWith("builtin:") || oldKey != currentKey) return
         }
         beforeDelete()
         dao.delete(current)
@@ -77,7 +78,6 @@ class GroupSeeder(
                 dao.deleteBuiltinGroupWithProfiles(group)
                 if (profileIds.isNotEmpty()) onStaleBuiltinProfilesDeleted(profileIds)
             }
-
     }
 
     private suspend fun seedPreset(

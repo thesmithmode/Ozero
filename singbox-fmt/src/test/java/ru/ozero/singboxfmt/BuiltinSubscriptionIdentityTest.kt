@@ -16,7 +16,10 @@ class BuiltinSubscriptionIdentityTest {
         val oldHash = BuiltinSubscriptionPolicy.key(old, listOf(old))!!
 
         assertEquals(setOf(first.key), BuiltinSubscriptionIdentity.migrate(setOf(oldHash), catalog))
-        assertEquals(setOf(first.key, "unrelated"), BuiltinSubscriptionIdentity.migrate(setOf(oldHash, "unrelated"), catalog))
+        assertEquals(
+            setOf(first.key, "unrelated"),
+            BuiltinSubscriptionIdentity.migrate(setOf(oldHash, "unrelated"), catalog),
+        )
         assertEquals(first.key, BuiltinSubscriptionIdentity.find(old, catalog)?.key)
         assertEquals(first.key, BuiltinSubscriptionIdentity.find(current, catalog)?.key)
         assertEquals(second.key, BuiltinSubscriptionIdentity.find(other, catalog)?.key)

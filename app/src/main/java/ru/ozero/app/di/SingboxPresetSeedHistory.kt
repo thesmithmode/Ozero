@@ -23,8 +23,11 @@ internal class SingboxPresetSeedHistory(
         }.toMap()
     }
 
-    override fun keyFor(url: String): String? = if (url.isBlank()) null else
+    override fun keyFor(url: String): String? = if (url.isBlank()) {
+        null
+    } else {
         BuiltinSubscriptionIdentity.find(url, identityCatalog)?.key ?: trustedKeys[url.trim()]
+    }
 
     override suspend fun keys(): Set<String> {
         val preferences = store.edit { preferences ->

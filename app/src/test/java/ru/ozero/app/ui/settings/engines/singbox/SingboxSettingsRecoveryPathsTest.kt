@@ -125,7 +125,9 @@ class SingboxSettingsRecoveryPathsTest {
 
     @Test
     fun catalogStorageFailurePreservesInputAndReportsStorageError() = runTest(dispatcher) {
-        coEvery { catalog.importCatalog() } throws ru.ozero.app.di.CyberportalStorageException(IllegalStateException("fixture"))
+        coEvery {
+            catalog.importCatalog()
+        } throws ru.ozero.app.di.CyberportalStorageException(IllegalStateException("fixture"))
         vm.onAddGroupDialog(true)
         vm.onAddGroupFieldChanged(url = CyberportalCatalog.CATALOG_URL)
         vm.onAddGroupConfirm()
