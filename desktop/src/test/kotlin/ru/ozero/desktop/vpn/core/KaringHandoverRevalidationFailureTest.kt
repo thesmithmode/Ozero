@@ -145,4 +145,38 @@ class KaringHandoverRevalidationFailureTest {
         assertEquals("tun0", failure.conflictInterface)
         assertEquals(2, checks)
     }
+
+    @Test
+    fun `unknown or replaced route during revalidation never dispatches or starts`() = runBlocking {
+        for (replacement in listOf(null, setOf(DesktopVpnRouteOwner("tun1", "Other", 8)))) {
+            var observations = 0
+            var checks = 0
+            var commands = 0
+            var starts = 0
+            val handover = KaringHandover(
+                linuxPreflight = {
+                    checks++
+                    route
+                },
+                snapshot = { if (++observations == 1) setOf(route) else replacement },
+                send = {
+                    commands++
+                    true
+                },
+                windows = { false },
+            )
+            val result = handover.start(true, true) {
+                starts++
+                DesktopEngineStartOutcome.Started
+            }
+            assertEquals(0, commands)
+            assertEquals(0, starts)
+            val failure = result as DesktopEngineStartOutcome.Failed
+            assertEquals("ROUTE_CONFLICT", failure.errorCode)
+            assertEquals("tun0", failure.conflictInterface)
+            assertEquals(2, checks)
+            assertEquals(2, observations)
+            assertEquals(KaringRestoreResult.SKIPPED, handover.finish())
+        }
+    }
 }

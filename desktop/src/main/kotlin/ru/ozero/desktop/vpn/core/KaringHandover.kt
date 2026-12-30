@@ -704,21 +704,31 @@ internal class KaringHandover(
         }
         if (windows() && (preflightOwner == null || !isVerifiedKaring(preflightOwner))) return failure
         val observed = routes() ?: return failure
+        val route = matchingConflictRoute(failure, observed, preflightRoutes, preflightOwner) ?: return failure
+        if (!windows() && linuxPreflight != null && !route.matchesLinuxInterface(verified)) return failure
+        return null
+    }
+
+    private fun matchingConflictRoute(
+        failure: DesktopEngineStartOutcome.Failed,
+        observed: Set<DesktopVpnRouteOwner>,
+        preflightRoutes: Set<DesktopVpnRouteOwner>?,
+        preflightOwner: DesktopVpnRouteOwner?,
+    ): DesktopVpnRouteOwner? {
         // Authorization covers the exact observed topology, including other tunnels.
-        if (preflightRoutes != null && observed != preflightRoutes) return failure
+        if (preflightRoutes != null && observed != preflightRoutes) return null
         val route = if (preflightOwner != null) {
             observed.filter { it.interfaceName == preflightOwner.interfaceName }
                 .singleOrNull()?.takeIf { it == preflightOwner }
         } else {
             observed.singleOrNull()
-        } ?: return failure
+        } ?: return null
         if (!route.interfaceName.equals(failure.conflictInterface, true) ||
             (preflightRoutes != null && route != preflightOwner)
         ) {
-            return failure
+            return null
         }
-        if (!windows() && linuxPreflight != null && !route.matchesLinuxInterface(verified)) return failure
-        return null
+        return route
     }
 
     private class HandoverProgress {
