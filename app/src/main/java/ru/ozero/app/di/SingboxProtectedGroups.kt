@@ -37,11 +37,23 @@ internal class ProtectedSubscriptionGroupDao(
     private fun SubscriptionGroup.sealed() = copy(subscriptionUrl = urls.seal(subscriptionUrl))
     private fun SubscriptionGroup.opened() = copy(subscriptionUrl = urls.open(subscriptionUrl))
     private fun List<SubscriptionGroup>.opened() = map { it.opened() }
+    private suspend fun hasUrl(url: String): Boolean = raw.getAll().any { urls.open(it.subscriptionUrl) == url }
 
     override suspend fun insert(group: SubscriptionGroup): Long = raw.insert(group.sealed())
+    override suspend fun insertBuiltinIfAbsent(group: SubscriptionGroup): Long? =
+        raw.insertBuiltinIfAbsentChecked(group.sealed()) {
+            hasUrl(group.subscriptionUrl)
+        }
     override suspend fun insertWithProfiles(group: SubscriptionGroup, insertProfiles: suspend (Long) -> Unit) =
         raw.insertWithProfiles(group.sealed(), insertProfiles)
     override suspend fun update(group: SubscriptionGroup) = raw.update(group.sealed())
+    override suspend fun migrateBuiltinUrl(id: Long, oldUrl: String, newUrl: String, generation: Long): Int {
+        val current = raw.getById(id) ?: return 0
+        if (urls.open(current.subscriptionUrl) != oldUrl) return 0
+        return raw.migrateBuiltinUrlChecked(id, current.subscriptionUrl, urls.seal(newUrl), generation) {
+            hasUrl(newUrl)
+        }
+    }
     override suspend fun getById(id: Long): SubscriptionGroup? = raw.getById(id)?.opened()
     override suspend fun getAll(): List<SubscriptionGroup> = raw.getAll().opened()
     override fun getAllFlow(): Flow<List<SubscriptionGroup>> = raw.getAllFlow().map { it.opened() }

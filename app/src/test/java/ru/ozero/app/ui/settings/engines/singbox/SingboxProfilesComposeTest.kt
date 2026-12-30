@@ -666,6 +666,12 @@ class SingboxProfilesFormsComposeTest : SingboxProfilesComposeFixture() {
     fun `subscription form distinguishes empty input and forwards field changes to the view model`() {
         render(state.value.copy(showAddGroupDialog = true, addGroupError = "empty"))
         text(R.string.singbox_add_error_empty_fields).assertExists()
+        update { copy(addGroupError = "network") }
+        text(R.string.singbox_refresh_error_network).assertExists()
+        text(R.string.singbox_refresh_error_invalid_url).assertDoesNotExist()
+        update { copy(addGroupError = "storage") }
+        text(R.string.singbox_manual_links_error_storage).assertExists()
+        text(R.string.singbox_refresh_error_network).assertDoesNotExist()
         compose.onNodeWithTag("singbox_add_group_name").performSemanticsAction(SemanticsActions.SetText) {
             it(AnnotatedString("Weekly"))
         }

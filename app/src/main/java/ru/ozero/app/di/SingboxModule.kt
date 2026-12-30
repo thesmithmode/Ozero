@@ -114,7 +114,11 @@ object SingboxModule {
         @ApplicationContext context: Context,
     ): GroupSeeder = GroupSeeder(
         groupDao,
-        SingboxPresetSeedHistory(dataStore) { bundledSingboxGroups(context).map { it.url } },
+        SingboxPresetSeedHistory(dataStore, {
+            bundledSingboxGroups(context).map {
+                ru.ozero.singboxfmt.BuiltinSubscriptionIdentity.Preset(it.provider, it.id, it.url, it.previousUrls)
+            }
+        }) { bundledSingboxGroups(context).map { it.url } },
     ) { deletedProfileIds ->
         dataStore.edit { prefs ->
             val selectedProfileId = prefs[SingboxProbeService.SELECTED_PROFILE_KEY]

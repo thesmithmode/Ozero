@@ -14,8 +14,10 @@ internal fun decodePresetKeys(root: JSONObject): Set<String> {
     }
 }
 
-private fun decodePresetKey(value: Any?): String {
+internal fun decodePresetKey(value: Any?): String {
     val key = value as? String ?: throw IOException("Invalid preset marker")
-    if (!key.matches(Regex("[0-9a-f]{64}"))) throw IOException("Invalid preset marker")
+    if (!key.matches(Regex("[0-9a-f]{64}|builtin:[a-z0-9][a-z0-9._-]{0,63}:[a-z0-9][a-z0-9._-]{0,63}"))) {
+        throw IOException("Invalid preset marker")
+    }
     return key
 }

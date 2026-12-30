@@ -71,6 +71,8 @@ internal data class SingboxSubscriptionActions(
     val onImportManualLinks: (String, String) -> Boolean = { _, _ -> false },
     val onClearManualImportError: () -> Unit = {},
     val onAddSubscription: (String, String) -> Boolean = { _, _ -> false },
+    val onRestoreSubscription: (DesktopSingboxPresetGroup) -> Boolean = { false },
+    val onImportCyberportalCatalog: (() -> Boolean, () -> Unit) -> Unit = { _, _ -> },
     val onClearAddSubscriptionError: () -> Unit = {},
     val onEditSubscription: (String, String, String) -> Boolean = { _, _, _ -> false },
     val onRefreshSubscription: (String) -> Unit = {},
@@ -239,7 +241,7 @@ internal fun SingboxProfileSettingsScreen(
             onRestore = {
                 if (access.canEditSubscriptions) {
                     DesktopSingboxPresets.missing(subscriptionState.subscriptions, DesktopSingboxPresets.groups)
-                        .forEach { subscriptionActions.onAddSubscription(it.name, it.url) }
+                        .forEach { subscriptionActions.onRestoreSubscription(it) }
                 }
             },
         )
@@ -511,12 +513,25 @@ internal fun SingboxEditorDialog(
             } else {
                 desktopString("desktop_singbox_source_changed")
             },
-            onNameChanged = { editor.name = it.take(128) },
+            onNameChanged = {
+                editor.invalidateAttempt()
+                editor.name = it.take(128)
+                if (source == null) subscriptionActions.onClearAddSubscriptionError()
+            },
             onUrlChanged = {
+                editor.invalidateAttempt()
                 editor.url = it.take(4096)
                 if (source == null) subscriptionActions.onClearAddSubscriptionError()
             },
             onConfirm = {
+                if (source == null && ru.ozero.enginescore.settings.isCyberportalCatalogImport(editor.url.trim())) {
+                    val attempt = editor.nextAttempt()
+                    subscriptionActions.onImportCyberportalCatalog(
+                        { editor.isCurrentAttempt(attempt) },
+                        { if (editor.isCurrentAttempt(attempt)) editor.showDialog = false },
+                    )
+                    return@SingboxSubscriptionEditorDialog
+                }
                 val committed = if (source == null) {
                     subscriptionActions.onAddSubscription(editor.name.trim(), editor.url.trim())
                 } else {
@@ -527,6 +542,7 @@ internal fun SingboxEditorDialog(
                 }
             },
             onDismiss = {
+                editor.invalidateAttempt()
                 editor.showDialog = false
                 if (source == null) subscriptionActions.onClearAddSubscriptionError()
             },
@@ -576,6 +592,10 @@ internal const val DESKTOP_SUBSCRIPTION_PROFILE_TEST_TAG_PREFIX = "desktop-subsc
 internal const val DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX = "desktop-subscription-remove-"
 
 internal class SubscriptionEditor {
+    private var attempt = 0L
+    fun nextAttempt(): Long = ++attempt
+    fun invalidateAttempt() { attempt++ }
+    fun isCurrentAttempt(value: Long): Boolean = showDialog && attempt == value
     var name by mutableStateOf("")
     var url by mutableStateOf("")
     var editingSource by mutableStateOf<DesktopSubscriptionGroup?>(null)

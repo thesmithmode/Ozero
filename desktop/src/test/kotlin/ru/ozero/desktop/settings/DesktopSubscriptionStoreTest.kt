@@ -24,6 +24,30 @@ class DesktopSubscriptionStoreTest {
     lateinit var temp: Path
 
     @Test
+    fun `built in provenance round trips while legacy groups remain unmarked`() {
+        val store = DesktopSubscriptionStore(temp.resolve("subscriptions.json"), DesktopProtectedStoreCodec(null))
+        val legacy = group()
+        store.save(listOf(legacy))
+        assertEquals(null, store.load().single().builtinPresetKey)
+        val marked = legacy.copy(builtinPresetKey = "builtin:singbox:one")
+        store.save(listOf(marked))
+        assertEquals(marked, store.load().single())
+    }
+
+    @Test
+    fun `reading a legacy deletion marker persists its stable identity without adding a group`() {
+        val path = temp.resolve("subscriptions.json")
+        val store = DesktopSubscriptionStore(path, DesktopProtectedStoreCodec(null))
+        val preset = DesktopSingboxPresets.groups.first()
+        val hash = requireNotNull(ru.ozero.singboxfmt.BuiltinSubscriptionPolicy.key(preset.url, listOf(preset.url)))
+        val original = JSONObject().put("version", 1).put("groups", JSONArray()).put("presetKeys", JSONArray(listOf(hash)))
+        store.restore(original.toString().toByteArray())
+        assertEquals(setOf("builtin:${preset.provider}:${preset.id}"), store.loadPresetKeys())
+        assertEquals(setOf("builtin:${preset.provider}:${preset.id}"), decodePresetKeys(JSONObject(Files.readString(path))))
+        assertEquals(emptyList<DesktopSubscriptionGroup>(), store.load())
+    }
+
+    @Test
     fun `size checks use one snapshot while saving still rejects corrupted disk data`() {
         val path = temp.resolve("subscriptions.json")
         val store = DesktopSubscriptionStore(path)
@@ -64,14 +88,17 @@ class DesktopSubscriptionStoreTest {
 
     @Test
     fun `a source change retains only the saved hop label until it is no longer in the chain`() {
-        val source = group()
+        val source = group().copy(builtinPresetKey = "builtin:singbox:one")
         val hop = source.profiles.single()
+        val renamed = requireNotNull(updateDesktopSubscriptionSource(listOf(source), source.id, "Renamed", source.url))
+        assertEquals(source.builtinPresetKey, renamed.builtinPresetKey)
         val edited = requireNotNull(
             updateDesktopSubscriptionSource(listOf(source), source.id, source.name, "https://new.example/list"),
         )
         val store = DesktopSubscriptionStore(temp.resolve("subscriptions.json"))
         store.save(listOf(edited.withPreviousChainNames(source, listOf(hop.id))))
         val saved = store.load().single()
+        assertEquals(null, saved.builtinPresetKey)
         assertTrue(saved.profiles.isEmpty())
         assertEquals(mapOf(hop.id to hop.name), saved.unavailableChainNames)
         assertTrue(saved.withPreviousChainNames(saved, emptyList()).unavailableChainNames.isEmpty())

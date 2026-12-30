@@ -176,6 +176,24 @@ class SingboxProfileSummaryScreenTest {
 @OptIn(ExperimentalTestApi::class)
 class SingboxProfileSettingsScreenTest {
     @Test
+    fun `opening empty group during another refresh loads it once after refresh completes`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val groups = listOf(group("other", "Other", 0), group("empty", "Empty", 1))
+        val initial = Model(snapshot = stopped, subscriptions = groups, refreshing = "other")
+        val update = render(initial, events)
+
+        toggleSingboxGroup("empty")
+        assertTrue(events.isEmpty())
+        update(initial.copy(refreshing = null))
+        assertEquals(listOf("refresh:empty"), events)
+
+        update(initial.copy(refreshing = "empty"))
+        update(initial.copy(refreshing = null))
+        waitForIdle()
+        assertEquals(listOf("refresh:empty"), events)
+    }
+
+    @Test
     fun `automatic selection does not claim cached servers are available`() = runComposeUiTest {
         val events = mutableListOf<String>()
         val initial =

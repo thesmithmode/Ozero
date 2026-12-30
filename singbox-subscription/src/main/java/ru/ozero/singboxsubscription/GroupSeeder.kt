@@ -3,6 +3,7 @@ package ru.ozero.singboxsubscription
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import ru.ozero.singboxfmt.BuiltinSubscriptionPolicy
+import ru.ozero.singboxfmt.BuiltinSubscriptionIdentity
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 
@@ -19,7 +20,10 @@ class GroupSeeder(
 ) {
     private val mutex = Mutex()
 
-    data class PresetGroup(val name: String, val url: String)
+    data class PresetGroup(
+        val name: String, val url: String, val provider: String = "", val id: String = "",
+        val previousUrls: List<String> = emptyList(),
+    )
 
     suspend fun seedPresets(presets: List<PresetGroup>) = seed(presets, automatic = false)
 
@@ -38,17 +42,25 @@ class GroupSeeder(
 
     private suspend fun deleteCurrent(group: SubscriptionGroup, beforeDelete: suspend () -> Unit) {
         val current = dao.getById(group.id) ?: return
-        if (current.subscriptionUrl != group.subscriptionUrl || current.isBuiltin != group.isBuiltin) return
+        if (current.isBuiltin != group.isBuiltin) return
+        if (current.subscriptionUrl != group.subscriptionUrl) {
+            val oldKey = history?.keyFor(group.subscriptionUrl)
+            val currentKey = history?.keyFor(current.subscriptionUrl)
+            if (!current.isBuiltin || oldKey == null || !oldKey.startsWith("builtin:") || oldKey != currentKey) return
+        }
         beforeDelete()
         dao.delete(current)
     }
 
     private suspend fun seed(presets: List<PresetGroup>, automatic: Boolean) = mutex.withLock {
         val catalog = presets.map { it.url }
+        val identities = presets.filter { it.provider.isNotEmpty() && it.id.isNotEmpty() }
+            .map { BuiltinSubscriptionIdentity.Preset(it.provider, it.id, it.url, it.previousUrls) }
+        identities.forEach { BuiltinSubscriptionIdentity.find(it.url, identities) }
         val knownKeys = history?.keys().orEmpty().toMutableSet()
         val allowed = BuiltinSubscriptionPolicy.missing(catalog, emptyList(), knownKeys, automatic)
             .toSet()
-        val activePresetUrls = presets.mapTo(mutableSetOf()) { it.url }
+        val activePresetUrls = presets.flatMapTo(mutableSetOf()) { listOf(it.url) + it.previousUrls }
         dao.getBuiltins()
             .filterNot { group -> group.subscriptionUrl in activePresetUrls }
             .forEach { group ->
@@ -62,9 +74,23 @@ class GroupSeeder(
             if (!seenUrls.add(preset.url)) {
                 return@forEachIndexed
             }
-            val existing = dao.getByUrl(preset.url)
-            if (existing == null && preset.url.trim() in allowed) {
-                dao.insert(
+            var existing = dao.getByUrl(preset.url)
+            var migrated = false
+            val previousGroups = preset.previousUrls.mapNotNull { dao.getByUrl(it) }
+            if (existing == null && previousGroups.size == 1 && previousGroups.single().isBuiltin &&
+                previousGroups.single().refreshGeneration < Long.MAX_VALUE
+            ) {
+                val old = previousGroups.single()
+                if (dao.migrateBuiltinUrl(old.id, old.subscriptionUrl, preset.url, old.refreshGeneration) == 1) {
+                    existing = dao.getById(old.id)
+                    migrated = true
+                }
+            }
+            val eligible = preset.url.trim() in allowed &&
+                (!automatic || history?.keyFor(preset.url) !in knownKeys)
+            var inserted = false
+            if (existing == null && previousGroups.isEmpty() && eligible) {
+                inserted = dao.insertBuiltinIfAbsent(
                     SubscriptionGroup(
                         name = preset.name,
                         subscriptionUrl = preset.url,
@@ -72,16 +98,17 @@ class GroupSeeder(
                         autoUpdate = true,
                         userOrder = index,
                     ),
-                )
-            } else if (existing?.isBuiltin == true) {
+                ) != null
+                if (!inserted) existing = dao.getByUrl(preset.url)
+            } else if (existing?.isBuiltin == true && !migrated) {
                 val synced = existing.copy(
                     name = preset.name,
                     userOrder = index,
                 )
                 if (synced != existing) dao.update(synced)
             }
-            if (existing != null || preset.url.trim() in allowed) {
-                BuiltinSubscriptionPolicy.key(preset.url, catalog)?.let { key ->
+            if (existing != null || inserted) {
+                (history?.keyFor(preset.url) ?: BuiltinSubscriptionPolicy.key(preset.url, catalog))?.let { key ->
                     if (key !in knownKeys && history != null) {
                         history.remember(key)
                         knownKeys.add(key)

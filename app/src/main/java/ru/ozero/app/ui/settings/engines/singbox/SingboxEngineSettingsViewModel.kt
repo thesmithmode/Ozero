@@ -1,6 +1,5 @@
 package ru.ozero.app.ui.settings.engines.singbox
 
-import ru.ozero.app.ui.settings.engines.singboxMoveChain
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
@@ -12,6 +11,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -28,17 +28,20 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import ru.ozero.app.di.AndroidCyberportalCatalog
 import ru.ozero.app.di.bundledSingboxGroups
-import ru.ozero.enginewarp.DnsPresets
+import ru.ozero.app.ui.settings.engines.singboxMoveChain
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.PersistentLoggers
+import ru.ozero.enginescore.settings.isCyberportalCatalogImport
 import ru.ozero.enginesingbox.SINGBOX_AUTO_GROUP_KEY
 import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
 import ru.ozero.enginesingbox.SINGBOX_PIN_IDENTITY_KEY
-import ru.ozero.enginesingbox.matchesSingboxPin
-import ru.ozero.enginesingbox.singboxPinIdentity
-import ru.ozero.enginesingbox.singboxExcludedCountriesKey
 import ru.ozero.enginesingbox.SingboxPrefs
+import ru.ozero.enginesingbox.matchesSingboxPin
+import ru.ozero.enginesingbox.singboxExcludedCountriesKey
+import ru.ozero.enginesingbox.singboxPinIdentity
+import ru.ozero.enginewarp.DnsPresets
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
@@ -47,7 +50,6 @@ import ru.ozero.singboxroom.entity.SubscriptionGroup
 import ru.ozero.singboxsubscription.GroupSeeder
 import ru.ozero.singboxsubscription.RawUpdater
 import ru.ozero.singboxsubscription.isSupportedSubscriptionUrl
-import javax.inject.Inject
 
 enum class SortOrder {
     BY_LATENCY,
@@ -115,6 +117,7 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     private val rawUpdater: RawUpdater,
     private val groupSeeder: GroupSeeder,
     private val probeService: SingboxProbeService,
+    private val cyberportalCatalog: AndroidCyberportalCatalog? = null,
 ) : ViewModel(), SingboxManualImportActions {
 
     private val _uiState = MutableStateFlow(SingboxSettingsUiState())
@@ -125,6 +128,7 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     private var expandedGroupProfilesJob: Job? = null
     private val refreshingGroups = mutableSetOf<Long>()
     private var refreshJob: Job? = null
+    private val catalogImport = SingboxCyberportalImport(viewModelScope, _uiState, cyberportalCatalog)
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val preferencesWithPin = dataStore.data.flatMapLatest { prefs ->
@@ -427,20 +431,29 @@ class SingboxEngineSettingsViewModel @Inject constructor(
         }
     }
 
-    fun onAddGroupDialog(show: Boolean) = _uiState.update {
-        if (show) {
-            it.copy(showAddGroupDialog = true)
-        } else {
-            it.copy(showAddGroupDialog = false, addGroupName = "", addGroupUrl = "", addGroupError = null)
+    fun onAddGroupDialog(show: Boolean) {
+        catalogImport.invalidate()
+        _uiState.update {
+            if (show) {
+                it.copy(showAddGroupDialog = true)
+            } else {
+                it.copy(showAddGroupDialog = false, addGroupName = "", addGroupUrl = "", addGroupError = null)
+            }
         }
     }
 
-    fun onAddGroupFieldChanged(name: String? = null, url: String? = null) = _uiState.update {
-        it.copy(
-            addGroupName = name ?: it.addGroupName,
-            addGroupUrl = url ?: it.addGroupUrl,
-            addGroupError = if (url != null) null else it.addGroupError,
-        )
+    fun onAddGroupFieldChanged(name: String? = null, url: String? = null) {
+        val current = _uiState.value
+        if ((name != null && name != current.addGroupName) || (url != null && url != current.addGroupUrl)) {
+            catalogImport.invalidate()
+        }
+        _uiState.update {
+            it.copy(
+                addGroupName = name ?: it.addGroupName,
+                addGroupUrl = url ?: it.addGroupUrl,
+                addGroupError = if (url != null) null else it.addGroupError,
+            )
+        }
     }
 
     fun onAddGroupConfirm() {
@@ -451,6 +464,10 @@ class SingboxEngineSettingsViewModel @Inject constructor(
         }
         if (!isSupportedSubscriptionUrl(url)) {
             _uiState.update { it.copy(addGroupError = "invalid_url") }
+            return
+        }
+        if (isCyberportalCatalogImport(url)) {
+            catalogImport.start()
             return
         }
         val rawName = _uiState.value.addGroupName.trim()

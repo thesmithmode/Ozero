@@ -2,9 +2,13 @@ package ru.ozero.desktop.settings
 
 import org.json.JSONObject
 import ru.ozero.singboxfmt.BuiltinSubscriptionPolicy
+import ru.ozero.singboxfmt.BuiltinSubscriptionIdentity
 
 /** Android app/src/main/assets/singbox/preset_groups.json, bundled into the desktop build unchanged. */
-internal data class DesktopSingboxPresetGroup(val name: String, val url: String)
+internal data class DesktopSingboxPresetGroup(
+    val name: String, val url: String, val provider: String = "", val id: String = "",
+    val previousUrls: List<String> = emptyList(),
+)
 
 internal object DesktopSingboxPresets {
     private const val RESOURCE = "ozero-android-assets/singbox/preset_groups.json"
@@ -20,14 +24,27 @@ internal object DesktopSingboxPresets {
         val array = JSONObject(json).getJSONArray("groups")
         return (0 until array.length()).map { index ->
             val group = array.getJSONObject(index)
-            DesktopSingboxPresetGroup(name = group.getString("name"), url = group.getString("url"))
+            DesktopSingboxPresetGroup(
+                name = group.getString("name"), url = group.getString("url"),
+                provider = group.optString("provider"), id = group.optString("id"),
+                previousUrls = if (group.has("previousUrls")) group.getJSONArray("previousUrls").let { urls ->
+                    (0 until urls.length()).map { urls.getString(it) }
+                } else emptyList(),
+            )
         }.distinctBy(DesktopSingboxPresetGroup::url)
     }
 
     fun keys(subscriptions: List<DesktopSubscriptionGroup>): Set<String> {
         val urls = groups.map { it.url }
-        return subscriptions.mapNotNull { BuiltinSubscriptionPolicy.key(it.url, urls) }.toSet()
+        val identities = identities(groups)
+        return subscriptions.mapNotNull {
+            BuiltinSubscriptionIdentity.find(it.url, identities)?.key ?: BuiltinSubscriptionPolicy.key(it.url, urls)
+        }.toSet()
     }
+
+    fun migrateKeys(keys: Set<String>): Set<String> = BuiltinSubscriptionIdentity.migrate(keys, identities(groups))
+
+    fun presetKey(preset: DesktopSingboxPresetGroup): String? = identities(listOf(preset)).singleOrNull()?.key
 
     /** Android seeds absent bundled URLs on launch. Never overwrite user-edited sources or cached nodes. */
     fun seedMissing(
@@ -35,17 +52,36 @@ internal object DesktopSingboxPresets {
         presets: List<DesktopSingboxPresetGroup> = groups,
         previouslyAddedKeys: Set<String> = emptySet(),
     ): List<DesktopSubscriptionGroup> {
-        val available = (DesktopSubscriptionStore.MAX_GROUPS - subscriptions.size).coerceAtLeast(0)
-        val additions = missing(subscriptions, presets, previouslyAddedKeys, automatic = true)
+        val migrated = migrateGroups(subscriptions, presets)
+        val available = (DesktopSubscriptionStore.MAX_GROUPS - migrated.size).coerceAtLeast(0)
+        val additions = missing(migrated, presets, previouslyAddedKeys, automatic = true)
             .take(available).mapIndexed { index, preset ->
                 DesktopSubscriptionGroup(
                     id = DesktopSubscriptionStore.newGroupId(),
                     name = preset.name,
                     url = preset.url,
                     userOrder = subscriptions.size + index,
+                    builtinPresetKey = presetKey(preset),
                 )
             }
-        return subscriptions + additions
+        return migrated + additions
+    }
+
+    private fun migrateGroups(
+        subscriptions: List<DesktopSubscriptionGroup>,
+        presets: List<DesktopSingboxPresetGroup>,
+    ): List<DesktopSubscriptionGroup> {
+        val identities = identities(presets)
+        return subscriptions.map { group ->
+            val preset = identities.singleOrNull { it.key == group.builtinPresetKey }
+            if (preset == null || preset.previousUrls.none { it.trim() == group.url.trim() } ||
+                subscriptions.count { it.builtinPresetKey == preset.key } != 1 ||
+                subscriptions.any { other ->
+                    other !== group && (other.url.trim() == preset.url.trim() ||
+                        preset.previousUrls.any { it.trim() == other.url.trim() })
+                }
+            ) group else group.copy(url = preset.url)
+        }
     }
 
     /** Presets whose source URL is no longer among the user's subscriptions; user groups stay untouched. */
@@ -60,9 +96,19 @@ internal object DesktopSingboxPresets {
         previouslyAddedKeys: Set<String>,
         automatic: Boolean,
     ): List<DesktopSingboxPresetGroup> {
+        val identities = identities(presets)
+        val migratedKeys = BuiltinSubscriptionIdentity.migrate(previouslyAddedKeys, identities)
         val urls = BuiltinSubscriptionPolicy.missing(
             presets.map { it.url }, subscriptions.map { it.url }, previouslyAddedKeys, automatic,
         ).toSet()
-        return presets.distinctBy { it.url.trim() }.filter { it.url.trim() in urls }
+        val occupiedUrls = subscriptions.mapTo(mutableSetOf()) { it.url.trim() }
+        return presets.distinctBy { it.url.trim() }.filter {
+            it.url.trim() in urls && it.previousUrls.none { old -> old.trim() in occupiedUrls } &&
+                (!automatic || BuiltinSubscriptionIdentity.find(it.url, identities)?.key !in migratedKeys)
+        }
     }
+
+    private fun identities(presets: List<DesktopSingboxPresetGroup>) = presets
+        .filter { it.provider.isNotEmpty() && it.id.isNotEmpty() }
+        .map { BuiltinSubscriptionIdentity.Preset(it.provider, it.id, it.url, it.previousUrls) }
 }

@@ -46,6 +46,16 @@ class FakeSubscriptionGroupDao : SubscriptionGroupDao {
         if (index >= 0) groups[index] = group
     }
 
+    override suspend fun migrateBuiltinUrl(id: Long, oldUrl: String, newUrl: String, generation: Long): Int {
+        if (groups.any { it.subscriptionUrl == newUrl }) return 0
+        val index = groups.indexOfFirst {
+            it.id == id && it.isBuiltin && it.subscriptionUrl == oldUrl && it.refreshGeneration == generation && generation < Long.MAX_VALUE
+        }
+        if (index < 0) return 0
+        groups[index] = groups[index].copy(subscriptionUrl = newUrl, refreshGeneration = generation + 1)
+        return 1
+    }
+
     override suspend fun updateAllowInsecureTls(id: Long, enabled: Boolean) {
         val index = groups.indexOfFirst { it.id == id }
         if (index >= 0) groups[index] = groups[index].copy(allowInsecureTls = enabled)

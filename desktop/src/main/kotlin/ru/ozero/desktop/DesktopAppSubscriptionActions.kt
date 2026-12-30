@@ -15,6 +15,7 @@ import ru.ozero.desktop.settings.AUTO_SUBSCRIPTIONS_REFRESH_ID
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopBackupRollbackException
 import ru.ozero.desktop.settings.DesktopSingboxPresets
+import ru.ozero.desktop.settings.DesktopSingboxPresetGroup
 import ru.ozero.desktop.settings.DesktopSingboxShareImportException
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
@@ -423,7 +424,7 @@ internal val DesktopAppState.refreshDueSubscriptions: () -> Unit get() = {
 }
 
 // Recheck action admission even when a dialog or callback was rendered before a refresh or restore.
-private fun DesktopAppState.canEditSubscriptionCatalog(): Boolean {
+internal fun DesktopAppState.canEditSubscriptionCatalog(): Boolean {
     if (desktopBackupBusy || preferenceGenerationBlocked) return false
     return !singboxProbeBlocksConnection && refreshingSubscriptionId == null && subscriptionStoreAvailable
 }
@@ -441,13 +442,21 @@ private fun DesktopAppState.canSubmitSubscription(url: String, adding: Boolean =
 }
 
 // Return whether the user's source was actually committed. Loading its list of servers is a separate operation.
-internal val DesktopAppState.addSubscription: (String, String) -> Boolean get() = add@{ name, url ->
-    if (!canSubmitSubscription(url, adding = true)) return@add false
+internal val DesktopAppState.addSubscription: (String, String) -> Boolean get() = { name, url ->
+    addSubscriptionSource(name, url, null)
+}
+
+internal fun DesktopAppState.restoreBundledSubscription(preset: DesktopSingboxPresetGroup): Boolean =
+    addSubscriptionSource(preset.name, preset.url, DesktopSingboxPresets.presetKey(preset))
+
+private fun DesktopAppState.addSubscriptionSource(name: String, url: String, presetKey: String?): Boolean {
+    if (!canSubmitSubscription(url, adding = true)) return false
     val group = DesktopSubscriptionGroup(
         id = DesktopSubscriptionStore.newGroupId(),
         name = name.trim().ifEmpty { "Ozero-${subscriptionGroups.size + 1}" },
         url = url.trim(),
         userOrder = subscriptionGroups.size,
+        builtinPresetKey = presetKey,
     )
     val updatedGroups = subscriptionGroups + group
     val saved = runCatching { subscriptionStore.save(updatedGroups) }
@@ -458,7 +467,7 @@ internal val DesktopAppState.addSubscription: (String, String) -> Boolean get() 
         addSubscriptionError = null
         refreshSubscription(group.id, null)
     }
-    saved.isSuccess
+    return saved.isSuccess
 }
 
 internal val DesktopAppState.importManualSingboxLinks: (String, String) -> Boolean get() = import@{ name, links ->

@@ -10,9 +10,40 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopSingboxPresets
+import ru.ozero.desktop.settings.DesktopSingboxPresetGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
+
+internal class MainSubscriptionPresetRestoreTest : MainDesktopActionFixture() {
+    override fun createSubscriptionClient(): ru.ozero.desktop.settings.DesktopSubscriptionClient {
+        val client = okhttp3.OkHttpClient.Builder().addInterceptor { throw java.io.IOException("offline") }.build()
+        return ru.ozero.desktop.settings.DesktopSubscriptionClient(client, client)
+    }
+
+    @Test
+    fun `explicit restore migrates a mirror while a manually added source stays unmarked`() = runBlocking {
+        withContext(Dispatchers.Main) {
+            with(desktop) {
+                val old = "https://old.example/sub"
+                val current = "https://new.example/sub"
+                val preset = DesktopSingboxPresetGroup("Preset", old, "singbox", "one")
+                val actions = singboxSubscriptionActions()
+                assertTrue(actions.onAddSubscription("Manual", "https://manual.example/sub"))
+                cancelSubscriptionRefresh?.invoke()
+                assertEquals(null, subscriptionStore.load().single().builtinPresetKey)
+                assertTrue(actions.onRestoreSubscription(preset))
+                cancelSubscriptionRefresh?.invoke()
+                val restored = subscriptionStore.load().last()
+                assertEquals("builtin:singbox:one", restored.builtinPresetKey)
+                val moved = preset.copy(url = current, previousUrls = listOf(old))
+                assertEquals(listOf(restored.copy(url = current)), DesktopSingboxPresets.seedMissing(listOf(restored), listOf(moved)))
+                val manual = subscriptionStore.load().first().copy(url = old)
+                assertEquals(listOf(manual), DesktopSingboxPresets.seedMissing(listOf(manual), listOf(moved)))
+            }
+        }
+    }
+}
 
 internal class MainSubscriptionStartupSeedingTest : MainDesktopActionFixture() {
     @Test

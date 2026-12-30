@@ -43,6 +43,7 @@ data class DesktopSubscriptionGroup(
     val userOrder: Int = 0,
     val profiles: List<DesktopSubscriptionProfile> = emptyList(),
     val unavailableChainNames: Map<String, String> = emptyMap(),
+    val builtinPresetKey: String? = null,
 ) {
     /** Android local catalogues have no subscription URL and never fetch remotely. */
     val local: Boolean get() = url.isEmpty()
@@ -108,8 +109,12 @@ class DesktopSubscriptionStore internal constructor(
         }
         try {
             val catalog = decodeCatalog(bytes)
-            if (migrate && codec.enabled && !wasProtected) restore(bytes)
-            return catalog
+            val keys = if (migrate) DesktopSingboxPresets.migrateKeys(catalog.second) else catalog.second
+            if (migrate && keys != catalog.second) {
+                val migrated = encode(catalog.first, keys)
+                try { restore(migrated) } finally { migrated.fill(0) }
+            } else if (migrate && codec.enabled && !wasProtected) restore(bytes)
+            return catalog.first to keys
         } finally {
             bytes.fill(0)
         }
@@ -199,6 +204,7 @@ class DesktopSubscriptionStore internal constructor(
     private fun encode(groups: List<DesktopSubscriptionGroup>, presetKeys: Set<String> = emptySet()): ByteArray {
         val groupArray = JSONArray()
         groups.sortedBy(DesktopSubscriptionGroup::userOrder).forEach { group ->
+            group.builtinPresetKey?.let { require(decodePresetKey(it).startsWith("builtin:")) }
             val profileArray = JSONArray()
             val names = group.unavailableChainNames.takeIf { it.isNotEmpty() }?.let { JSONObject(it) }
             group.profiles.forEach { profile ->
@@ -226,7 +232,8 @@ class DesktopSubscriptionStore internal constructor(
                     .put("expiryDate", group.expiryDate)
                     .put("userOrder", group.userOrder)
                     .put("profiles", profileArray)
-                    .putOpt("unavailableChainNames", names),
+                    .putOpt("unavailableChainNames", names)
+                    .putOpt("builtinPresetKey", group.builtinPresetKey),
             )
         }
         val root = JSONObject().put("version", VERSION).put("groups", groupArray)
@@ -321,6 +328,11 @@ class DesktopSubscriptionStore internal constructor(
                 userOrder = requiredInt(value, "userOrder"),
                 profiles = profiles,
                 unavailableChainNames = decodeChainNames(value),
+                builtinPresetKey = if (value.has("builtinPresetKey")) {
+                    decodePresetKey(value.opt("builtinPresetKey")).also {
+                        if (!it.startsWith("builtin:")) throw IOException("Invalid built-in preset identity")
+                    }
+                } else null,
             )
         } catch (_: IllegalArgumentException) {
             throw IOException("Desktop subscription entry is invalid")
@@ -345,7 +357,7 @@ class DesktopSubscriptionStore internal constructor(
         val GROUP_FIELDS = setOf(
             "id", "name", "url", "allowInsecureTls", "autoUpdate", "autoUpdateDelayMinutes", "lastUpdated",
             "lastAttemptAt", "lastRefreshErrorCode", "serverCount", "bytesUsed", "bytesRemaining", "expiryDate",
-            "userOrder", "profiles", "unavailableChainNames",
+            "userOrder", "profiles", "unavailableChainNames", "builtinPresetKey",
         )
         val PROFILE_FIELDS = setOf("id", "name", "profileJson")
         val ERROR_CODES = setOf(

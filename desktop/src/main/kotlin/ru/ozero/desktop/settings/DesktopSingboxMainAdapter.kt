@@ -57,8 +57,13 @@ internal fun DesktopSingboxMain(
     val groups = state.subscriptions.sortedBy(DesktopSubscriptionGroup::userOrder)
     val profiles = groups.flatMap { it.profiles }.associateBy { it.id }
     var expandedGroupId by remember { mutableStateOf<String?>(null) }
+    val pendingRefresh = remember { DesktopPendingGroupRefresh() }
     if (expandedGroupId != null && groups.none { it.id == expandedGroupId }) {
         SideEffect { expandedGroupId = null }
+    }
+    SideEffect {
+        pendingRefresh.take(expandedGroupId, groups, access.canEditSubscriptions)
+            ?.let(actions.subscriptions.onRefreshSubscription)
     }
     var addMenu by remember { mutableStateOf(false) }
     val chainPresentation = singboxChainPresentation(
@@ -106,6 +111,9 @@ internal fun DesktopSingboxMain(
         labels = labels,
         actions = desktopSingboxActions(
             inputs, actions, dialogs, groups, profiles, { id ->
+                groups.firstOrNull { it.id == id }?.let { group ->
+                    pendingRefresh.onToggle(expandedGroupId, group)
+                }
                 expandedGroupId = if (expandedGroupId == id) null else id
             }, canReorder,
             onBack, onOpenAdvanced, { addMenu = it },
@@ -113,6 +121,32 @@ internal fun DesktopSingboxMain(
         extraDialogs = extraDialogs,
         snackbarHostState = snackbarHostState,
     )
+}
+
+internal fun emptyRemoteGroupToRefresh(
+    expandedGroupId: String?, group: DesktopSubscriptionGroup, canRefresh: Boolean,
+): String? = group.id.takeIf {
+    expandedGroupId != group.id && canRefresh && !group.local && group.profiles.isEmpty()
+}
+
+internal class DesktopPendingGroupRefresh {
+    private var pendingId: String? = null
+
+    fun onToggle(expandedGroupId: String?, group: DesktopSubscriptionGroup) {
+        pendingId = emptyRemoteGroupToRefresh(expandedGroupId, group, true)
+    }
+
+    fun take(expandedGroupId: String?, groups: List<DesktopSubscriptionGroup>, canRefresh: Boolean): String? {
+        val id = pendingId ?: return null
+        val group = groups.firstOrNull { it.id == id }
+        if (expandedGroupId != id || group == null || group.local || group.profiles.isNotEmpty()) {
+            pendingId = null
+            return null
+        }
+        if (!canRefresh) return null
+        pendingId = null
+        return id
+    }
 }
 
 @Composable
@@ -347,6 +381,7 @@ private fun SubscriptionEditor.openEditor(
     show: Boolean = true,
 ) {
     if (!show || !access.canEditSubscriptions) return
+    invalidateAttempt()
     editingSource = group
     name = group?.name.orEmpty()
     url = group?.url.orEmpty()

@@ -30,6 +30,8 @@ internal fun DesktopAppState.singboxSubscriptionActions() = SingboxSubscriptionA
     onImportManualLinks = importManualSingboxLinks,
     onClearManualImportError = { manualImportErrorKey = null },
     onAddSubscription = addSubscription,
+    onRestoreSubscription = { preset -> restoreBundledSubscription(preset) },
+    onImportCyberportalCatalog = { current, completed -> importCyberportalCatalog(current, completed) },
     onClearAddSubscriptionError = { addSubscriptionError = null },
     onEditSubscription = editSubscription,
     onRefreshSubscription = { id -> refreshSubscription(id, null) },

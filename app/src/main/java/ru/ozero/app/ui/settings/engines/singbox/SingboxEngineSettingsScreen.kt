@@ -217,10 +217,11 @@ private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
         addGroupName = state.addGroupName, addGroupUrl = state.addGroupUrl,
         addGroupError = state.addGroupError?.let {
             stringResource(
-                if (it == "invalid_url") {
-                    R.string.singbox_refresh_error_invalid_url
-                } else {
-                    R.string.singbox_add_error_empty_fields
+                when (it) {
+                    "invalid_url" -> R.string.singbox_refresh_error_invalid_url
+                    "network" -> R.string.singbox_refresh_error_network
+                    "storage" -> R.string.singbox_manual_links_error_storage
+                    else -> R.string.singbox_add_error_empty_fields
                 },
             )
         },

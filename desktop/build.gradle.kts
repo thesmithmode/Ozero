@@ -139,6 +139,7 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
             "../engines-core/src/main/java/ru/ozero/enginescore/settings/GfVpnOptions.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/settings/GfVpnServerCatalog.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/settings/CyberportalCatalog.kt",
+            "../engines-core/src/main/java/ru/ozero/enginescore/settings/CyberportalImport.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/EngineConfig.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/ByeDpiPortableArguments.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/ByeDpiSavedStrategies.kt",

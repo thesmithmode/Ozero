@@ -23,6 +23,74 @@ class GroupSeederHistoryTest {
     private val seeder = GroupSeeder(dao, history)
 
     @Test
+    fun `delete requested with old builtin URL removes migrated group and records identity`() = runBlocking {
+        val old = "https://old.example/sub"
+        val current = "https://new.example/sub"
+        val stable = "builtin:singbox:one"
+        val saved = mutableSetOf<String>()
+        val records = object : PresetSeedHistory {
+            override fun keyFor(url: String): String? = stable.takeIf { url == old || url == current }
+            override suspend fun keys(): Set<String> = saved.toSet()
+            override suspend fun remember(key: String) { saved += key }
+        }
+        val id = dao.insert(SubscriptionGroup(name = "builtin", subscriptionUrl = old, isBuiltin = true))
+        val stale = requireNotNull(dao.getById(id))
+        val seeder = GroupSeeder(dao, records)
+        seeder.seedPresetsAutomatically(listOf(GroupSeeder.PresetGroup("builtin", current, "singbox", "one", listOf(old))))
+        var cleaned = false
+        seeder.deleteGroup(stale) { cleaned = true }
+        assertTrue(cleaned)
+        assertEquals(null, dao.getById(id))
+        assertEquals(setOf(stable), saved)
+    }
+
+    @Test
+    fun `stale manual or different identity is not deleted`() = runBlocking {
+        val records = object : PresetSeedHistory {
+            override fun keyFor(url: String): String? = mapOf("old" to "builtin:a:one", "other" to "builtin:a:two")[url]
+            override suspend fun keys(): Set<String> = emptySet()
+            override suspend fun remember(key: String) = Unit
+        }
+        val id = dao.insert(SubscriptionGroup(name = "item", subscriptionUrl = "other", isBuiltin = true))
+        val seeder = GroupSeeder(dao, records)
+        seeder.deleteGroup(SubscriptionGroup(id = id, name = "item", subscriptionUrl = "old", isBuiltin = true)) { error("deleted different identity") }
+        dao.update(requireNotNull(dao.getById(id)).copy(isBuiltin = false))
+        seeder.deleteGroup(SubscriptionGroup(id = id, name = "item", subscriptionUrl = "old", isBuiltin = false)) { error("deleted manual group") }
+        assertEquals("other", dao.getById(id)?.subscriptionUrl)
+    }
+
+    @Test
+    fun `mirror update retains builtin id profiles and settings and never changes manual group`() = runBlocking {
+        val old = "https://old.example/sub"
+        val current = "https://new.example/sub"
+        val manualId = dao.insert(SubscriptionGroup(name = "Same", subscriptionUrl = "https://manual.example/sub"))
+        val builtinId = dao.insert(SubscriptionGroup(name = "Old", subscriptionUrl = old, isBuiltin = true, autoUpdate = false))
+        dao.profileGroupIds.add(builtinId)
+        val preset = GroupSeeder.PresetGroup("Same", current, "singbox", "one", listOf(old))
+        val beforeManual = dao.getById(manualId)
+        GroupSeeder(dao).seedPresetsAutomatically(listOf(preset))
+        assertEquals(beforeManual, dao.getById(manualId))
+        assertEquals(current, dao.getById(builtinId)?.subscriptionUrl)
+        assertEquals(false, dao.getById(builtinId)?.autoUpdate)
+        assertEquals(listOf(builtinId), dao.profileGroupIds)
+    }
+
+    @Test
+    fun `automatic startup respects migrated identity and leaves manual names unchanged`() = runBlocking {
+        val stable = "builtin:singbox:first"
+        val records = object : PresetSeedHistory {
+            override fun keyFor(url: String): String? = stable.takeIf { url == first.url }
+            override suspend fun keys(): Set<String> = setOf(stable)
+            override suspend fun remember(key: String) = Unit
+        }
+        val manual = SubscriptionGroup(name = first.name, subscriptionUrl = "https://manual.example/sub")
+        dao.insert(manual)
+        val before = dao.groups.toList()
+        GroupSeeder(dao, records).seedPresetsAutomatically(listOf(first))
+        assertEquals(before, dao.groups)
+    }
+
+    @Test
     fun `automatic first startup creates every catalog group in order`() = runBlocking {
         val presets = List(9) { index ->
             GroupSeeder.PresetGroup("Preset $index", "https://source$index.example/sub")
@@ -76,13 +144,13 @@ class GroupSeederHistoryTest {
         val release = CompletableDeferred<Unit>()
         var firstInsert = true
         val delayed = object : ru.ozero.singboxroom.dao.SubscriptionGroupDao by dao {
-            override suspend fun insert(group: ru.ozero.singboxroom.entity.SubscriptionGroup): Long {
+            override suspend fun insertBuiltinIfAbsent(group: ru.ozero.singboxroom.entity.SubscriptionGroup): Long? {
                 if (firstInsert) {
                     firstInsert = false
                     entered.complete(Unit)
                     release.await()
                 }
-                return dao.insert(group)
+                return dao.insertBuiltinIfAbsent(group)
             }
         }
         val concurrentSeeder = GroupSeeder(delayed, history)
@@ -101,7 +169,7 @@ class GroupSeederHistoryTest {
     @Test
     fun `failed insertion does not record a preset and startup retries it`() = runBlocking {
         val failing = object : ru.ozero.singboxroom.dao.SubscriptionGroupDao by dao {
-            override suspend fun insert(group: ru.ozero.singboxroom.entity.SubscriptionGroup): Long =
+            override suspend fun insertBuiltinIfAbsent(group: ru.ozero.singboxroom.entity.SubscriptionGroup): Long? =
                 error("insert failed")
         }
         assertFailsWith<IllegalStateException> {

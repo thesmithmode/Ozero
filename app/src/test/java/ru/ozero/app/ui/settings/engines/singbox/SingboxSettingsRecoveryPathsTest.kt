@@ -34,6 +34,8 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import ru.ozero.enginewarp.DnsPresets
+import ru.ozero.app.di.AndroidCyberportalCatalog
+import ru.ozero.enginescore.settings.CyberportalCatalog
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
@@ -57,6 +59,7 @@ class SingboxSettingsRecoveryPathsTest {
     private val chain = mockk<ProxyChainDao>(relaxUnitFun = true)
     private val updater = mockk<RawUpdater>()
     private val probe = mockk<SingboxProbeService>()
+    private val catalog = mockk<AndroidCyberportalCatalog>()
     private val dnsKey = stringSetPreferencesKey("singbox_dns_servers")
     private val store = object : DataStore<Preferences> {
         override val data = MutableStateFlow<Preferences>(emptyPreferences())
@@ -75,7 +78,7 @@ class SingboxSettingsRecoveryPathsTest {
         coEvery { profiles.getByGroupIdLimited(group.id, any()) } returns emptyList()
         every { history.keyFor(group.subscriptionUrl) } returns null
         val seeder = GroupSeeder(groups, history)
-        vm = SingboxEngineSettingsViewModel(mockk(), store, groups, profiles, chain, updater, seeder, probe)
+        vm = SingboxEngineSettingsViewModel(mockk(), store, groups, profiles, chain, updater, seeder, probe, catalog)
         vm.viewModelScope.launch { vm.state.collect() }
     }
 
@@ -83,6 +86,78 @@ class SingboxSettingsRecoveryPathsTest {
     fun cleanup() {
         vm.viewModelScope.cancel()
         Dispatchers.resetMain()
+    }
+
+    @Test
+    fun catalogImportRequiresExactAddress() = runTest(dispatcher) {
+        coEvery { catalog.importCatalog() } returns Unit
+        vm.onAddGroupFieldChanged(url = CyberportalCatalog.CATALOG_URL)
+        vm.onAddGroupConfirm()
+        advanceUntilIdle()
+        coVerify(exactly = 1) { catalog.importCatalog() }
+        coEvery { groups.getAll() } returns listOf(group)
+        coEvery { groups.insert(any()) } returns 1L
+        vm.onAddGroupFieldChanged(url = "https://example.test/other")
+        vm.onAddGroupConfirm()
+        advanceUntilIdle()
+        coVerify(exactly = 1) { catalog.importCatalog() }
+        coVerify { groups.insert(match { it.subscriptionUrl == "https://example.test/other" }) }
+    }
+
+    @Test
+    fun catalogSuccessDoesNotCloseNewDialogOrOverwriteItsInput() = runTest(dispatcher) {
+        val pending = CompletableDeferred<Unit>()
+        coEvery { catalog.importCatalog() } coAnswers { withContext(NonCancellable) { pending.await() } }
+        vm.onAddGroupDialog(true)
+        vm.onAddGroupFieldChanged(url = CyberportalCatalog.CATALOG_URL)
+        vm.onAddGroupConfirm()
+        runCurrent()
+        vm.onAddGroupDialog(false)
+        vm.onAddGroupDialog(true)
+        vm.onAddGroupFieldChanged(name = "new name", url = "https://example.test/new")
+        pending.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.showAddGroupDialog)
+        assertEquals("new name", vm.state.value.addGroupName)
+        assertEquals("https://example.test/new", vm.state.value.addGroupUrl)
+        assertNull(vm.state.value.addGroupError)
+    }
+
+    @Test
+    fun catalogStorageFailurePreservesInputAndReportsStorageError() = runTest(dispatcher) {
+        coEvery { catalog.importCatalog() } throws ru.ozero.app.di.CyberportalStorageException(IllegalStateException("fixture"))
+        vm.onAddGroupDialog(true)
+        vm.onAddGroupFieldChanged(url = CyberportalCatalog.CATALOG_URL)
+        vm.onAddGroupConfirm()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.showAddGroupDialog)
+        assertEquals(CyberportalCatalog.CATALOG_URL, vm.state.value.addGroupUrl)
+        assertEquals("storage", vm.state.value.addGroupError)
+    }
+
+    @Test
+    fun catalogFailurePreservesInputAndDoesNotAffectChangedInput() = runTest(dispatcher) {
+        val pending = CompletableDeferred<Unit>()
+        coEvery { catalog.importCatalog() } coAnswers { withContext(NonCancellable) { pending.await() } }
+        vm.onAddGroupDialog(true)
+        vm.onAddGroupFieldChanged(url = CyberportalCatalog.CATALOG_URL)
+        vm.onAddGroupConfirm()
+        runCurrent()
+        pending.completeExceptionally(java.io.IOException("fixture"))
+        advanceUntilIdle()
+        assertTrue(vm.state.value.showAddGroupDialog)
+        assertEquals(CyberportalCatalog.CATALOG_URL, vm.state.value.addGroupUrl)
+        assertEquals("network", vm.state.value.addGroupError)
+
+        val next = CompletableDeferred<Unit>()
+        coEvery { catalog.importCatalog() } coAnswers { withContext(NonCancellable) { next.await() } }
+        vm.onAddGroupConfirm()
+        runCurrent()
+        vm.onAddGroupFieldChanged(url = "https://example.test/new")
+        next.completeExceptionally(java.io.IOException("fixture"))
+        advanceUntilIdle()
+        assertEquals("https://example.test/new", vm.state.value.addGroupUrl)
+        assertNull(vm.state.value.addGroupError)
     }
 
     @Test

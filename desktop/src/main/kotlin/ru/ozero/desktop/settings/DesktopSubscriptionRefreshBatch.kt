@@ -171,6 +171,7 @@ internal fun updateDesktopSubscriptionSource(
     return existing.copy(
         name = name.trim(),
         url = updatedUrl,
+        builtinPresetKey = if (sourceChanged) null else existing.builtinPresetKey,
         // A trust exception belongs to the source the user approved, never its replacement.
         allowInsecureTls = !sourceChanged && existing.allowInsecureTls,
         lastUpdated = if (sourceChanged) 0 else existing.lastUpdated,

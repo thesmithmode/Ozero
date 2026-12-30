@@ -22,6 +22,8 @@ import org.robolectric.annotation.Config
 import ru.ozero.singboxroom.SingboxDatabase
 import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.SubscriptionGroup
+import ru.ozero.singboxroom.dao.SubscriptionGroupDao
+import ru.ozero.singboxsubscription.GroupSeeder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -39,6 +41,56 @@ class SingboxStorageUpgradeTest {
     private val blob = "synthetic-password".toByteArray()
 
     @After fun close() = db.close()
+
+    @Test fun explicitManualSubscriptionsMayShareAnExistingUrl() = runBlocking {
+        val source = "https://example.invalid/shared"
+        val first = groups.insert(SubscriptionGroup(name = "first", subscriptionUrl = source))
+        val second = groups.insert(SubscriptionGroup(name = "second", subscriptionUrl = source))
+        assertTrue(first != second)
+        assertEquals(2, groups.getAll().count { it.subscriptionUrl == source })
+    }
+
+    @Test fun explicitManualImportAfterMigrationStillAddsAnotherGroup() = runBlocking {
+        val old = "https://old.example/sub"
+        val current = "https://new.example/sub"
+        val id = groups.insert(SubscriptionGroup(name = "builtin", subscriptionUrl = old, isBuiltin = true))
+        assertEquals(1, groups.migrateBuiltinUrl(id, old, current, 0))
+        val manual = groups.insert(SubscriptionGroup(name = "manual", subscriptionUrl = current))
+        assertTrue(manual != id)
+        assertEquals(2, groups.getAll().count { it.subscriptionUrl == current })
+        assertFalse(groups.getById(manual)!!.isBuiltin)
+    }
+
+    @Test fun concurrentManualImportPreventsProtectedInitialSeed() = runBlocking {
+        val source = "https://example.invalid/new"
+        val racing = object : SubscriptionGroupDao by groups {
+            override suspend fun insertBuiltinIfAbsent(group: SubscriptionGroup): Long? {
+                groups.insert(SubscriptionGroup(name = "manual", subscriptionUrl = source))
+                return groups.insertBuiltinIfAbsent(group)
+            }
+        }
+        GroupSeeder(racing).seedPresetsAutomatically(listOf(GroupSeeder.PresetGroup("builtin", source)))
+        val stored = groups.getAll().filter { it.subscriptionUrl == source }
+        assertEquals(1, stored.size)
+        assertFalse(stored.single().isBuiltin)
+        assertEquals("manual", stored.single().name)
+    }
+
+    @Test fun concurrentManualImportPreventsProtectedMirrorMigration() = runBlocking {
+        val old = "https://old.example/sub"
+        val current = "https://new.example/sub"
+        val builtin = groups.insert(SubscriptionGroup(name = "builtin", subscriptionUrl = old, isBuiltin = true))
+        val racing = object : SubscriptionGroupDao by groups {
+            override suspend fun migrateBuiltinUrl(id: Long, oldUrl: String, newUrl: String, generation: Long): Int {
+                groups.insert(SubscriptionGroup(name = "manual", subscriptionUrl = current))
+                return groups.migrateBuiltinUrl(id, oldUrl, newUrl, generation)
+            }
+        }
+        GroupSeeder(racing).seedPresetsAutomatically(listOf(GroupSeeder.PresetGroup("builtin", current, "singbox", "one", listOf(old))))
+        assertEquals(old, groups.getById(builtin)!!.subscriptionUrl)
+        assertEquals(1, groups.getAll().count { it.subscriptionUrl == current })
+        assertFalse(groups.getByUrl(current)!!.isBuiltin)
+    }
 
     @Test fun urlWritesAreProtectedAndLookupUsesOriginalUrl() = runBlocking {
         val id = groups.insert(SubscriptionGroup(name = "private", subscriptionUrl = url))
