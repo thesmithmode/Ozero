@@ -9,9 +9,14 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -233,6 +238,57 @@ class UrnetworkLocationSelectionComposeTest {
         scroll.performScrollToNode(hasText("Germany"))
         rule.onNodeWithText("Germany").assertIsSelected()
         verify(exactly = 0) { locations.selectLocation(any()) }
+    }
+
+    @Test
+    fun settingsChangesFromViewModelUpdateTheOpenScreen() {
+        val settings = settingsViewModel(insufficientBalance = false)
+        val mode = MutableStateFlow(UrnetworkWindowType.AUTO)
+        val network = MutableStateFlow(UrnetworkProvideNetworkMode.WIFI)
+        val fixed = MutableStateFlow(false)
+        val direct = MutableStateFlow(false)
+        every { settings.windowType } returns mode
+        every { settings.provideNetworkMode } returns network
+        every { settings.fixedIpSize } returns fixed
+        every { settings.allowDirect } returns direct
+        val locations = mockk<UrnetworkLocationsViewModel>(relaxed = true)
+        every { locations.uiState } returns MutableStateFlow(
+            UrnetworkSettingsUiState.Ready(emptyList(), emptyList(), emptyList(), emptyList(), null, false),
+        )
+        every { locations.searchQuery } returns MutableStateFlow("")
+        rule.setContent { OzeroTheme { UrnetworkEngineSettingsScreen({}, {}, settings, locations) } }
+
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val scroll = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        val wifi = app.getString(R.string.urnetwork_provide_network_mode_wifi)
+        val all = app.getString(R.string.urnetwork_provide_network_mode_all)
+        val auto = app.getString(R.string.urnetwork_mode_auto)
+        val speed = app.getString(R.string.urnetwork_mode_speed)
+        scroll.performScrollToNode(hasText(all))
+        rule.onNodeWithText(wifi).assertIsSelected()
+        rule.onNodeWithText(auto).assertIsSelected()
+        val fixedToggle = rule.onNode(isToggleable() and hasAnyAncestor(hasTestTag("urnetwork_toggle_fixed_ip")))
+        val privacyToggle = rule.onNode(
+            isToggleable() and hasAnyAncestor(hasTestTag("urnetwork_toggle_enhanced_anonymization")),
+        )
+        fixedToggle.performScrollTo().assertIsOff()
+        privacyToggle.performScrollTo().assertIsOn()
+
+        rule.runOnIdle {
+            mode.value = UrnetworkWindowType.SPEED
+            network.value = UrnetworkProvideNetworkMode.ALL
+            fixed.value = true
+            direct.value = true
+        }
+        scroll.performScrollToNode(hasText(all))
+        rule.onNodeWithText(all).assertIsSelected()
+        rule.onNodeWithText(wifi).assertIsNotSelected()
+        rule.onNodeWithText(speed).assertIsSelected()
+        rule.onNodeWithText(auto).assertIsNotSelected()
+        fixedToggle.performScrollTo().assertIsOn()
+        privacyToggle.performScrollTo().assertIsOff()
+        verify(exactly = 0) { settings.selectWindowType(any()) }
+        verify(exactly = 0) { settings.selectProvideNetworkMode(any()) }
     }
 
     private class LocationToken(
