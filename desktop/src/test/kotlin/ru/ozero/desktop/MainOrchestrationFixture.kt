@@ -26,6 +26,9 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.TimeoutException
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.job
@@ -120,11 +123,22 @@ internal abstract class MainOrchestrationFixture {
         waitForIdle()
     }
 
-    protected fun ComposeUiTest.awaitState(condition: () -> Boolean) {
-        waitUntil(timeoutMillis = 10_000) {
+    protected fun ComposeUiTest.awaitState(
+        timeoutMillis: Long = 10_000,
+        timeSource: TimeSource = TimeSource.Monotonic,
+        condition: () -> Boolean,
+    ) {
+        // Skiko 1.7.0 waitUntil builds a timeout message but keeps rendering instead of throwing.
+        val deadline = timeSource.markNow() + timeoutMillis.milliseconds
+        do {
             mainClock.advanceTimeBy(100)
-            condition()
-        }
+            val satisfied = condition()
+            if (deadline.hasPassedNow()) break
+            if (satisfied) return
+            Thread.sleep(10)
+            waitForIdle()
+        } while (!deadline.hasPassedNow())
+        throw TimeoutException("Desktop state condition still not satisfied after $timeoutMillis ms")
     }
 
     protected fun ComposeUiTest.awaitMessage(text: String) {

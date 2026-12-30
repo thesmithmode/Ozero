@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runComposeUiTest
 import java.io.ByteArrayOutputStream
@@ -26,6 +27,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -204,7 +206,8 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         val finished = AtomicBoolean(false)
         val answer = CompletableDeferred<LinuxPolicyProbeResult>()
         val probe = DesktopPolicyProbe {
-            probes.incrementAndGet()
+            // A recheck on the new network cannot reuse the old network's deferred answer.
+            if (probes.incrementAndGet() > 1 && expected == "superseded") awaitCancellation()
             try {
                 answer.await()
             } finally {
@@ -220,9 +223,10 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                     fixture.Content(policyProbe = probe)
                 }
                 settle()
+                val state = runOnIdle { data.rememberedAppState() }
                 runOnIdle {
-                    data.rememberedAppState().physicalNetwork = { listOf("fixture-network") }
-                    val provider = data.rememberedAppState().desktopIpInfoProvider
+                    state.physicalNetwork = { listOf("fixture-network") }
+                    val provider = state.desktopIpInfoProvider
                     val field = DesktopIpInfoProvider::class.java.getDeclaredField("client")
                     field.isAccessible = true
                     field.set(
@@ -235,7 +239,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                 }
                 click(onNodeWithContentDescription("Подключить VPN"))
                 awaitState { probes.get() == 1 }
-                awaitMessage("Проверка подключения…")
+                awaitLinuxProbeHome(state, DesktopHomeAccess.Checking)
                 assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
                 val info = DesktopIpInfo("192.0.2.2", "Test", "DE", null)
                 when (expected) {
@@ -255,7 +259,12 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                         DesktopVpnController.State.ACTIVE_UNVERIFIED
                     }
                     assertEquals(wanted, runtime.snapshot().state)
-                    awaitMessage(if (expected == "retrieved") "192.0.2.2" else "Доступ в интернет не подтверждён")
+                    when (expected) {
+                        "retrieved" -> awaitMessage("192.0.2.2")
+                        "superseded" -> awaitLinuxProbeHome(state, DesktopHomeAccess.Recovering)
+                        "unavailable" -> awaitLinuxProbeHome(state, DesktopHomeAccess.Unconfirmed)
+                    }
+                    if (expected != "retrieved") onNodeWithText("192.0.2.2").assertDoesNotExist()
                     click(onNodeWithContentDescription("Отключить VPN"))
                 }
                 awaitState { runtime.snapshot().state == DesktopVpnController.State.STOPPED && finished.get() }
@@ -266,6 +275,21 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         assertEquals(1, events.count { it == "process:stop" })
         assertEquals(1, events.count { it == "routes:close" })
         assertEquals(1, events.count { it == "egress:tun" })
+    }
+
+    private fun ComposeUiTest.awaitLinuxProbeHome(state: DesktopAppState, expected: DesktopHomeAccess) {
+        // Checking and Unconfirmed share a title. The session labels aren't rendered on Home.
+        val action = if (expected == DesktopHomeAccess.Checking) "Отменить подключение" else "Отключить VPN"
+        val title = if (expected == DesktopHomeAccess.Recovering) "Переподключение…" else "Подключение…"
+        awaitState {
+            val access = runOnUiThread {
+                state.homeAccess(state.policyRuntime.currentPolicySession?.probeResult, state.takeoverBaseline.value)
+            }
+            access == expected &&
+                onAllNodesWithContentDescription(action).fetchSemanticsNodes().isNotEmpty() &&
+                onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithText("Подключено").assertDoesNotExist()
     }
 
     @ParameterizedTest
@@ -297,9 +321,10 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                     fixture.Content(policyProbe = probe)
                 }
                 settle()
+                val state = runOnIdle { data.rememberedAppState() }
                 runOnIdle {
-                    data.rememberedAppState().physicalNetwork = { listOf("fixture-network") }
-                    val provider = data.rememberedAppState().desktopIpInfoProvider
+                    state.physicalNetwork = { listOf("fixture-network") }
+                    val provider = state.desktopIpInfoProvider
                     val field = DesktopIpInfoProvider::class.java.getDeclaredField("client")
                     field.isAccessible = true
                     val client = OkHttpClient.Builder().addInterceptor {
@@ -311,7 +336,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                 }
                 click(onNodeWithContentDescription("Подключить VPN"))
                 awaitState { probes.get() == 1 }
-                awaitMessage("Проверка подключения…")
+                awaitLinuxProbeHome(state, DesktopHomeAccess.Checking)
                 settle()
                 assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
                 assertEquals(1, probes.get())
@@ -319,7 +344,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                 assertFalse(answer.isCompleted)
                 onNodeWithText("Подключено").assertDoesNotExist()
                 val info = DesktopIpInfo("192.0.2.7", null, null, null)
-                finishLinuxAutoProbe(expected, answer, info, runtime, fixture)
+                finishLinuxAutoProbe(expected, answer, info, state, fixture)
                 awaitState { runtime.snapshot().state == DesktopVpnController.State.STOPPED }
                 assertNull(runtime.currentPolicySession)
                 answer.complete(LinuxPolicyProbeResult.Verified(info))
@@ -342,7 +367,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         expected: String,
         answer: CompletableDeferred<LinuxPolicyProbeResult>,
         info: DesktopIpInfo,
-        runtime: DesktopPolicyRuntime,
+        state: DesktopAppState,
         fixture: DesktopAppTestFixture,
     ) {
         when (expected) {
@@ -356,11 +381,11 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
             }
             "unavailable" -> {
                 answer.complete(LinuxPolicyProbeResult.Unavailable("Сервис временно недоступен."))
-                awaitMessage("Доступ в интернет не подтверждён")
+                awaitLinuxProbeHome(state, DesktopHomeAccess.Unconfirmed)
                 settle()
                 onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertTextEquals("FPTN")
                 onNodeWithText("Подключено").assertDoesNotExist()
-                assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+                assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, state.policyRuntime.snapshot().state)
                 click(onNodeWithContentDescription("Отключить VPN"))
             }
             "failed" -> {
