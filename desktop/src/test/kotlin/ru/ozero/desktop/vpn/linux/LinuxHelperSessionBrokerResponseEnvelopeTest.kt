@@ -22,63 +22,7 @@ class LinuxHelperSessionBrokerResponseEnvelopeTest {
     }
 
     private fun verifyMalformedResponses(awaitExitBeforeFlush: Boolean) {
-        val malformedResponses = listOf(
-            InvalidResponse("invalid request identity") { _ ->
-                JSONObject().put("requestId", "invalid").put("ok", true).put("result", JSONObject())
-            },
-            InvalidResponse("response has no status") { requestId ->
-                JSONObject().put("requestId", requestId).put("ok", "yes").put("result", JSONObject())
-            },
-            InvalidResponse("invalid error response") { requestId ->
-                JSONObject()
-                    .put("requestId", requestId)
-                    .put("ok", false)
-                    .put("error", "safe error")
-                    .put("unexpected", "private response data")
-            },
-            InvalidResponse("invalid error response") { requestId ->
-                JSONObject().put("requestId", requestId).put("ok", false).put("error", 42)
-            },
-            InvalidResponse("invalid error response") { requestId ->
-                JSONObject().put("requestId", requestId).put("ok", false)
-            },
-            InvalidResponse("invalid error response") { requestId ->
-                JSONObject()
-                    .put("requestId", requestId)
-                    .put("ok", false)
-                    .put("error", "safe error")
-                    .put("error_code", 7)
-                    .put("error_params", JSONObject())
-            },
-            InvalidResponse("invalid error parameters") { requestId ->
-                JSONObject()
-                    .put("requestId", requestId)
-                    .put("ok", false)
-                    .put("error", "safe error")
-                    .put("error_code", "HELPER_FAILED")
-                    .put("error_params", JSONArray())
-            },
-            InvalidResponse("unsupported error code") { requestId ->
-                JSONObject()
-                    .put("requestId", requestId)
-                    .put("ok", false)
-                    .put("error", "safe error")
-                    .put("error_code", "UNRECOGNIZED_ERROR")
-                    .put("error_params", JSONObject())
-            },
-            InvalidResponse("invalid operation result") { requestId ->
-                JSONObject().put("requestId", requestId).put("ok", true).put("result", "not-an-object")
-            },
-            InvalidResponse("invalid operation result") { requestId ->
-                JSONObject()
-                    .put("requestId", requestId)
-                    .put("ok", true)
-                    .put("result", JSONObject())
-                    .put("unexpected", "private response data")
-            },
-        )
-
-        malformedResponses.forEachIndexed { index, malformed ->
+        malformedResponses().forEachIndexed { index, malformed ->
             val process = FakeBrokerProcess(
                 responseOverride = { request -> malformed.create(request.getString("requestId")) },
                 awaitExitBeforeFlush = awaitExitBeforeFlush,
@@ -109,6 +53,62 @@ class LinuxHelperSessionBrokerResponseEnvelopeTest {
             assertFalse(process.isAlive)
         }
     }
+
+    private fun malformedResponses(): List<InvalidResponse> = listOf(
+        InvalidResponse("invalid request identity") { _ ->
+            JSONObject().put("requestId", "invalid").put("ok", true).put("result", JSONObject())
+        },
+        InvalidResponse("response has no status") { requestId ->
+            JSONObject().put("requestId", requestId).put("ok", "yes").put("result", JSONObject())
+        },
+        InvalidResponse("invalid error response") { requestId ->
+            JSONObject()
+                .put("requestId", requestId)
+                .put("ok", false)
+                .put("error", "safe error")
+                .put("unexpected", "private response data")
+        },
+        InvalidResponse("invalid error response") { requestId ->
+            JSONObject().put("requestId", requestId).put("ok", false).put("error", 42)
+        },
+        InvalidResponse("invalid error response") { requestId ->
+            JSONObject().put("requestId", requestId).put("ok", false)
+        },
+        InvalidResponse("invalid error response") { requestId ->
+            JSONObject()
+                .put("requestId", requestId)
+                .put("ok", false)
+                .put("error", "safe error")
+                .put("error_code", 7)
+                .put("error_params", JSONObject())
+        },
+        InvalidResponse("invalid error parameters") { requestId ->
+            JSONObject()
+                .put("requestId", requestId)
+                .put("ok", false)
+                .put("error", "safe error")
+                .put("error_code", "HELPER_FAILED")
+                .put("error_params", JSONArray())
+        },
+        InvalidResponse("unsupported error code") { requestId ->
+            JSONObject()
+                .put("requestId", requestId)
+                .put("ok", false)
+                .put("error", "safe error")
+                .put("error_code", "UNRECOGNIZED_ERROR")
+                .put("error_params", JSONObject())
+        },
+        InvalidResponse("invalid operation result") { requestId ->
+            JSONObject().put("requestId", requestId).put("ok", true).put("result", "not-an-object")
+        },
+        InvalidResponse("invalid operation result") { requestId ->
+            JSONObject()
+                .put("requestId", requestId)
+                .put("ok", true)
+                .put("result", JSONObject())
+                .put("unexpected", "private response data")
+        },
+    )
 
     @Test
     fun `legacy and structured dependency failures map to safe dependency guidance`() {

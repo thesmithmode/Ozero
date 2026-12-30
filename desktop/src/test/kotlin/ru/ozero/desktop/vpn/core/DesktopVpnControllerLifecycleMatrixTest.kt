@@ -370,10 +370,46 @@ class DesktopVpnControllerLifecycleMatrixTest {
                 }
             }
         }
-        var processStarts = 0
-        var processCloseAttempts = 0
-        val processExitSignals = List(processCount) { CompletableFuture<Int>() }
-        val processes = List(processCount) { index ->
+        val tunnel = LifecycleTunnelProcesses(
+            events,
+            processCount,
+            processInitiallyAlive,
+            processCloseFailures,
+            asyncProcessObservation,
+            beforeProcessClose,
+        )
+        return Fixture(
+            controller = controller,
+            engine = engine,
+            tunnelConfig = tunnelConfig,
+            routePlan = routePlan,
+            provider = tunnel.provider,
+            processExit = tunnel.firstExitSignal,
+            events = events,
+            routeActivations = { routeActivations },
+            engineStarts = { engineStarts },
+            processStarts = { tunnel.starts },
+            processCloseAttempts = { tunnel.closeAttempts },
+            proxyCloseAttempts = { proxyCloseAttempts },
+        )
+    }
+
+    private class LifecycleTunnelProcesses(
+        events: MutableList<String>,
+        processCount: Int,
+        processInitiallyAlive: Boolean,
+        processCloseFailures: Int,
+        asyncProcessObservation: Boolean,
+        beforeProcessClose: (CompletableFuture<Int>) -> Unit,
+    ) {
+        var starts = 0
+            private set
+        var closeAttempts = 0
+            private set
+        private val processExitSignals = List(processCount) { CompletableFuture<Int>() }
+        val firstExitSignal: CompletableFuture<Int>
+            get() = processExitSignals.first()
+        private val processes = List(processCount) { index ->
             object : HevProcessHandle {
                 override val onExit = processExitSignals[index]
                 private var alive = processInitiallyAlive
@@ -393,9 +429,9 @@ class DesktopVpnControllerLifecycleMatrixTest {
                 override fun exitCodeOrNull(): Int? = onExit.getNow(null)
 
                 override fun close() {
-                    processCloseAttempts++
+                    closeAttempts++
                     events += "hev-close"
-                    if (processCloseAttempts <= processCloseFailures) {
+                    if (closeAttempts <= processCloseFailures) {
                         throw IllegalStateException("temporary tunnel close failure $index")
                     }
                     beforeProcessClose(onExit)
@@ -405,22 +441,8 @@ class DesktopVpnControllerLifecycleMatrixTest {
         }
         val provider = HevPrivilegedProvider {
             events += "hev-start"
-            processes[processStarts++]
+            processes[starts++]
         }
-        return Fixture(
-            controller = controller,
-            engine = engine,
-            tunnelConfig = tunnelConfig,
-            routePlan = routePlan,
-            provider = provider,
-            processExit = processExitSignals.first(),
-            events = events,
-            routeActivations = { routeActivations },
-            engineStarts = { engineStarts },
-            processStarts = { processStarts },
-            processCloseAttempts = { processCloseAttempts },
-            proxyCloseAttempts = { proxyCloseAttempts },
-        )
     }
 
     private fun runtimeIdentity(): HevRuntimeIdentity =

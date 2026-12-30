@@ -302,17 +302,25 @@ class DesktopWarpPlatformStartupMatrixTest {
                     connection.createRoutedSocksConfig("{}")
                 }
             }
-            if (row.egressOnly) {
-                val target = connection.egressTarget()
-                assertNotNull(target)
-                assertTrue(target!!.interfaceName.matches(Regex("ozero[a-f0-9]{9}")), row.name)
-                assertEquals(request.routePlan.interfaceName, target.interfaceName, row.name)
-                assertNotNull(target.parentHelperLeaseId)
-            } else {
-                assertNull(connection.egressTarget())
-            }
+            verifyLinuxEgressTarget(row, request, connection)
         } finally {
             assertTrue(connection.stopAndClose())
+        }
+    }
+
+    private fun verifyLinuxEgressTarget(
+        row: LinuxCase,
+        request: StartedLinuxRequest,
+        connection: DesktopWarpConnection,
+    ) {
+        if (row.egressOnly) {
+            val target = connection.egressTarget()
+            assertNotNull(target)
+            assertTrue(target!!.interfaceName.matches(Regex("ozero[a-f0-9]{9}")), row.name)
+            assertEquals(request.routePlan.interfaceName, target.interfaceName, row.name)
+            assertNotNull(target.parentHelperLeaseId)
+        } else {
+            assertNull(connection.egressTarget())
         }
     }
 
@@ -393,90 +401,98 @@ class DesktopWarpPlatformStartupMatrixTest {
         val originalArchitecture = System.getProperty("os.arch")
 
         try {
-            listOf("Linux", "Windows 11").forEach { osName ->
-                System.setProperty("os.name", osName)
-                System.setProperty("os.arch", "amd64")
-                var runtimeCalls = 0
-                val connection = DesktopWarpConnection(
-                    linuxWarpSessionProviderFactory = {
-                        runtimeCalls++
-                        object : LinuxWarpSessionStarting {
-                            override fun takePendingCleanupSession(): AutoCloseable? = null
-                            override fun start(configIni: String, routePlan: RoutePlan, dnsServers: List<String>) =
-                                error("A route without configured prefixes must not start a runtime")
-                        }
-                    },
-                    windowsWarpSessionStarter = { _, _, _, _ ->
-                        runtimeCalls++
-                        error("A route without configured prefixes must not start a runtime")
-                    },
-                )
-
-                try {
-                    assertEquals(
-                        DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
-                        connection.connect(
-                            profile().withConfig(profile().config.copy(allowedIps = emptyList())),
-                            "Invalid route",
-                        ).get(2, TimeUnit.SECONDS),
-                    )
-                    assertEquals(0, runtimeCalls)
-                    assertFalse(connection.snapshot().sessionPresent)
-                    assertTrue(connection.snapshot().diagnosticFailure is IllegalArgumentException)
-                } finally {
-                    assertTrue(connection.stopAndClose())
-                }
-            }
-
-            System.setProperty("os.name", "Linux")
-            val pendingCleanup = RecordingSession()
-            val failedLinuxStart = DesktopWarpConnection(
-                linuxWarpSessionProviderFactory = {
-                    object : LinuxWarpSessionStarting {
-                        override fun takePendingCleanupSession(): AutoCloseable = pendingCleanup
-                        override fun start(configIni: String, routePlan: RoutePlan, dnsServers: List<String>):
-                            LinuxWarpSessionProvider.LinuxWarpSession = throw IOException("synthetic helper failure")
-                    }
-                },
-            )
-            try {
-                assertEquals(
-                    DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending,
-                    failedLinuxStart.connect(profile(), "Linux cleanup pending").get(2, TimeUnit.SECONDS),
-                )
-                assertTrue(failedLinuxStart.snapshot().sessionPresent)
-                assertEquals(DesktopWarpConnection.State.FAILED, failedLinuxStart.snapshot().state)
-                failedLinuxStart.disconnect()
-                awaitSnapshot(failedLinuxStart) {
-                    it.state == DesktopWarpConnection.State.STOPPED && !it.operationPending
-                }
-                assertEquals(1, pendingCleanup.closeCalls)
-            } finally {
-                assertTrue(failedLinuxStart.stopAndClose())
-            }
-
-            System.setProperty("os.name", "Windows 11")
-            val failedWindowsStart = DesktopWarpConnection(
-                windowsWarpSessionStarter = { _, _, _, _ -> throw IOException("synthetic service failure") },
-            )
-            try {
-                assertEquals(
-                    DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
-                    failedWindowsStart.connect(profile(), "Windows service failed").get(2, TimeUnit.SECONDS),
-                )
-                assertEquals(
-                    "Подключение WARP не удалось. Проверьте установленную " +
-                        "системную VPN-службу Windows и профиль.",
-                    failedWindowsStart.snapshot().errorMessage,
-                )
-                assertTrue(failedWindowsStart.snapshot().diagnosticFailure is IOException)
-                assertFalse(failedWindowsStart.snapshot().sessionPresent)
-            } finally {
-                assertTrue(failedWindowsStart.stopAndClose())
-            }
+            listOf("Linux", "Windows 11").forEach(::verifyInvalidRouteRejectsRuntime)
+            verifyLinuxStartupFailureRetainsCleanup()
+            verifyWindowsStartupFailurePresentsSafeMessage()
         } finally {
             restoreProperty("os.name", originalOsName)
             restoreProperty("os.arch", originalArchitecture)
+        }
+    }
+
+    private fun verifyInvalidRouteRejectsRuntime(osName: String) {
+        System.setProperty("os.name", osName)
+        System.setProperty("os.arch", "amd64")
+        var runtimeCalls = 0
+        val connection = DesktopWarpConnection(
+            linuxWarpSessionProviderFactory = {
+                runtimeCalls++
+                object : LinuxWarpSessionStarting {
+                    override fun takePendingCleanupSession(): AutoCloseable? = null
+                    override fun start(configIni: String, routePlan: RoutePlan, dnsServers: List<String>) =
+                        error("A route without configured prefixes must not start a runtime")
+                }
+            },
+            windowsWarpSessionStarter = { _, _, _, _ ->
+                runtimeCalls++
+                error("A route without configured prefixes must not start a runtime")
+            },
+        )
+
+        try {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
+                connection.connect(
+                    profile().withConfig(profile().config.copy(allowedIps = emptyList())),
+                    "Invalid route",
+                ).get(2, TimeUnit.SECONDS),
+            )
+            assertEquals(0, runtimeCalls)
+            assertFalse(connection.snapshot().sessionPresent)
+            assertTrue(connection.snapshot().diagnosticFailure is IllegalArgumentException)
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    private fun verifyLinuxStartupFailureRetainsCleanup() {
+        System.setProperty("os.name", "Linux")
+        val pendingCleanup = RecordingSession()
+        val failedLinuxStart = DesktopWarpConnection(
+            linuxWarpSessionProviderFactory = {
+                object : LinuxWarpSessionStarting {
+                    override fun takePendingCleanupSession(): AutoCloseable = pendingCleanup
+                    override fun start(configIni: String, routePlan: RoutePlan, dnsServers: List<String>):
+                        LinuxWarpSessionProvider.LinuxWarpSession = throw IOException("synthetic helper failure")
+                }
+            },
+        )
+        try {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending,
+                failedLinuxStart.connect(profile(), "Linux cleanup pending").get(2, TimeUnit.SECONDS),
+            )
+            assertTrue(failedLinuxStart.snapshot().sessionPresent)
+            assertEquals(DesktopWarpConnection.State.FAILED, failedLinuxStart.snapshot().state)
+            failedLinuxStart.disconnect()
+            awaitSnapshot(failedLinuxStart) {
+                it.state == DesktopWarpConnection.State.STOPPED && !it.operationPending
+            }
+            assertEquals(1, pendingCleanup.closeCalls)
+        } finally {
+            assertTrue(failedLinuxStart.stopAndClose())
+        }
+    }
+
+    private fun verifyWindowsStartupFailurePresentsSafeMessage() {
+        System.setProperty("os.name", "Windows 11")
+        val failedWindowsStart = DesktopWarpConnection(
+            windowsWarpSessionStarter = { _, _, _, _ -> throw IOException("synthetic service failure") },
+        )
+        try {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
+                failedWindowsStart.connect(profile(), "Windows service failed").get(2, TimeUnit.SECONDS),
+            )
+            assertEquals(
+                "Подключение WARP не удалось. Проверьте установленную " +
+                    "системную VPN-службу Windows и профиль.",
+                failedWindowsStart.snapshot().errorMessage,
+            )
+            assertTrue(failedWindowsStart.snapshot().diagnosticFailure is IOException)
+            assertFalse(failedWindowsStart.snapshot().sessionPresent)
+        } finally {
+            assertTrue(failedWindowsStart.stopAndClose())
         }
     }
 

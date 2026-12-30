@@ -1,292 +1,70 @@
 package ru.ozero.desktop.engines.warp
 
-import java.io.IOException
-import java.net.InetSocketAddress
-import java.net.Socket
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
-import ru.ozero.desktop.DesktopIpInfo
-import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
-import ru.ozero.desktop.vpn.linux.LinuxHelperReady
-import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
-import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
-import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
-import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 
 class DesktopWarpConnectionStartupAttemptTest {
     @Test
     fun `Windows proof cannot verify a replacement WARP generation`() {
-        val connection = DesktopWarpConnection(
-            startupOutcomeProvider = { _, _ ->
-                DesktopWarpConnection.StartupOutcome.Started(
-                    WindowsNetworkBrokerClient.WindowsWarpBrokerSession(
-                        "ozero-warp0", AutoCloseable {}, verifyLease = { "ozero-warp0" },
-                    ),
-                    dnsServers = listOf("1.1.1.1", "2606:4700:4700::1111"),
-                )
-            },
-        )
-        val verified = LinuxPolicyProbeResult.Verified(DesktopIpInfo("8.8.8.8", null, null, null))
-        try {
-            assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, connection.connect(profile(), "one").get())
-            val first = checkNotNull(connection.windowsProbeLease())
-            assertEquals(listOf("1.1.1.1", "2606:4700:4700::1111"), first.dnsServers)
-            assertTrue(
-                connection.completeWindowsProbe(first.generation, LinuxPolicyProbeResult.Unavailable("No proof")),
-            )
-            assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
-            connection.disconnect()
-            awaitSnapshot(connection) { it.state == DesktopWarpConnection.State.STOPPED && !it.operationPending }
-            assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, connection.connect(profile(), "two").get())
-            val second = checkNotNull(connection.windowsProbeLease())
-            assertFalse(connection.completeWindowsProbe(first.generation, verified))
-            assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
-            assertTrue(connection.completeWindowsProbe(second.generation, verified))
-            assertEquals(DesktopWarpConnection.State.VERIFIED, connection.snapshot().state)
-            connection.disconnect()
-            awaitSnapshot(connection) { it.state == DesktopWarpConnection.State.STOPPED && !it.operationPending }
-            assertFalse(connection.withCurrentWindowsVerifiedProbe(second.generation) { error("stale proof") })
-            assertFalse(connection.completeWindowsProbe(second.generation, verified))
-        } finally {
-            connection.stopAndClose()
-        }
+        WarpStartupRoutingScenarios.verifyWindowsProbeGeneration()
     }
 
     @Test
     fun `Windows IPv4-only full tunnel does not activate a retired SOCKS route`() {
-        val config = profile().config.copy(
-            interfaceAddressV6 = "",
-            allowedIps = listOf("0.0.0.0/0"),
-        )
-        val routePlan = DesktopWarpRoutePlanFactory.create(config, linux = false).routePlan
-
-        assertFalse(shouldEnableWindowsWarpSocks(routePlan))
+        WarpStartupRoutingScenarios.verifyWindowsIpv4OnlyDisablesRetiredSocksRoute()
     }
 
     @Test
     fun `Windows IPv6-only full tunnel does not expose an IPv4-only WARP SOCKS endpoint`() {
-        val config = profile().config.copy(
-            interfaceAddressV4 = "",
-            allowedIps = listOf("::/0"),
-        )
-        val routePlan = DesktopWarpRoutePlanFactory.create(config, linux = false).routePlan
-
-        assertFalse(shouldEnableWindowsWarpSocks(routePlan))
+        WarpStartupRoutingScenarios.verifyWindowsIpv6OnlyDisablesRoutedSocks()
     }
 
     @Test
     fun `egress route plan preserves endpoint bypass without owning system routes`() {
-        val plan = DesktopWarpRoutePlanFactory.create(profile().config, linux = true, egressOnly = true).routePlan
-
-        assertTrue(plan.egressOnly)
-        assertTrue(plan.tunnelRoutes.isEmpty())
-        assertTrue(plan.bypassRoutes.isNotEmpty())
-        assertTrue(plan.dnsServers.isEmpty())
+        WarpStartupRoutingScenarios.verifyEgressRouteOwnership()
     }
 
     @Test
     fun `Linux helper readiness follows peer handshake verification`() {
-        val lease = LinuxHelperSessionLease(
-            leaseId = "12345678-1234-4234-8234-123456789abc",
-            ready = LinuxHelperReady(ready = "READY"),
-            exitSignal = CompletableFuture(),
-            stopAction = {},
-        )
-        val session = LinuxWarpSessionProvider.LinuxWarpSession(lease)
-
-        assertTrue(session.isAlive())
-        assertTrue(session.peerHandshakeConfirmed)
+        WarpStartupRoutingScenarios.verifyLinuxHandshakeReadiness()
     }
 
     @Test
     fun `egress target is published only after adapter readiness`() {
-        val connection = DesktopWarpConnection(
-            egressStartupOutcomeProvider = { _, _ ->
-                DesktopWarpConnection.StartupOutcome.Started(
-                    session = RecordingSession(),
-                    interfaceName = "ozero123456789",
-                    upstreamHosts = listOf("warp.example", "198.51.100.1"),
-                    peerHandshakeConfirmed = true,
-                )
-            },
-        )
-
-        try {
-            assertEquals(
-                DesktopWarpConnection.StartupAttemptResult.Active,
-                connection.connectEgressOnly(profile(), "Primary").get(2, TimeUnit.SECONDS),
-            )
-            val target = connection.egressTarget() ?: error("Expected a ready WARP egress target")
-            assertEquals("ozero123456789", target.interfaceName)
-            assertEquals(listOf("warp.example", "198.51.100.1"), target.upstreamHosts)
-            assertTrue(target.ready)
-            assertTrue(target.peerHandshakeConfirmed)
-        } finally {
-            assertTrue(connection.stopAndClose())
-        }
-        assertEquals(null, connection.egressTarget())
+        WarpStartupRoutingScenarios.verifyEgressTargetReadiness()
     }
 
     @Test
     fun `clean routing conflict passes consent on retry and closes the egress before returning`() {
-        var closeCount = 0
-        val consents = mutableListOf<Boolean>()
-        val connection = DesktopWarpConnection(
-            egressStartupOutcomeProvider = { _, consent ->
-                consents += consent
-                if (consent) {
-                    DesktopWarpConnection.StartupOutcome.Started(
-                        session = AutoCloseable { closeCount++ },
-                        interfaceName = "ozero123456789",
-                        upstreamHosts = listOf("198.51.100.1"),
-                    )
-                } else {
-                    DesktopWarpConnection.StartupOutcome.Failed(
-                        LinuxHelperBrokerException(
-                            "Conflict",
-                            errorCode = "ROUTE_CONFLICT",
-                            conflictInterface = "tun0",
-                        ),
-                    )
-                }
-            },
-        )
-
-        try {
-            assertEquals(
-                DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
-                connection.connectEgressOnly(profile(), "Primary").get(2, TimeUnit.SECONDS),
-            )
-            val snapshot = connection.snapshot()
-            val failure = warpStartupFailureOutcome(true, snapshot.errorMessage, snapshot.diagnosticFailure)
-            assertEquals("ROUTE_CONFLICT", failure.errorCode)
-            assertEquals("tun0", failure.conflictInterface)
-            assertFalse(snapshot.sessionPresent)
-
-            assertEquals(
-                DesktopWarpConnection.StartupAttemptResult.Active,
-                connection.connectEgressOnly(profile(), "Primary", consentHandover = true).get(2, TimeUnit.SECONDS),
-            )
-            connection.closeEgressSession()
-
-            assertEquals(listOf(false, true), consents)
-            assertEquals(1, closeCount)
-            assertFalse(connection.snapshot().sessionPresent)
-        } finally {
-            assertTrue(connection.stopAndClose())
-        }
+        WarpStartupRoutingScenarios.verifyEgressHandoverRetry()
     }
 
     @Test
     fun `Linux egress only WARP uses broker route connector and closes its route first`() {
-        val originalOsName = System.getProperty("os.name")
-        val cleanup = mutableListOf<String>()
-        val parentLeaseId = "12345678-1234-4234-8234-123456789abc"
-        val parentLease = LinuxHelperSessionLease(
-            parentLeaseId,
-            LinuxHelperReady(ready = "READY"),
-            CompletableFuture(),
-        ) { cleanup += "warp-parent" }
-        val linuxSession = LinuxWarpSessionProvider.LinuxWarpSession(parentLease)
-        val connection = DesktopWarpConnection(
-            egressStartupOutcomeProvider = { _, _ ->
-                DesktopWarpConnection.StartupOutcome.Started(
-                    session = linuxSession,
-                    interfaceName = "ozero-warp0",
-                    upstreamHosts = listOf("198.51.100.1"),
-                )
-            },
-            linuxScopedConnectorFactory = { leaseId, interfaceName ->
-                assertEquals(parentLeaseId, leaseId)
-                assertEquals("ozero-warp0", interfaceName)
-                object : WarpTargetSocketConnector {
-                    override fun connect(
-                        target: InetSocketAddress,
-                        timeoutMillis: Int,
-                    ): WarpTargetSocketConnection = throw IOException("no client should connect")
-
-                    override fun close() {
-                        cleanup += "telegram-route"
-                    }
-                }
-            },
-        )
-
-        try {
-            System.setProperty("os.name", "Linux")
-            assertEquals(
-                DesktopWarpConnection.StartupAttemptResult.Active,
-                connection.connectEgressOnly(profile(), "Primary").get(2, TimeUnit.SECONDS),
-            )
-            val config = JSONObject(connection.createRoutedSocksConfig("{}"))
-            assertTrue(config.getInt("warpSocksPort") in 1..65535)
-            assertTrue(connection.stopAndClose())
-            assertEquals(listOf("telegram-route", "warp-parent"), cleanup)
-        } finally {
-            if (originalOsName == null) {
-                System.clearProperty("os.name")
-            } else {
-                System.setProperty("os.name", originalOsName)
-            }
-            connection.stopAndClose()
-        }
+        WarpStartupRoutingScenarios.verifyLinuxEgressConnectorCleanup()
     }
 
     @Test
     @EnabledOnOs(OS.LINUX)
     fun `Telegram relay refuses a Linux egress peer without complete IPv4 routing`() {
-        val parent = LinuxHelperSessionLease(
-            leaseId = "12345678-1234-4234-8234-123456789abc",
-            ready = LinuxHelperReady(ready = "READY"),
-            exitSignal = CompletableFuture(),
-            stopAction = {},
-        )
-        val connection = DesktopWarpConnection(
-            egressStartupOutcomeProvider = { _, _ ->
-                DesktopWarpConnection.StartupOutcome.Started(
-                    session = LinuxWarpSessionProvider.LinuxWarpSession(parent),
-                    interfaceName = "ozero123456789",
-                    upstreamHosts = listOf("198.51.100.1"),
-                )
-            },
-            linuxScopedConnectorFactory = { _, _ -> error("No relay without IPv4 peer routing") },
-        )
-        val original = profile()
-        val ipv6Profile = original.withConfig(original.config.copy(allowedIps = listOf("::/0")))
-        try {
-            assertEquals(
-                DesktopWarpConnection.StartupAttemptResult.Active,
-                connection.connectEgressOnly(ipv6Profile, "IPv6 only").get(2, TimeUnit.SECONDS),
-            )
-            for (full in listOf(false, true)) {
-                val refusal = assertThrows(IllegalStateException::class.java) {
-                    connection.createRoutedSocksConfig("{}", fullLinuxFallback = full)
-                }
-                assertEquals("WARP SOCKS requires a complete IPv4 WARP peer route.", refusal.message)
-            }
-            assertFalse(connection.fullLinuxFallbackIpv6Available())
-        } finally {
-            assertTrue(connection.stopAndClose())
-        }
+        WarpStartupRoutingScenarios.verifyLinuxEgressIpv4Requirement()
     }
 
     @Test
     fun `startup future remains active after later runtime failure`() {
         val runtimeExit = CompletableFuture<Int>()
-        val session = RecordingSession()
+        val session = WarpStartupAttemptRecordingSession()
         val connection = DesktopWarpConnection(
             startupOutcomeProvider = { _, _ ->
                 DesktopWarpConnection.StartupOutcome.Started(
@@ -298,18 +76,18 @@ class DesktopWarpConnectionStartupAttemptTest {
         )
 
         try {
-            val attempt = connection.connect(profile(), "Primary")
+            val attempt = connection.connect(startupAttemptProfile(), "Primary")
 
             assertEquals(
                 DesktopWarpConnection.StartupAttemptResult.Active,
                 attempt.get(2, TimeUnit.SECONDS),
             )
-            awaitSnapshot(connection) {
+            awaitStartupAttemptSnapshot(connection) {
                 !it.operationPending &&
                     it.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED
             }
             runtimeExit.complete(1)
-            awaitSnapshot(connection) { it.state == DesktopWarpConnection.State.FAILED }
+            awaitStartupAttemptSnapshot(connection) { it.state == DesktopWarpConnection.State.FAILED }
 
             assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, attempt.getNow(null))
             assertFalse(connection.snapshot().peerHandshakeConfirmed)
@@ -323,12 +101,12 @@ class DesktopWarpConnectionStartupAttemptTest {
     fun `successful startup future completes after the active snapshot is settled`() {
         val connection = DesktopWarpConnection(
             startupOutcomeProvider = { _, _ ->
-                DesktopWarpConnection.StartupOutcome.Started(RecordingSession())
+                DesktopWarpConnection.StartupOutcome.Started(WarpStartupAttemptRecordingSession())
             },
         )
 
         try {
-            val attempt = connection.connect(profile(), "Primary")
+            val attempt = connection.connect(startupAttemptProfile(), "Primary")
             val snapshotAtCompletion = attempt.thenApply { connection.snapshot() }
 
             assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, attempt.get(2, TimeUnit.SECONDS))
@@ -342,88 +120,13 @@ class DesktopWarpConnectionStartupAttemptTest {
 
     @Test
     fun `WARP SOCKS endpoint is stopped before its route lease`() {
-        val port = AtomicReference<Int?>()
-        val session = AutoCloseable {
-            val activePort = port.get() ?: error("SOCKS endpoint was not configured")
-            assertThrows(IOException::class.java) {
-                Socket("127.0.0.1", activePort).use { }
-            }
-        }
-        // Windows WARP SOCKS needs a published egress target, not just a route lease.
-        // The existing egress-only provider can publish one; the SOCKS server still binds loopback.
-        val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
-        val connection = if (windows) {
-            DesktopWarpConnection(egressStartupOutcomeProvider = { _, _ ->
-                DesktopWarpConnection.StartupOutcome.Started(
-                    session = session,
-                    interfaceName = "ozero123456789",
-                    upstreamHosts = listOf("warp.example", "198.51.100.1"),
-                    peerHandshakeConfirmed = true,
-                )
-            })
-        } else {
-            DesktopWarpConnection(startupOutcomeProvider = { _, _ ->
-                DesktopWarpConnection.StartupOutcome.Started(
-                    session = session,
-                    routedSocksAllowed = true,
-                )
-            })
-        }
-
-        try {
-            val attempt = if (windows) {
-                connection.connectEgressOnly(profile(), "Primary")
-            } else {
-                connection.connect(profile(), "Primary")
-            }
-            assertEquals(
-                DesktopWarpConnection.StartupAttemptResult.Active,
-                attempt.get(2, TimeUnit.SECONDS),
-            )
-            awaitSnapshot(connection) {
-                !it.operationPending &&
-                    it.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED
-            }
-            val config = JSONObject(connection.createRoutedSocksConfig("{}"))
-            val socksPort = config.getInt("warpSocksPort")
-            assertTrue(socksPort in 1..65535)
-            port.set(socksPort)
-            assertTrue(connection.stopAndClose())
-            assertEquals(connection.snapshot(), connection.observedState.value.snapshot)
-            assertFalse(connection.observedState.value.snapshot.operationPending)
-        } finally {
-            connection.stopAndClose()
-        }
+        WarpStartupRoutingScenarios.verifySocksStopsBeforeRouteLease()
     }
 
     @Test
     @EnabledOnOs(OS.WINDOWS)
     fun `Windows WARP SOCKS refuses without a verified WARP adapter`() {
-        val connection = DesktopWarpConnection(
-            startupOutcomeProvider = { _, _ ->
-                DesktopWarpConnection.StartupOutcome.Started(
-                    session = RecordingSession(),
-                    routedSocksAllowed = true,
-                )
-            },
-        )
-
-        try {
-            assertEquals(
-                DesktopWarpConnection.StartupAttemptResult.Active,
-                connection.connect(profile(), "Primary").get(2, TimeUnit.SECONDS),
-            )
-            awaitSnapshot(connection) {
-                !it.operationPending &&
-                    it.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED
-            }
-            val refusal = assertThrows(IllegalStateException::class.java) {
-                connection.createRoutedSocksConfig("{}")
-            }
-            assertEquals("A verified WARP adapter is required for WARP SOCKS on Windows.", refusal.message)
-        } finally {
-            assertTrue(connection.stopAndClose())
-        }
+        WarpStartupRoutingScenarios.verifyWindowsSocksRequiresVerifiedAdapter()
     }
 
     @Test
@@ -435,13 +138,13 @@ class DesktopWarpConnectionStartupAttemptTest {
         )
 
         try {
-            val attempt = connection.connect(profile(), "Primary")
+            val attempt = connection.connect(startupAttemptProfile(), "Primary")
 
             assertEquals(
                 DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
                 attempt.get(2, TimeUnit.SECONDS),
             )
-            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
+            awaitStartupAttemptSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
             assertEquals("startup failed", connection.snapshot().diagnosticFailure?.message)
             assertFalse(connection.snapshot().sessionPresent)
             assertTrue(connection.stopAndClose())
@@ -462,13 +165,13 @@ class DesktopWarpConnectionStartupAttemptTest {
 
         assertEquals(
             DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
-            connection.connect(profile(), "Primary").get(2, TimeUnit.SECONDS),
+            connection.connect(startupAttemptProfile(), "Primary").get(2, TimeUnit.SECONDS),
         )
-        awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
+        awaitStartupAttemptSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
 
         try {
             connection.disconnect()
-            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED }
+            awaitStartupAttemptSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED }
             assertFalse(connection.snapshot().sessionPresent)
             assertTrue(connection.stopAndClose())
             assertEquals(connection.snapshot(), connection.observedState.value.snapshot)
@@ -481,7 +184,7 @@ class DesktopWarpConnectionStartupAttemptTest {
     @Test
     fun `clean WARP startup failure can be retried without restarting the desktop app`() {
         val attempts = AtomicInteger()
-        val retrySession = RecordingSession()
+        val retrySession = WarpStartupAttemptRecordingSession()
         val connection = DesktopWarpConnection(
             startupOutcomeProvider = { _, _ ->
                 if (attempts.incrementAndGet() == 1) {
@@ -495,14 +198,14 @@ class DesktopWarpConnectionStartupAttemptTest {
         try {
             assertEquals(
                 DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
-                connection.connect(profile(), "Primary").get(2, TimeUnit.SECONDS),
+                connection.connect(startupAttemptProfile(), "Primary").get(2, TimeUnit.SECONDS),
             )
-            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
+            awaitStartupAttemptSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
             assertFalse(connection.snapshot().sessionPresent)
 
             assertEquals(
                 DesktopWarpConnection.StartupAttemptResult.Active,
-                connection.connect(profile(), "Primary").get(2, TimeUnit.SECONDS),
+                connection.connect(startupAttemptProfile(), "Primary").get(2, TimeUnit.SECONDS),
             )
             assertEquals(2, attempts.get())
             assertEquals(null, connection.snapshot().errorMessage)
@@ -524,9 +227,9 @@ class DesktopWarpConnectionStartupAttemptTest {
         try {
             assertEquals(
                 DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
-                connection.connect(profile(), "Primary").get(2, TimeUnit.SECONDS),
+                connection.connect(startupAttemptProfile(), "Primary").get(2, TimeUnit.SECONDS),
             )
-            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
+            awaitStartupAttemptSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
             assertFalse(connection.snapshot().sessionPresent)
 
             connection.clearRecoverableFailure()
@@ -543,7 +246,7 @@ class DesktopWarpConnectionStartupAttemptTest {
 
     @Test
     fun `pending WARP cleanup cannot be cleared as a recoverable failure`() {
-        val pendingCleanup = RecordingSession()
+        val pendingCleanup = WarpStartupAttemptRecordingSession()
         val connection = DesktopWarpConnection(
             startupOutcomeProvider = { _, _ ->
                 DesktopWarpConnection.StartupOutcome.Failed(
@@ -556,9 +259,9 @@ class DesktopWarpConnectionStartupAttemptTest {
         try {
             assertEquals(
                 DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending,
-                connection.connect(profile(), "Primary").get(2, TimeUnit.SECONDS),
+                connection.connect(startupAttemptProfile(), "Primary").get(2, TimeUnit.SECONDS),
             )
-            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
+            awaitStartupAttemptSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
             assertTrue(connection.snapshot().sessionPresent)
 
             connection.clearRecoverableFailure()
@@ -587,7 +290,7 @@ class DesktopWarpConnectionStartupAttemptTest {
         try {
             assertEquals(
                 DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
-                connection.connect(profile(), "Primary").get(2, TimeUnit.SECONDS),
+                connection.connect(startupAttemptProfile(), "Primary").get(2, TimeUnit.SECONDS),
             )
 
             val snapshot = connection.snapshot()
@@ -612,7 +315,7 @@ class DesktopWarpConnectionStartupAttemptTest {
         try {
             assertEquals(
                 DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
-                connection.connect(profile(), "Primary").get(2, TimeUnit.SECONDS),
+                connection.connect(startupAttemptProfile(), "Primary").get(2, TimeUnit.SECONDS),
             )
 
             val message = connection.snapshot().errorMessage.orEmpty()
@@ -628,7 +331,7 @@ class DesktopWarpConnectionStartupAttemptTest {
     fun `cancel during startup closes the session and finishes stopped`() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val session = RecordingSession()
+        val session = WarpStartupAttemptRecordingSession()
         val connection = DesktopWarpConnection(
             startupOutcomeProvider = { _, _ ->
                 entered.countDown()
@@ -638,7 +341,7 @@ class DesktopWarpConnectionStartupAttemptTest {
         )
 
         try {
-            val attempt = connection.connect(profile(), "Primary")
+            val attempt = connection.connect(startupAttemptProfile(), "Primary")
             val snapshotAtCompletion = attempt.thenApply { connection.snapshot() }
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             assertTrue(connection.cancelConnect())
@@ -675,7 +378,7 @@ class DesktopWarpConnectionStartupAttemptTest {
         )
 
         try {
-            val attempt = connection.connect(profile(), "Primary")
+            val attempt = connection.connect(startupAttemptProfile(), "Primary")
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             assertTrue(connection.cancelConnect())
             release.countDown()
@@ -692,7 +395,7 @@ class DesktopWarpConnectionStartupAttemptTest {
             assertFalse(pending.errorMessage.orEmpty().contains("private cancellation cleanup detail"))
 
             connection.disconnect()
-            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED }
+            awaitStartupAttemptSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED }
             assertEquals(2, closeAttempts.get())
             assertFalse(connection.snapshot().sessionPresent)
         } finally {
@@ -707,14 +410,14 @@ class DesktopWarpConnectionStartupAttemptTest {
         val connection = DesktopWarpConnection(
             startupOutcomeProvider = { _, _ ->
                 DesktopWarpConnection.StartupOutcome.Started(
-                    session = RecordingSession(),
+                    session = WarpStartupAttemptRecordingSession(),
                     onExit = exited,
                 )
             },
         )
 
         try {
-            val attempt = connection.connect(profile(), "Primary")
+            val attempt = connection.connect(startupAttemptProfile(), "Primary")
             val snapshotAtCompletion = attempt.thenApply { connection.snapshot() }
 
             assertEquals(
@@ -733,7 +436,7 @@ class DesktopWarpConnectionStartupAttemptTest {
     fun `first connect cancellation still cancels an active WARP transport`() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val session = RecordingSession()
+        val session = WarpStartupAttemptRecordingSession()
         val connection = DesktopWarpConnection(
             startupOutcomeProvider = { _, _ ->
                 entered.countDown()
@@ -743,7 +446,7 @@ class DesktopWarpConnectionStartupAttemptTest {
         )
 
         try {
-            val attempt = connection.connect(profile(), "First connect")
+            val attempt = connection.connect(startupAttemptProfile(), "First connect")
             assertTrue(entered.await(5, TimeUnit.SECONDS))
 
             val cancelled = cancelWarpConnectAttempt(
@@ -768,7 +471,7 @@ class DesktopWarpConnectionStartupAttemptTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val startRace = CountDownLatch(1)
-        val session = RecordingSession()
+        val session = WarpStartupAttemptRecordingSession()
         val cancelResult = AtomicReference<Boolean>()
         val connection = DesktopWarpConnection(
             startupOutcomeProvider = { _, _ ->
@@ -777,7 +480,7 @@ class DesktopWarpConnectionStartupAttemptTest {
                 DesktopWarpConnection.StartupOutcome.Started(session)
             },
         )
-        val attempt = connection.connect(profile(), "Primary")
+        val attempt = connection.connect(startupAttemptProfile(), "Primary")
         val cancelThread = Thread {
             check(startRace.await(5, TimeUnit.SECONDS))
             cancelResult.set(connection.cancelConnect())
@@ -810,7 +513,7 @@ class DesktopWarpConnectionStartupAttemptTest {
 
     @Test
     fun `startup failure reports pending cleanup until disconnect closes retained lease`() {
-        val lease = RecordingSession()
+        val lease = WarpStartupAttemptRecordingSession()
         val connection = DesktopWarpConnection(
             startupOutcomeProvider = { _, _ ->
                 DesktopWarpConnection.StartupOutcome.Failed(
@@ -821,15 +524,15 @@ class DesktopWarpConnectionStartupAttemptTest {
         )
 
         try {
-            val attempt = connection.connect(profile(), "Primary")
+            val attempt = connection.connect(startupAttemptProfile(), "Primary")
 
             assertEquals(
                 DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending,
                 attempt.get(2, TimeUnit.SECONDS),
             )
-            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
+            awaitStartupAttemptSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.FAILED }
             connection.disconnect()
-            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED }
+            awaitStartupAttemptSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED }
 
             assertEquals(1, lease.closeCount.get())
             assertEquals(
@@ -858,7 +561,7 @@ class DesktopWarpConnectionStartupAttemptTest {
         try {
             assertEquals(
                 DesktopWarpConnection.StartupAttemptResult.Active,
-                connection.connect(profile(), "Primary").get(2, TimeUnit.SECONDS),
+                connection.connect(startupAttemptProfile(), "Primary").get(2, TimeUnit.SECONDS),
             )
             assertFalse(connection.stopAndClose())
             val failedCleanup = connection.snapshot()
@@ -874,47 +577,6 @@ class DesktopWarpConnectionStartupAttemptTest {
             assertEquals(2, closeAttempts.get())
         } finally {
             connection.stopAndClose()
-        }
-    }
-
-    private fun awaitSnapshot(
-        connection: DesktopWarpConnection,
-        predicate: (DesktopWarpConnection.Snapshot) -> Boolean,
-    ) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-        while (System.nanoTime() < deadline) {
-            if (predicate(connection.snapshot())) return
-            Thread.sleep(10)
-        }
-        assertFalse(true, "Timed out waiting for WARP snapshot: ${connection.snapshot()}")
-    }
-
-    private fun profile(): DesktopWarpProfile = when (
-        val parsed = DesktopWarpProfile.parse(
-            """
-            [Interface]
-            PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
-            Address = 10.64.0.2/32, fd00::2/128
-            DNS = 1.1.1.1
-            MTU = 1280
-
-            [Peer]
-            PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
-            AllowedIPs = 0.0.0.0/0, ::/0
-            Endpoint = 198.51.100.1:2408
-            PersistentKeepalive = 25
-            """.trimIndent(),
-        )
-    ) {
-        is DesktopWarpProfileResult.Parsed -> parsed.profile
-        else -> error("Test WARP profile must parse")
-    }
-
-    private class RecordingSession : AutoCloseable {
-        val closeCount = AtomicInteger()
-
-        override fun close() {
-            closeCount.incrementAndGet()
         }
     }
 }
