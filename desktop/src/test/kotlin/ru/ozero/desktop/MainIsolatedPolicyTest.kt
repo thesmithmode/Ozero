@@ -225,17 +225,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                 settle()
                 val state = runOnIdle { data.rememberedAppState() }
                 runOnIdle {
-                    state.physicalNetwork = { listOf("fixture-network") }
-                    val provider = state.desktopIpInfoProvider
-                    val field = DesktopIpInfoProvider::class.java.getDeclaredField("client")
-                    field.isAccessible = true
-                    field.set(
-                        provider,
-                        OkHttpClient.Builder().addInterceptor {
-                            requests.incrementAndGet()
-                            throw java.io.IOException("Unbound metadata lookup is forbidden")
-                        }.build(),
-                    )
+                    forbidUnboundMetadataLookup(state, requests)
                 }
                 click(onNodeWithContentDescription("Подключить VPN"))
                 awaitState { probes.get() == 1 }
@@ -275,6 +265,20 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         assertEquals(1, events.count { it == "process:stop" })
         assertEquals(1, events.count { it == "routes:close" })
         assertEquals(1, events.count { it == "egress:tun" })
+    }
+
+    private fun forbidUnboundMetadataLookup(state: DesktopAppState, requests: AtomicInteger) {
+        state.physicalNetwork = { listOf("fixture-network") }
+        val provider = state.desktopIpInfoProvider
+        val field = DesktopIpInfoProvider::class.java.getDeclaredField("client")
+        field.isAccessible = true
+        field.set(
+            provider,
+            OkHttpClient.Builder().addInterceptor {
+                requests.incrementAndGet()
+                throw java.io.IOException("Unbound metadata lookup is forbidden")
+            }.build(),
+        )
     }
 
     private fun ComposeUiTest.awaitLinuxProbeHome(state: DesktopAppState, expected: DesktopHomeAccess) {
