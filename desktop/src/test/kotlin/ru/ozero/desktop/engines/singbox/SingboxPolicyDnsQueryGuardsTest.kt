@@ -145,22 +145,26 @@ class SingboxPolicyDnsQueryGuardsTest {
                         ),
                     )
                     for (source in sources) {
-                        SingboxPolicyTunConfig.parse(source, target, ipv6Enabled = ipv6)
-                        for (mutation in 0..2) {
-                            val root = JSONObject(source)
-                            val rules = root.getJSONObject("dns").getJSONArray("rules")
-                            val offset = if (ipv6) 0 else 1
-                            when (mutation) {
-                                0 -> rules.remove(offset)
-                                1 -> rules.getJSONObject(offset).put("rcode", "NXDOMAIN")
-                                else -> rules.getJSONObject(offset + 1).put("invert", false)
-                            }
-                            assertThrows(IllegalArgumentException::class.java) {
-                                SingboxPolicyTunConfig.parse(root.toString(), target, ipv6Enabled = ipv6)
-                            }
-                        }
+                        assertRejectsMissingOrBypassedDnsGuards(source, target, ipv6)
                     }
                 }
+            }
+        }
+    }
+
+    private fun assertRejectsMissingOrBypassedDnsGuards(source: String, target: PolicyTunTarget, ipv6: Boolean) {
+        SingboxPolicyTunConfig.parse(source, target, ipv6Enabled = ipv6)
+        for (mutation in 0..2) {
+            val root = JSONObject(source)
+            val rules = root.getJSONObject("dns").getJSONArray("rules")
+            val offset = if (ipv6) 0 else 1
+            when (mutation) {
+                0 -> rules.remove(offset)
+                1 -> rules.getJSONObject(offset).put("rcode", "NXDOMAIN")
+                else -> rules.getJSONObject(offset + 1).put("invert", false)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunConfig.parse(root.toString(), target, ipv6Enabled = ipv6)
             }
         }
     }

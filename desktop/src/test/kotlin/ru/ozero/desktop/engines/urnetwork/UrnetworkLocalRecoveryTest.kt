@@ -1,8 +1,6 @@
 package ru.ozero.desktop.engines.urnetwork
 
 import com.sun.jna.Memory
-import com.sun.jna.Pointer
-import com.sun.jna.ptr.PointerByReference
 import java.io.IOException
 import java.nio.file.Path
 import java.util.concurrent.LinkedBlockingQueue
@@ -32,25 +30,12 @@ class UrnetworkLocalRecoveryTest {
     private val auth = UrnetworkDesktopAuthBootstrapperTest.FakeNative(
         loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""",
     )
+    private val native = UrnetworkRecoveryNativeApi(auth)
     private val outbound = LinkedBlockingQueue<ByteArray>()
-    private val sent = LinkedBlockingQueue<ByteArray>()
     private val received = mutableListOf<ByteArray>()
     private val events = mutableListOf<String>()
-    private var reject = ""
-    private var busy = 0L
     private var routeBusy = false
     private var tunnelBusy = false
-    private val provideCalls = LinkedBlockingQueue<Byte>()
-
-    @Volatile
-    private var provideResult: (Byte) -> Byte = { 1 }
-    private lateinit var callback: UrnetworkNativeApi.PacketBatchCallback
-
-    @Volatile
-    private var connected: () -> Byte = { 1 }
-
-    @Volatile
-    private var providerReady: () -> Byte = { 1 }
 
     private val tunnel = object : PacketTunnelDevice {
         override val name = "OzeroUrnet"
@@ -62,75 +47,6 @@ class UrnetworkLocalRecoveryTest {
         override fun close() {
             events += "tunnel"
             check(!tunnelBusy) { "busy tunnel" }
-        }
-    }
-
-    private val deviceError = Memory(32).apply { setString(0, "offline") }
-    private val api = object : UrnetworkNativeApi by auth.api {
-        override fun urnet_new_device_local_with_defaults(
-            space: Long,
-            clientJwt: String,
-            deviceDescription: String,
-            deviceSpec: String,
-            appVersion: String,
-            instanceId: String,
-            enableRpc: Byte,
-            error: PointerByReference,
-        ): Long {
-            assertEquals(2L, space)
-            assertEquals("client-jwt", clientJwt)
-            assertEquals("instance-1", instanceId)
-            if (reject == "silent-device") return 0
-            if (reject == "device") {
-                error.value = deviceError
-                return 0
-            }
-            return 4
-        }
-
-        override fun urnet_device_local_open_connect_view_controller(device: Long) =
-            if (reject == "controller") 0L else 5L
-
-        override fun urnet_device_local_add_receive_packet_batch(
-            device: Long,
-            callback: UrnetworkNativeApi.PacketBatchCallback,
-            userData: Pointer?,
-        ): Long {
-            this@UrnetworkLocalRecoveryTest.callback = callback
-            return if (reject == "subscription") 0 else 6
-        }
-
-        override fun urnet_device_local_send_packet_batch(device: Long, bytes: Pointer, length: Int): Long {
-            sent.add(bytes.getByteArray(0, length))
-            return 1
-        }
-
-        override fun urnet_connect_view_controller_connect_best_available(controller: Long) {
-            when (reject) {
-                "connect" -> throw InterruptedException("cancelled")
-                "pump" -> deliver(byteArrayOf(0))
-            }
-        }
-
-        override fun urnet_connect_view_controller_get_connected(controller: Long) = connected()
-
-        override fun urnet_ozero_provider_ready(controller: Long, expectedDestinationJson: String) = providerReady()
-
-        override fun urnet_ozero_set_providing(device: Long, enabled: Byte): Byte {
-            provideCalls.add(enabled)
-            return provideResult(enabled)
-        }
-
-        override fun urnet_release(handle: Long): Byte {
-            auth.released += handle
-            return if (handle == busy) 0 else 1
-        }
-    }
-
-    private fun deliver(batch: ByteArray) {
-        Memory(batch.size.toLong()).use {
-            it.write(0, batch, 0, batch.size)
-            callback.invoke(null, it, batch.size)
         }
     }
 
@@ -160,7 +76,7 @@ class UrnetworkLocalRecoveryTest {
         assertTrue(credentialVault.value != null)
     }
 
-    private val sdkLoader: (String) -> UrnetworkNativeLibrary.Loaded = { UrnetworkNativeLibrary.Loaded(api, "test") }
+    private val sdkLoader: (String) -> UrnetworkNativeLibrary.Loaded = { UrnetworkNativeLibrary.Loaded(native, "test") }
 
     private fun start() =
         UrnetworkDesktopSdkSession.start(
@@ -177,28 +93,28 @@ class UrnetworkLocalRecoveryTest {
             providePolicyIntervalMillis = 100L, sdkLoader = sdkLoader, credentialVault = credentialVault,
         )
         try {
-            assertEquals(0.toByte(), provideCalls.poll(2, TimeUnit.SECONDS))
+            assertEquals(0.toByte(), native.provideCalls.poll(2, TimeUnit.SECONDS))
             allow.set(true)
-            assertEquals(1.toByte(), provideCalls.poll(3, TimeUnit.SECONDS))
+            assertEquals(1.toByte(), native.provideCalls.poll(3, TimeUnit.SECONDS))
             unknown.set(true)
-            assertEquals(0.toByte(), provideCalls.poll(3, TimeUnit.SECONDS))
+            assertEquals(0.toByte(), native.provideCalls.poll(3, TimeUnit.SECONDS))
             assertTrue(session.isReady())
-            assertNull(provideCalls.poll(600, TimeUnit.MILLISECONDS))
+            assertNull(native.provideCalls.poll(600, TimeUnit.MILLISECONDS))
         } finally {
             session.close()
         }
-        assertEquals(0.toByte(), provideCalls.poll(2, TimeUnit.SECONDS))
+        assertEquals(0.toByte(), native.provideCalls.poll(2, TimeUnit.SECONDS))
     }
 
     @Test
     fun `failed provide transition terminates and cleans up the session`() {
-        provideResult = { if (it == 1.toByte()) 0 else 1 }
+        native.provideResult = { if (it == 1.toByte()) 0 else 1 }
         val session = UrnetworkDesktopSdkSession.start(
             tunnel, route, storage, "1.0",
             providePolicy = { true }, sdkLoader = sdkLoader, credentialVault = credentialVault,
         )
-        assertEquals(0.toByte(), provideCalls.poll(2, TimeUnit.SECONDS))
-        assertEquals(1.toByte(), provideCalls.poll(3, TimeUnit.SECONDS))
+        assertEquals(0.toByte(), native.provideCalls.poll(2, TimeUnit.SECONDS))
+        assertEquals(1.toByte(), native.provideCalls.poll(3, TimeUnit.SECONDS))
         assertTrue(session.exitSignal().get(3, TimeUnit.SECONDS).message!!.contains("provide mode failed"))
         session.close()
         assertFalse(session.isReady())
@@ -213,11 +129,11 @@ class UrnetworkLocalRecoveryTest {
             providePolicy = { true }, sdkLoader = sdkLoader, credentialVault = credentialVault,
         )
         try {
-            assertEquals(0.toByte(), provideCalls.poll(2, TimeUnit.SECONDS))
-            assertEquals(1.toByte(), provideCalls.poll(3, TimeUnit.SECONDS))
-            connected = { 0 }
+            assertEquals(0.toByte(), native.provideCalls.poll(2, TimeUnit.SECONDS))
+            assertEquals(1.toByte(), native.provideCalls.poll(3, TimeUnit.SECONDS))
+            native.connected = { 0 }
             assertTrue(session.exitSignal().get(3, TimeUnit.SECONDS).message!!.contains("connection ended"))
-            assertEquals(0.toByte(), provideCalls.poll(2, TimeUnit.SECONDS))
+            assertEquals(0.toByte(), native.provideCalls.poll(2, TimeUnit.SECONDS))
             assertFalse(session.isReady())
         } finally {
             session.close()
@@ -226,9 +142,9 @@ class UrnetworkLocalRecoveryTest {
 
     @Test
     fun `failed initial disable closes the device before returning`() {
-        provideResult = { 0 }
+        native.provideResult = { 0 }
         assertThrows(IllegalStateException::class.java) { start() }
-        assertEquals(0.toByte(), provideCalls.poll(2, TimeUnit.SECONDS))
+        assertEquals(0.toByte(), native.provideCalls.poll(2, TimeUnit.SECONDS))
         assertTrue(auth.released.contains(4L))
         assertTrue(events.contains("route"))
     }
@@ -248,15 +164,15 @@ class UrnetworkLocalRecoveryTest {
                 true
             }, sdkLoader = sdkLoader, credentialVault = credentialVault,
         )
-        assertEquals(0.toByte(), provideCalls.poll(2, TimeUnit.SECONDS))
+        assertEquals(0.toByte(), native.provideCalls.poll(2, TimeUnit.SECONDS))
         assertTrue(entered.await(2, TimeUnit.SECONDS))
         try {
             session.close()
         } finally {
             finish.countDown()
         }
-        assertEquals(0.toByte(), provideCalls.poll(2, TimeUnit.SECONDS))
-        assertNull(provideCalls.poll())
+        assertEquals(0.toByte(), native.provideCalls.poll(2, TimeUnit.SECONDS))
+        assertNull(native.provideCalls.poll())
         assertTrue(auth.released.contains(4L))
     }
 
@@ -278,10 +194,10 @@ class UrnetworkLocalRecoveryTest {
             sdkLoader = sdkLoader, credentialVault = credentialVault,
         )
         try {
-            assertEquals(0.toByte(), provideCalls.poll(2, TimeUnit.SECONDS))
-            assertEquals(1.toByte(), provideCalls.poll(3, TimeUnit.SECONDS))
+            assertEquals(0.toByte(), native.provideCalls.poll(2, TimeUnit.SECONDS))
+            assertEquals(1.toByte(), native.provideCalls.poll(3, TimeUnit.SECONDS))
             assertTrue(blocked.await(2, TimeUnit.SECONDS))
-            assertEquals(0.toByte(), provideCalls.poll(3, TimeUnit.SECONDS))
+            assertEquals(0.toByte(), native.provideCalls.poll(3, TimeUnit.SECONDS))
             assertTrue(session.isReady())
         } finally {
             release.countDown()
@@ -307,11 +223,11 @@ class UrnetworkLocalRecoveryTest {
             }, providePolicyIntervalMillis = 100L, sdkLoader = sdkLoader, credentialVault = credentialVault,
         )
         try {
-            assertEquals(0.toByte(), provideCalls.poll(2, TimeUnit.SECONDS))
+            assertEquals(0.toByte(), native.provideCalls.poll(2, TimeUnit.SECONDS))
             assertTrue(entered.await(2, TimeUnit.SECONDS))
             store.save(store.load().copy(urNetworkProvideNetwork = UrnetworkDesktopProvideNetwork.WIFI))
             release.countDown()
-            assertNull(provideCalls.poll(800, TimeUnit.MILLISECONDS))
+            assertNull(native.provideCalls.poll(800, TimeUnit.MILLISECONDS))
             assertTrue(session.isReady())
         } finally {
             release.countDown()
@@ -323,7 +239,7 @@ class UrnetworkLocalRecoveryTest {
     fun `device and controller startup errors retain suppressed tunnel cleanup failures`() {
         tunnelBusy = true
         for (stage in listOf("silent-device", "connect")) {
-            reject = stage
+            native.reject = stage
             events.clear()
             val failure = assertThrows(UrnetworkStartupCleanupException::class.java) { start() }
             val cause = checkNotNull(failure.cause)
@@ -352,7 +268,7 @@ class UrnetworkLocalRecoveryTest {
             assertEquals(UrnetworkDesktopConnection.State.CONNECTED, connection.snapshot().state)
             assertTrue(connection.markVerified())
             assertEquals(UrnetworkDesktopConnection.State.VERIFIED, connection.snapshot().state)
-            connected = { 0 }
+            native.connected = { 0 }
             assertTrue(target.exitSignal().get(3, TimeUnit.SECONDS) is IOException)
             assertEquals(UrnetworkDesktopConnection.State.FAILED, connection.snapshot().state)
         } finally {
@@ -369,16 +285,16 @@ class UrnetworkLocalRecoveryTest {
             val packet = byteArrayOf(0x45, 0, 0, 20)
             val batch = UrnetworkPacketBatchCodec.encode(listOf(packet))
             outbound.add(packet)
-            assertArrayEquals(batch, sent.poll(3, TimeUnit.SECONDS))
-            callback.invoke(null, null, 2)
+            assertArrayEquals(batch, native.sent.poll(3, TimeUnit.SECONDS))
+            native.callback.invoke(null, null, 2)
             Memory(1).use {
-                callback.invoke(null, it, 0)
-                callback.invoke(null, it, 4 * 1024 * 1024 + 1)
+                native.callback.invoke(null, it, 0)
+                native.callback.invoke(null, it, 4 * 1024 * 1024 + 1)
             }
-            deliver(batch)
+            native.deliver(batch)
             assertArrayEquals(packet, received.single())
             assertTrue(session.isReady())
-            deliver(byteArrayOf(0))
+            native.deliver(byteArrayOf(0))
             assertTrue(session.exitSignal().get(3, TimeUnit.SECONDS) is IOException)
             assertFalse(session.isReady())
         }
@@ -395,7 +311,7 @@ class UrnetworkLocalRecoveryTest {
             "pump" to listOf(3L, 6L, 5L, 4L, 2L, 1L),
             "connect" to listOf(3L, 6L, 5L, 4L, 2L, 1L),
         )) {
-            reject = stage
+            native.reject = stage
             auth.released.clear()
             events.clear()
             val failure = assertThrows(Exception::class.java) { start().close() }
@@ -414,16 +330,16 @@ class UrnetworkLocalRecoveryTest {
     @Test
     fun `monitor distinguishes disconnect from native exception and interruption`() {
         for (cause in listOf(null, IllegalStateException("monitor"), InterruptedException("cancelled"))) {
-            connected = { 1 }
+            native.connected = { 1 }
             start().use { session ->
-                connected = { if (cause == null) 0 else throw cause }
+                native.connected = { if (cause == null) 0 else throw cause }
                 val exit = session.exitSignal().get(3, TimeUnit.SECONDS)
                 when (cause) {
                     null -> assertEquals("URnetwork connection ended unexpectedly", exit.message)
                     is InterruptedException -> assertSame(cause, exit)
                     else -> assertSame(cause, exit.cause)
                 }
-                connected = { 0 }
+                native.connected = { 0 }
                 assertFalse(session.isReady())
             }
         }
@@ -437,16 +353,16 @@ class UrnetworkLocalRecoveryTest {
             assertThrows(IllegalStateException::class.java) { session.close() }
             assertEquals(listOf(3L, 6L), auth.released)
             tunnelBusy = false
-            busy = 4
+            native.busy = 4
             assertThrows(IllegalStateException::class.java) { session.close() }
             assertEquals(0, auth.freeMemoryCalls)
             assertFalse("route" in events)
-            busy = 0
+            native.busy = 0
             routeBusy = true
             assertThrows(IllegalStateException::class.java) { session.close() }
             assertEquals(listOf(3L, 6L, 5L, 4L, 2L, 1L, 4L), auth.released)
         } finally {
-            busy = 0
+            native.busy = 0
             routeBusy = false
             tunnelBusy = false
             session.close()
@@ -478,7 +394,7 @@ class UrnetworkLocalRecoveryTest {
                 assertFalse(linux)
                 RoutePlan(name, tunnelRoutes = listOf("0.0.0.0/1"), bypassRoutes = listOf("192.0.2.1/32"))
             },
-            endpointResolver = { if (reject == "dns") throw IOException("offline") else listOf("192.0.2.1") },
+            endpointResolver = { if (native.reject == "dns") throw IOException("offline") else listOf("192.0.2.1") },
             sdkLoader = sdkLoader,
             credentialVault = credentialVault,
             provideSettings = provideSettings,
@@ -507,18 +423,18 @@ class UrnetworkLocalRecoveryTest {
                     host.start()
                 }
                 try {
-                    assertEquals(0.toByte(), provideCalls.poll(2, TimeUnit.SECONDS))
-                    assertEquals(1.toByte(), provideCalls.poll(3, TimeUnit.SECONDS))
+                    assertEquals(0.toByte(), native.provideCalls.poll(2, TimeUnit.SECONDS))
+                    assertEquals(1.toByte(), native.provideCalls.poll(3, TimeUnit.SECONDS))
                     store.save(store.load().copy(urNetworkProvideNetwork = UrnetworkDesktopProvideNetwork.WIFI))
-                    assertEquals(0.toByte(), provideCalls.poll(3, TimeUnit.SECONDS))
+                    assertEquals(0.toByte(), native.provideCalls.poll(3, TimeUnit.SECONDS))
                     unmetered.set(true)
-                    assertEquals(1.toByte(), provideCalls.poll(3, TimeUnit.SECONDS))
+                    assertEquals(1.toByte(), native.provideCalls.poll(3, TimeUnit.SECONDS))
                     unmetered.set(false)
-                    assertEquals(0.toByte(), provideCalls.poll(3, TimeUnit.SECONDS))
+                    assertEquals(0.toByte(), native.provideCalls.poll(3, TimeUnit.SECONDS))
                 } finally {
                     active.close()
                 }
-                assertEquals(0.toByte(), provideCalls.poll(2, TimeUnit.SECONDS))
+                assertEquals(0.toByte(), native.provideCalls.poll(2, TimeUnit.SECONDS))
             }
             unmetered.set(false)
         }
@@ -526,7 +442,7 @@ class UrnetworkLocalRecoveryTest {
 
     @Test
     fun `host retains the failed route lease until retry succeeds`() = withHost { host ->
-        reject = "controller"
+        native.reject = "controller"
         routeBusy = true
         val error = assertThrows(UrnetworkStartupCleanupException::class.java) { host.start() }
         assertTrue(error.cause is IllegalStateException)
@@ -541,7 +457,7 @@ class UrnetworkLocalRecoveryTest {
 
     @Test
     fun `host egress retries tunnel cleanup after resolver failure`() = withHost { host ->
-        reject = "dns"
+        native.reject = "dns"
         tunnelBusy = true
         val error = assertThrows(UrnetworkStartupCleanupException::class.java) { host.prepareEgressTarget() }
         val dnsFailure = error.cause
@@ -570,7 +486,7 @@ class UrnetworkLocalRecoveryTest {
         host.prepareEgressTarget().use {
             it.start(it.metadata.bypassRoutes)
             assertTrue(it.isReady)
-            connected = { 0 }
+            native.connected = { 0 }
             assertTrue(it.exitSignal().get(3, TimeUnit.SECONDS) is IOException)
         }
         assertEquals(listOf("tunnel"), events)
@@ -583,7 +499,7 @@ class UrnetworkLocalRecoveryTest {
         auth.connectionStatus = {
             val status = states.removeFirstOrNull() ?: "CONNECTED"
             if (observed.size < 3) {
-                assertTrue(sent.isEmpty(), "packet sent before provider confirmation")
+                assertTrue(native.sent.isEmpty(), "packet sent before provider confirmation")
                 observed += status
             }
             status
@@ -593,7 +509,7 @@ class UrnetworkLocalRecoveryTest {
         start().use { session ->
             assertTrue(session.isReady())
             assertEquals(listOf("DESTINATION_SET", "CONNECTING", "CONNECTED"), observed.take(3))
-            assertArrayEquals(UrnetworkPacketBatchCodec.encode(listOf(packet)), sent.poll(3, TimeUnit.SECONDS))
+            assertArrayEquals(UrnetworkPacketBatchCodec.encode(listOf(packet)), native.sent.poll(3, TimeUnit.SECONDS))
         }
         assertEquals(listOf("tunnel", "route"), events)
     }
@@ -616,20 +532,20 @@ class UrnetworkLocalRecoveryTest {
         auth.connectionStatus = status::get
         for (lost in listOf("CONNECTING", "DESTINATION_SET", "CONNECT_FAILED", "DISCONNECTED")) {
             status.set("CONNECTED")
-            providerReady = { 1 }
+            native.providerReady = { 1 }
             start().use { session ->
                 assertTrue(session.isReady())
                 if (lost == "CONNECTING" && System.getProperty("os.name").startsWith("Linux", true)) {
                     status.set("CONNECTING")
                     assertTrue(session.isReady())
                 }
-                providerReady = { 0 }
+                native.providerReady = { 0 }
                 status.set(lost)
                 assertFalse(session.isReady(), lost)
                 assertTrue(session.exitSignal().get(3, TimeUnit.SECONDS) is IOException)
                 status.set("CONNECTED")
                 assertFalse(session.isReady())
-                deliver(UrnetworkPacketBatchCodec.encode(listOf(byteArrayOf(1))))
+                native.deliver(UrnetworkPacketBatchCodec.encode(listOf(byteArrayOf(1))))
                 assertTrue(received.isEmpty())
             }
         }

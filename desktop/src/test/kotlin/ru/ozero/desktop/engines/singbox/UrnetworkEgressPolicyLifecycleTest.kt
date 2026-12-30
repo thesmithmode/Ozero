@@ -136,28 +136,7 @@ class UrnetworkEgressPolicyLifecycleTest {
                 egress.close()
             },
         )
-        val runtime = DesktopPolicyRuntime(
-            policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
-            runnerFactory = {
-                SingboxPolicyTunRunner(
-                    process = RecordingPolicyProcess(events),
-                    deviceFactory = PolicyTunDeviceLeaseFactory {
-                        events += "policy:device-create"
-                        AutoCloseable { events += "policy:device-close" }
-                    },
-                    routeFactory = PolicyTunRouteLeaseFactory { _, _ ->
-                        events += "policy:routes-activate"
-                        ResolvedPolicyTunRouteLease(
-                            AutoCloseable { events += "policy:routes-close" },
-                            listOf("198.51.100.10/32", "2001:db8::10/128"),
-                        )
-                    },
-                    privateDataDirectory = directory,
-                    interfaceProbe = PolicyTunInterfaceProbe { true },
-                    pollIntervalMillis = 1,
-                )
-            },
-        )
+        val runtime = recordingRuntime(directory, events)
         val exitFailure = IllegalStateException("URnetwork packet path ended")
 
         try {
@@ -201,6 +180,30 @@ class UrnetworkEgressPolicyLifecycleTest {
             directory.toFile().deleteRecursively()
         }
     }
+
+    private fun recordingRuntime(directory: Path, events: MutableList<String>): DesktopPolicyRuntime =
+        DesktopPolicyRuntime(
+            policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
+            runnerFactory = {
+                SingboxPolicyTunRunner(
+                    process = RecordingPolicyProcess(events),
+                    deviceFactory = PolicyTunDeviceLeaseFactory {
+                        events += "policy:device-create"
+                        AutoCloseable { events += "policy:device-close" }
+                    },
+                    routeFactory = PolicyTunRouteLeaseFactory { _, _ ->
+                        events += "policy:routes-activate"
+                        ResolvedPolicyTunRouteLease(
+                            AutoCloseable { events += "policy:routes-close" },
+                            listOf("198.51.100.10/32", "2001:db8::10/128"),
+                        )
+                    },
+                    privateDataDirectory = directory,
+                    interfaceProbe = PolicyTunInterfaceProbe { true },
+                    pollIntervalMillis = 1,
+                )
+            },
+        )
 
     private fun metadata() = UrnetworkDesktopEgressMetadata(
         interfaceName = "ozero-urnet",

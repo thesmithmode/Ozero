@@ -346,33 +346,7 @@ class SingboxPolicyTunConfigAdmissionTest {
             mutate(valid) {
                 getJSONObject("route").getJSONArray("rules").getJSONObject(0).put("outbound", 7)
             },
-            mutate(valid) { remove("dns") },
-            mutate(valid) { getJSONObject("dns").remove("servers") },
-            mutate(valid) { getJSONObject("dns").put("servers", "bad") },
-            mutate(valid) { getJSONObject("dns").put("servers", JSONArray()) },
-            mutate(valid) { getJSONObject("dns").getJSONArray("servers").put("bad-server") },
-            mutate(valid) { getJSONObject("dns").getJSONArray("servers").remove(0) },
-            mutate(valid) { getJSONObject("dns").getJSONArray("servers").getJSONObject(0).put("tag", "unknown") },
-            mutate(valid) {
-                val servers = getJSONObject("dns").getJSONArray("servers")
-                servers.put(JSONObject(servers.getJSONObject(0).toString()))
-            },
-            mutate(valid) { getJSONObject("dns").getJSONArray("servers").put(JSONObject().put("tag", "unknown")) },
-            mutate(valid) { getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("type", "tcp") },
-            mutate(valid) {
-                getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("server", "not-ip")
-            },
-            mutate(valid) { getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("server", "256.1.1.1") },
-            mutate(valid) { getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("server", "01.1.1.1") },
-            mutate(valid) {
-                getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("server_port", 54)
-            },
-            mutate(valid) { getJSONObject("dns").put("final", "ozero-fakeip") },
-            mutate(valid) {
-                getJSONObject("dns").getJSONArray("servers").getJSONObject(1)
-                    .put("detour", "direct")
-            },
-        )
+        ) + malformedDnsSections(valid)
 
         assertEquals(1, inbound.getJSONArray("address").length())
         assertTrue(outbounds.length() >= 3)
@@ -384,6 +358,35 @@ class SingboxPolicyTunConfigAdmissionTest {
             }, "invalid config matrix index=$index")
         }
     }
+
+    private fun malformedDnsSections(valid: JSONObject): List<String> = listOf(
+        mutate(valid) { remove("dns") },
+        mutate(valid) { getJSONObject("dns").remove("servers") },
+        mutate(valid) { getJSONObject("dns").put("servers", "bad") },
+        mutate(valid) { getJSONObject("dns").put("servers", JSONArray()) },
+        mutate(valid) { getJSONObject("dns").getJSONArray("servers").put("bad-server") },
+        mutate(valid) { getJSONObject("dns").getJSONArray("servers").remove(0) },
+        mutate(valid) { getJSONObject("dns").getJSONArray("servers").getJSONObject(0).put("tag", "unknown") },
+        mutate(valid) {
+            val servers = getJSONObject("dns").getJSONArray("servers")
+            servers.put(JSONObject(servers.getJSONObject(0).toString()))
+        },
+        mutate(valid) { getJSONObject("dns").getJSONArray("servers").put(JSONObject().put("tag", "unknown")) },
+        mutate(valid) { getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("type", "tcp") },
+        mutate(valid) {
+            getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("server", "not-ip")
+        },
+        mutate(valid) { getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("server", "256.1.1.1") },
+        mutate(valid) { getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("server", "01.1.1.1") },
+        mutate(valid) {
+            getJSONObject("dns").getJSONArray("servers").getJSONObject(1).put("server_port", 54)
+        },
+        mutate(valid) { getJSONObject("dns").put("final", "ozero-fakeip") },
+        mutate(valid) {
+            getJSONObject("dns").getJSONArray("servers").getJSONObject(1)
+                .put("detour", "direct")
+        },
+    )
 
     @Test
     @ResourceLock(Resources.SYSTEM_PROPERTIES)
