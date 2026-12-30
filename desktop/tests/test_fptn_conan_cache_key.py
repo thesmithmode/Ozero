@@ -1,3 +1,4 @@
+import hashlib
 import importlib.machinery
 import importlib.util
 import unittest
@@ -59,6 +60,16 @@ class FptnConanCacheKeyTest(unittest.TestCase):
         )
         self.assertNotEqual(source, modified)
         self.assertNotEqual(cache_key.stage_fingerprint(source), cache_key.stage_fingerprint(modified))
+
+    def test_patch_call_nested_under_condition_keeps_the_raw_source_fingerprint(self):
+        source = (ROOT / "desktop/scripts/native/fptn/stage.py").read_text(encoding="utf-8")
+        nested_call = source.replace(
+            "        patch_local_time_source(source)\n",
+            "        if should_patch:\n            patch_local_time_source(source)\n",
+        )
+        self.assertNotEqual(source, nested_call)
+        self.assertEqual(hashlib.sha256(nested_call.encode("utf-8")).hexdigest(),
+                         cache_key.stage_fingerprint(nested_call))
 
 
 if __name__ == "__main__":

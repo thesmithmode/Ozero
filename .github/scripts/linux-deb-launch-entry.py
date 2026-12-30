@@ -6,9 +6,7 @@ from pathlib import Path
 
 
 
-def launch(entry, expected, receipt):
-    from gi.repository import Gio, GLib
-
+def reviewed_desktop_entry(Gio, entry, expected):
     app = Gio.DesktopAppInfo.new_from_filename(os.fspath(entry))
     if app is None or Path(app.get_executable()).resolve(strict=True) != Path(expected).resolve(strict=True):
         raise ValueError("The desktop entry does not launch the installed executable")
@@ -21,6 +19,13 @@ def launch(entry, expected, receipt):
         raise ValueError("Missing themed Ozero launcher icon")
     if app.get_boolean("DBusActivatable") or app.get_boolean("Terminal"):
         raise ValueError("A delegated launcher cannot attest the app process")
+    return app
+
+
+def launch(entry, expected, receipt):
+    from gi.repository import Gio, GLib
+
+    app = reviewed_desktop_entry(Gio, entry, expected)
     children = []
 
     def spawned(_app, pid, _data):

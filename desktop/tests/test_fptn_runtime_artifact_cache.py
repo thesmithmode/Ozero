@@ -67,12 +67,16 @@ class RuntimeArtifactCacheTests(unittest.TestCase):
             with self.subTest(field=field):
                 self.assertFalse(cache.eligible_artifact(artifact, run, [{**job, field: value}], key))
         for field, value in [("name", "other"), ("expired", True), ("size_in_bytes", 0),
+                             ("id", "invalid"),
                              ("workflow_run", {"id": 12, "head_sha": "other"}),
                              ("created_at", "2026-01-01T09:59:00Z")]:
             with self.subTest(field=field):
                 self.assertFalse(cache.eligible_artifact({**artifact, field: value}, run, [job], key))
         self.assertFalse(cache.eligible_artifact(artifact, run, [], key))
         self.assertFalse(cache.eligible_artifact(artifact, run, [job], "unknown"))
+        self.assertFalse(cache.eligible_artifact(artifact, run, [{**job, "started_at": None}, job], key))
+        self.assertTrue(cache.eligible_artifact(artifact, run, [{**job, "name": "unrelated",
+                                                               "started_at": None}, job], key))
 
     def test_api_reads_utf8_job_names_on_windows(self):
         response = '{"name":"Windows native — fptn"}'.encode()
@@ -86,6 +90,21 @@ class RuntimeArtifactCacheTests(unittest.TestCase):
                 patch.object(cache, "verify", return_value=True), patch.object(cache, "api") as api:
             cache.restore(Path("stage"), Path("manifest"), "exact-key")
             api.assert_not_called()
+
+    def test_restore_does_not_request_jobs_for_an_invalid_run_attempt(self):
+        key = "ozero-native-Linux-X64-fptn-test"
+        listing = f"repos/owner/repo/actions/artifacts?name=fptn-{key}&per_page=100"
+        run_path = "repos/owner/repo/actions/runs/12"
+        responses = {
+            listing: {"artifacts": [{"name": "fptn-" + key, "size_in_bytes": 10,
+                                    "workflow_run": {"id": 12}}]},
+            run_path: {"run_attempt": "2"},
+        }
+        with patch.dict(cache.os.environ, {"GITHUB_REPOSITORY": "owner/repo"}, clear=True), \
+                patch.object(cache, "eligible_run", return_value=True), \
+                patch.object(cache, "api", side_effect=responses.__getitem__) as api:
+            cache.restore(Path("stage"), Path("manifest"), key)
+        self.assertEqual([listing, run_path], [call.args[0] for call in api.call_args_list])
 
     def test_wrong_github_digest_is_rejected_before_extraction(self):
         with tempfile.TemporaryDirectory() as temp:

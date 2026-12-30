@@ -43,14 +43,30 @@ def eligible_run(run, repository):
     )
 
 
-def eligible_artifact(artifact, run, jobs, key):
+def available_artifact(artifact, name):
+    return not (artifact.get("name") != name or artifact.get("expired")
+                or artifact.get("size_in_bytes", 0) <= 0)
+
+
+def artifact_matches_run(artifact, run, name):
     workflow_run = artifact.get("workflow_run") or {}
-    if (artifact.get("name") != "fptn-" + key or artifact.get("expired")
-            or artifact.get("size_in_bytes", 0) <= 0
-            or not str(artifact.get("id", "")).isdigit()
-            or workflow_run.get("id") != run.get("id")
-            or not run.get("head_sha")
-            or workflow_run.get("head_sha") != run.get("head_sha")):
+    return (available_artifact(artifact, name)
+            and str(artifact.get("id", "")).isdigit()
+            and workflow_run.get("id") == run.get("id")
+            and bool(run.get("head_sha"))
+            and workflow_run.get("head_sha") == run.get("head_sha"))
+
+
+def successful_native_job(job, run, platform):
+    return (job.get("name") == platform and job.get("conclusion") == "success"
+            and job.get("status") == "completed"
+            and job.get("run_id") == run.get("id")
+            and job.get("run_attempt") == run.get("run_attempt")
+            and job.get("head_sha") == run.get("head_sha"))
+
+
+def eligible_artifact(artifact, run, jobs, key):
+    if not artifact_matches_run(artifact, run, "fptn-" + key):
         return False
     platform = next((name for prefix, name in (
         ("ozero-native-Linux-", "Linux native — fptn"),
@@ -61,11 +77,7 @@ def eligible_artifact(artifact, run, jobs, key):
     try:
         created = datetime.fromisoformat(artifact["created_at"].replace("Z", "+00:00"))
         for job in jobs:
-            if (job.get("name") != platform or job.get("conclusion") != "success"
-                    or job.get("status") != "completed"
-                    or job.get("run_id") != run.get("id")
-                    or job.get("run_attempt") != run.get("run_attempt")
-                    or job.get("head_sha") != run.get("head_sha")):
+            if not successful_native_job(job, run, platform):
                 continue
             start = datetime.fromisoformat(job["started_at"].replace("Z", "+00:00"))
             end = datetime.fromisoformat(job["completed_at"].replace("Z", "+00:00"))
@@ -118,6 +130,37 @@ def unpack(archive_path, destination):
 RESTORE_ERRORS = (OSError, ValueError, KeyError, tarfile.TarError, subprocess.SubprocessError, zipfile.BadZipFile)
 
 
+def restore_artifact(repository, artifact, run_id, stage, manifest, key):
+    run = api(f"repos/{repository}/actions/runs/{run_id}")
+    if not eligible_run(run, repository):
+        return False
+    attempt = run.get("run_attempt")
+    if not isinstance(attempt, int) or attempt < 1:
+        return False
+    jobs = api(f"repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
+    if not eligible_artifact(artifact, run, jobs.get("jobs", []), key):
+        return False
+    stage.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=stage.parent) as temp:
+        downloaded = Path(temp)
+        download_artifact(repository, artifact["id"], downloaded, artifact.get("digest"))
+        if (downloaded / "key").read_text(encoding="utf-8") != key:
+            return False
+        unpack(downloaded / "native.tar", downloaded)
+        if not verify(downloaded / "native", downloaded / "manifest"):
+            return False
+        if ROOT.exists():
+            shutil.rmtree(ROOT)
+        ROOT.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(downloaded / "native", ROOT)
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(downloaded / "manifest", manifest)
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            output.write(f"restored=true\nrun_id={run_id}\n")
+        print(f"Restored verified FPTN runtime from run {run_id}, attempt {attempt}.")
+        return True
+
+
 def restore(stage, manifest, key):
     if os.environ.get("FPTN_PRIMARY_HIT") == "true":
         if verify(ROOT, manifest):
@@ -129,40 +172,13 @@ def restore(stage, manifest, key):
     artifacts = api(f"repos/{repository}/actions/artifacts"
                     f"?name={artifact_name}&per_page=100")
     for artifact in artifacts.get("artifacts", []):
-        if (artifact.get("name") != artifact_name or artifact.get("expired")
-                or artifact.get("size_in_bytes", 0) <= 0):
+        if not available_artifact(artifact, artifact_name):
             continue
         run_id = str((artifact.get("workflow_run") or {}).get("id", ""))
         if not run_id.isdigit():
             continue
         try:
-            run = api(f"repos/{repository}/actions/runs/{run_id}")
-            if not eligible_run(run, repository):
-                continue
-            attempt = run.get("run_attempt")
-            if not isinstance(attempt, int) or attempt < 1:
-                continue
-            jobs = api(f"repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
-            if not eligible_artifact(artifact, run, jobs.get("jobs", []), key):
-                continue
-            stage.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(dir=stage.parent) as temp:
-                downloaded = Path(temp)
-                download_artifact(repository, artifact["id"], downloaded, artifact.get("digest"))
-                if (downloaded / "key").read_text(encoding="utf-8") != key:
-                    continue
-                unpack(downloaded / "native.tar", downloaded)
-                if not verify(downloaded / "native", downloaded / "manifest"):
-                    continue
-                if ROOT.exists():
-                    shutil.rmtree(ROOT)
-                ROOT.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copytree(downloaded / "native", ROOT)
-                manifest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(downloaded / "manifest", manifest)
-                with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-                    output.write(f"restored=true\nrun_id={run_id}\n")
-                print(f"Restored verified FPTN runtime from run {run_id}, attempt {attempt}.")
+            if restore_artifact(repository, artifact, run_id, stage, manifest, key):
                 return
         except RESTORE_ERRORS as error:
             print(f"Skipping unusable FPTN artifact from run {run_id}: {type(error).__name__}")

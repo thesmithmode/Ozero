@@ -14,57 +14,58 @@ def patch_local_time_source(source: Path) -> None:
     replace_once(root / "time_provider.h", "", "")
     replace_once(root / "time_provider.cpp", "", "")
 ''').body[0], include_attributes=False)
+_TIME_PATCH_CALL = ast.dump(ast.parse("patch_local_time_source(source)").body[0])
+
+
+def top_level_functions(tree: ast.Module, name: str) -> list[ast.FunctionDef]:
+    return [
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == name
+    ]
+
+
+def normalize_time_patch_literals(patch: ast.FunctionDef) -> bool:
+    if len(patch.body) != 3:
+        return False
+    calls = patch.body[1:]
+    if not all(
+        isinstance(statement, ast.Expr)
+        and isinstance(statement.value, ast.Call)
+        and len(statement.value.args) == 3
+        and all(isinstance(arg, ast.Constant) and isinstance(arg.value, str) for arg in statement.value.args[1:])
+        for statement in calls
+    ):
+        return False
+    for call in calls:
+        call.value.args[1:] = [ast.Constant(value=""), ast.Constant(value="")]
+    return True
+
+
+def remove_direct_build_patch_call(build: ast.FunctionDef) -> bool:
+    for context in build.body:
+        if not isinstance(context, ast.With):
+            continue
+        for statement in context.body:
+            if isinstance(statement, ast.Expr) and ast.dump(statement) == _TIME_PATCH_CALL:
+                context.body.remove(statement)
+                return True
+    return False
 
 
 def stage_fingerprint(source: str) -> str:
     tree = ast.parse(source)
-    patches = [
-        node for node in tree.body
-        if isinstance(node, ast.FunctionDef) and node.name == "patch_local_time_source"
-    ]
-    builds = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "build"]
+    patches = top_level_functions(tree, "patch_local_time_source")
+    builds = top_level_functions(tree, "build")
     names = [
         node for node in ast.walk(tree)
         if isinstance(node, ast.Name) and node.id == "patch_local_time_source"
     ]
-    if len(patches) == 1 and len(builds) == 1 and len(names) == 1:
+    if len(patches) == 1 and len(builds) == 1 and len(names) == 1 and normalize_time_patch_literals(patches[0]):
         patch = patches[0]
-        if len(patch.body) == 3:
-            calls = patch.body[1:]
-            if all(
-                isinstance(statement, ast.Expr)
-                and isinstance(statement.value, ast.Call)
-                and len(statement.value.args) == 3
-                and all(
-                    isinstance(arg, ast.Constant) and isinstance(arg.value, str)
-                    for arg in statement.value.args[1:]
-                )
-                for statement in calls
-            ):
-                for call in calls:
-                    call.value.args[1:] = [ast.Constant(value=""), ast.Constant(value="")]
-                expected_call = ast.dump(ast.parse("patch_local_time_source(source)").body[0])
-                matching_calls = [
-                    node for node in ast.walk(builds[0])
-                    if isinstance(node, ast.Expr) and ast.dump(node) == expected_call
-                ]
-                contexts = [node for node in builds[0].body if isinstance(node, ast.With)]
-                is_direct_build_call = (
-                    len(matching_calls) == 1
-                    and any(matching_calls[0] in context.body for context in contexts)
-                )
-                if ast.dump(patch, include_attributes=False) == _TIME_PATCH_SHAPE and is_direct_build_call:
-                    tree.body.remove(patch)
-                    target = matching_calls[0]
-
-                    class RemovePatchCall(ast.NodeTransformer):
-                        def visit_Expr(self, node):
-                            return None if node is target else self.generic_visit(node)
-
-                    RemovePatchCall().visit(builds[0])
-                else:
-                    # Reject normalization unless the entire function and call match.
-                    return hashlib.sha256(source.encode("utf-8")).hexdigest()
+        if ast.dump(patch, include_attributes=False) != _TIME_PATCH_SHAPE or not remove_direct_build_patch_call(builds[0]):
+            # Reject normalization unless the entire function and call match.
+            return hashlib.sha256(source.encode("utf-8")).hexdigest()
+        tree.body.remove(patch)
     return hashlib.sha256(ast.dump(tree, include_attributes=False).encode("utf-8")).hexdigest()
 
 
