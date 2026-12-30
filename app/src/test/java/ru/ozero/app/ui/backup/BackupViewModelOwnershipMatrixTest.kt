@@ -406,9 +406,9 @@ class BackupViewModelOwnershipMatrixTest {
         }
     }
 
-    private fun context(open: () -> InputStream): Context {
+    private fun context(openInput: () -> InputStream): Context {
         val resolver = mockk<ContentResolver>()
-        every { resolver.openInputStream(uri) } answers { open() }
+        every { resolver.openInputStream(uri) } answers { openInput() }
         return mockk { every { contentResolver } returns resolver }
     }
 

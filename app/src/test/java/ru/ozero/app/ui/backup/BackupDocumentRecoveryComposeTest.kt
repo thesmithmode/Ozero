@@ -126,7 +126,7 @@ class BackupDocumentRecoveryComposeTest {
         rule.waitForIdle()
     }
 
-    private fun open(uri: Uri) {
+    private fun selectImportDocument(uri: Uri) {
         text(R.string.backup_import_button).assertIsEnabled().performClick()
         val intent = rule.runOnIdle { checkNotNull(request).second }
         assertEquals(Intent.ACTION_OPEN_DOCUMENT, intent.action)
@@ -260,14 +260,16 @@ class BackupDocumentRecoveryComposeTest {
     @Test
     fun emptyArchiveAndCancelledSubsetCannotAuthorizeTheNextImport() {
         render()
-        open(document("empty", """{"version":1}"""))
+        selectImportDocument(document("empty", """{"version":1}"""))
         text(R.string.backup_select_import_title).assertExists()
         BackupCategory.ALL.forEach { checkBox(it).assertIsOff().assertIsNotEnabled() }
         confirm().assertIsNotEnabled()
         cancel().performClick()
         assertEquals(BackupUiState.Idle, model.uiState.value)
 
-        open(document("first", """{"version":1,"settings":{"autoStart":false,"customDnsServers":"192.0.2.1"}}"""))
+        selectImportDocument(
+            document("first", """{"version":1,"settings":{"autoStart":false,"customDnsServers":"192.0.2.1"}}"""),
+        )
         checkBox(general).assertIsOn()
         checkBox(dns).assertIsOn()
         toggle(general)
@@ -279,7 +281,7 @@ class BackupDocumentRecoveryComposeTest {
         coVerify(exactly = 0) { manager.import(any(), any()) }
 
         val payload = """{"version":1,"settings":{"ipv6Enabled":true,"splitMode":"BLOCKLIST"}}"""
-        open(document("second", payload))
+        selectImportDocument(document("second", payload))
         checkBox(general).assertIsOn()
         checkBox(split).assertIsOn()
         checkBox(dns).assertIsOff().assertIsNotEnabled()
@@ -298,17 +300,17 @@ class BackupDocumentRecoveryComposeTest {
         shadowOf(rule.activity.contentResolver).registerInputStreamSupplier(denied) {
             throw SecurityException("permission revoked")
         }
-        open(denied)
+        selectImportDocument(denied)
         text(R.string.backup_export_button).assertDoesNotExist()
         recoverError("permission revoked")
-        open(document("unsupported", """{"version":0}"""))
+        selectImportDocument(document("unsupported", """{"version":0}"""))
         val failure = model.uiState.value as BackupUiState.Error
         assertTrue(failure.message.contains("Unsupported backup version 0"))
         recoverError(failure.message)
         coVerify(exactly = 0) { manager.import(any(), any()) }
 
         val payload = """{"version":1,"settings":{"bydpiUseUiMode":false}}"""
-        open(document("retry", payload))
+        selectImportDocument(document("retry", payload))
         checkBox(BackupCategory.BYEDPI).assertIsOn()
         checkBox(general).assertIsNotEnabled()
         confirm().performClick()
@@ -327,7 +329,7 @@ class BackupDocumentRecoveryComposeTest {
         }
         render()
         val uri = document("retry", """{"version":2,"settings":{"autoStart":true,"hostsMode":"BLOCK"}}""")
-        open(uri)
+        selectImportDocument(uri)
         toggle(dns)
         confirm().performClick()
         text(R.string.backup_select_import_title).assertDoesNotExist()
@@ -339,7 +341,7 @@ class BackupDocumentRecoveryComposeTest {
         rule.waitForIdle()
         text(R.string.backup_export_button).assertIsNotEnabled()
         recoverError("storage busy")
-        open(uri)
+        selectImportDocument(uri)
         checkBox(dns).assertIsOn()
         toggle(general)
         confirm().performClick()
@@ -385,7 +387,7 @@ class BackupDocumentRecoveryComposeTest {
             assertEquals(data, AppBackupSerializer.deserializeAuto(bytes))
             awaitDismissal(rule.activity.getString(R.string.backup_export_success))
 
-            open(Uri.fromFile(file))
+            selectImportDocument(Uri.fromFile(file))
             checkBox(general).assertIsOn()
             checkBox(dns).assertIsOn()
             (BackupCategory.ALL - chosen).forEach { checkBox(it).assertIsNotEnabled() }

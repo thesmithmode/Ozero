@@ -86,8 +86,8 @@ class WarpSdkTerminationTest {
         assertFalse(bridge.isRunning())
         bridge.forceTerminate()
 
-        val protected = mutableListOf<Int>()
-        val result = bridge.attachTun("wg", 33, ini, directory.path) { protected.add(it) }
+        val protectedDescriptors = mutableListOf<Int>()
+        val result = bridge.attachTun("wg", 33, ini, directory.path) { protectedDescriptors.add(it) }
         assertEquals(WarpSdkBridge.AttachResult.Success, result)
         every { runtime.getSocketV4(0) } throws IOException("lost IPv4")
         every { runtime.getSocketV6(0) } returns 44
@@ -95,7 +95,7 @@ class WarpSdkTerminationTest {
         every { runtime.getSocketV4(0) } returns 55
         every { runtime.getSocketV6(0) } throws IOException("lost IPv6")
         bridge.reprotectSockets()
-        assertEquals(listOf(31, 44, 55), protected)
+        assertEquals(listOf(31, 44, 55), protectedDescriptors)
         bridge.detachTun()
         verify(exactly = 1) { runtime.turnOff(0) }
     }

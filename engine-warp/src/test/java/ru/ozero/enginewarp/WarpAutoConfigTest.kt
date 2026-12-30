@@ -21,7 +21,7 @@ internal class WarpAutoConfigTest : WarpMirrorFixture() {
 
         assertTrue(result.isSuccess, "expected success, got ${result.exceptionOrNull()?.message}")
         val cfg = result.getOrThrow().config
-        assertEquals("AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=", cfg.privateKey)
+        assertEquals(syntheticBase64Key(3), cfg.privateKey)
         assertEquals(
             "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
             cfg.peerPublicKey,
@@ -211,7 +211,7 @@ internal class WarpAutoConfigTest : WarpMirrorFixture() {
 
         assertTrue(result.isSuccess, "configBase64 ответ обязан декодироваться")
         val cfg = result.getOrThrow().config
-        assertEquals("AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=", cfg.privateKey)
+        assertEquals(syntheticBase64Key(3), cfg.privateKey)
         assertEquals("bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=", cfg.peerPublicKey)
         assertEquals("engage.cloudflareclient.com:4500", cfg.peerEndpoint)
     }
@@ -222,7 +222,7 @@ internal class WarpMirrorProfileParsingTest : WarpMirrorFixture() {
     fun `register парсит AWG параметры когда присутствуют в conf`() = runTest {
         val awgConf = """
             [Interface]
-            PrivateKey = AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=
+            PrivateKey = ${syntheticBase64Key(3)}
             Address = 172.16.0.2, 2606:4700:110:8af5:7421:75f0:3c0f:f366
             DNS = 1.1.1.1, 2606:4700:4700::1111
             MTU = 1280
@@ -285,7 +285,7 @@ internal class WarpMirrorProfileParsingTest : WarpMirrorFixture() {
     fun `AWG параметры из configBase64 сохраняются (ТСПУ режет vanilla WARP, AWG обвес обязателен)`() = runTest {
         val awgConf = """
             [Interface]
-            PrivateKey = AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=
+            PrivateKey = ${syntheticBase64Key(3)}
             Address = 172.16.0.2, 2606:4700:110:8af5:7421:75f0:3c0f:f366
             Jc = 9
             H1 = 999
@@ -310,7 +310,7 @@ internal class WarpMirrorProfileParsingTest : WarpMirrorFixture() {
         val wgVanilla = sampleConf
         val amWithJunk = """
             [Interface]
-            PrivateKey = AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=
+            PrivateKey = ${syntheticBase64Key(3)}
             Address = 172.16.0.2
             Jc = 5
             H1 = 100
@@ -335,7 +335,7 @@ internal class WarpMirrorProfileParsingTest : WarpMirrorFixture() {
     fun `register парсит amQuick и сохраняет AWG-параметры из конфига`() = runTest {
         val amWithJunk = """
             [Interface]
-            PrivateKey = AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=
+            PrivateKey = ${syntheticBase64Key(3)}
             Address = 172.16.0.2
             Jc = 9
             H1 = 999
@@ -354,7 +354,7 @@ internal class WarpMirrorProfileParsingTest : WarpMirrorFixture() {
         assertEquals(9, cfg.awgParams.junkPacketCount, "amQuick сохраняет AWG для bypass ТСПУ")
         assertEquals(999L, cfg.awgParams.initPacketMagicHeader)
         assertEquals(
-            "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+            syntheticBase64Key(3),
             cfg.privateKey,
         )
     }
@@ -427,7 +427,7 @@ internal class WarpMirrorProfileParsingTest : WarpMirrorFixture() {
     fun `register сохраняет rawIni — I1 если присутствует в configBase64 не теряется`() = runTest {
         val confWithI1 = """
             [Interface]
-            PrivateKey = AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=
+            PrivateKey = ${syntheticBase64Key(3)}
             Address = 172.16.0.2
             Jc = 5
             Jmin = 100
@@ -726,16 +726,16 @@ internal class WarpMirrorSchedulingTest : WarpMirrorFixture() {
     @Test
     fun `total timeout and caller cancellation release all mirrors and allow retry`() = runTest {
         val ranker = RecordingRanker()
-        var open = 0
+        var activeRequests = 0
         var online = false
         val auto = ProxyWarpAutoConfig(
             httpClient = MirrorClient {
                 if (!online) {
-                    open++
+                    activeRequests++
                     try {
                         awaitCancellation()
                     } finally {
-                        open--
+                        activeRequests--
                     }
                 }
                 sampleConf
@@ -746,14 +746,14 @@ internal class WarpMirrorSchedulingTest : WarpMirrorFixture() {
         )
 
         assertTrue(auto.register().exceptionOrNull()?.message.orEmpty().contains("50ms"))
-        assertEquals(0, open)
+        assertEquals(0, activeRequests)
         val pending = async { auto.register() }
         testScheduler.runCurrent()
-        assertEquals(2, open)
+        assertEquals(2, activeRequests)
         pending.cancel()
         pending.join()
         assertTrue(pending.isCancelled)
-        assertEquals(0, open)
+        assertEquals(0, activeRequests)
         assertTrue(ranker.failures.isEmpty())
         assertEquals(0L, auto.remainingCooldownMs())
         online = true
@@ -764,7 +764,7 @@ internal class WarpMirrorSchedulingTest : WarpMirrorFixture() {
 internal abstract class WarpMirrorFixture {
     protected val sampleConf = """
         [Interface]
-        PrivateKey = AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=
+        PrivateKey = ${syntheticBase64Key(3)}
         Address = 172.16.0.2, 2606:4700:110:8af5:7421:75f0:3c0f:f366
         DNS = 1.1.1.1, 2606:4700:4700::1111
         MTU = 1280

@@ -12,14 +12,14 @@ class RealWarpSdkBridgeIpv6FallbackTest {
     fun `successful v4 protection keeps tunnel when v6 protection is unavailable`() = runTest {
         val runtime = FixedSocketAwgRuntime(v4 = 101, v6 = 202)
         val bridge = RealWarpSdkBridge(runtime)
-        val protected = mutableListOf<Int>()
+        val protectedDescriptors = mutableListOf<Int>()
         val protector = VpnSocketProtector { fd ->
-            protected += fd
+            protectedDescriptors += fd
             fd == 101
         }
 
         bridge.reprotectSockets()
-        assertTrue(protected.isEmpty(), "reprotect before attach should be a no-op")
+        assertTrue(protectedDescriptors.isEmpty(), "reprotect before attach should be a no-op")
 
         val attach = bridge.attachTun(
             tunnelName = "ozero-warp",
@@ -30,17 +30,17 @@ class RealWarpSdkBridgeIpv6FallbackTest {
         )
 
         assertIs<WarpSdkBridge.AttachResult.Success>(attach)
-        assertEquals(listOf(101, 202), protected)
+        assertEquals(listOf(101, 202), protectedDescriptors)
         assertEquals(0, runtime.turnOffCalls, "v6 protection failure should retain the protected v4 tunnel")
         assertTrue(bridge.isRunning())
 
         bridge.reprotectSockets()
-        assertEquals(listOf(101, 202, 101, 202), protected)
+        assertEquals(listOf(101, 202, 101, 202), protectedDescriptors)
 
         bridge.detachTun()
         assertEquals(1, runtime.turnOffCalls)
         bridge.reprotectSockets()
-        assertEquals(listOf(101, 202, 101, 202), protected, "reprotect after detach should be a no-op")
+        assertEquals(listOf(101, 202, 101, 202), protectedDescriptors, "reprotect after detach should be a no-op")
     }
 
     private class FixedSocketAwgRuntime(
@@ -63,7 +63,7 @@ class RealWarpSdkBridgeIpv6FallbackTest {
     private companion object {
         val VALID_INI = """
             [Interface]
-            PrivateKey = BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU=
+            PrivateKey = ${syntheticBase64Key(5)}
             Address = 10.0.0.2/32
 
             [Peer]

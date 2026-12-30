@@ -43,17 +43,17 @@ class BackupImportOwnershipTest {
     @AfterEach
     fun cleanup() = Dispatchers.resetMain()
 
-    private fun open(json: String) {
+    private fun beginImport(json: String) {
         every { resolver.openInputStream(uri) } returns json.byteInputStream()
         vm.beginImport(context, uri)
     }
 
     @Test
     fun failedReplacementInvalidatesEarlierPreview() = runTest(dispatcher) {
-        open(legacy)
+        beginImport(legacy)
         advanceUntilIdle()
         assertEquals(BackupUiState.PendingImport(categories), vm.uiState.value)
-        open("""{"version":999}""")
+        beginImport("""{"version":999}""")
         advanceUntilIdle()
         val error = assertIs<BackupUiState.Error>(vm.uiState.value)
         vm.confirmImport(categories)
@@ -66,7 +66,7 @@ class BackupImportOwnershipTest {
     fun doubleConfirmationConsumesLegacyPreviewOnceEvenWhenPersistenceSuspends() = runTest(dispatcher) {
         val release = CompletableDeferred<Unit>()
         coEvery { manager.import(any(), categories) } coAnswers { release.await() }
-        open(legacy)
+        beginImport(legacy)
         advanceUntilIdle()
         vm.confirmImport(categories)
         vm.confirmImport(categories)
@@ -87,11 +87,11 @@ class BackupImportOwnershipTest {
             release.await()
             throw IOException("failed")
         }
-        open(legacy)
+        beginImport(legacy)
         advanceUntilIdle()
         vm.confirmImport(categories)
         advanceUntilIdle()
-        open("""{"version":2,"settings":{"hostsMode":"OFF"}}""")
+        beginImport("""{"version":2,"settings":{"hostsMode":"OFF"}}""")
         advanceUntilIdle()
         val dns = setOf(BackupCategory.DNS_HOSTS)
         assertEquals(BackupUiState.PendingImport(dns), vm.uiState.value)
@@ -105,7 +105,7 @@ class BackupImportOwnershipTest {
 
     @Test
     fun cancelledQueuedPreviewNeverOpensTheProvider() = runTest(dispatcher) {
-        open(legacy)
+        beginImport(legacy)
         vm.cancelImport()
         advanceUntilIdle()
         verify(exactly = 0) { resolver.openInputStream(any()) }
@@ -115,7 +115,7 @@ class BackupImportOwnershipTest {
     @Test
     fun cancelledPersistenceReleasesPreviewForFreshAttempt() = runTest(dispatcher) {
         coEvery { manager.import(any(), categories) } throws CancellationException()
-        open(legacy)
+        beginImport(legacy)
         advanceUntilIdle()
         vm.confirmImport(categories)
         advanceUntilIdle()
@@ -123,7 +123,7 @@ class BackupImportOwnershipTest {
         vm.confirmImport(categories)
         advanceUntilIdle()
         coVerify(exactly = 1) { manager.import(any(), any()) }
-        open(legacy)
+        beginImport(legacy)
         advanceUntilIdle()
         assertEquals(BackupUiState.PendingImport(categories), vm.uiState.value)
     }

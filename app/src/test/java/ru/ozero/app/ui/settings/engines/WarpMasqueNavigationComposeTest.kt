@@ -90,18 +90,18 @@ class WarpMasqueNavigationComposeTest {
             saved.value =
                 SettingsUiState.Content(SettingsModel(manualEngine = EngineId.WARP, warpTransport = firstArg()))
         }
-        var open by mutableStateOf(true)
+        var screenVisible by mutableStateOf(true)
         compose.setContent {
             OzeroTheme {
-                if (open) {
+                if (screenVisible) {
                     WarpMasqueSettingsScreen(
-                        onBack = { open = false },
+                        onBack = { screenVisible = false },
                         warpViewModel = warp,
                         masqueViewModel = masque,
                         settingsViewModel = settings,
                     )
                 } else {
-                    TextButton(onClick = { open = true }) { Text("Reopen") }
+                    TextButton(onClick = { screenVisible = true }) { Text("Reopen") }
                 }
             }
         }

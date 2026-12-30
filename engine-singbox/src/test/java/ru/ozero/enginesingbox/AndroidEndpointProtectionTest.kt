@@ -32,9 +32,9 @@ import ru.ozero.enginescore.VpnSocketProtectorHolder
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
 class AndroidEndpointProtectionTest {
-    private val protected = mutableListOf<Int>()
+    private val protectedDescriptors = mutableListOf<Int>()
     private val protector = VpnSocketProtector {
-        protected += it
+        protectedDescriptors += it
         true
     }
     private val accepted = CountDownLatch(1)
@@ -91,7 +91,7 @@ class AndroidEndpointProtectionTest {
             verify(exactly = 1) { broken.close() }
             verify(exactly = 1) { next.close() }
             verify(exactly = 1) { next.peerCredentials }
-            assertTrue(protected.isEmpty())
+            assertTrue(protectedDescriptors.isEmpty())
         } finally {
             endpoint.close()
         }
@@ -109,7 +109,7 @@ class AndroidEndpointProtectionTest {
             every { credentials.uid } returns Process.myUid() + 1
             handle(endpoint, peer)
             verify(exactly = 0) { peer.inputStream }
-            assertTrue(protected.isEmpty())
+            assertTrue(protectedDescriptors.isEmpty())
         } finally {
             endpoint.close()
             endpoint.close()
@@ -133,7 +133,7 @@ class AndroidEndpointProtectionTest {
             val peer = peer(descriptor, output)
             handle(endpoint, peer)
             assertContentEquals(byteArrayOf(1), output.toByteArray())
-            assertTrue(protected == listOf(42))
+            assertTrue(protectedDescriptors == listOf(42))
             verify(exactly = 1) { duplicate.close() }
             verify(exactly = 1) { Os.close(descriptor) }
         } finally {
@@ -180,7 +180,7 @@ class AndroidEndpointProtectionTest {
             every { peer.ancillaryFileDescriptors } returns arrayOf(first, second)
             handle(endpoint, peer)
             assertTrue(output.toByteArray().isEmpty())
-            assertTrue(protected.isEmpty())
+            assertTrue(protectedDescriptors.isEmpty())
             verify(exactly = 1) { Os.close(first) }
             verify(exactly = 1) { Os.close(second) }
         } finally {
@@ -202,7 +202,7 @@ class AndroidEndpointProtectionTest {
                 handle(endpoint, peer(descriptor, output))
             }
             assertTrue(output.toByteArray().isEmpty())
-            assertTrue(protected.isEmpty())
+            assertTrue(protectedDescriptors.isEmpty())
             verify(exactly = 1) { Os.close(descriptor) }
         } finally {
             endpoint.close()
@@ -239,7 +239,7 @@ class AndroidEndpointProtectionTest {
             every { peer.ancillaryFileDescriptors } returns null
             handle(endpoint, peer)
             assertTrue(output.toByteArray().isEmpty())
-            assertTrue(protected.isEmpty())
+            assertTrue(protectedDescriptors.isEmpty())
         } finally {
             endpoint.close()
         }
