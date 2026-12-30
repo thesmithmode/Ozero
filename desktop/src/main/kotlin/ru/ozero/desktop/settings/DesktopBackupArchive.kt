@@ -3,6 +3,7 @@ package ru.ozero.desktop.settings
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import ru.ozero.corebackup.DesktopBackupEnvelope
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
 import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
@@ -15,16 +16,8 @@ import ru.ozero.enginefptn.FptnBypassMethod
 import ru.ozero.enginescore.settings.ByeDpiUiSettings
 import ru.ozero.shared.routingui.RoutingConfig
 import java.io.IOException
-import java.nio.ByteBuffer
 import java.nio.file.Path
-import java.security.SecureRandom
 import java.util.Arrays
-import javax.crypto.AEADBadTagException
-import javax.crypto.Cipher
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.PBEKeySpec
-import javax.crypto.spec.SecretKeySpec
 
 internal enum class BackupCategory(val label: String) {
     CORE("Настройки, WARP, FPTN, sing-box и подписки"),
@@ -72,11 +65,8 @@ internal class DesktopBackupRollbackException(
 
 /** Password-encrypted export for desktop preferences and WARP profiles. */
 internal object DesktopBackupArchive {
-    private val MAGIC = byteArrayOf('O'.code.toByte(), 'Z'.code.toByte(), 'B'.code.toByte(), 'K'.code.toByte())
-    private val random = SecureRandom()
-
     fun encrypt(data: DesktopBackupData, password: CharArray): ByteArray {
-        validatePassword(password)
+        DesktopBackupEnvelope.validatePassword(password)
         val selected = data.selectedData()
         // Each feature declares its minimum compatible format; combined features need the highest one.
         val version = listOfNotNull(
@@ -125,27 +115,9 @@ internal object DesktopBackupArchive {
             },
         ).max()
         val plaintext = encode(selected, version)
-        var key: ByteArray? = null
         return try {
-            require(plaintext.size <= MAX_PLAINTEXT_BYTES) { "Backup data exceeds the size limit" }
-            val salt = ByteArray(SALT_BYTES).also(random::nextBytes)
-            val nonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
-            val header = ByteBuffer.allocate(HEADER_BYTES)
-                .put(MAGIC)
-                .put(version.toByte())
-                .put(salt)
-                .put(nonce)
-                .array()
-            val derivedKey = deriveKey(password, salt)
-            key = derivedKey
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(derivedKey, "AES"), GCMParameterSpec(TAG_BITS, nonce))
-            cipher.updateAAD(header)
-            val encrypted = cipher.doFinal(plaintext)
-            require(header.size + encrypted.size <= MAX_ARCHIVE_BYTES) { "Backup archive exceeds the size limit" }
-            header + encrypted
+            DesktopBackupEnvelope.encrypt(plaintext, version, password)
         } finally {
-            key?.let { Arrays.fill(it, 0) }
             Arrays.fill(plaintext, 0)
         }
     }
@@ -158,34 +130,10 @@ internal object DesktopBackupArchive {
         password: CharArray,
         requested: Set<BackupCategory>,
     ): DesktopBackupData {
-        validatePassword(password)
-        if (archive.size !in (HEADER_BYTES + TAG_BYTES)..MAX_ARCHIVE_BYTES) {
-            throw IOException("Backup archive has an unsupported size")
-        }
-        val buffer = ByteBuffer.wrap(archive)
-        val magic = ByteArray(MAGIC.size).also(buffer::get)
-        val version = buffer.get().toInt() and 0xff
-        val salt = ByteArray(SALT_BYTES).also(buffer::get)
-        val nonce = ByteArray(NONCE_BYTES).also(buffer::get)
-        if (!magic.contentEquals(MAGIC) || version !in FORMAT_SCHEMAS) {
-            throw IOException("Backup archive format is not supported")
-        }
-        val header = archive.copyOfRange(0, HEADER_BYTES)
-        val encrypted = archive.copyOfRange(HEADER_BYTES, archive.size)
-        val key = deriveKey(password, salt)
-        val plaintext = try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, nonce))
-            cipher.updateAAD(header)
-            cipher.doFinal(encrypted)
-        } catch (_: AEADBadTagException) {
-            throw IOException("Backup password is incorrect or the archive was changed")
-        } finally {
-            Arrays.fill(key, 0)
-        }
+        val opened = DesktopBackupEnvelope.decrypt(archive, password) { it in FORMAT_SCHEMAS }
+        val plaintext = opened.plaintext
         return try {
-            checkPlaintextSize(plaintext)
-            decode(plaintext, version).also { decoded ->
+            decode(plaintext, opened.version).also { decoded ->
                 if (BackupCategory.BYEDPI in requested) {
                     validateByeDpiPlatform(decoded.byeDpiSettings)
                 }
@@ -193,10 +141,6 @@ internal object DesktopBackupArchive {
         } finally {
             Arrays.fill(plaintext, 0)
         }
-    }
-
-    private fun checkPlaintextSize(plaintext: ByteArray) {
-        if (plaintext.size > MAX_PLAINTEXT_BYTES) throw IOException("Backup data exceeds the size limit")
     }
 
     internal fun validateByeDpiPlatform(settings: DesktopByeDpiSettings) {
@@ -525,21 +469,6 @@ internal object DesktopBackupArchive {
         }
     }
 
-    private fun deriveKey(password: CharArray, salt: ByteArray): ByteArray {
-        val spec = PBEKeySpec(password, salt, PBKDF2_ITERATIONS, KEY_BITS)
-        return try {
-            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
-        } finally {
-            spec.clearPassword()
-        }
-    }
-
-    private fun validatePassword(password: CharArray) {
-        require(password.size in MIN_PASSWORD_CHARS..MAX_PASSWORD_CHARS) {
-            "Backup password must contain 12 to 1024 characters"
-        }
-    }
-
     private fun isProfileName(value: String): Boolean =
         isSafeDesktopWarpProfileName(value)
 
@@ -556,20 +485,10 @@ internal object DesktopBackupArchive {
     private const val AUTOMATIC_SELECTION_VERSION = 14
     private const val URNETWORK_PROVIDE_NETWORK_VERSION = 19
     private const val FPTN_SETTINGS_VERSION = 20
-    private const val SALT_BYTES = 16
-    private const val NONCE_BYTES = 12
-    private const val TAG_BYTES = 16
-    private const val TAG_BITS = TAG_BYTES * 8
-    private const val HEADER_BYTES = 4 + 1 + SALT_BYTES + NONCE_BYTES
-    private const val PBKDF2_ITERATIONS = 310_000
-    private const val KEY_BITS = 256
-    private const val MIN_PASSWORD_CHARS = 12
-    private const val MAX_PASSWORD_CHARS = 1024
     private const val MAX_PROFILE_BYTES = 65_536
     private const val MAX_PROFILES = 50
     private const val MAX_SINGBOX_PROFILE_BYTES = 2 * 1024 * 1024
     private const val MAX_FPTN_TOKEN_BYTES = 2 * 1024 * 1024
-    private const val MAX_PLAINTEXT_BYTES = 6_300_000
     private const val MAX_ARCHIVE_BYTES = 6_300_128
     private val LEGACY_ROOT_FIELDS = setOf("version", "appMode", "preferences", "warpProfiles", "singboxProfile")
     private val MASQUE_ROOT_FIELDS = LEGACY_ROOT_FIELDS + "masqueProfile"
