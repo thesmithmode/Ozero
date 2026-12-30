@@ -106,6 +106,7 @@ class StrategyTestViewModel @Inject constructor(
     val currentNetworkId: StateFlow<String> = _currentNetworkId.asStateFlow()
 
     private var testJob: Job? = null
+    private val scanRunner = StrategyScanRunner(byeDpiEngine, probeFactory, _settings, _strategies, _runSummary)
 
     init {
         viewModelScope.launch {
@@ -218,13 +219,16 @@ class StrategyTestViewModel @Inject constructor(
                 if (useEvolution) {
                     runEvolution(sites)
                 } else {
-                    runLoop(sites)
+                    scanRunner.run(sites)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
                 scanFailed = true
-                PersistentLoggers.warn(TAG, "Strategy scan failed: ${ru.ozero.enginescore.LogSanitizer.sanitize(t.message.orEmpty())}")
+                PersistentLoggers.warn(
+                    TAG,
+                    "Strategy scan failed: ${ru.ozero.enginescore.LogSanitizer.sanitize(t.message.orEmpty())}",
+                )
                 _runSummary.value = StrategyRunSummary.Failed
             } finally {
                 withContext(NonCancellable) {
@@ -417,15 +421,28 @@ class StrategyTestViewModel @Inject constructor(
         }
     }
 
-    private suspend fun runLoop(sites: List<String>) = coroutineScope {
-        val snap = _settings.value
+    private companion object {
+        const val TAG: String = "StrategyTestVM"
+        const val SOCKS_PORT: Int = 1080
+    }
+}
+
+private class StrategyScanRunner(
+    private val byeDpiEngine: EnginePlugin,
+    private val probeFactory: StrategyProbeClientFactory,
+    private val settings: MutableStateFlow<StrategyTestSettings>,
+    private val strategies: MutableStateFlow<List<StrategyResult>>,
+    private val runSummary: MutableStateFlow<StrategyRunSummary?>,
+) {
+    suspend fun run(sites: List<String>) = coroutineScope {
+        val snap = settings.value
         val startTimeoutMs = snap.timeoutSeconds * 1_000L
         val concurrentLimit = max(1, snap.concurrentLimit)
         val requestsPerDomain = snap.requestsPerDomain.coerceAtLeast(1)
-        val commands = _strategies.value.map { it.command }
+        val commands = strategies.value.map { it.command }
         for ((loopIdx, command) in commands.withIndex()) {
             if (!currentCoroutineContext().isActive) return@coroutineScope
-            _runSummary.value = StrategyRunSummary.Testing(loopIdx + 1, commands.size, command)
+            runSummary.value = StrategyRunSummary.Testing(loopIdx + 1, commands.size, command)
             val started = withTimeoutOrNull(startTimeoutMs) {
                 byeDpiEngine.start(
                     config = EngineConfig.ByeDpi(args = command, socksPort = ByeDpiEngine.AUTO_ROTATE_PORT),
@@ -459,7 +476,7 @@ class StrategyTestViewModel @Inject constructor(
             } finally {
                 runCatching { byeDpiEngine.stop() }
             }
-            _strategies.update { list ->
+            strategies.update { list ->
                 list.map { s -> if (s.command == command) s.copy(isCompleted = true) else s }.sortedForUi()
             }
             if (snap.delayBetweenMs > 0L) delay(snap.delayBetweenMs)
@@ -467,7 +484,7 @@ class StrategyTestViewModel @Inject constructor(
     }
 
     private fun applyEngineStartFailure(command: String, sites: List<String>, started: StartResult?) =
-        _strategies.update { list ->
+        strategies.update { list ->
             list.map { s ->
                 if (s.command == command) {
                     s.copy(
@@ -483,7 +500,7 @@ class StrategyTestViewModel @Inject constructor(
         }
 
     private fun applyProbeResult(command: String, site: String, result: ProbeResult) =
-        _strategies.update { list ->
+        strategies.update { list ->
             list.map { s ->
                 if (s.command == command) {
                     val newProgress = s.currentProgress + 1
@@ -501,11 +518,6 @@ class StrategyTestViewModel @Inject constructor(
                 }
             }.sortedForUi()
         }
-
-    private companion object {
-        const val TAG: String = "StrategyTestVM"
-        const val SOCKS_PORT: Int = 1080
-    }
 }
 
 private fun List<StrategyResult>.sortedForUi(): List<StrategyResult> =

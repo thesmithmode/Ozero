@@ -1,10 +1,9 @@
 package ru.ozero.enginescore.settings
 
 import kotlinx.coroutines.flow.Flow
-import ru.ozero.enginescore.EngineId
 
 @Suppress("TooManyFunctions")
-interface SettingsRepository {
+interface SettingsRepository : EngineSettingsRepository {
     val settings: Flow<SettingsModel>
 
     suspend fun setSplitMode(mode: SplitTunnelMode)
@@ -18,30 +17,6 @@ interface SettingsRepository {
     suspend fun confirmEngineSelection() = Unit
 
     suspend fun setTrafficMode(mode: TrafficMode) = Unit
-
-    suspend fun setWarpTransport(engine: EngineId) = Unit
-
-    suspend fun setManualEngine(engine: EngineId?)
-
-    suspend fun setEngineAutoPriority(priority: List<EngineId>) = Unit
-
-    suspend fun setSingboxUseByeDpiUpstream(enabled: Boolean) = Unit
-
-    suspend fun setOperaAutoEnabled(enabled: Boolean) = Unit
-
-    suspend fun setOperaRegion(region: String) = Unit
-
-    suspend fun setOperaSelection(selection: String) = Unit
-
-    suspend fun setOperaServerAddress(address: String?) = Unit
-
-    suspend fun updateGfVpnOptions(transform: (GfVpnOptions) -> GfVpnOptions) = Unit
-
-    suspend fun setUrnetworkEnabled(enabled: Boolean)
-
-    suspend fun setUrnetworkJwt(jwt: String?)
-
-    suspend fun setUrnetworkCountryCode(code: String?)
 
     suspend fun setByedpiWinningArgs(args: String?)
 
