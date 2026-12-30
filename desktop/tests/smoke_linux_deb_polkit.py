@@ -1015,7 +1015,33 @@ def report_retained_resource_location(pid):
     stage("OZERO_POLKIT_RETAINED_UNIT_" + unit)
 
 
-def report_retained_processes(pids, service_unit, login_unit):
+def retained_fixture_slice(groups, fixture_uid):
+    if not groups:
+        return "UNKNOWN"
+    target = ("user.slice", f"user-{fixture_uid}.slice")
+    return "MATCH" if any(target in zip(parts, parts[1:]) for parts in groups) else "OTHER"
+
+
+def report_retained_fixture_identity(pid, fixture_uid):
+    uid_result, slice_result = "UNKNOWN", "UNKNOWN"
+    if fixture_uid is not None:
+        try:
+            _, _, uids = process_identity(int(pid))
+            if uids:
+                uid_result = "MATCH" if uids[0] == fixture_uid else "OTHER"
+        except (OSError, ValueError, RuntimeError):
+            pass
+        try:
+            groups = [line.partition(":")[2].partition(":")[2].split("/")
+                      for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines() if line.count(":") >= 2]
+            slice_result = retained_fixture_slice(groups, fixture_uid)
+        except OSError:
+            pass
+    stage("OZERO_POLKIT_RETAINED_FIXTURE_UID_" + uid_result)
+    stage("OZERO_POLKIT_RETAINED_FIXTURE_SLICE_" + slice_result)
+
+
+def report_retained_processes(pids, service_unit, login_unit, fixture_uid):
     # No command lines, arbitrary process names, user names or PIDs in CI.
     for pid in pids.split():
         if not pid.isdecimal():
@@ -1030,15 +1056,16 @@ def report_retained_processes(pids, service_unit, login_unit):
         report_retained_executable_and_uid(pid)
         report_retained_user_context(pid)
         report_retained_resource_location(pid)
+        report_retained_fixture_identity(pid, fixture_uid)
 
 
-def retire_fixture_namespace(namespace, namespace_path, state, service_unit, login_unit):
+def retire_fixture_namespace(namespace, namespace_path, state, service_unit, login_unit, fixture_uid):
     # Even ip-netns-add can fail after creating the new path.
     if Path(namespace_path).exists():
         try:
             result = run(["ip", "netns", "pids", namespace], capture_output=True, text=True)
             if result.stdout.strip():
-                report_retained_processes(result.stdout, service_unit, login_unit)
+                report_retained_processes(result.stdout, service_unit, login_unit, fixture_uid)
                 raise RuntimeError("Owned fixture namespace retained processes after account retirement")
         finally:
             run(["ip", "netns", "del", namespace])
@@ -1101,7 +1128,7 @@ def run_fixture_login(user, namespace, namespace_path, target_sysfs, root, vt, s
 
 
 def cleanup_installed_fixture(user, service_unit, login_unit, home, expected_gid, target_sysfs,
-                              namespace, namespace_path, state):
+                              namespace, namespace_path, state, fixture_uid):
     try:
         cleanup_account(user, service_unit, login_unit, home, expected_gid)
     finally:
@@ -1112,7 +1139,7 @@ def cleanup_installed_fixture(user, service_unit, login_unit, home, expected_gid
                 run(["/usr/bin/umount", str(target_sysfs)])
                 stage("OZERO_POLKIT_TARGET_SYSFS_RETIRED")
         finally:
-            retire_fixture_namespace(namespace, namespace_path, state, service_unit, login_unit)
+            retire_fixture_namespace(namespace, namespace_path, state, service_unit, login_unit, fixture_uid)
 
 
 def prepare_installed_fixture(launcher, menu_script):
@@ -1164,6 +1191,7 @@ def installed_fixture(launcher, menu_script):
         target_sysfs.mkdir(mode=0o755)
         if synthetic_account(user, home, expected_gid) is not None:
             raise RuntimeError("Unexpected preexisting synthetic account name")
+        fixture_uid = None
         try:
             run(["ip", "netns", "add", namespace])
             run(["ip", "-n", namespace, "link", "set", "lo", "up"])
@@ -1178,13 +1206,14 @@ def installed_fixture(launcher, menu_script):
             account = synthetic_account(user, home, expected_gid)
             if account is None:
                 raise RuntimeError("Account creation did not create the exact synthetic row")
+            fixture_uid = account.pw_uid
             os.chown(home, account.pw_uid, account.pw_gid)
             print("OZERO_POLKIT_FIXTURE_ACCOUNT_READY", flush=True)
             run_fixture_login(user, namespace, namespace_path, target_sysfs, root, vt, script, menu, launcher,
                               login_unit, service_unit)
         finally:
             cleanup_installed_fixture(user, service_unit, login_unit, home, expected_gid, target_sysfs,
-                                      namespace, namespace_path, state)
+                                      namespace, namespace_path, state, fixture_uid)
 
 
 def main(args):

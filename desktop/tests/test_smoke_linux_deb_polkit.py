@@ -154,6 +154,24 @@ class PolkitFixtureTest(unittest.TestCase):
 
 
 class PolkitRetainedProcessDiagnosticTest(unittest.TestCase):
+    def test_retained_fixture_identity_is_exact_and_anonymized(self):
+        cases = (
+            ((1234, 1234, 1234, 1234), "0::/user.slice/user-1234.slice/session-7.scope\n", 1234, "MATCH", "MATCH"),
+            ((12345, 12345, 12345, 12345), "0::/user.slice/user-12345.slice/session-7.scope\n", 1234, "OTHER", "OTHER"),
+            ((1234, 1234, 1234, 1234), "0::/user.slice/user-12345.slice/session-7.scope\n", 1234, "MATCH", "OTHER"),
+            (FileNotFoundError(), FileNotFoundError(), 1234, "UNKNOWN", "UNKNOWN"),
+            ((1234, 1234, 1234, 1234), "0::/user.slice/user-1234.slice\n", None, "UNKNOWN", "UNKNOWN"),
+        )
+        for uids, groups, fixture_uid, uid_result, slice_result in cases:
+            with self.subTest(uid_result=uid_result, slice_result=slice_result), \
+                 patch.object(lab, "process_identity", side_effect=uids if isinstance(uids, Exception) else None,
+                              return_value=("private", 1, uids)), \
+                 patch.object(lab.Path, "read_text", side_effect=groups if isinstance(groups, Exception) else None,
+                              return_value=groups), patch.object(lab, "stage") as stage:
+                lab.report_retained_fixture_identity("123", fixture_uid)
+            self.assertEqual(stage.call_args_list, [call("OZERO_POLKIT_RETAINED_FIXTURE_UID_" + uid_result),
+                                                    call("OZERO_POLKIT_RETAINED_FIXTURE_SLICE_" + slice_result)])
+
     def test_retained_process_diagnostics_never_emit_names_or_pids(self):
         with patch.object(lab.Path, "read_bytes", side_effect=[b"Xvfb\n", b"java\n", b"private-data\n", FileNotFoundError]), \
              patch.object(lab, "report_retained_process_state") as state, \
@@ -161,8 +179,9 @@ class PolkitRetainedProcessDiagnosticTest(unittest.TestCase):
              patch.object(lab, "report_retained_executable_and_uid") as details, \
              patch.object(lab, "report_retained_user_context") as user_context, \
              patch.object(lab, "report_retained_resource_location") as resource, \
+             patch.object(lab, "report_retained_fixture_identity") as fixture_identity, \
              patch.object(lab, "stage") as stage:
-            lab.report_retained_processes("123\n456\n789\n101\n", "service.service", "login.service")
+            lab.report_retained_processes("123\n456\n789\n101\n", "service.service", "login.service", 1234)
         self.assertEqual(stage.call_args_list, [call("OZERO_POLKIT_RETAINED_XVFB"),
                                                 call("OZERO_POLKIT_RETAINED_JAVA"),
                                                 call("OZERO_POLKIT_RETAINED_OTHER")])
@@ -173,6 +192,7 @@ class PolkitRetainedProcessDiagnosticTest(unittest.TestCase):
         self.assertEqual(details.call_args_list, [call("123"), call("456"), call("789")])
         self.assertEqual(user_context.call_args_list, [call("123"), call("456"), call("789")])
         self.assertEqual(resource.call_args_list, [call("123"), call("456"), call("789")])
+        self.assertEqual(fixture_identity.call_args_list, [call("123", 1234), call("456", 1234), call("789", 1234)])
 
     def test_retained_resource_location_reports_only_fixed_categories(self):
         for path, group, expected in (
