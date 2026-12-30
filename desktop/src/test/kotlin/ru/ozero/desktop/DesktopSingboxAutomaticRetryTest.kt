@@ -30,9 +30,9 @@ internal class DesktopSingboxAutomaticRetryTest {
             true, "changed", reason = DesktopEngineStartOutcome.FailureReason.INPUT_CHANGED,
         )
         for (
-            outcome in listOf(
-                unclean, changed, DesktopEngineStartOutcome.Cancelled, DesktopEngineStartOutcome.Rejected,
-            )
+        outcome in listOf(
+            unclean, changed, DesktopEngineStartOutcome.Cancelled, DesktopEngineStartOutcome.Rejected,
+        )
         ) {
             val attempted = mutableListOf<Int>()
             val result = startSingboxAutomaticCandidates(listOf(1, 2), { false }) { candidate ->

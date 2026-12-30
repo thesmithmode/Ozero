@@ -95,11 +95,11 @@ class ImportedXhttpPolicyTargetTest {
     @Test
     fun `mismatched bypass or routing identity fails before startup and closes owner`(@TempDir temp: Path) {
         for (
-            (index, parameters) in listOf(
-                Triple(listOf(hosts[0]), "singbox", ""),
-                Triple(hosts, "gfvpn", ""),
-                Triple(hosts, "singbox", "{}"),
-            ).withIndex()
+        (index, parameters) in listOf(
+            Triple(listOf(hosts[0]), "singbox", ""),
+            Triple(hosts, "gfvpn", ""),
+            Triple(hosts, "singbox", "{}"),
+        ).withIndex()
         ) {
             val workspace = Files.createDirectory(temp.resolve("staged-$index"))
             var staging = 0

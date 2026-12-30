@@ -49,7 +49,11 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
         )
         DesktopBackupArchive.write(
             target,
-            DesktopBackupData(preferences = preferences, warpProfiles = emptyList(), subscriptionGroups = listOf(group)),
+            DesktopBackupData(
+                preferences = preferences,
+                warpProfiles = emptyList(),
+                subscriptionGroups = listOf(group),
+            ),
             MAIN_BACKUP_PASSWORD.toCharArray(),
         )
         app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {

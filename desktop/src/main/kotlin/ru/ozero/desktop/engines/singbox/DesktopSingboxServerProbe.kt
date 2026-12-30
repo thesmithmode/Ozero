@@ -63,7 +63,8 @@ internal fun probeRunningXhttpSession(session: ProxyEngineSession, timeoutMs: In
     )
     return runCancellableXhttpProbe(timeoutMs) { cancellation, deadline ->
         session.isAlive() &&
-            client.probeUntil(session.port, deadline, cancellation) is RoutedProbeResult.Success && session.isAlive()
+            client.probeUntil(session.port, deadline, cancellation) is RoutedProbeResult.Success &&
+            session.isAlive()
     }
 }
 
@@ -205,15 +206,7 @@ internal class DesktopSingboxServerProbe(
             )
             if (rejected.isNotEmpty()) onResults(rejected)
             if (candidates.isNotEmpty() && !scan.cancellation.isCancelled()) {
-                val runtime = extract().also { scan.runtime = it }
-                if (scan.cancellation.isCancelled()) return false
-                val process = createProcess(runtime).also { scan.process = it }
-                val credentials = SocksCredentials(UUID.randomUUID().toString(), UUID.randomUUID().toString())
-                val batchRunner = BatchRunner(scan, process, runtime, ipv6Enabled, timeoutSeconds * 1_000, credentials)
-                for (batch in candidates.chunked(BATCH_SIZE)) {
-                    if (scan.cancellation.isCancelled()) break
-                    batchRunner.run(batch, onResults)
-                }
+                if (!runCandidates(scan, candidates, ipv6Enabled, timeoutSeconds, onResults)) return false
             }
             val xhttpSupported = runXhttpProfiles(
                 scan, distinct.filter { it.importedXhttpJson != null }, ipv6Enabled, timeoutSeconds, onResults,
@@ -223,6 +216,25 @@ internal class DesktopSingboxServerProbe(
             finishScan(scan)
         }
         return !scan.cancelRequested
+    }
+
+    private fun runCandidates(
+        scan: Scan,
+        candidates: List<DesktopProbeCandidate>,
+        ipv6Enabled: Boolean,
+        timeoutSeconds: Int,
+        onResults: (Map<String, DesktopServerProbeResult>) -> Unit,
+    ): Boolean {
+        val runtime = extract().also { scan.runtime = it }
+        if (scan.cancellation.isCancelled()) return false
+        val process = createProcess(runtime).also { scan.process = it }
+        val credentials = SocksCredentials(UUID.randomUUID().toString(), UUID.randomUUID().toString())
+        val batchRunner = BatchRunner(scan, process, runtime, ipv6Enabled, timeoutSeconds * 1_000, credentials)
+        for (batch in candidates.chunked(BATCH_SIZE)) {
+            if (scan.cancellation.isCancelled()) break
+            batchRunner.run(batch, onResults)
+        }
+        return true
     }
 
     private fun finishScan(scan: Scan) {

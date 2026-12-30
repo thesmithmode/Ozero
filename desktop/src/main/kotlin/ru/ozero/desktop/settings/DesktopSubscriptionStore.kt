@@ -326,9 +326,9 @@ class DesktopSubscriptionStore internal constructor(
                 val item = profilesJson.optJSONObject(index) ?: throw IOException("Subscription profile is invalid")
                 val fields = item.keys().asSequence().toSet()
                 val validFields = fields == PROFILE_FIELDS || fields == PROFILE_FIELDS + "importedXhttpJson"
+                val invalidRequiredFields = !validFields || PROFILE_FIELDS.any { item.opt(it) !is String }
                 if (
-                    !validFields ||
-                    PROFILE_FIELDS.any { item.opt(it) !is String } ||
+                    invalidRequiredFields ||
                     (item.has("importedXhttpJson") && item.opt("importedXhttpJson") !is String)
                 ) {
                     throw IOException("Subscription profile has unsupported fields")

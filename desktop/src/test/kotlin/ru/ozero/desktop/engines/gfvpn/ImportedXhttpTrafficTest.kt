@@ -131,19 +131,24 @@ class ImportedXhttpTrafficTest {
         val serverConfig = JSONObject()
             .put("log", JSONObject().put("loglevel", "warning"))
             .put(
-                "inbounds", JSONArray().put(
+                "inbounds",
+                JSONArray().put(
                     JSONObject()
                         .put("listen", "127.0.0.1").put("port", serverPort).put("protocol", "vless")
                         .put(
-                            "settings", JSONObject().put("clients", JSONArray().put(JSONObject().put("id", uuid)))
+                            "settings",
+                            JSONObject().put("clients", JSONArray().put(JSONObject().put("id", uuid)))
                                 .put("decryption", "none"),
                         )
                         .put(
-                            "streamSettings", JSONObject().put("network", "xhttp").put("security", "tls")
+                            "streamSettings",
+                            JSONObject().put("network", "xhttp").put("security", "tls")
                                 .put("xhttpSettings", JSONObject().put("path", "/fixture"))
                                 .put(
-                                    "tlsSettings", JSONObject().put(
-                                        "certificates", JSONArray().put(
+                                    "tlsSettings",
+                                    JSONObject().put(
+                                        "certificates",
+                                        JSONArray().put(
                                             JSONObject().put("certificateFile", certificate.toString())
                                                 .put("keyFile", temp.resolve("peer.key").toString()),
                                         ),
@@ -153,11 +158,14 @@ class ImportedXhttpTrafficTest {
                 ),
             )
             .put(
-                "outbounds", JSONArray().put(
+                "outbounds",
+                JSONArray().put(
                     JSONObject().put("protocol", "freedom")
                         .put(
-                            "settings", JSONObject().put(
-                                "finalRules", JSONArray().put(
+                            "settings",
+                            JSONObject().put(
+                                "finalRules",
+                                JSONArray().put(
                                     JSONObject().put("action", "allow").put("ip", JSONArray().put("127.0.0.0/8")),
                                 ),
                             ),
