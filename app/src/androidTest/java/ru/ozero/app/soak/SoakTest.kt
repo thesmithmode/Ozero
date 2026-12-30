@@ -13,10 +13,8 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.edit
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.work.WorkManager
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -33,9 +31,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assume
 import org.junit.Test
 import org.junit.runner.RunWith
-import ru.ozero.app.di.SingboxSubscriptionEntryPoint
-import ru.ozero.app.ui.settings.engines.singbox.SingboxProbeService
-import ru.ozero.app.workers.SubscriptionUpdateWorker
 import ru.ozero.commonvpn.OzeroVpnService
 import ru.ozero.commonvpn.TunnelController
 import ru.ozero.commonvpn.TunnelState
@@ -46,23 +41,14 @@ import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.settings.TrafficMode
 import ru.ozero.enginescore.settings.SettingsRepository
 import ru.ozero.enginescore.settings.SplitTunnelMode
-import ru.ozero.enginesingbox.SingboxEngine
 import ru.ozero.enginesingbox.SingboxPrefs
-import ru.ozero.singboxfmt.AbstractBean
-import ru.ozero.singboxfmt.KryoSerializer
-import ru.ozero.singboxfmt.TrojanBean
-import ru.ozero.singboxfmt.V2RayFmt
-import ru.ozero.singboxfmt.VLESSBean
-import ru.ozero.singboxfmt.VMessBean
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
 import ru.ozero.singboxroom.entity.ProxyProfile
-import ru.ozero.singboxroom.entity.SubscriptionGroup
-import ru.ozero.singboxsubscription.RawUpdater
-import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class SoakTest {
+    private val fixtures = SoakSubscriptionFixtures()
 
     @Test
     fun runSingboxTunSoak() = runBlocking {
@@ -76,16 +62,7 @@ class SoakTest {
         require(cyclesPerProtocol in 1..MAX_CYCLES_PER_PROTOCOL)
         val requireReality = args.getString("OZERO_SOAK_REQUIRE_REALITY") == "1"
         val realityOnly = args.getString("OZERO_SOAK_REALITY_ONLY") == "1"
-        val realityInput = if (requireReality) {
-            SoakProfileInput(
-                "vless_reality",
-                requireNotNull(args.getString("OZERO_SOAK_VLESS_REALITY")),
-                requireNotNull(args.getString("OZERO_SOAK_REALITY_TARGET")),
-                requireNotNull(args.getString("OZERO_SOAK_REALITY_MARKER")),
-            )
-        } else {
-            null
-        }
+        val realityInput = realityInput(args, requireReality)
         val targetContext = instrumentation.targetContext
         val testContext = instrumentation.context
         check(VpnService.prepare(targetContext) == null) {
@@ -95,18 +72,8 @@ class SoakTest {
             targetContext.applicationContext,
             SoakTestEntryPoint::class.java,
         )
-        isolateSubscriptionFixtures(targetContext, dependencies)
-        val profiles = if (realityOnly) {
-            listOf(seedProfile(dependencies, requireNotNull(realityInput)))
-        } else {
-            val subscriptionProfiles = loadSubscriptionProfiles(dependencies)
-            buildList {
-                add(subscriptionProfiles.getValue("vless"))
-                realityInput?.let { add(seedProfile(dependencies, it)) }
-                add(subscriptionProfiles.getValue("vmess"))
-                add(subscriptionProfiles.getValue("trojan"))
-            }
-        }
+        fixtures.isolateSubscriptionFixtures(targetContext, dependencies)
+        val profiles = prepareProfiles(dependencies, realityOnly, realityInput)
         dependencies.settingsRepository().setTrafficMode(TrafficMode.TUN)
         dependencies.settingsRepository().setManualEngine(EngineId.SINGBOX)
         dependencies.settingsRepository().setIpv6Enabled(false)
@@ -118,7 +85,7 @@ class SoakTest {
         Log.i(TAG, "start profiles=${profiles.size} cycles=$cyclesPerProtocol realityOnly=$realityOnly")
         try {
             profiles.forEach { soakProfile ->
-                selectProfile(dependencies.singboxDataStore(), soakProfile.profile)
+                fixtures.selectProfile(dependencies.singboxDataStore(), soakProfile.profile)
                 repeat(cyclesPerProtocol) { cycle ->
                     Log.i(
                         TAG,
@@ -134,19 +101,7 @@ class SoakTest {
                             dependencies.tunnelController(),
                         )
                     }
-                    val probe = probeFromExternalUid(
-                        targetContext,
-                        testContext,
-                        soakProfile.targetUrl,
-                        soakProfile.expectedMarker,
-                    )
-                    check(probe.vpnTransport) { "external probe did not use Android VPN transport" }
-                    check(probe.httpCode in 200..299) {
-                        "external routed HTTP failed code=${probe.httpCode} stage=${probe.stage} " +
-                            "exceptionClass=${probe.exceptionClass} sanitizedMessage=${probe.sanitizedMessage} " +
-                            "elapsedMs=${probe.elapsedMs}"
-                    }
-                    check(probe.markerMatch) { "external routed HTTP returned an unexpected marker" }
+                    assertSingboxCycleProbe(targetContext, testContext, soakProfile)
                     successfulCycles[soakProfile.protocol] =
                         successfulCycles.getValue(soakProfile.protocol) + 1
                     peakMemoryKb = maxOf(peakMemoryKb, currentMemoryKb())
@@ -158,33 +113,7 @@ class SoakTest {
                 }
             }
             if (!realityOnly) {
-                Log.i(TAG, "auto-select phase=start")
-                val expectedProfileIds = profiles.map { it.profile.id }.toSet()
-                val candidateIds = dependencies.proxyProfileDao().getAllFlow().first().map { it.id }.toSet()
-                check(candidateIds == expectedProfileIds && candidateIds.size >= 3) {
-                    "Auto-select fixture contamination: expected ${expectedProfileIds.size}, got ${candidateIds.size}"
-                }
-                selectAutoProfile(dependencies.singboxDataStore())
-                startVpn(targetContext)
-                awaitStableConnection(dependencies.tunnelController(), EngineId.SINGBOX)
-                val probe = probeFromExternalUid(
-                    targetContext,
-                    testContext,
-                    DEFAULT_TARGET,
-                    DEFAULT_MARKER,
-                )
-                check(probe.vpnTransport) {
-                    "auto-select external probe did not use Android VPN transport"
-                }
-                check(probe.httpCode in 200..299) {
-                    "auto-select routed HTTP failed code=${probe.httpCode} stage=${probe.stage} " +
-                        "exceptionClass=${probe.exceptionClass} elapsedMs=${probe.elapsedMs}"
-                }
-                check(probe.markerMatch) { "auto-select routed HTTP returned an unexpected marker" }
-                Log.i(TAG, "auto-select phase=done")
-                exerciseEngineSwitching(dependencies)
-                exerciseWifiRecovery(dependencies.tunnelController(), EngineId.SINGBOX, DEFAULT_TARGET, DEFAULT_MARKER)
-                stopVpn(targetContext, dependencies.tunnelController())
+                exerciseAutoSelection(dependencies, profiles, targetContext, testContext)
             }
         } finally {
             runCatching { stopVpn(targetContext, dependencies.tunnelController()) }
@@ -199,6 +128,91 @@ class SoakTest {
         }
 
         check(successfulCycles.values.all { it == cyclesPerProtocol })
+    }
+
+    private suspend fun prepareProfiles(
+        dependencies: SoakTestEntryPoint,
+        realityOnly: Boolean,
+        realityInput: SoakProfileInput?,
+    ): List<SoakProfile> {
+        return if (realityOnly) {
+            listOf(fixtures.seedProfile(dependencies, requireNotNull(realityInput)))
+        } else {
+            val subscriptionProfiles = fixtures.loadSubscriptionProfiles(dependencies)
+            buildList {
+                add(subscriptionProfiles.getValue("vless"))
+                realityInput?.let { add(fixtures.seedProfile(dependencies, it)) }
+                add(subscriptionProfiles.getValue("vmess"))
+                add(subscriptionProfiles.getValue("trojan"))
+            }
+        }
+    }
+
+    private suspend fun assertSingboxCycleProbe(
+        targetContext: Context,
+        testContext: Context,
+        soakProfile: SoakProfile,
+    ) {
+        val probe = probeFromExternalUid(
+            targetContext,
+            testContext,
+            soakProfile.targetUrl,
+            soakProfile.expectedMarker,
+        )
+        check(probe.vpnTransport) { "external probe did not use Android VPN transport" }
+        check(probe.httpCode in 200..299) {
+            "external routed HTTP failed code=${probe.httpCode} stage=${probe.stage} " +
+                "exceptionClass=${probe.exceptionClass} sanitizedMessage=${probe.sanitizedMessage} " +
+                "elapsedMs=${probe.elapsedMs}"
+        }
+        check(probe.markerMatch) { "external routed HTTP returned an unexpected marker" }
+    }
+
+    private fun realityInput(args: android.os.Bundle, requireReality: Boolean): SoakProfileInput? =
+        if (requireReality) {
+            SoakProfileInput(
+                "vless_reality",
+                requireNotNull(args.getString("OZERO_SOAK_VLESS_REALITY")),
+                requireNotNull(args.getString("OZERO_SOAK_REALITY_TARGET")),
+                requireNotNull(args.getString("OZERO_SOAK_REALITY_MARKER")),
+            )
+        } else {
+            null
+        }
+
+    private suspend fun exerciseAutoSelection(
+        dependencies: SoakTestEntryPoint,
+        profiles: List<SoakProfile>,
+        targetContext: Context,
+        testContext: Context,
+    ) {
+        Log.i(TAG, "auto-select phase=start")
+        val expectedProfileIds = profiles.map { it.profile.id }.toSet()
+        val candidateIds = dependencies.proxyProfileDao().getAllFlow().first().map { it.id }.toSet()
+        check(candidateIds == expectedProfileIds && candidateIds.size >= 3) {
+            "Auto-select fixture contamination: expected ${expectedProfileIds.size}, got ${candidateIds.size}"
+        }
+        fixtures.selectAutoProfile(dependencies.singboxDataStore())
+        startVpn(targetContext)
+        awaitStableConnection(dependencies.tunnelController(), EngineId.SINGBOX)
+        val probe = probeFromExternalUid(
+            targetContext,
+            testContext,
+            DEFAULT_TARGET,
+            DEFAULT_MARKER,
+        )
+        check(probe.vpnTransport) {
+            "auto-select external probe did not use Android VPN transport"
+        }
+        check(probe.httpCode in 200..299) {
+            "auto-select routed HTTP failed code=${probe.httpCode} stage=${probe.stage} " +
+                "exceptionClass=${probe.exceptionClass} elapsedMs=${probe.elapsedMs}"
+        }
+        check(probe.markerMatch) { "auto-select routed HTTP returned an unexpected marker" }
+        Log.i(TAG, "auto-select phase=done")
+        exerciseEngineSwitching(dependencies)
+        exerciseWifiRecovery(dependencies.tunnelController(), EngineId.SINGBOX, DEFAULT_TARGET, DEFAULT_MARKER)
+        stopVpn(targetContext, dependencies.tunnelController())
     }
 
     @Test
@@ -347,57 +361,6 @@ class SoakTest {
         }
     }
 
-    private suspend fun loadSubscriptionProfiles(
-        dependencies: SoakTestEntryPoint,
-    ): Map<String, SoakProfile> {
-        val groupId = dependencies.subscriptionGroupDao().insert(
-            SubscriptionGroup(
-                name = "Sing-box local subscription",
-                subscriptionUrl = LOCAL_SUBSCRIPTION_URL,
-                autoUpdate = false,
-            ),
-        )
-        val group = requireNotNull(dependencies.subscriptionGroupDao().getById(groupId))
-        check(subscriptionUpdater().refresh(group).getOrThrow() == 3) {
-            "subscription must import exactly three supported profiles"
-        }
-        val refreshedGroup = requireNotNull(dependencies.subscriptionGroupDao().getById(groupId))
-        check(refreshedGroup.lastServerCount == 3) { "subscription reported an unexpected server count" }
-        val profiles = dependencies.proxyProfileDao().getByGroupId(groupId)
-        check(profiles.size == 3) { "unsupported subscription profile was persisted" }
-        return profiles.associate { profile ->
-            val protocol = when (profile.protocolType) {
-                0 -> "vless"
-                1 -> "vmess"
-                2 -> "trojan"
-                else -> error("unexpected subscription protocol ${profile.protocolType}")
-            }
-            protocol to SoakProfile(protocol, profile, DEFAULT_TARGET, DEFAULT_MARKER)
-        }
-    }
-
-    private suspend fun seedProfile(
-        dependencies: SoakTestEntryPoint,
-        input: SoakProfileInput,
-    ): SoakProfile {
-        val groupId = dependencies.subscriptionGroupDao().insert(
-            SubscriptionGroup(name = "Sing-box Reality soak", autoUpdate = false),
-        )
-        val bean = parseProfile(input.uri)
-        val profile = ProxyProfile(
-            groupId = groupId,
-            name = bean.javaClass.simpleName,
-            beanBlob = KryoSerializer.serialize(bean),
-            protocolType = protocolType(bean),
-        )
-        return SoakProfile(
-            protocol = input.protocol,
-            profile = profile.copy(id = dependencies.proxyProfileDao().insert(profile)),
-            targetUrl = input.targetUrl,
-            expectedMarker = input.expectedMarker,
-        )
-    }
-
     private suspend fun CoroutineScope.refreshSelectedSubscriptionMetadata(
         dependencies: SoakTestEntryPoint,
         selectedProfile: ProxyProfile,
@@ -408,7 +371,7 @@ class SoakTest {
             controller.state.first { it !is TunnelState.Connected }
         }
         try {
-            check(subscriptionUpdater().refresh(group).getOrThrow() == 3) {
+            check(fixtures.subscriptionUpdater().refresh(group).getOrThrow() == 3) {
                 "active subscription refresh failed"
             }
             val selected = requireNotNull(dependencies.proxyProfileDao().getById(selectedProfile.id))
@@ -422,55 +385,6 @@ class SoakTest {
             lifecycleViolation.cancel()
         }
         awaitConnected(controller)
-    }
-
-    private fun parseProfile(uri: String): AbstractBean = when {
-        uri.startsWith("vless://") -> V2RayFmt.parseVLESS(uri)
-        uri.startsWith("vmess://") -> V2RayFmt.parseVMess(uri)
-        uri.startsWith("trojan://") -> V2RayFmt.parseTrojan(uri)
-        else -> error("unsupported soak profile")
-    }
-
-    private fun protocolType(bean: AbstractBean): Int = when (bean) {
-        is VLESSBean -> 0
-        is VMessBean -> 1
-        is TrojanBean -> 2
-        else -> error("unsupported soak protocol")
-    }
-
-    private suspend fun isolateSubscriptionFixtures(context: Context, dependencies: SoakTestEntryPoint) {
-        val manager = WorkManager.getInstance(context)
-        val tag = SubscriptionUpdateWorker::class.java.name
-        // Startup seeds built-ins before enqueuing the two subscription jobs.
-        withTimeout(30_000L) {
-            manager.getWorkInfosByTagFlow(tag).first { it.size >= 2 }
-        }
-        manager.cancelAllWorkByTag(tag).result.get(10, TimeUnit.SECONDS)
-        val groupDao = dependencies.subscriptionGroupDao()
-        val groups = groupDao.getAll()
-        check(groups.all { it.isBuiltin }) { "Soak requires a clean test installation" }
-        groups.forEach { groupDao.deleteBuiltinGroupWithProfiles(it) }
-        check(dependencies.proxyProfileDao().getAllFlow().first().isEmpty()) {
-            "Unexpected profiles before controlled subscription import"
-        }
-    }
-
-    private suspend fun selectProfile(dataStore: DataStore<Preferences>, profile: ProxyProfile) {
-        dataStore.edit { prefs ->
-            prefs[SingboxProbeService.SELECTED_PROFILE_KEY] = profile.id
-            prefs[SingboxProbeService.BEAN_KEY] = profile.beanBlob
-        }
-        dataStore.data.first { it[SingboxProbeService.SELECTED_PROFILE_KEY] == profile.id }
-    }
-
-    private suspend fun selectAutoProfile(dataStore: DataStore<Preferences>) {
-        dataStore.edit { prefs ->
-            prefs[SingboxProbeService.SELECTED_PROFILE_KEY] = SingboxEngine.SELECTED_AUTO
-            prefs.remove(SingboxProbeService.BEAN_KEY)
-        }
-        dataStore.data.first {
-            it[SingboxProbeService.SELECTED_PROFILE_KEY] == SingboxEngine.SELECTED_AUTO
-        }
     }
 
     private suspend fun exerciseEngineSwitching(dependencies: SoakTestEntryPoint) {
@@ -686,38 +600,6 @@ class SoakTest {
         }
     }
 
-    private fun currentMemoryKb(): Long {
-        val info = Debug.MemoryInfo()
-        Debug.getMemoryInfo(info)
-        return info.totalPss.toLong()
-    }
-
-    private fun writeMetrics(
-        context: Context,
-        cyclesPerProtocol: Int,
-        successfulCycles: Map<String, Int>,
-        peakMemoryKb: Long,
-        durationMs: Long,
-    ) {
-        val output = requireNotNull(context.getExternalFilesDir(null)).resolve(METRICS_FILE)
-        val successfulCyclesJson = successfulCycles.entries.joinToString(
-            separator = ",",
-            prefix = "{",
-            postfix = "}",
-        ) { (name, count) -> "\"$name\": $count" }
-        output.writeText(
-            """
-            {
-              "test": "SingboxTunSoak",
-              "cycles_per_protocol": $cyclesPerProtocol,
-              "successful_cycles": $successfulCyclesJson,
-              "peak_memory_mb": ${peakMemoryKb / 1024.0},
-              "duration_ms": $durationMs
-            }
-            """.trimIndent(),
-        )
-    }
-
     private data class ExternalProbeResult(
         val httpCode: Int,
         val vpnTransport: Boolean,
@@ -728,31 +610,10 @@ class SoakTest {
         val elapsedMs: Long,
     )
 
-    private data class SoakProfile(
-        val protocol: String,
-        val profile: ProxyProfile,
-        val targetUrl: String,
-        val expectedMarker: String,
-    )
-
-    private data class SoakProfileInput(
-        val protocol: String,
-        val uri: String,
-        val targetUrl: String,
-        val expectedMarker: String,
-    )
-
-    private fun subscriptionUpdater(): RawUpdater =
-        EntryPointAccessors.fromApplication(
-            InstrumentationRegistry.getInstrumentation().targetContext.applicationContext,
-            SingboxSubscriptionEntryPoint::class.java,
-        ).rawUpdater()
-
     companion object {
         private const val DEFAULT_CYCLES_PER_PROTOCOL = 20
         private const val MAX_CYCLES_PER_PROTOCOL = 100
         private const val DEFAULT_TARGET = "http://10.0.2.2:18080/ozero-soak-marker"
-        private const val LOCAL_SUBSCRIPTION_URL = "http://10.0.2.2:18080/subscription.txt"
         private const val DEFAULT_MARKER = "ozero-singbox-routed"
         private const val START_TIMEOUT_MS = 30_000L
         private const val ENGINE_SWITCH_TIMEOUT_MS = 90_000L
@@ -764,11 +625,44 @@ class SoakTest {
         private const val STOP_TIMEOUT_MS = 10_000L
         private const val PROBE_TIMEOUT_MS = 15_000L
         private const val RUNTIME_REFRESH_OBSERVATION_MS = 2_000L
-        private const val METRICS_FILE = "soak-metrics.json"
         private const val EXTERNAL_PROBE_RESULT_ACTION = "ru.ozero.app.soak.EXTERNAL_PROBE_RESULT"
         private const val TAG = "SingboxSoak"
     }
 }
+
+private fun currentMemoryKb(): Long {
+    val info = Debug.MemoryInfo()
+    Debug.getMemoryInfo(info)
+    return info.totalPss.toLong()
+}
+
+private fun writeMetrics(
+    context: Context,
+    cyclesPerProtocol: Int,
+    successfulCycles: Map<String, Int>,
+    peakMemoryKb: Long,
+    durationMs: Long,
+) {
+    val output = requireNotNull(context.getExternalFilesDir(null)).resolve(METRICS_FILE)
+    val successfulCyclesJson = successfulCycles.entries.joinToString(
+        separator = ",",
+        prefix = "{",
+        postfix = "}",
+    ) { (name, count) -> "\"$name\": $count" }
+    output.writeText(
+        """
+        {
+          "test": "SingboxTunSoak",
+          "cycles_per_protocol": $cyclesPerProtocol,
+          "successful_cycles": $successfulCyclesJson,
+          "peak_memory_mb": ${peakMemoryKb / 1024.0},
+          "duration_ms": $durationMs
+        }
+        """.trimIndent(),
+    )
+}
+
+private const val METRICS_FILE = "soak-metrics.json"
 
 @EntryPoint
 @InstallIn(SingletonComponent::class)
