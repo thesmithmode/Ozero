@@ -386,7 +386,7 @@ ANDROID_SCREEN_IMPORTS = {
 }
 
 
-def require_android_routes(source):
+def require_android_screen_imports(source):
     imports = re.findall(r'(?m)^\s*import\s+([\w.]+)(?:\s+as\s+(\w+))?\s*$', clean(source))
     for symbol, package in ANDROID_SCREEN_IMPORTS.items():
         owners = [(path, alias) for path, alias in imports if (alias or path.rsplit('.', 1)[-1]) == symbol]
@@ -394,33 +394,49 @@ def require_android_routes(source):
             raise AssertionError(f'{symbol}: unexpected import {owners}')
     if any((alias or path.rsplit('.', 1)[-1]) == 'MainScreen' for path, alias in imports):
         raise AssertionError('MainScreen must resolve in its own package')
+
+
+def require_android_root_dispatch(source):
     root = body(source, 'RootNavigationScreens')
     if not re.fullmatch(r'\s*if\s*\(\s*!\s*renderEngineDestination\s*\(\s*destination\s*\)\s*\)\s*'
                         r'\{\s*RootNavigationGeneralScreens\s*\(\s*destination\s*,\s*viewModel\s*\)\s*}\s*', root):
         raise AssertionError('expected direct engine dispatch followed by general dispatch')
-    all_routes = []
-    for function, expected in ANDROID_ROUTES.items():
-        code = body(source, function)
-        suffix = r'return\s+true\s*' if function == 'renderEngineDestination' else ''
-        switch = re.fullmatch(r'\s*when\s*\(\s*destination\s*\.\s*screen\s*\)\s*\{(.*)}\s*' + suffix, code, re.S)
-        if not switch:
-            raise AssertionError(f'{function}: expected one screen dispatch')
-        branches = outer_code(switch.group(1))
-        branch = re.compile(r'TopScreen\s*\.\s*(\w+)\s*->\s*((?:\w+\s*\.\s*)*\w+)\s*\(\s*\)\s*;?')
-        routes = [(route, re.sub(r'\s+', '', renderer)) for route, renderer in branch.findall(branches)]
-        fallback = r'else\s*->\s*return\s+false' if function == 'renderEngineDestination' else r'else\s*->\s*error\s*\(\s*\)'
-        rest = branch.sub('', branches)
-        if len(routes) != len(expected) or dict(routes) != expected or not re.fullmatch(r'\s*' + fallback + r'\s*', rest):
-            raise AssertionError(f'{function}: unexpected Android routes {routes}')
-        all_routes.extend(route for route, _ in routes)
-        for renderer in expected.values():
-            name = renderer.rsplit('.', 1)[-1]
-            if re.search(r'\b(?:val|var|fun|class|object|typealias|as)\s+' + re.escape(name) + r'\b', clean(source)):
-                raise AssertionError(f'{function}: shadowed renderer {name}')
+
+
+def require_android_dispatcher(source, function, expected):
+    code = body(source, function)
+    suffix = r'return\s+true\s*' if function == 'renderEngineDestination' else ''
+    switch = re.fullmatch(r'\s*when\s*\(\s*destination\s*\.\s*screen\s*\)\s*\{(.*)}\s*' + suffix, code, re.S)
+    if not switch:
+        raise AssertionError(f'{function}: expected one screen dispatch')
+    branches = outer_code(switch.group(1))
+    branch = re.compile(r'TopScreen\s*\.\s*(\w+)\s*->\s*((?:\w+\s*\.\s*)*\w+)\s*\(\s*\)\s*;?')
+    routes = [(route, re.sub(r'\s+', '', renderer)) for route, renderer in branch.findall(branches)]
+    fallback = r'else\s*->\s*return\s+false' if function == 'renderEngineDestination' else r'else\s*->\s*error\s*\(\s*\)'
+    rest = branch.sub('', branches)
+    if len(routes) != len(expected) or dict(routes) != expected or not re.fullmatch(r'\s*' + fallback + r'\s*', rest):
+        raise AssertionError(f'{function}: unexpected Android routes {routes}')
+    for renderer in expected.values():
+        name = renderer.rsplit('.', 1)[-1]
+        if re.search(r'\b(?:val|var|fun|class|object|typealias|as)\s+' + re.escape(name) + r'\b', clean(source)):
+            raise AssertionError(f'{function}: shadowed renderer {name}')
+    return [route for route, _ in routes]
+
+
+def require_android_route_inventory(all_routes):
     enum = clean(read(ANDROID + 'TopScreen.kt'))
     enum_body = re.search(r'enum\s+class\s+TopScreen\s*\{([^}]*)}', enum).group(1)
     if len(all_routes) != len(set(all_routes)) or set(all_routes) != set(re.findall(r'\b[A-Za-z][A-Za-z0-9]*\b', enum_body)):
         raise AssertionError('Android dispatchers must cover TopScreen exactly once')
+
+
+def require_android_routes(source):
+    require_android_screen_imports(source)
+    require_android_root_dispatch(source)
+    all_routes = []
+    for function, expected in ANDROID_ROUTES.items():
+        all_routes.extend(require_android_dispatcher(source, function, expected))
+    require_android_route_inventory(all_routes)
 
 
 DESKTOP_SETTINGS_ROUTES = {
