@@ -11,10 +11,12 @@ import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.MAX_SINGBOX_CHAIN_PROFILES
 import ru.ozero.singboxconfig.ConfigBuilder
 import ru.ozero.singboxconfig.EnterpriseVpnConfig
+import ru.ozero.singboxfmt.AbstractBean
 import ru.ozero.singboxfmt.EnterpriseVpnBean
 import ru.ozero.singboxfmt.LocalProxyBean
 import ru.ozero.singboxfmt.PortableProfileJson
 import ru.ozero.singboxfmt.StandardV2RayBean
+import ru.ozero.singboxfmt.VLESSBean
 
 internal class AndroidSingboxBackup private constructor(
     val groups: List<DesktopSubscriptionGroup>,
@@ -70,7 +72,8 @@ internal class AndroidSingboxBackup private constructor(
             val picked = selected?.takeIf { it != -1L }?.let {
                 requireNotNull(idMap[it]) { "Missing Android Sing-box selected profile" }
             }
-            val active = standalone ?: picked?.let { SingboxDesktopProfile.parse(it.profileJson) }
+            val active = standalone ?: picked?.takeIf { it.importedXhttpJson == null }
+                ?.let { SingboxDesktopProfile.parse(it.profileJson) }
             val selectionId = if (selected == -1L) {
                 SINGBOX_AUTOMATIC_SELECTION_ID
             } else {
@@ -192,15 +195,17 @@ internal class AndroidSingboxBackup private constructor(
             groupId: String,
             ids: MutableMap<Long, DesktopSubscriptionProfile>,
         ): DesktopSubscriptionProfile {
-            val profile = decodeProfile(row.getJSONObject("profile"))
+            val bean = PortableProfileJson.decode(row.getJSONObject("profile"))
             val name = row.getString("name")
             require(name.isNotBlank() && name.length <= DesktopSubscriptionStore.MAX_PROFILE_NAME_LENGTH)
             require(name.none(Char::isISOControl))
-            return DesktopSubscriptionProfile(
-                DesktopSubscriptionStore.profileId(groupId, profile.sourceJson),
-                name,
-                profile.sourceJson,
-            ).also { ids[oldId] = it }
+            val profile = if (bean is VLESSBean && bean.type in setOf("xhttp", "splithttp")) {
+                DesktopSubscriptionProfile.importedXhttp(groupId, name, bean)
+            } else {
+                val source = decodeProfile(bean).sourceJson
+                DesktopSubscriptionProfile(DesktopSubscriptionStore.profileId(groupId, source), name, source)
+            }
+            return profile.also { ids[oldId] = it }
         }
 
         private fun oldChainIds(array: JSONArray): List<Long> {
@@ -212,8 +217,9 @@ internal class AndroidSingboxBackup private constructor(
             return chain
         }
 
-        private fun decodeProfile(json: JSONObject): SingboxDesktopProfile {
-            val bean = PortableProfileJson.decode(json)
+        private fun decodeProfile(json: JSONObject): SingboxDesktopProfile = decodeProfile(PortableProfileJson.decode(json))
+
+        private fun decodeProfile(bean: AbstractBean): SingboxDesktopProfile {
             when (bean) {
                 is LocalProxyBean -> return SingboxDesktopProfile.parse(bean.toJson())
                 is EnterpriseVpnBean -> return SingboxDesktopProfile.parse(EnterpriseVpnConfig.profile(bean))
