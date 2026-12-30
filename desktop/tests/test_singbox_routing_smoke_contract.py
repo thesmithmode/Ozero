@@ -81,13 +81,39 @@ class SingboxRoutingSmokeContractTest(unittest.TestCase):
     def test_opened_adapter_is_held_through_process_and_address_cleanup(self):
         setup = FUNCTIONS["open_windows_tun_adapter"]
         main = FUNCTIONS["main"]
+        cleanup = FUNCTIONS["cleanup_routing_smoke"]
+        interface_cleanup = FUNCTIONS["cleanup_routing_interface"]
         self.assertIn("WintunOpenAdapter(INTERFACE)", setup)
         self.assertIn("WintunGetAdapterLUID", setup)
         self.assertIn("ConvertInterfaceLuidToIndex", setup)
         self.assertIn("return api, adapter_handle, index.value", setup)
-        self.assertLess(main.index("stop_process(process)"), main.index("api.WintunCloseAdapter(handle)"))
-        self.assertLess(main.index("remove_owned_windows_addresses(owned_addresses)"), main.index("api.WintunCloseAdapter(handle)"))
-        self.assertLess(main.index("api.WintunCloseAdapter(handle)"), main.index("remove_interface()"))
+        self.assertIn("cleanup_routing_smoke(process, owned_routes, owned_addresses, wintun_owner, interface_may_exist, log_file)", main)
+        self.assertLess(cleanup.index("stop_process(process)"), cleanup.index("cleanup_routing_interface("))
+        self.assertLess(interface_cleanup.index("remove_owned_windows_addresses(owned_addresses)"), interface_cleanup.index("api.WintunCloseAdapter(handle)"))
+        self.assertLess(interface_cleanup.index("api.WintunCloseAdapter(handle)"), interface_cleanup.index("remove_interface()"))
+
+    def test_cleanup_continues_after_process_stop_failure(self):
+        smoke = self.windows_smoke("")
+        events = []
+
+        def stop(_process):
+            events.append("stop")
+            raise RuntimeError("stop failed")
+
+        smoke.stop_process = stop
+        smoke.remove_route = lambda _routes: events.append("route")
+        smoke.remove_owned_windows_addresses = lambda _addresses: events.append("address")
+        smoke.remove_interface = lambda: events.append("interface")
+        smoke.assert_interface_unused = lambda: events.append("interface checked")
+        smoke.assert_route_unused = lambda: events.append("route checked")
+        api = SimpleNamespace(WintunCloseAdapter=lambda _handle: events.append("adapter"))
+        log = SimpleNamespace(close=lambda: events.append("log"))
+        with self.assertRaisesRegex(RuntimeError, "stop failed"):
+            smoke.cleanup_routing_smoke(object(), [1], [1], (api, object(), 1), True, log)
+        self.assertEqual(
+            ["stop", "route", "address", "adapter", "interface", "interface checked", "route checked", "log"],
+            events,
+        )
 
     def test_windows_tun_address_is_bound_to_the_exact_adapter_before_routes(self):
         ensure_address = FUNCTIONS["ensure_windows_tun_address"]
@@ -116,13 +142,16 @@ class SingboxRoutingSmokeContractTest(unittest.TestCase):
 
     def test_owned_address_is_removed_before_the_temporary_pnp_adapter(self):
         main = FUNCTIONS["main"]
+        cleanup = FUNCTIONS["cleanup_routing_smoke"]
+        interface_cleanup = FUNCTIONS["cleanup_routing_interface"]
 
         self.assertIn("install_route(owned_routes, owned_addresses, wintun_owner[2]", main)
         self.assertLess(
-            main.index("remove_owned_windows_addresses(owned_addresses)"),
-            main.index("remove_interface()"),
+            interface_cleanup.index("remove_owned_windows_addresses(owned_addresses)"),
+            interface_cleanup.index("remove_interface()"),
         )
-        self.assertIn("remove_route(owned_routes)", main)
+        self.assertIn("remove_route(owned_routes)", cleanup)
+        self.assertLess(cleanup.index("remove_route(owned_routes)"), cleanup.index("cleanup_routing_interface("))
 
     def test_windows_tun_is_created_once_by_singbox_and_pinned_before_routes(self):
         main = FUNCTIONS["main"]
@@ -162,12 +191,14 @@ class SingboxRoutingSmokeContractTest(unittest.TestCase):
 
     def test_fakeip_probe_hijacks_sniffed_dns_and_port_53(self):
         main = FUNCTIONS["main"]
+        config = FUNCTIONS["build_routing_config"]
 
+        self.assertIn("build_routing_config(curl, path_curl, auth_outbound, markers)", main)
         self.assertIn('{"protocol": ["dns"], "action": "hijack-dns"}', SMOKE_SOURCE)
         self.assertIn('{"port": [53], "action": "hijack-dns"}', SMOKE_SOURCE)
         self.assertLess(
-            main.index('{"action": "sniff", "sniffer": ["http", "quic", "dns"]}'),
-            main.index('{"protocol": ["dns"], "action": "hijack-dns"}'),
+            config.index('{"action": "sniff", "sniffer": ["http", "quic", "dns"]}'),
+            config.index('{"protocol": ["dns"], "action": "hijack-dns"}'),
         )
 
 

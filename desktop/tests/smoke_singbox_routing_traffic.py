@@ -59,6 +59,24 @@ class MarkerHandler(socketserver.BaseRequestHandler):
     def handle(self):
         client = self.request
         client.settimeout(8)
+        if not self.negotiate(client) or not self.connect(client):
+            return
+        request = bytearray()
+        while b"\r\n\r\n" not in request:
+            chunk = client.recv(4096)
+            if not chunk or len(request) + len(chunk) > 16384:
+                return
+            request.extend(chunk)
+        body = self.server.marker
+        self.server.traffic_received.set()
+        client.sendall(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: "
+            + str(len(body)).encode("ascii")
+            + b"\r\n\r\n"
+            + body
+        )
+
+    def negotiate(self, client):
         version, method_count = read_exact(client, 2)
         if version != 5:
             return
@@ -76,6 +94,9 @@ class MarkerHandler(socketserver.BaseRequestHandler):
                 client.sendall(b"\x01\x01")
                 return
             client.sendall(b"\x01\x00")
+        return True
+
+    def connect(self, client):
         version, command, reserved, address_type = read_exact(client, 4)
         if version != 5 or command != 1 or reserved != 0:
             return
@@ -89,20 +110,7 @@ class MarkerHandler(socketserver.BaseRequestHandler):
             return
         read_exact(client, 2)
         client.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00")
-        request = bytearray()
-        while b"\r\n\r\n" not in request:
-            chunk = client.recv(4096)
-            if not chunk or len(request) + len(chunk) > 16384:
-                return
-            request.extend(chunk)
-        body = self.server.marker
-        self.server.traffic_received.set()
-        client.sendall(
-            b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: "
-            + str(len(body)).encode("ascii")
-            + b"\r\n\r\n"
-            + body
-        )
+        return True
 
 
 def run(command, *, check=True):
@@ -201,6 +209,10 @@ def ensure_windows_tun_address(owned_addresses, expected_index=0):
         """,
         check=False,
     )
+    validate_windows_tun_address_result(result, owned_addresses, expected_index)
+
+
+def validate_windows_tun_address_result(result, owned_addresses, expected_index):
     # Register cleanup even if the post-create query failed. Never echo the PowerShell script or raw output.
     created = re.findall(r"(?m)^TUN_OWNED\|([1-9][0-9]{0,9})\r?$", result.stdout)
     if len(created) == 1:
@@ -208,21 +220,29 @@ def ensure_windows_tun_address(owned_addresses, expected_index=0):
         if entry not in owned_addresses:
             owned_addresses.append(entry)
     if result.returncode:
-        failure = re.search(
-            r"(?m)^TUN_FAILURE\|(adapter|ipv4-ready|inspect|create|verify|address-conflict)\|"
-            r"([0-9]{1,3})\|(-?[0-9]{1,10})\|([0-9]{1,10})\r?$",
-            result.stdout,
-        )
-        if failure:
-            stage, category, hresult, win32 = failure.groups()
-            detail = f"stage={stage} category={category} hresult={hresult} win32={win32}"
-        else:
-            detail = "stage=powershell"
-            for code in ("ParserError", "ParameterBindingException", "CommandNotFoundException", "UnauthorizedAccess"):
-                if code in result.stderr:
-                    detail += f" category={code}"
-                    break
-        raise RuntimeError(f"Windows smoke TUN IPv4 failed exit={result.returncode} {detail}")
+        raise_windows_tun_failure(result)
+    validate_windows_tun_ownership(result, created, owned_addresses, expected_index)
+
+
+def raise_windows_tun_failure(result):
+    failure = re.search(
+        r"(?m)^TUN_FAILURE\|(adapter|ipv4-ready|inspect|create|verify|address-conflict)\|"
+        r"([0-9]{1,3})\|(-?[0-9]{1,10})\|([0-9]{1,10})\r?$",
+        result.stdout,
+    )
+    if failure:
+        stage, category, hresult, win32 = failure.groups()
+        detail = f"stage={stage} category={category} hresult={hresult} win32={win32}"
+    else:
+        detail = "stage=powershell"
+        for code in ("ParserError", "ParameterBindingException", "CommandNotFoundException", "UnauthorizedAccess"):
+            if code in result.stderr:
+                detail += f" category={code}"
+                break
+    raise RuntimeError(f"Windows smoke TUN IPv4 failed exit={result.returncode} {detail}")
+
+
+def validate_windows_tun_ownership(result, created, owned_addresses, expected_index):
     result_lines = [line.strip() for line in result.stdout.splitlines() if line.strip().startswith("TUN_ADDRESS|")]
     if len(result_lines) != 1:
         raise RuntimeError("Windows did not confirm the smoke IPv4 address on its exact TUN adapter")
@@ -545,6 +565,196 @@ def stop_process(process):
         process.wait(timeout=5)
 
 
+def build_routing_config(curl, path_curl, auth_outbound, markers):
+    policy_rules = [
+        {
+            "priority": 30,
+            "match": {"process_name": [os.path.basename(curl)]},
+            "action": "engine",
+        },
+        {
+            "priority": 30,
+            "match": {"process_path": [path_curl]},
+            "action": "engine",
+        },
+        {"priority": 20, "match": {"domain": [DOMAIN]}, "action": "direct"},
+        {"priority": 20, "match": {"ip_cidr": [f"{DESTINATION}/32"]}, "action": "direct"},
+        {"priority": 10, "match": {"ip_cidr": [f"{DESTINATION}/32"]}, "action": "block"},
+    ]
+    policy_rules.sort(key=lambda rule: -rule["priority"])
+    config = {
+        "log": {"level": "debug"},
+        "inbounds": [{
+            "type": "tun",
+            "tag": "test-tun",
+            "interface_name": INTERFACE,
+            "address": ["172.19.0.1/30"],
+            "mtu": 1500,
+            "auto_route": False,
+            "dns_mode": "hijack",
+            "stack": "system",
+        }],
+        "outbounds": [
+            {**auth_outbound, "tag": "engine", "server_port": markers["process"].server_address[1]},
+            {"type": "socks", "tag": "direct", "server": "127.0.0.1", "server_port": markers["domain"].server_address[1]},
+            {"type": "block", "tag": "block"},
+        ],
+        "route": {
+            # Mirror Ozero's production policy TUN config so sing-box
+            # initializes the same interface/process discovery path.
+            "auto_detect_interface": True,
+            "find_process": True,
+            "rules": [
+                {"action": "sniff", "sniffer": ["http", "quic", "dns"]},
+                {"protocol": ["dns"], "action": "hijack-dns"},
+                {"port": [53], "action": "hijack-dns"},
+                *[
+                    {**rule["match"], "action": "route", "outbound": rule["action"]}
+                    for rule in policy_rules[:2]
+                ],
+                {"ip_cidr": [FAKEIP_RANGE], "action": "resolve", "server": "hosts"},
+                *[
+                    {**rule["match"], "action": "route", "outbound": rule["action"]}
+                    for rule in policy_rules[2:]
+                ],
+            ],
+            "final": "block",
+        },
+        "dns": {
+            "servers": [
+                {"type": "fakeip", "tag": "fakeip", "inet4_range": FAKEIP_RANGE},
+                {"type": "hosts", "tag": "hosts", "predefined": {DOMAIN: DESTINATION}},
+            ],
+            "rules": [{"domain": [DOMAIN], "action": "route", "server": "fakeip"}],
+            "final": "hosts",
+        },
+    }
+    return config
+
+
+def validate_routing_config(config):
+    route = config["route"]
+    if route.get("find_process") is not True:
+        raise RuntimeError("The smoke must enable sing-box process metadata lookup")
+    if route.get("final") != "block":
+        raise RuntimeError("The synthetic priority fixture must fail closed with final block")
+    validate_process_rules(route)
+    validate_direct_rules(route)
+
+
+def validate_process_rules(route):
+    process_name_rule = next((index for index, rule in enumerate(route["rules"]) if "process_name" in rule), None)
+    process_path_rule = next((index for index, rule in enumerate(route["rules"]) if "process_path" in rule), None)
+    domain_rule = next((index for index, rule in enumerate(route["rules"]) if rule.get("domain") == [DOMAIN]), None)
+    if process_name_rule is None or process_path_rule is None or domain_rule is None:
+        raise RuntimeError("The smoke must include both process-name and process-path routes")
+    if process_name_rule >= domain_rule or process_path_rule >= domain_rule:
+        raise RuntimeError("Higher-priority process routes must precede the same-domain direct route")
+    if route["rules"][process_name_rule].get("outbound") != "engine" or \
+            route["rules"][process_path_rule].get("outbound") != "engine":
+        raise RuntimeError("Both process selectors must independently route through the engine outbound")
+
+
+def validate_direct_rules(route):
+    or_rules = [
+        rule for rule in route["rules"]
+        if rule.get("outbound") == "direct" and ("domain" in rule or "ip_cidr" in rule)
+    ]
+    if len(or_rules) != 2 or route["rules"].index(or_rules[0]) + 1 != route["rules"].index(or_rules[1]):
+        raise RuntimeError("The OR group selectors must remain adjacent and share one action")
+
+
+def verify_routing_traffic(process, curl, path_curl, markers):
+    process_name_response = request_with_curl(curl, DESTINATION_PORT)
+    process_path_response = request_with_curl(path_curl, DESTINATION_PORT)
+    process_failures = []
+    if not process_name_response.endswith(MARKERS["process"]):
+        process_failures.append(f"process_name received {process_name_response[-256:]!r}")
+    if not process_path_response.endswith(MARKERS["process"]):
+        process_failures.append(f"process_path received {process_path_response[-256:]!r}")
+    if process_failures:
+        raise RuntimeError("Expected process routing marker; " + "; ".join(process_failures))
+    if not markers["process"].traffic_received.is_set():
+        raise RuntimeError("The authenticated SOCKS outbound did not receive traffic")
+    assert_dns_target_uses_smoke_tun()
+    try:
+        fakeip_response = request_with_fakeip(DESTINATION_PORT, DOMAIN)
+    except TimeoutError as failure:
+        raise RuntimeError("The smoke FakeIP DNS probe timed out") from failure
+    assert_marker(fakeip_response, "domain")
+    raw_ip_response = request_to_address(DESTINATION, DESTINATION_PORT, DESTINATION)
+    assert_marker(raw_ip_response, "domain", "overlapping first-match OR group")
+    assert_blocked(process, UNMATCHED_DESTINATION)
+
+
+def report_routing_failure(failure, log_file):
+    print_recent_singbox_log(log_file)
+    log_tail = recent_singbox_log(log_file, 2048).replace("\r", " ").replace("\n", " | ")
+    detail = f"{type(failure).__name__}: {failure}; sing-box={log_tail}"[:4096]
+    detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::error title=Sing-box routing smoke::{detail}")
+
+
+def cleanup_routing_smoke(process, owned_routes, owned_addresses, wintun_owner, interface_may_exist, log_file):
+    try:
+        stop_process(process)
+    finally:
+        try:
+            if owned_routes:
+                remove_route(owned_routes)
+        finally:
+            try:
+                cleanup_routing_interface(owned_addresses, wintun_owner, interface_may_exist)
+            finally:
+                try:
+                    assert_route_unused()
+                finally:
+                    log_file.close()
+
+
+def cleanup_routing_interface(owned_addresses, wintun_owner, interface_may_exist):
+    try:
+        if owned_addresses:
+            remove_owned_windows_addresses(owned_addresses)
+    finally:
+        if wintun_owner is not None:
+            api, handle, _ = wintun_owner
+            api.WintunCloseAdapter(handle)
+        if interface_may_exist:
+            remove_interface()
+        assert_interface_unused()
+
+
+def start_marker_servers():
+    # This fixture is checked against DesktopRoutingProxyTarget in the JVM tests.
+    auth_outbound = json.loads(AUTH_OUTBOUND_FIXTURE.read_text(encoding="utf-8"))
+    credentials = tuple(auth_outbound[key].encode("utf-8") for key in ("username", "password"))
+    if auth_outbound["server"] != "127.0.0.1" or auth_outbound["version"] != "5" or not all(
+        1 <= len(value) <= 255 for value in credentials
+    ):
+        raise RuntimeError("Invalid authenticated SOCKS smoke fixture")
+    markers = {
+        name: MarkerServer(("127.0.0.1", 0), marker, credentials if name == "process" else None)
+        for name, marker in MARKERS.items()
+    }
+    for server in markers.values():
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    return markers, auth_outbound
+
+
+def prepare_linux_tun():
+    # Ozero's helper owns and configures the Linux TUN before
+    # sing-box starts. Recreate that startup order so its
+    # process searcher sees the TUN address during discovery.
+    run(["ip", "tuntap", "add", "dev", INTERFACE, "mode", "tun"])
+    run([
+        "ip", "address", "add",
+        f"{TUN_IPV4_ADDRESS}/{TUN_IPV4_PREFIX_LENGTH}",
+        "dev", INTERFACE,
+    ])
+    run(["ip", "link", "set", "dev", INTERFACE, "up"])
+
+
 def main():
     global INTERFACE
     parser = argparse.ArgumentParser()
@@ -567,19 +777,7 @@ def main():
     if not curl:
         raise SystemExit("curl is required for process-aware routing verification")
     curl = os.path.realpath(curl)
-    # This fixture is checked against DesktopRoutingProxyTarget in the JVM tests.
-    auth_outbound = json.loads(AUTH_OUTBOUND_FIXTURE.read_text(encoding="utf-8"))
-    credentials = tuple(auth_outbound[key].encode("utf-8") for key in ("username", "password"))
-    if auth_outbound["server"] != "127.0.0.1" or auth_outbound["version"] != "5" or not all(
-        1 <= len(value) <= 255 for value in credentials
-    ):
-        raise RuntimeError("Invalid authenticated SOCKS smoke fixture")
-    markers = {
-        name: MarkerServer(("127.0.0.1", 0), marker, credentials if name == "process" else None)
-        for name, marker in MARKERS.items()
-    }
-    for server in markers.values():
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+    markers, auth_outbound = start_marker_servers()
 
     process = None
     try:
@@ -590,90 +788,8 @@ def main():
             path_curl_name = "ozero-path-curl.exe" if os.name == "nt" else "ozero-path-curl"
             path_curl = os.path.realpath(os.path.join(directory, path_curl_name))
             shutil.copy2(curl, path_curl)
-            policy_rules = [
-                {
-                    "priority": 30,
-                    "match": {"process_name": [os.path.basename(curl)]},
-                    "action": "engine",
-                },
-                {
-                    "priority": 30,
-                    "match": {"process_path": [path_curl]},
-                    "action": "engine",
-                },
-                {"priority": 20, "match": {"domain": [DOMAIN]}, "action": "direct"},
-                {"priority": 20, "match": {"ip_cidr": [f"{DESTINATION}/32"]}, "action": "direct"},
-                {"priority": 10, "match": {"ip_cidr": [f"{DESTINATION}/32"]}, "action": "block"},
-            ]
-            policy_rules.sort(key=lambda rule: -rule["priority"])
-            config = {
-                "log": {"level": "debug"},
-                "inbounds": [{
-                    "type": "tun",
-                    "tag": "test-tun",
-                    "interface_name": INTERFACE,
-                    "address": ["172.19.0.1/30"],
-                    "mtu": 1500,
-                    "auto_route": False,
-                    "dns_mode": "hijack",
-                    "stack": "system",
-                }],
-                "outbounds": [
-                    {**auth_outbound, "tag": "engine", "server_port": markers["process"].server_address[1]},
-                    {"type": "socks", "tag": "direct", "server": "127.0.0.1", "server_port": markers["domain"].server_address[1]},
-                    {"type": "block", "tag": "block"},
-                ],
-                "route": {
-                    # Mirror Ozero's production policy TUN config so sing-box
-                    # initializes the same interface/process discovery path.
-                    "auto_detect_interface": True,
-                    "find_process": True,
-                    "rules": [
-                        {"action": "sniff", "sniffer": ["http", "quic", "dns"]},
-                        {"protocol": ["dns"], "action": "hijack-dns"},
-                        {"port": [53], "action": "hijack-dns"},
-                        *[
-                            {**rule["match"], "action": "route", "outbound": rule["action"]}
-                            for rule in policy_rules[:2]
-                        ],
-                        {"ip_cidr": [FAKEIP_RANGE], "action": "resolve", "server": "hosts"},
-                        *[
-                            {**rule["match"], "action": "route", "outbound": rule["action"]}
-                            for rule in policy_rules[2:]
-                        ],
-                    ],
-                    "final": "block",
-                },
-                "dns": {
-                    "servers": [
-                        {"type": "fakeip", "tag": "fakeip", "inet4_range": FAKEIP_RANGE},
-                        {"type": "hosts", "tag": "hosts", "predefined": {DOMAIN: DESTINATION}},
-                    ],
-                    "rules": [{"domain": [DOMAIN], "action": "route", "server": "fakeip"}],
-                    "final": "hosts",
-                },
-            }
-            route = config["route"]
-            if route.get("find_process") is not True:
-                raise RuntimeError("The smoke must enable sing-box process metadata lookup")
-            if route.get("final") != "block":
-                raise RuntimeError("The synthetic priority fixture must fail closed with final block")
-            process_name_rule = next((index for index, rule in enumerate(route["rules"]) if "process_name" in rule), None)
-            process_path_rule = next((index for index, rule in enumerate(route["rules"]) if "process_path" in rule), None)
-            domain_rule = next((index for index, rule in enumerate(route["rules"]) if rule.get("domain") == [DOMAIN]), None)
-            if process_name_rule is None or process_path_rule is None or domain_rule is None:
-                raise RuntimeError("The smoke must include both process-name and process-path routes")
-            if process_name_rule >= domain_rule or process_path_rule >= domain_rule:
-                raise RuntimeError("Higher-priority process routes must precede the same-domain direct route")
-            if route["rules"][process_name_rule].get("outbound") != "engine" or \
-                    route["rules"][process_path_rule].get("outbound") != "engine":
-                raise RuntimeError("Both process selectors must independently route through the engine outbound")
-            or_rules = [
-                rule for rule in route["rules"]
-                if rule.get("outbound") == "direct" and ("domain" in rule or "ip_cidr" in rule)
-            ]
-            if len(or_rules) != 2 or route["rules"].index(or_rules[0]) + 1 != route["rules"].index(or_rules[1]):
-                raise RuntimeError("The OR group selectors must remain adjacent and share one action")
+            config = build_routing_config(curl, path_curl, auth_outbound, markers)
+            validate_routing_config(config)
             with open(config_path, "w", encoding="utf-8") as output:
                 json.dump(config, output)
             owned_routes = []
@@ -686,16 +802,7 @@ def main():
                 run([singbox, "check", "-c", config_path])
                 interface_may_exist = True
                 if os.name != "nt":
-                    # Ozero's helper owns and configures the Linux TUN before
-                    # sing-box starts. Recreate that startup order so its
-                    # process searcher sees the TUN address during discovery.
-                    run(["ip", "tuntap", "add", "dev", INTERFACE, "mode", "tun"])
-                    run([
-                        "ip", "address", "add",
-                        f"{TUN_IPV4_ADDRESS}/{TUN_IPV4_PREFIX_LENGTH}",
-                        "dev", INTERFACE,
-                    ])
-                    run(["ip", "link", "set", "dev", INTERFACE, "up"])
+                    prepare_linux_tun()
                 # Keep the diagnostic reader independent of the process output cursor.
                 with open(log_path, "ab") as writer:
                     process = subprocess.Popen(
@@ -710,57 +817,12 @@ def main():
                     wintun_owner = open_windows_tun_adapter(args.wintun)
                 install_route(owned_routes, owned_addresses, wintun_owner[2] if wintun_owner else None)
 
-                process_name_response = request_with_curl(curl, DESTINATION_PORT)
-                process_path_response = request_with_curl(path_curl, DESTINATION_PORT)
-                process_failures = []
-                if not process_name_response.endswith(MARKERS["process"]):
-                    process_failures.append(f"process_name received {process_name_response[-256:]!r}")
-                if not process_path_response.endswith(MARKERS["process"]):
-                    process_failures.append(f"process_path received {process_path_response[-256:]!r}")
-                if process_failures:
-                    raise RuntimeError("Expected process routing marker; " + "; ".join(process_failures))
-                if not markers["process"].traffic_received.is_set():
-                    raise RuntimeError("The authenticated SOCKS outbound did not receive traffic")
-                assert_dns_target_uses_smoke_tun()
-                try:
-                    fakeip_response = request_with_fakeip(DESTINATION_PORT, DOMAIN)
-                except TimeoutError as failure:
-                    raise RuntimeError("The smoke FakeIP DNS probe timed out") from failure
-                assert_marker(fakeip_response, "domain")
-                raw_ip_response = request_to_address(DESTINATION, DESTINATION_PORT, DESTINATION)
-                assert_marker(raw_ip_response, "domain", "overlapping first-match OR group")
-                assert_blocked(process, UNMATCHED_DESTINATION)
+                verify_routing_traffic(process, curl, path_curl, markers)
             except Exception as failure:
-                print_recent_singbox_log(log_file)
-                log_tail = recent_singbox_log(log_file, 2048).replace("\r", " ").replace("\n", " | ")
-                detail = f"{type(failure).__name__}: {failure}; sing-box={log_tail}"[:4096]
-                detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-                print(f"::error title=Sing-box routing smoke::{detail}")
+                report_routing_failure(failure, log_file)
                 raise
             finally:
-                try:
-                    stop_process(process)
-                finally:
-                    try:
-                        if owned_routes:
-                            remove_route(owned_routes)
-                    finally:
-                        try:
-                            try:
-                                if owned_addresses:
-                                    remove_owned_windows_addresses(owned_addresses)
-                            finally:
-                                if wintun_owner is not None:
-                                    api, handle, _ = wintun_owner
-                                    api.WintunCloseAdapter(handle)
-                                if interface_may_exist:
-                                    remove_interface()
-                                assert_interface_unused()
-                        finally:
-                            try:
-                                assert_route_unused()
-                            finally:
-                                log_file.close()
+                cleanup_routing_smoke(process, owned_routes, owned_addresses, wintun_owner, interface_may_exist, log_file)
     finally:
         for server in markers.values():
             server.shutdown()

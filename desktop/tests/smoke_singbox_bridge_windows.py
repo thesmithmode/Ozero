@@ -144,29 +144,35 @@ class WintunPeer:
                     continue
                 if result != WAIT_OBJECT_0:
                     raise ctypes.WinError(ctypes.get_last_error(), "Wintun peer wait failed")
-                while True:
-                    size = ctypes.c_uint32()
-                    packet = self.api.WintunReceivePacket(self.session, ctypes.byref(size))
-                    if not packet:
-                        code = ctypes.get_last_error()
-                        if code == ERROR_NO_MORE_ITEMS:
-                            break
-                        raise ctypes.WinError(code, "WintunReceivePacket failed")
-                    try:
-                        data = ctypes.string_at(packet, size.value)
-                    finally:
-                        self.api.WintunReleaseReceivePacket(self.session, packet)
-                    reply = udp_reply(data)
-                    if reply:
-                        self.received.set()
-                        outgoing = self.api.WintunAllocateSendPacket(self.session, len(reply))
-                        if not outgoing:
-                            raise ctypes.WinError(ctypes.get_last_error(), "WintunAllocateSendPacket failed")
-                        ctypes.memmove(outgoing, reply, len(reply))
-                        self.api.WintunSendPacket(self.session, outgoing)
+                self._drain_packets()
         except BaseException as error:
             self.failure = error
             self.stop_event.set()
+
+    def _drain_packets(self):
+        while True:
+            size = ctypes.c_uint32()
+            packet = self.api.WintunReceivePacket(self.session, ctypes.byref(size))
+            if not packet:
+                code = ctypes.get_last_error()
+                if code == ERROR_NO_MORE_ITEMS:
+                    break
+                raise ctypes.WinError(code, "WintunReceivePacket failed")
+            try:
+                data = ctypes.string_at(packet, size.value)
+            finally:
+                self.api.WintunReleaseReceivePacket(self.session, packet)
+            reply = udp_reply(data)
+            if reply:
+                self._send_reply(reply)
+
+    def _send_reply(self, reply):
+        self.received.set()
+        outgoing = self.api.WintunAllocateSendPacket(self.session, len(reply))
+        if not outgoing:
+            raise ctypes.WinError(ctypes.get_last_error(), "WintunAllocateSendPacket failed")
+        ctypes.memmove(outgoing, reply, len(reply))
+        self.api.WintunSendPacket(self.session, outgoing)
 
     def close(self):
         self.stop_event.set()
@@ -297,6 +303,10 @@ def verify_dns_route(name, address):
         "$routes[0].InterfaceIndex -ne $adapter.ifIndex -or $routes[0].NextHop -ne '0.0.0.0') { exit 2 }; exit 0"
     )
     result = powershell(script, check=False)
+    validate_dns_route_result(result)
+
+
+def validate_dns_route_result(result):
     try:
         state = json.loads(result.stdout)
     except (TypeError, ValueError):
@@ -464,6 +474,38 @@ def fake_ip(process):
     raise RuntimeError("sing-box returned an address outside the configured FakeIP range")
 
 
+def verify_bridge_traffic(singbox, peer):
+    target = fake_ip(singbox)
+    if singbox.poll() is not None:
+        raise RuntimeError("sing-box exited before the UDP peer request")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+        client.settimeout(8)
+        client.sendto(REQUEST, (target, PORT))
+        response, _ = client.recvfrom(2048)
+    if response != RESPONSE:
+        raise RuntimeError(f"Unexpected response returned through Bridge: {response!r}")
+    if not peer.received.wait(3):
+        if peer.failure:
+            raise RuntimeError(f"The isolated Wintun peer failed: {peer.failure}")
+        raise RuntimeError("The isolated peer did not receive the Bridge UDP packet")
+    if peer.failure:
+        raise RuntimeError(f"The isolated Wintun peer failed: {peer.failure}")
+
+
+def report_bridge_failure(failure, log_file):
+    if log_file:
+        log_file.flush()
+        log_file.seek(0, os.SEEK_END)
+        size = log_file.tell()
+        log_file.seek(max(0, size - 2048))
+        log_tail = log_file.read(2048).decode("utf-8", errors="replace")
+    else:
+        log_tail = ""
+    detail = f"{type(failure).__name__}: {failure}; sing-box={log_tail}"[:4096]
+    detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::error title=Windows Bridge traffic smoke::{detail}")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--singbox", required=True)
@@ -507,33 +549,9 @@ def main():
             configure_route(tun_name, f"{DNS_IPV4}/32")
             verify_dns_route(tun_name, DNS_IPV4)
 
-            target = fake_ip(singbox)
-            if singbox.poll() is not None:
-                raise RuntimeError("sing-box exited before the UDP peer request")
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
-                client.settimeout(8)
-                client.sendto(REQUEST, (target, PORT))
-                response, _ = client.recvfrom(2048)
-            if response != RESPONSE:
-                raise RuntimeError(f"Unexpected response returned through Bridge: {response!r}")
-            if not peer.received.wait(3):
-                if peer.failure:
-                    raise RuntimeError(f"The isolated Wintun peer failed: {peer.failure}")
-                raise RuntimeError("The isolated peer did not receive the Bridge UDP packet")
-            if peer.failure:
-                raise RuntimeError(f"The isolated Wintun peer failed: {peer.failure}")
+            verify_bridge_traffic(singbox, peer)
     except Exception as failure:
-        if log_file:
-            log_file.flush()
-            log_file.seek(0, os.SEEK_END)
-            size = log_file.tell()
-            log_file.seek(max(0, size - 2048))
-            log_tail = log_file.read(2048).decode("utf-8", errors="replace")
-        else:
-            log_tail = ""
-        detail = f"{type(failure).__name__}: {failure}; sing-box={log_tail}"[:4096]
-        detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-        print(f"::error title=Windows Bridge traffic smoke::{detail}")
+        report_bridge_failure(failure, log_file)
         raise
     finally:
         remove_network_state(tun_name, peer_name)
