@@ -5,6 +5,7 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
@@ -34,6 +35,11 @@ internal class DesktopWindowIconEvidenceTest {
             matches = module["ozero_icon_matches"](frames)
             print(json.dumps({
                 "sizes": [item[0] for item in matches],
+                "reference_sizes": [
+                    width for width, height, pixels in frames
+                    if width == height and width in module["OZERO_ICON_SHA256"]
+                    and module["ozero_icon_hash"](pixels) == module["OZERO_ICON_SHA256"][width]
+                ],
                 "diagnostics": module["ozero_icon_diagnostic_lines"](frames),
                 "hashes": module["ozero_icon_hash_lines"](frames),
                 "lower_levels": [
@@ -57,6 +63,8 @@ internal class DesktopWindowIconEvidenceTest {
             val result = JSONObject(process.inputStream.bufferedReader().use { it.readText() })
             val sizes = result.getJSONArray("sizes")
             val widths = (0 until sizes.length()).map(sizes::getInt).toSet()
+            val references = result.getJSONArray("reference_sizes")
+            val referenceWidths = (0 until references.length()).map(references::getInt).toSet()
             val diagnostics = result.getJSONArray("diagnostics")
             val details = (0 until diagnostics.length()).joinToString("\n") { diagnostics.getString(it) }
             val hashes = result.getJSONArray("hashes")
@@ -73,6 +81,8 @@ internal class DesktopWindowIconEvidenceTest {
                 widths.size >= 2 && widths.any { it >= 64 },
                 "Actual artwork did not match:\n$details\n$brightness\n$fingerprints",
             )
+            assertEquals(setOf(24, 32, 48, 64, 96, 128), referenceWidths, fingerprints)
+            assertTrue(widths.containsAll(referenceWidths), "Reference artwork did not match:\n$details")
         } finally {
             if (process.isAlive) process.destroyForcibly()
         }

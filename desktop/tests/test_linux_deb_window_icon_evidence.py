@@ -30,6 +30,11 @@ def record(size, pixels):
     return [size, size, *pixels]
 
 
+def grey_reflection(size):
+    return [0xffaaaaaa if pixel == 0xffffffff and index // size >= size * 68 // 100 else pixel
+            for index, pixel in enumerate(artwork(size))]
+
+
 class InstalledWindowIconEvidenceTest(unittest.TestCase):
     def test_artwork_fingerprint_covers_every_argb_pixel(self):
         pixels = artwork(24)
@@ -55,6 +60,37 @@ class InstalledWindowIconEvidenceTest(unittest.TestCase):
             no_reflection[y * 64:(y + 1) * 64] = [0xff102539] * 64
         self.assertIsNone(icon["ozero_icon_metrics"](wrong, 64, 64))
         self.assertIsNone(icon["ozero_icon_metrics"](no_reflection, 64, 64))
+
+    def test_grey_reflection_and_damaged_reference_are_not_evidence(self):
+        pixels = grey_reflection(64)
+        self.assertIsNone(icon["ozero_icon_metrics"](pixels, 64, 64))
+        self.assertEqual([], icon["ozero_icon_matches"]([(64, 64, pixels[:-1])]))
+        self.assertEqual([], icon["ozero_icon_matches"]([(64, 63, pixels)]))
+        pixels[-1] ^= 1
+        self.assertEqual([], icon["ozero_icon_matches"]([(64, 64, pixels)]))
+
+    def test_exact_reference_checks_every_pixel_and_dimensions(self):
+        pixels = grey_reflection(64)
+        digest = hashlib.sha256(b''.join(pixel.to_bytes(4, 'big') for pixel in pixels)).hexdigest()
+        references = icon["ozero_icon_matches"].__globals__["OZERO_ICON_SHA256"]
+        with patch.dict(references, {64: digest}):
+            self.assertEqual(1, len(icon["ozero_icon_matches"]([(64, 64, pixels)])))
+            self.assertTrue(icon["ozero_icon_diagnostic_lines"]([(64, 64, pixels)])[0].endswith("reason=ok"))
+            for index in (0, len(pixels) // 2, len(pixels) - 1):
+                changed = pixels.copy()
+                changed[index] ^= 1
+                self.assertEqual([], icon["ozero_icon_matches"]([(64, 64, changed)]))
+            self.assertEqual([], icon["ozero_icon_matches"]([(64, 64, pixels[:-1])]))
+            self.assertEqual([], icon["ozero_icon_matches"]([(64, 63, pixels)]))
+
+    def test_reference_hash_does_not_override_other_criteria(self):
+        pixels = [0xff102539] * (64 * 64)
+        digest = hashlib.sha256(b''.join(pixel.to_bytes(4, 'big') for pixel in pixels)).hexdigest()
+        references = icon["ozero_icon_matches"].__globals__["OZERO_ICON_SHA256"]
+        with patch.dict(references, {64: digest}):
+            self.assertEqual([], icon["ozero_icon_matches"]([(64, 64, pixels)]))
+            self.assertTrue(icon["ozero_icon_diagnostic_lines"]([(64, 64, pixels)])[0]
+                            .endswith("reason=white,left,right,lower"))
 
     def test_ewmh_requires_a_redirect_owner_and_matching_wm_anchor(self):
         atoms = {"_NET_SUPPORTING_WM_CHECK": 1, "_NET_WM_ICON": 2, "_NET_SUPPORTED": 3, "WM_S0": 4}

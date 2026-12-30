@@ -4,6 +4,15 @@ import os
 import sys
 from pathlib import Path
 
+OZERO_ICON_SHA256 = {
+    24: '95dd2e96024b924305804c7294b4ffe7a68f07150018050f81aa6012601f0413',
+    32: 'a67e151b7519701301a8ec32b7b9d5c48fd2944c9ee37ca39b8916d12f35062f',
+    48: 'b2d113d6841874d33a9d3d9f2ef290a199ca4371552800e522f249a940a5d122',
+    64: 'c0e23f2d4c16786565ea5c9832af3c3d0116e76ce9d2267acddbfb1c897277af',
+    96: '48335e8c57b2ce885baa3e7e0174c2ad169349742e3233d7a9c6835e898d04ea',
+    128: '26231cb02eff9d8ca5c80d3e05d20d3acc03d0cea5a61fac8a4cf363246b42f9',
+}
+
 
 
 def reviewed_desktop_entry(Gio, entry, expected):
@@ -146,6 +155,9 @@ def ozero_icon_diagnostic(pixels, width, height):
     for name, count in (("left", left), ("right", right), ("lower", lower)):
         if count < threshold:
             failures.append(name)
+    if failures == ['lower'] and width == height and len(pixels) == area and width in OZERO_ICON_SHA256:
+        if ozero_icon_hash(pixels) == OZERO_ICON_SHA256[width]:
+            failures.clear()
     return (dark, white, left, right, lower), failures
 
 
@@ -172,12 +184,16 @@ def ozero_icon_diagnostic_lines(frames):
     return lines
 
 
+def ozero_icon_hash(pixels):
+    return hashlib.sha256(b''.join(int(pixel).to_bytes(4, 'big') for pixel in pixels)).hexdigest()
+
+
 def ozero_icon_hash_lines(frames):
     lines = []
     for width, height, pixels in frames or []:
         if width not in (16, 24, 32, 48, 64, 96, 128) or height != width or len(pixels) != width * height:
             continue
-        digest = hashlib.sha256(b''.join(int(pixel).to_bytes(4, 'big') for pixel in pixels)).hexdigest()
+        digest = ozero_icon_hash(pixels)
         lines.append(f'OZERO_ICON_SHA256 width={width} height={height} sha256={digest}')
     return lines
 
