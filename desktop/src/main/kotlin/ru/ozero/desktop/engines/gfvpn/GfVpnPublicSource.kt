@@ -1,5 +1,7 @@
 package ru.ozero.desktop.engines.gfvpn
 
+import ru.ozero.enginescore.settings.CyberportalCatalog
+
 /**
  * Public v2ray-compatible list documented by its publisher:
  * https://github.com/Pawdroid/Free-servers#readme
@@ -8,8 +10,8 @@ package ru.ozero.desktop.engines.gfvpn
 internal object GfVpnPublicSource {
     const val URL = "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub"
     const val CACHE_SOURCE = GfVpnV2Catalog.SUBSCRIPTION + URL
-    const val CYBERPORTAL_ORIGIN = "https://warp-gen.cyb-portal.org"
-    const val CYBERPORTAL_CATALOG_URL = "$CYBERPORTAL_ORIGIN/api/subscriptions"
+    const val CYBERPORTAL_ORIGIN = CyberportalCatalog.ORIGIN
+    const val CYBERPORTAL_CATALOG_URL = CyberportalCatalog.CATALOG_URL
     private val CYBERPORTAL_PACK_PATH = Regex("/CP-[0-9]{3}")
 
     private fun matchesPublicUri(value: String, hostname: String, path: (String?) -> Boolean): Boolean = runCatching {

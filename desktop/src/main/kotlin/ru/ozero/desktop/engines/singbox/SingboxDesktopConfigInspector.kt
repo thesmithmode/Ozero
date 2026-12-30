@@ -3,6 +3,7 @@ package ru.ozero.desktop.engines.singbox
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import ru.ozero.enginescore.PortableNetwork
 import java.net.IDN
 import java.util.ArrayDeque
 import java.util.LinkedHashSet
@@ -239,13 +240,7 @@ object SingboxDesktopConfigInspector {
         return parseIpv4(value)?.joinToString(".")
     }
 
-    internal fun parseIpv4(value: String): List<Int>? {
-        if (value.count { it == '.' } != 3) return null
-        return value.split('.').map { octet ->
-            if (!IPV4_OCTET.matches(octet)) return null
-            octet.toInt().takeIf { it <= 255 } ?: return null
-        }
-    }
+    internal fun parseIpv4(value: String): List<Int>? = PortableNetwork.parseIpv4(value)
 
     private fun parseIpv6(value: String): List<Int>? {
         if (!isValidIpv6Syntax(value)) return null
@@ -296,6 +291,5 @@ object SingboxDesktopConfigInspector {
         return groups
     }
 
-    private val IPV4_OCTET = Regex("0|[1-9][0-9]{0,2}")
     private val LOOPBACK_IPV6_GROUPS = listOf(0, 0, 0, 0, 0, 0, 0, 1)
 }

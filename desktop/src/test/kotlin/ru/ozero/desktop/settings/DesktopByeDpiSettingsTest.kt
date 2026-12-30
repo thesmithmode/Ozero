@@ -18,6 +18,20 @@ class DesktopByeDpiSettingsTest {
     lateinit var directory: Path
 
     @Test
+    fun `stored settings retain legacy empty strategies and normalize hosts`() {
+        val path = directory.resolve("legacy.json")
+        val store = DesktopByeDpiSettingsStore(path)
+        val legacy = JSONObject().put("version", 2).put("args", "-s2")
+            .put("hostsMode", "DISABLED").put("hosts", JSONArray().put(" example.com ").put("example.com"))
+            .put("savedStrategies", JSONArray())
+        Files.writeString(path, legacy.toString())
+        val loaded = store.load()
+        assertEquals(listOf("example.com"), loaded.hosts)
+        assertEquals(emptyList<DesktopSavedByeDpiStrategy>(), loaded.savedStrategies)
+        assertEquals(legacy.toString(), Files.readString(path))
+    }
+
+    @Test
     fun `policy DNS chooses the primary IPv4 and Auto inherits the routing preference`() {
         val store = DesktopByeDpiSettingsStore(directory.resolve("dns.json"))
         val settings = DesktopByeDpiSettings(dnsServers = listOf("45.90.28.168", "45.90.30.168"))

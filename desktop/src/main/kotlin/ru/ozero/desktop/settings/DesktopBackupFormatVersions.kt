@@ -1,11 +1,13 @@
 package ru.ozero.desktop.settings
 
-internal const val BYEDPI_FORMAT_VERSION = 6
-internal const val STANDALONE_TRANSPORT_VERSION = 11
-internal const val ROUTING_VERSION = 12
-internal const val SAVED_BYEDPI_VERSION = 15
-internal const val WARP_METADATA_VERSION = 16
-internal const val BYEDPI_UI_VERSION = 17
-internal const val WARP_TRANSPORT_CHOICE_VERSION = 18
-internal const val BYEDPI_DNS_VERSION = 21
-internal const val SINGBOX_POLICY_VERSION = 22
+import ru.ozero.enginescore.DesktopBackupVersions
+
+internal const val BYEDPI_FORMAT_VERSION = DesktopBackupVersions.BYEDPI_FORMAT_VERSION
+internal const val STANDALONE_TRANSPORT_VERSION = DesktopBackupVersions.STANDALONE_TRANSPORT_VERSION
+internal const val ROUTING_VERSION = DesktopBackupVersions.ROUTING_VERSION
+internal const val SAVED_BYEDPI_VERSION = DesktopBackupVersions.SAVED_BYEDPI_VERSION
+internal const val WARP_METADATA_VERSION = DesktopBackupVersions.WARP_METADATA_VERSION
+internal const val BYEDPI_UI_VERSION = DesktopBackupVersions.BYEDPI_UI_VERSION
+internal const val WARP_TRANSPORT_CHOICE_VERSION = DesktopBackupVersions.WARP_TRANSPORT_CHOICE_VERSION
+internal const val BYEDPI_DNS_VERSION = DesktopBackupVersions.BYEDPI_DNS_VERSION
+internal const val SINGBOX_POLICY_VERSION = DesktopBackupVersions.SINGBOX_POLICY_VERSION

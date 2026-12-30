@@ -138,9 +138,13 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
             "../engines-core/src/main/java/ru/ozero/enginescore/settings/ByeDpiUiSettings.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/settings/GfVpnOptions.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/settings/GfVpnServerCatalog.kt",
+            "../engines-core/src/main/java/ru/ozero/enginescore/settings/CyberportalCatalog.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/EngineConfig.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/ByeDpiPortableArguments.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/ByeDpiSavedStrategies.kt",
+            "../engines-core/src/main/java/ru/ozero/enginescore/DesktopByeDpiSection.kt",
+            "../engines-core/src/main/java/ru/ozero/enginescore/DesktopBackupVersions.kt",
+            "../engines-core/src/main/java/ru/ozero/enginescore/PortableNetwork.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/EngineId.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/EngineAttemptHistory.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/RouteLogs.kt",
@@ -171,6 +175,7 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileTestKotlin"
             "../engines-core/src/test/java/ru/ozero/enginescore/ByeDpiPortableArgumentsBoundaryTest.kt",
             "../engines-core/src/test/java/ru/ozero/enginescore/ByeDpiPortableArgumentsMatrixTest.kt",
             "../engines-core/src/test/java/ru/ozero/enginescore/ByeDpiPortableArgumentsValueShapeTest.kt",
+            "../engines-core/src/test/java/ru/ozero/enginescore/DesktopByeDpiSectionTest.kt",
         ),
     )
 }

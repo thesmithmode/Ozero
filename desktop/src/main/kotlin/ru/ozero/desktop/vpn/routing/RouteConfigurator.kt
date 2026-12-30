@@ -1,6 +1,7 @@
 package ru.ozero.desktop.vpn.routing
 
 import ru.ozero.desktop.engines.warp.isScopedWarpTargetAddress
+import ru.ozero.enginescore.PortableNetwork
 
 /** Versioned, validated route input shared by the Linux helper and Windows backend. */
 data class RoutePlan(
@@ -138,7 +139,7 @@ data class RoutePlan(
     companion object {
         const val CURRENT_VERSION = 1
         const val MAX_PLAN_ENTRIES = 256
-        const val MAX_DNS_SERVERS = 8
+        const val MAX_DNS_SERVERS = PortableNetwork.MAX_DNS_SERVERS
         const val MARKED_PROXY_FWMARK = 438
         const val FPTN_WINDOWS_INTERFACE = "ozero-fptn"
         const val SINGBOX_LINUX_INTERFACE = "ozero-sbox"

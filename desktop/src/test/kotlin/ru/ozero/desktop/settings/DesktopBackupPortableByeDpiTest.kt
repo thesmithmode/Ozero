@@ -12,9 +12,41 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.engines.singbox.SingboxDesktopConfigInspector
+import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.enginescore.DesktopBackupVersions
+import ru.ozero.enginescore.DesktopByeDpiSection
 import ru.ozero.enginescore.settings.ByeDpiUiSettings
 
 internal class DesktopBackupPortableByeDpiTest {
+    @Test
+    fun `archive versions retain their published values`() {
+        assertEquals(listOf(6, 11, 12, 15, 16, 17, 18, 21, 22), listOf(
+            BYEDPI_FORMAT_VERSION, STANDALONE_TRANSPORT_VERSION, ROUTING_VERSION, SAVED_BYEDPI_VERSION,
+            WARP_METADATA_VERSION, BYEDPI_UI_VERSION, WARP_TRANSPORT_CHOICE_VERSION, BYEDPI_DNS_VERSION,
+            SINGBOX_POLICY_VERSION,
+        ))
+        assertEquals(BYEDPI_DNS_VERSION, DesktopBackupVersions.BYEDPI_DNS_VERSION)
+    }
+
+    @Test
+    fun `dns parsers retain strict ipv4 rules and shared limit`() {
+        val cases = mapOf(
+            "0.255.10.3" to listOf(0, 255, 10, 3),
+            "01.2.3.4" to null,
+            "256.0.0.1" to null,
+            "1.2.3" to null,
+            "1.2.3.4.5" to null,
+            "+1.2.3.4" to null,
+        )
+        cases.forEach { (value, expected) ->
+            assertEquals(expected, DesktopByeDpiSection.parseIpv4(value))
+            assertEquals(expected, SingboxDesktopConfigInspector.parseIpv4(value))
+        }
+        assertEquals(8, DesktopByeDpiSection.MAX_DNS_SERVERS)
+        assertEquals(8, RoutePlan.MAX_DNS_SERVERS)
+    }
+
     @TempDir
     lateinit var directory: Path
 
@@ -86,5 +118,17 @@ internal class DesktopBackupPortableByeDpiTest {
         for (source in malformed) {
             assertThrows(IOException::class.java) { DesktopBackupArchive.decrypt(archive(source), password, core) }
         }
+    }
+
+    @Test
+    fun `archive decoder rejects incomplete and coerced ui values`() {
+        val valid = document()
+        assertEquals(ByeDpiUiSettings.DEFAULT, DesktopBackupByeDpiDecoder.decodeSection(valid, 17).settings.uiSettings)
+        val malformed = listOf(
+            document().apply { getJSONObject("byeDpiSettings").getJSONObject("uiSettings").remove("maxConnections") },
+            document().apply { getJSONObject("byeDpiSettings").getJSONObject("uiSettings").put("maxConnections", "512") },
+            document().apply { getJSONObject("byeDpiSettings").getJSONObject("uiSettings").put("noDomain", "false") },
+        )
+        malformed.forEach { assertThrows(IOException::class.java) { DesktopBackupByeDpiDecoder.decodeSection(it, 17) } }
     }
 }

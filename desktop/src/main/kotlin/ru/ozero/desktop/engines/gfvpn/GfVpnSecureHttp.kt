@@ -15,6 +15,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Dns
 import okhttp3.HttpUrl
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -28,6 +29,7 @@ internal class GfVpnSecureHttp(
     timeout: Duration,
     private val maxBytes: Int,
     private val socketFactory: SocketFactory? = null,
+    private val interceptor: Interceptor? = null,
     private val dnsFactory: (Boolean, UpstreamDnsCancellation) -> Dns = { ipv6Enabled, cancellation ->
         val secure = DnsOverHttpsUpstreamResolver(ipv4Only = !ipv6Enabled).asOkHttpDns(ipv6Enabled, cancellation)
         gfVpnBootstrapDns(secure)
@@ -52,6 +54,7 @@ internal class GfVpnSecureHttp(
             if (socketFactory != null) {
                 this.socketFactory(socketFactory)
             }
+            if (interceptor != null) addInterceptor(interceptor)
         }
         .build()
 
@@ -85,7 +88,7 @@ internal class GfVpnSecureHttp(
                 val nextUrl = redirectUrl(target, response, redirects)
                 val next = GfVpnSources.requireHttpUri(nextUrl.toString())
                 if (publicSource) {
-                    checkPublicRedirect(next)
+                    checkPublicRedirect(target, next)
                     requireSamePublicHost(request.url.host, next.host)
                 }
                 if (
@@ -117,8 +120,8 @@ internal class GfVpnSecureHttp(
 
     private fun emptyResponse(): Nothing = throw IOException("Пустой ответ источника")
 
-    private fun checkPublicRedirect(next: URI) {
-        if (!publicSourceRedirectAllowed(next)) {
+    private fun checkPublicRedirect(current: URI, next: URI) {
+        if (!publicSourceRedirectAllowed(current, next)) {
             throw IOException("Небезопасное перенаправление публичного источника")
         }
     }
@@ -245,6 +248,10 @@ internal fun gfVpnBootstrapDns(secure: Dns): Dns = object : Dns {
 
 /** The built-in public source may not redirect to an internal network or a different origin. */
 internal fun publicSourceRedirectAllowed(uri: URI): Boolean = GfVpnPublicSource.isPublicHttpUrl(uri.toString())
+
+internal fun publicSourceRedirectAllowed(current: URI, next: URI): Boolean =
+    publicSourceRedirectAllowed(current) && publicSourceRedirectAllowed(next) &&
+        current.host.equals(next.host, ignoreCase = true) && current.rawPath == next.rawPath
 
 internal fun publicSourceDns(delegate: Dns): Dns = object : Dns {
     override fun lookup(hostname: String): List<InetAddress> {
