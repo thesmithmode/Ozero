@@ -229,52 +229,9 @@ private fun RootNavigationTestScreen(
         Text(screen.name, modifier = Modifier.testTag(routeTag(screen)))
         Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
             when (screen) {
-                TopScreen.Main -> {
-                    Button(onClick = destination.onBack, modifier = Modifier.testTag("main_back")) {
-                        Text("Back")
-                    }
-                    Button(
-                        onClick = destination.onConnectClick,
-                        modifier = Modifier.testTag("main_connect"),
-                    ) {
-                        Text("Connect")
-                    }
-                    Button(
-                        onClick = { destination.open(TopScreen.Settings) },
-                        modifier = Modifier.testTag(destinationActionTag(TopScreen.Settings)),
-                    ) {
-                        Text("Settings")
-                    }
-                    Button(
-                        onClick = { destination.open(TopScreen.SplitTunnel) },
-                        modifier = Modifier.testTag(destinationActionTag(TopScreen.SplitTunnel)),
-                    ) {
-                        Text("Split tunnel")
-                    }
-                    Button(
-                        onClick = { destination.onOpenEngineParams(null) },
-                        modifier = Modifier.testTag(engineRouteTag(null)),
-                    ) {
-                        Text("Auto mode")
-                    }
-                    EngineId.entries.forEach { engineId ->
-                        Button(
-                            onClick = { destination.onOpenEngineParams(engineId) },
-                            modifier = Modifier.testTag(engineRouteTag(engineId)),
-                        ) {
-                            Text(engineId.name)
-                        }
-                    }
-                }
+                TopScreen.Main -> RootNavigationMainActions(destination)
                 TopScreen.Settings -> {
-                    destination.destinations.keys.forEach { target ->
-                        Button(
-                            onClick = { destination.open(target) },
-                            modifier = Modifier.testTag(destinationActionTag(target)),
-                        ) {
-                            Text(target.name)
-                        }
-                    }
+                    RootNavigationDestinationActions(destination)
                     Button(
                         onClick = { settingsStateSaved = true },
                         modifier = Modifier.testTag("settings_toggle_saved_state"),
@@ -286,19 +243,63 @@ private fun RootNavigationTestScreen(
                     }
                 }
                 else -> {
-                    destination.destinations.keys.forEach { target ->
-                        Button(
-                            onClick = { destination.open(target) },
-                            modifier = Modifier.testTag(destinationActionTag(target)),
-                        ) {
-                            Text(target.name)
-                        }
-                    }
+                    RootNavigationDestinationActions(destination)
                     Button(onClick = destination.onBack, modifier = Modifier.testTag("destination_back")) {
                         Text("Back")
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RootNavigationMainActions(destination: RootNavigationDestination) {
+    Button(onClick = destination.onBack, modifier = Modifier.testTag("main_back")) {
+        Text("Back")
+    }
+    Button(
+        onClick = destination.onConnectClick,
+        modifier = Modifier.testTag("main_connect"),
+    ) {
+        Text("Connect")
+    }
+    Button(
+        onClick = { destination.open(TopScreen.Settings) },
+        modifier = Modifier.testTag(destinationActionTag(TopScreen.Settings)),
+    ) {
+        Text("Settings")
+    }
+    Button(
+        onClick = { destination.open(TopScreen.SplitTunnel) },
+        modifier = Modifier.testTag(destinationActionTag(TopScreen.SplitTunnel)),
+    ) {
+        Text("Split tunnel")
+    }
+    Button(
+        onClick = { destination.onOpenEngineParams(null) },
+        modifier = Modifier.testTag(engineRouteTag(null)),
+    ) {
+        Text("Auto mode")
+    }
+    EngineId.entries.forEach { engineId ->
+        Button(
+            onClick = { destination.onOpenEngineParams(engineId) },
+            modifier = Modifier.testTag(engineRouteTag(engineId)),
+        ) {
+            Text(engineId.name)
+        }
+    }
+}
+
+@Composable
+private fun RootNavigationDestinationActions(destination: RootNavigationDestination) {
+    destination.destinations.keys.forEach { target ->
+        Button(
+            onClick = { destination.open(target) },
+            modifier = Modifier.testTag(destinationActionTag(target)),
+        ) {
+            Text(target.name)
         }
     }
 }

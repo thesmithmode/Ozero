@@ -14,6 +14,7 @@ import java.io.InputStream
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -201,27 +202,7 @@ class BackupViewModelReceiptTest {
             vm.beginImport(context(), uri)
             advanceUntilIdle()
             val thirdId = checkNotNull(vm.preview.value).id
-            assertTrue(vm.durableBlocked.value)
-            vm.confirmPreview(thirdId, categories)
-            runCurrent()
-            assertEquals(thirdId, vm.preview.value?.id)
-            coVerify(exactly = 0) { manager.import(third, categories) }
-
-            vm.dismissReceipt(firstReceipt.id)
-            val secondReceipt = checkNotNull(vm.receipt.value)
-            assertIs<BackupUiState.ImportSuccess>(secondReceipt.state)
-            vm.dismissReceipt(firstReceipt.id)
-            assertEquals(secondReceipt, vm.receipt.value)
-            assertEquals(thirdId, vm.preview.value?.id)
-            vm.confirmPreview(thirdId, categories)
-            advanceUntilIdle()
-            coVerify(exactly = 1) { manager.import(third, categories) }
-            vm.dismissReceipt(secondReceipt.id)
-            assertIs<BackupUiState.ImportSuccess>(vm.uiState.value)
-            val thirdReceipt = checkNotNull(vm.receipt.value)
-            vm.dismissReceipt(thirdReceipt.id)
-            assertEquals(null, vm.receipt.value)
-            assertIs<BackupUiState.Idle>(vm.uiState.value)
+            assertThirdPreviewWaitsForReceiptAcknowledgement(vm, thirdId, third, categories, firstReceipt.id)
         } finally {
             release.complete(Unit)
             advanceUntilIdle()
@@ -336,6 +317,36 @@ class BackupViewModelReceiptTest {
         vm.confirmImport(BackupCategory.ALL)
         assertIs<BackupUiState.Idle>(vm.uiState.value)
         coVerify(exactly = 0) { manager.import(any(), any()) }
+    }
+
+    private fun TestScope.assertThirdPreviewWaitsForReceiptAcknowledgement(
+        vm: BackupViewModel,
+        thirdId: Long,
+        third: AppBackupData,
+        categories: Set<BackupCategory>,
+        firstReceiptId: Long,
+    ) {
+        assertTrue(vm.durableBlocked.value)
+        vm.confirmPreview(thirdId, categories)
+        runCurrent()
+        assertEquals(thirdId, vm.preview.value?.id)
+        coVerify(exactly = 0) { manager.import(third, categories) }
+
+        vm.dismissReceipt(firstReceiptId)
+        val secondReceipt = checkNotNull(vm.receipt.value)
+        assertIs<BackupUiState.ImportSuccess>(secondReceipt.state)
+        vm.dismissReceipt(firstReceiptId)
+        assertEquals(secondReceipt, vm.receipt.value)
+        assertEquals(thirdId, vm.preview.value?.id)
+        vm.confirmPreview(thirdId, categories)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { manager.import(third, categories) }
+        vm.dismissReceipt(secondReceipt.id)
+        assertIs<BackupUiState.ImportSuccess>(vm.uiState.value)
+        val thirdReceipt = checkNotNull(vm.receipt.value)
+        vm.dismissReceipt(thirdReceipt.id)
+        assertEquals(null, vm.receipt.value)
+        assertIs<BackupUiState.Idle>(vm.uiState.value)
     }
 
     private fun contextWithOutput(output: java.io.OutputStream): Context {

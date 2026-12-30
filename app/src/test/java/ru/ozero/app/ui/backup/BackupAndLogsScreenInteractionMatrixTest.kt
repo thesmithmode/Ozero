@@ -87,16 +87,7 @@ class BackupAndLogsScreenInteractionMatrixTest {
         composeRule.onNodeWithTag(BackupTestTags.CATEGORY_CANCEL).performClick()
         composeRule.onAllNodesWithText(context.getString(R.string.backup_select_export_title)).assertCountEquals(0)
 
-        // A request can become unavailable after a button was rendered. Neither
-        // action may launch a document picker without admission from the model.
-        every { viewModel.requestImportDocument() } returns null
-        every { viewModel.requestExportDocument() } returns null
-        composeRule.onNodeWithText(context.getString(R.string.backup_import_button)).performClick()
-        verify(exactly = 1) { viewModel.requestImportDocument() }
-        composeRule.onNodeWithText(context.getString(R.string.backup_export_button)).performClick()
-        composeRule.onNodeWithTag(BackupTestTags.CATEGORY_CONFIRM).performClick()
-        verify(exactly = 1) { viewModel.requestExportDocument() }
-        composeRule.onAllNodesWithText(context.getString(R.string.backup_select_export_title)).assertCountEquals(0)
+        assertDocumentAdmissionIsRequired(context, viewModel)
 
         composeRule.runOnIdle {
             importOnly = true
@@ -131,6 +122,28 @@ class BackupAndLogsScreenInteractionMatrixTest {
         composeRule.onAllNodesWithText(context.getString(R.string.backup_export_button)).assertCountEquals(0)
         composeRule.onAllNodesWithText(context.getString(R.string.backup_import_button)).assertCountEquals(0)
 
+        assertPendingImportRequiresReceiptCapacity(viewModel, uiState, preview, durableBlocked)
+    }
+
+    private fun assertDocumentAdmissionIsRequired(context: Context, viewModel: BackupViewModel) {
+        // A request can become unavailable after a button was rendered. Neither
+        // action may launch a document picker without admission from the model.
+        every { viewModel.requestImportDocument() } returns null
+        every { viewModel.requestExportDocument() } returns null
+        composeRule.onNodeWithText(context.getString(R.string.backup_import_button)).performClick()
+        verify(exactly = 1) { viewModel.requestImportDocument() }
+        composeRule.onNodeWithText(context.getString(R.string.backup_export_button)).performClick()
+        composeRule.onNodeWithTag(BackupTestTags.CATEGORY_CONFIRM).performClick()
+        verify(exactly = 1) { viewModel.requestExportDocument() }
+        composeRule.onAllNodesWithText(context.getString(R.string.backup_select_export_title)).assertCountEquals(0)
+    }
+
+    private fun assertPendingImportRequiresReceiptCapacity(
+        viewModel: BackupViewModel,
+        uiState: MutableStateFlow<BackupUiState>,
+        preview: MutableStateFlow<BackupPreview?>,
+        durableBlocked: MutableStateFlow<Boolean>,
+    ) {
         val available = setOf(BackupCategory.GENERAL_SETTINGS)
         val previewId = 42L
         composeRule.runOnIdle {
