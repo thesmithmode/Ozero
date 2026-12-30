@@ -3,6 +3,8 @@ package ru.ozero.app.ui.settings.engines.singbox
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.ComposeTestRule
@@ -15,6 +17,7 @@ import ru.ozero.app.ui.saveComparisonScreenshot
 internal fun saveSingboxStateScreenshot(rule: ComposeTestRule, node: SemanticsNodeInteraction, name: String) {
     node.assertIsDisplayed()
     val semantics = node.fetchSemanticsNode()
+    if (name == "import-menu") reportImportMenuBounds(semantics)
     val view = (semantics.root as ViewRootForTest).view
     val bounds = semantics.boundsInRoot
     val left = bounds.left.roundToInt()
@@ -28,4 +31,16 @@ internal fun saveSingboxStateScreenshot(rule: ComposeTestRule, node: SemanticsNo
     rule.runOnIdle {
         saveComparisonScreenshot(view, roundedBounds, "singbox-windows/$name-${width}x$height.png")
     }
+}
+
+private fun reportImportMenuBounds(root: SemanticsNode) {
+    fun descendants(node: SemanticsNode): Sequence<SemanticsNode> =
+        sequenceOf(node) + node.children.asSequence().flatMap { descendants(it) }
+    val widest = descendants(root)
+        .filter { it.config.contains(SemanticsProperties.Text) }
+        .maxByOrNull { it.boundsInRoot.width }
+    System.err.println(
+        "import-menu geometry: root=${root.boundsInRoot}, children=" +
+            "${root.children.map { it.boundsInRoot }}, widest-text-node=${widest?.boundsInRoot}",
+    )
 }
