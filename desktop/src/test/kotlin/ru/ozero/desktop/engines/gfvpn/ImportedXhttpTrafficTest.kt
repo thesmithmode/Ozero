@@ -123,6 +123,7 @@ class ImportedXhttpTrafficTest {
             "parsed=$profileCount/$sourceCount accepted=$accepted/$sourceCount " +
             "transferred=$transferred/$sourceCount"
         reporter.publishEntry(group, result)
+        println("XHTTP_GROUP $group $result")
         assertEquals(sourceCount, accepted, result)
         assertEquals(sourceCount, transferred, result)
     }

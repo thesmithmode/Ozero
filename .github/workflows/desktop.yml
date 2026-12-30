@@ -368,6 +368,11 @@ jobs:
                   root = ET.parse(report).getroot()
               except (ET.ParseError, OSError):
                   continue
+              if report == Path("desktop/build/test-results/test/TEST-ru.ozero.desktop.engines.gfvpn.ImportedXhttpTrafficTest.xml"):
+                  for output in root.iter("system-out"):
+                      for line in (output.text or "").splitlines():
+                          if re.fullmatch(r"XHTTP_GROUP (?:auto|stream-one) lines=[0-9]+ profiles=[0-9]+ endpoints=1 parsed=[0-9]+/[0-9]+ accepted=[0-9]+/[0-9]+ transferred=[0-9]+/[0-9]+", line):
+                              print(line)
               if report.name == "TEST-ru.ozero.desktop.settings.ServersComparisonScreenshotTest.xml":
                   for output in root.iter("system-out"):
                       for line in (output.text or "").splitlines():

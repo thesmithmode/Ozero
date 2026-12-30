@@ -20,6 +20,24 @@ watchdog_spec.loader.exec_module(watchdog)
 
 
 class LinuxThreadDiagnosticsTest(unittest.TestCase):
+    def test_xhttp_summary_prints_only_exact_counts_from_its_report(self):
+        workflow = (SCRIPT.parents[1] / 'workflows/desktop.yml').read_text()
+        step = workflow.split('- name: Summarize desktop Kotlin test and coverage results', 1)[1]
+        script = step.split("          python3 - <<'PY'\n", 1)[1].split('\n          PY', 1)[0]
+        script = '\n'.join(line.removeprefix('          ') for line in script.splitlines())
+        valid = 'XHTTP_GROUP auto lines=1 profiles=1 endpoints=1 parsed=1/1 accepted=1/1 transferred=1/1'
+        second = valid.replace('auto', 'stream-one')
+        with tempfile.TemporaryDirectory() as tmp:
+            reports = Path(tmp) / 'desktop/build/test-results/test'
+            reports.mkdir(parents=True)
+            body = '\n'.join((valid, second, valid + ' secret', valid.replace('auto', 'other'),
+                              valid.replace('lines=1', 'lines=1secret')))
+            xml = f'<testsuite><system-out>{body}</system-out></testsuite>'
+            (reports / 'TEST-ru.ozero.desktop.engines.gfvpn.ImportedXhttpTrafficTest.xml').write_text(xml)
+            (reports / 'TEST-other.xml').write_text(xml)
+            result = subprocess.run([sys.executable, '-c', script], cwd=tmp, text=True, capture_output=True, check=True)
+            self.assertEqual([valid, second], result.stdout.splitlines())
+
     def test_progress_report_accepts_only_complete_safe_events(self):
         for state in ('STARTING', 'SUITE', 'RUNNING', 'FINISHED'):
             for method_id in ('012345abcdef', 'unknown'):
