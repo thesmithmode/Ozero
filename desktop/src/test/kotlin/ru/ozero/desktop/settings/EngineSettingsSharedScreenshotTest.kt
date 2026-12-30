@@ -2,9 +2,11 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -12,6 +14,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -29,8 +32,10 @@ import ru.ozero.app.ui.EngineSettingsComparisonFixture
 import ru.ozero.app.ui.UrnetworkBalanceComparisonFixture
 import ru.ozero.app.ui.settings.engines.GfVpnAdvancedButton
 import ru.ozero.desktop.DesktopHeader
+import ru.ozero.desktop.DesktopPalette
 import ru.ozero.desktop.DesktopTab
 import ru.ozero.desktop.OzeroDesktopTheme
+import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.SettingsDestination
 import ru.ozero.desktop.desktopScreenTitle
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
@@ -63,23 +68,25 @@ class EngineSettingsSharedScreenshotTest {
         setContent {
             OzeroDesktopTheme(languageTag = "ru") {
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
-                    Column(Modifier.size(360.dp, 640.dp).testTag("gfvpn-production-360")) {
-                        DesktopHeader(
-                            title = desktopScreenTitle(DesktopTab.Settings, SettingsDestination.GfVpn),
-                            actions = { GfVpnAdvancedButton(desktopString("gfvpn_advanced_title")) {} },
-                            onBack = {},
-                        )
-                        DesktopGfVpnSettingsScreen(
-                            settings = GfVpnV2Settings(),
-                            nodes = emptyList(),
-                            latencies = emptyMap(),
-                            autoEnabled = false,
-                            state = DesktopVpnController.State.STOPPED,
-                            actions = DesktopGfVpnActions(),
-                            modifier = Modifier.weight(1f),
-                            showTitle = false,
-                            advanced = false,
-                        )
+                    Surface(Modifier.size(360.dp, 640.dp).testTag("gfvpn-production-360"), color = OzeroDesktopPalette.Bg0) {
+                        Column {
+                            DesktopHeader(
+                                title = desktopScreenTitle(DesktopTab.Settings, SettingsDestination.GfVpn),
+                                actions = { GfVpnAdvancedButton(desktopString("gfvpn_advanced_title")) {} },
+                                onBack = {},
+                            )
+                            DesktopGfVpnSettingsScreen(
+                                settings = GfVpnV2Settings(),
+                                nodes = emptyList(),
+                                latencies = emptyMap(),
+                                autoEnabled = false,
+                                state = DesktopVpnController.State.STOPPED,
+                                actions = DesktopGfVpnActions(),
+                                modifier = Modifier.weight(1f),
+                                showTitle = false,
+                                advanced = false,
+                            )
+                        }
                     }
                 }
             }
@@ -87,6 +94,9 @@ class EngineSettingsSharedScreenshotTest {
         val viewport = onNodeWithTag("gfvpn-production-360").assertIsDisplayed()
         assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().right - viewport.getUnclippedBoundsInRoot().left)
         assertEquals(640.dp, viewport.getUnclippedBoundsInRoot().bottom - viewport.getUnclippedBoundsInRoot().top)
+        val backgroundPixel = IntArray(1)
+        viewport.captureToImage().readPixels(backgroundPixel, startX = 0, startY = 100, width = 1, height = 1)
+        assertEquals(DesktopPalette.Dark.Bg0.toArgb(), backgroundPixel.single())
         onNodeWithContentDescription("Дополнительные настройки gfVPN").assertIsDisplayed()
         onNodeWithText("Режим выбора сервера").assertIsDisplayed()
         saveComparisonScreenshot(viewport, "gfvpn-production-360.png")
