@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.desktopPolicyTestStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
@@ -68,9 +69,10 @@ class DesktopPolicyRuntimeCancellationCleanupMatrixTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = [-1, 0, 1])
+    @CsvSource("false, false", "true, false", "false, true", "true, true")
     fun `cancellation before runner creation reports whether created targets were cleaned`(
-        failingTargetIndex: Int,
+        failFirst: Boolean,
+        failSecond: Boolean,
     ) {
         val directory = Files.createTempDirectory("ozero-policy-runtime-cancel-factory-")
         val events = mutableListOf<String>()
@@ -82,13 +84,13 @@ class DesktopPolicyRuntimeCancellationCleanupMatrixTest {
             "masque",
             24001,
             events,
-            failFirstClose = failingTargetIndex == 0,
+            failFirstClose = failFirst,
         )
         val secondTarget = DesktopPolicyRuntimeTestTarget(
             "opera",
             24002,
             events,
-            failFirstClose = failingTargetIndex == 1,
+            failFirstClose = failSecond,
         )
         val runtime = DesktopPolicyRuntime(
             policyStore = desktopPolicyTestStore(directory.resolve("routing.json")),
@@ -128,33 +130,44 @@ class DesktopPolicyRuntimeCancellationCleanupMatrixTest {
 
             val outcome = attempt.get(5, TimeUnit.SECONDS)
             assertEquals(0, runnerCreations.get())
-            assertEquals(if (failingTargetIndex < 0) 1 else 0, confirmedCleanup.get())
+            assertEquals(if (!failFirst && !failSecond) 1 else 0, confirmedCleanup.get())
             assertEquals(1, firstTarget.closeCount.get())
             assertEquals(1, secondTarget.closeCount.get())
             assertTrue(events.indexOf("target:opera") < events.indexOf("target:masque"))
 
-            if (failingTargetIndex >= 0) {
-                val failed = outcome as? DesktopProxyConnection.StartOutcome.Failed
-                assertTrue(failed != null)
-                assertFalse(failed?.cleanupComplete ?: true)
-                assertTrue(failed?.failure is CancellationException)
-                assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)
-                assertEquals("masque", runtime.snapshot().engineId)
-                assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
-                assertEquals(if (failingTargetIndex == 0) 2 else 1, firstTarget.closeCount.get())
-                assertEquals(if (failingTargetIndex == 1) 2 else 1, secondTarget.closeCount.get())
-                assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
-            } else {
-                assertEquals(DesktopProxyConnection.StartOutcome.Cancelled, outcome)
-                assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
-                assertFalse(runtime.snapshot().operationPending)
-                assertNull(runtime.snapshot().engineId)
-                assertNull(runtime.snapshot().errorMessage)
-            }
+            assertCancellationOutcome(runtime, outcome, failFirst, failSecond, firstTarget, secondTarget)
         } finally {
             finishFactory.countDown()
             runtime.close()
             deleteDesktopPolicyRuntimeTree(directory)
+        }
+    }
+
+    private fun assertCancellationOutcome(
+        runtime: DesktopPolicyRuntime,
+        outcome: DesktopProxyConnection.StartOutcome,
+        failFirst: Boolean,
+        failSecond: Boolean,
+        firstTarget: DesktopPolicyRuntimeTestTarget,
+        secondTarget: DesktopPolicyRuntimeTestTarget,
+    ) {
+        if (failFirst || failSecond) {
+            val failed = outcome as? DesktopProxyConnection.StartOutcome.Failed
+            assertTrue(failed != null)
+            assertFalse(failed?.cleanupComplete ?: true)
+            assertTrue(failed?.failure is CancellationException)
+            assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)
+            assertEquals("masque", runtime.snapshot().engineId)
+            assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+            assertEquals(if (failFirst) 2 else 1, firstTarget.closeCount.get())
+            assertEquals(if (failSecond) 2 else 1, secondTarget.closeCount.get())
+            assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
+        } else {
+            assertEquals(DesktopProxyConnection.StartOutcome.Cancelled, outcome)
+            assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
+            assertFalse(runtime.snapshot().operationPending)
+            assertNull(runtime.snapshot().engineId)
+            assertNull(runtime.snapshot().errorMessage)
         }
     }
 }

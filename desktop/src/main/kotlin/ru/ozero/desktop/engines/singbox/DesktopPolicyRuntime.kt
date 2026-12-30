@@ -388,15 +388,7 @@ internal class DesktopPolicyRuntime(
             }
             retainGuard = retainPolicyGuard(transfer, expected, prepareTakeover, autoProtection)
             if (hasNoPolicyResources(runner, pendingTargets, autoProtection)) {
-                // A cleaned-up failed attempt can retain its engine ID for diagnostics, not ownership.
-                // Its standalone engine must still receive the caller's disconnect action.
-                if (owner != null || prepareTakeover != null) return null
-                engineId = null
-                liveEngineIds = emptyList()
-                activeProxyEndpoint = null
-                errorMessage = null
-                result.complete(true)
-                return result
+                return completeEmptyDisconnect(owner, prepareTakeover, result)
             }
             if (!takeoverPrepared(prepareTakeover, runner)) return null
             autoLossOwner = if (transfer) expected else null
@@ -415,6 +407,21 @@ internal class DesktopPolicyRuntime(
         scheduleDisconnectAfterProbe(this, pendingProbe, result, expected.takeIf { transfer }, retainGuard)
         // Timed-out callers can abandon this view while cleanup continues to own the leases.
         return result.copy()
+    }
+
+    // Called while holding lock: an empty failed attempt retains diagnostics, not ownership.
+    private fun completeEmptyDisconnect(
+        owner: String?,
+        prepareTakeover: (() -> Boolean)?,
+        result: CompletableFuture<Boolean>,
+    ): CompletableFuture<Boolean>? {
+        if (owner != null || prepareTakeover != null) return null
+        engineId = null
+        liveEngineIds = emptyList()
+        activeProxyEndpoint = null
+        errorMessage = null
+        result.complete(true)
+        return result
     }
 
     fun stopAndClose(timeoutSeconds: Long = 20): Boolean = shutdown.stopAndClose(timeoutSeconds)
