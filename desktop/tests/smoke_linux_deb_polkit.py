@@ -545,6 +545,34 @@ def report_polkit_package_version():
     stage("OZERO_POLKIT_PACKAGE_VERSION_" + category)
 
 
+def report_polkit_backend_and_rule():
+    package, rule = "UNKNOWN", "UNKNOWN"
+    try:
+        sections = Path("/var/lib/dpkg/status").read_text(encoding="utf-8").split("\n\n")
+        matches = [section for section in sections if re.search(r"(?m)^Package: polkitd$", section)]
+        if not matches:
+            package = "ABSENT"
+        elif len(matches) == 1:
+            section = matches[0]
+            if re.search(r"(?m)^Status: \S+ \S+ (?!installed$)\S+$", section):
+                package = "ABSENT"
+            elif re.search(r"(?m)^Status: install ok installed$", section):
+                version = re.search(r"(?m)^Version: ([0-9][A-Za-z0-9.+:~\-]{0,127})$", section)
+                if version:
+                    package = "0_105" if re.match(r"0\.105(?:[.+~\-]|$)", version.group(1)) else "OTHER"
+    except (OSError, UnicodeError):
+        pass
+    try:
+        info = os.lstat("/usr/share/polkit-1/rules.d/49-ozero-vpn.rules")
+        rule = "SAFE" if stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022 else "UNSAFE"
+    except FileNotFoundError:
+        rule = "MISSING"
+    except OSError:
+        pass
+    stage("OZERO_POLKIT_POLKITD_PACKAGE_" + package)
+    stage("OZERO_POLKIT_VENDOR_RULE_" + rule)
+
+
 def reject_unexpected_prompt(window, application):
     # Let the agent cancel its pkexec child before retiring the launcher.
     focus_window(window)
@@ -552,6 +580,7 @@ def reject_unexpected_prompt(window, application):
     with contextlib.suppress(subprocess.TimeoutExpired):
         application.wait(timeout=10)
     report_polkit_package_version()
+    report_polkit_backend_and_rule()
     raise RuntimeError("Stored authorization unexpectedly prompted again")
 
 
@@ -901,6 +930,43 @@ def report_retained_executable_and_uid(pid):
     stage("OZERO_POLKIT_RETAINED_UID_" + uid)
 
 
+def report_retained_user_context(pid):
+    cgroup, parent, executable = "UNKNOWN", "UNKNOWN", "UNKNOWN"
+    try:
+        _, ppid, uids = process_identity(int(pid))
+    except (OSError, ValueError, RuntimeError):
+        ppid, uids = 0, ()
+    try:
+        if ppid == 1:
+            parent = "PID1"
+        elif ppid > 1:
+            name, _, parent_uids = process_identity(ppid)
+            parent = "USER_SYSTEMD" if name == "systemd" and uids and parent_uids and uids[0] == parent_uids[0] else "OTHER"
+    except (OSError, ValueError, RuntimeError):
+        pass
+    try:
+        if uids:
+            groups = [line.partition(":")[2].partition(":")[2].split("/")
+                      for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines() if line.count(":") >= 2]
+            if groups:
+                cgroup = "USER_MANAGER" if any(f"user@{uids[0]}.service" in parts for parts in groups) else "OTHER"
+    except (OSError, ValueError, RuntimeError):
+        pass
+    try:
+        executable = {
+            "dconf-service": "DCONF", "at-spi-bus-launcher": "AT_SPI_BUS",
+            "at-spi2-registryd": "AT_SPI_REGISTRY", "gnome-keyring-daemon": "KEYRING",
+            "gvfsd": "GVFS", "gvfsd-fuse": "GVFS_FUSE", "xdg-desktop-portal": "PORTAL",
+            "pipewire": "PIPEWIRE", "wireplumber": "WIREPLUMBER", "dbus-daemon": "DBUS",
+            "dbus-broker": "DBUS_BROKER", "systemd": "SYSTEMD",
+        }.get(Path(os.readlink(f"/proc/{pid}/exe")).name, "OTHER")
+    except OSError:
+        pass
+    stage("OZERO_POLKIT_RETAINED_USER_CGROUP_" + cgroup)
+    stage("OZERO_POLKIT_RETAINED_USER_PARENT_" + parent)
+    stage("OZERO_POLKIT_RETAINED_USER_EXE_" + executable)
+
+
 def report_retained_processes(pids, service_unit, login_unit):
     # No command lines, arbitrary process names, user names or PIDs in CI.
     for pid in pids.split():
@@ -914,6 +980,7 @@ def report_retained_processes(pids, service_unit, login_unit):
         report_retained_process_state(pid)
         report_retained_process_origin(pid, service_unit, login_unit)
         report_retained_executable_and_uid(pid)
+        report_retained_user_context(pid)
 
 
 def retire_fixture_namespace(namespace, namespace_path, state, service_unit, login_unit):

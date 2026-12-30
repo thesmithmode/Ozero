@@ -4,6 +4,7 @@ Real PAM, TUN and packet routing are exercised separately in the installed CI la
 from contextlib import nullcontext
 import io
 import os
+import stat
 import unittest
 from types import SimpleNamespace
 from unittest.mock import call, patch
@@ -156,6 +157,7 @@ class PolkitFixtureTest(unittest.TestCase):
              patch.object(lab, "report_retained_process_state") as state, \
              patch.object(lab, "report_retained_process_origin") as origin, \
              patch.object(lab, "report_retained_executable_and_uid") as details, \
+             patch.object(lab, "report_retained_user_context") as user_context, \
              patch.object(lab, "stage") as stage:
             lab.report_retained_processes("123\n456\n789\n101\n", "service.service", "login.service")
         self.assertEqual(stage.call_args_list, [call("OZERO_POLKIT_RETAINED_XVFB"),
@@ -166,6 +168,7 @@ class PolkitFixtureTest(unittest.TestCase):
                                                  call("456", "service.service", "login.service"),
                                                  call("789", "service.service", "login.service")])
         self.assertEqual(details.call_args_list, [call("123"), call("456"), call("789")])
+        self.assertEqual(user_context.call_args_list, [call("123"), call("456"), call("789")])
 
     def test_retained_origin_only_reports_fixed_cgroup_and_parent_categories(self):
         for cgroup, parent, expected in (
@@ -212,6 +215,28 @@ class PolkitFixtureTest(unittest.TestCase):
                 lab.report_retained_executable_and_uid("123")
             self.assertEqual(stage.call_args_list, [call("OZERO_POLKIT_RETAINED_EXE_" + expected[0]),
                                                     call("OZERO_POLKIT_RETAINED_UID_" + expected[1])])
+
+    def test_retained_user_context_reports_only_exact_fixed_categories(self):
+        cases = (
+            ("0::/user.slice/user-1234.slice/user@1234.service/app.slice/app.service\n",
+             ("systemd", 1, (1234,)), "/usr/libexec/dconf-service", ("USER_MANAGER", "USER_SYSTEMD", "DCONF")),
+            ("0::/user.slice/user-1234.slice/user@12345.service\n",
+             ("systemd", 1, (999,)), "/private/executable", ("OTHER", "OTHER", "OTHER")),
+            ("0::/user.slice/user@1234.service\n", FileNotFoundError(), "/usr/bin/dbus-daemon",
+             ("USER_MANAGER", "UNKNOWN", "DBUS")),
+            (FileNotFoundError(), None, FileNotFoundError(), ("UNKNOWN", "PID1", "UNKNOWN")),
+        )
+        for groups, parent, executable, expected in cases:
+            with self.subTest(expected=expected), \
+                 patch.object(lab.Path, "read_text", side_effect=groups if isinstance(groups, Exception) else None,
+                              return_value=groups), \
+                 patch.object(lab, "process_identity", side_effect=[("private", 1 if parent is None else 42, (1234,)), parent]), \
+                 patch.object(lab.os, "readlink", side_effect=executable if isinstance(executable, Exception) else None,
+                              return_value=executable), patch.object(lab, "stage") as stage:
+                lab.report_retained_user_context("123")
+            self.assertEqual(stage.call_args_list, [call("OZERO_POLKIT_RETAINED_USER_CGROUP_" + expected[0]),
+                                                    call("OZERO_POLKIT_RETAINED_USER_PARENT_" + expected[1]),
+                                                    call("OZERO_POLKIT_RETAINED_USER_EXE_" + expected[2])])
 
     def test_busy_account_diagnostics_only_report_fixture_uid_and_fixed_roles(self):
         entries = [lab.Path("/proc/123"), lab.Path("/proc/456"), lab.Path("/proc/789"),
@@ -317,13 +342,15 @@ class PolkitFixtureTest(unittest.TestCase):
     def test_unexpected_verified_prompt_is_cancelled_and_still_fails(self):
         application = unittest.mock.Mock()
         with patch.object(lab, "focus_window") as focus, patch.object(lab, "run") as command, \
-             patch.object(lab, "report_polkit_package_version") as diagnostic:
+             patch.object(lab, "report_polkit_package_version") as diagnostic, \
+             patch.object(lab, "report_polkit_backend_and_rule") as backend:
             with self.assertRaisesRegex(RuntimeError, "Stored authorization unexpectedly prompted again"):
                 lab.reject_unexpected_prompt("123", application)
         focus.assert_called_once_with("123")
         command.assert_called_once_with(["xdotool", "key", "Escape"])
         application.wait.assert_called_once_with(timeout=10)
         diagnostic.assert_called_once_with()
+        backend.assert_called_once_with()
 
     def test_polkit_package_diagnostic_only_emits_fixed_version_categories(self):
         for result, expected in (
@@ -336,6 +363,25 @@ class PolkitFixtureTest(unittest.TestCase):
                  patch.object(lab, "stage") as stage:
                 lab.report_polkit_package_version()
                 stage.assert_called_once_with(expected)
+
+    def test_installed_backend_and_rule_diagnostics_use_fixed_categories(self):
+        status = ("Package: policykit-1\nStatus: install ok installed\nVersion: 0.105-33ubuntu0.1\n\n"
+                  "Package: polkitd\nStatus: install ok installed\nVersion: 124-2\n")
+        for content, metadata, expected in (
+            (status, SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_uid=0), ("OTHER", "SAFE")),
+            (status.replace("Version: 124-2", "Version: 0.105-33"),
+             SimpleNamespace(st_mode=stat.S_IFREG | 0o666, st_uid=0), ("0_105", "UNSAFE")),
+            ("Package: polkitd\nStatus: deinstall ok config-files\n", FileNotFoundError(), ("ABSENT", "MISSING")),
+            (PermissionError(), PermissionError(), ("UNKNOWN", "UNKNOWN")),
+        ):
+            with self.subTest(expected=expected), \
+                 patch.object(lab.Path, "read_text", side_effect=content if isinstance(content, Exception) else None,
+                              return_value=content), \
+                 patch.object(lab.os, "lstat", side_effect=metadata if isinstance(metadata, Exception) else None,
+                              return_value=metadata), patch.object(lab, "stage") as stage:
+                lab.report_polkit_backend_and_rule()
+            self.assertEqual(stage.call_args_list, [call("OZERO_POLKIT_POLKITD_PACKAGE_" + expected[0]),
+                                                    call("OZERO_POLKIT_VENDOR_RULE_" + expected[1])])
 
     def test_grant_diagnostic_uses_unprivileged_polkit_account_and_fixed_output(self):
         for result, marker in ((0, "OZERO_POLKIT_GRANT_POLKITD_READABLE"),
