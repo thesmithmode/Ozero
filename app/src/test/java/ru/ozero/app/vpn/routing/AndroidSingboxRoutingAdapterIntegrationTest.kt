@@ -41,20 +41,28 @@ class AndroidSingboxRoutingAdapterIntegrationTest {
         val domainRule = (0 until rules.length()).map(rules::getJSONObject)
             .first { it.optJSONArray("domain")?.optString(0) == "example.org" }
         assertEquals("reject", domainRule.getString("action"))
-        assertTrue((0 until rules.length()).map(rules::getJSONObject).any {
-            it.optJSONArray("ip_cidr")?.optString(0) == "::/0" && it.optString("action") == "reject"
-        })
+        assertTrue(
+            (0 until rules.length()).map(rules::getJSONObject).any {
+                it.optJSONArray("ip_cidr")?.optString(0) == "::/0" && it.optString("action") == "reject"
+            },
+        )
 
-        val packagePolicy = policy.copy(groups = listOf(group.copy(
-            sources = RoutingGroupSources(processNames = listOf("org.example.app")),
-        )))
+        val packagePolicy = policy.copy(
+            groups = listOf(
+                group.copy(
+                    sources = RoutingGroupSources(processNames = listOf("org.example.app")),
+                ),
+            ),
+        )
         val packagePolicyJson = RoutingConfigCodec.toJson(packagePolicy)
         val vpnOutput = JSONObject(adapter.apply(original, packagePolicyJson, false, false))
         val vpnRules = vpnOutput.getJSONObject("route").getJSONArray("rules")
-        assertTrue((0 until vpnRules.length()).map(vpnRules::getJSONObject).any {
-            it.optJSONArray("package_name")?.optString(0) == "org.example.app" &&
-                it.optString("action") == "reject"
-        })
+        assertTrue(
+            (0 until vpnRules.length()).map(vpnRules::getJSONObject).any {
+                it.optJSONArray("package_name")?.optString(0) == "org.example.app" &&
+                    it.optString("action") == "reject"
+            },
+        )
         assertFailsWith<IllegalArgumentException> {
             adapter.apply(original, packagePolicyJson, false, true)
         }

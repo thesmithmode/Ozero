@@ -527,9 +527,12 @@ class DesktopWarpConnection internal constructor(
             if (!cleanupFailed) routedSocksLease.clearClosedServer(server)
             exitCleanup = null
             cleanup.complete(Unit)
-            if (generation != generationAtStart || sessionState.state == State.STOPPING ||
+            if (generation != generationAtStart ||
+                sessionState.state == State.STOPPING ||
                 sessionState.state == State.STOPPED
-            ) return
+            ) {
+                return
+            }
             trafficMonitor.clear()
             sessionState.peerHandshakeConfirmed = false
             sessionState.activeEgressTarget = null

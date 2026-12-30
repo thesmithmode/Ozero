@@ -2,11 +2,11 @@ package ru.ozero.desktop.vpn.windows
 
 import java.util.UUID
 import ru.ozero.desktop.vpn.routing.RouteInputs
+import ru.ozero.desktop.vpn.windows.WindowsWfpAddressConditions.remoteNetworkCondition
 import ru.ozero.desktop.vpn.windows.WindowsWfpConditions.interfaceCondition
 import ru.ozero.desktop.vpn.windows.WindowsWfpConditions.loopbackCondition
 import ru.ozero.desktop.vpn.windows.WindowsWfpConditions.remoteAddressCondition
 import ru.ozero.desktop.vpn.windows.WindowsWfpConditions.protocolCondition
-import ru.ozero.desktop.vpn.windows.WindowsWfpConditions.remoteNetworkCondition
 import ru.ozero.desktop.vpn.windows.WindowsEgressGuard.BypassEndpoint
 import ru.ozero.desktop.vpn.windows.WindowsEgressGuard.FilterSpec
 import ru.ozero.desktop.vpn.windows.WindowsEgressGuard.WarpTelegramEndpoint

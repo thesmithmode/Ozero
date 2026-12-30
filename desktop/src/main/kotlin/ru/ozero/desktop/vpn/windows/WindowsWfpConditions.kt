@@ -190,45 +190,6 @@ internal object WindowsWfpConditions {
         }.toSet()
         validateWarpTelegramFlowDetails(flow, plannedInterfaces, networkInterface.name, localAddresses)
     }
-
-    internal fun remoteNetworkCondition(value: String): ConditionSpec {
-        val network = RouteInputs.network(value)
-        val address = java.net.InetAddress.getByName(network.prefix.substringBeforeLast('/')).address
-        val prefix = network.prefix.substringAfterLast('/').toInt()
-        return if (address.size == 4) {
-            val maskBytes = ByteArray(4) { index ->
-                val remaining = prefix - index * 8
-                when {
-                    remaining >= 8 -> 0xff.toByte()
-                    remaining <= 0 -> 0
-                    else -> (0xff shl (8 - remaining)).toByte()
-                }
-            }
-            val spec = V4AddressMask()
-            spec.address = ipv4HostOrder(address)
-            spec.mask = ipv4HostOrder(maskBytes)
-            spec.write()
-            ConditionSpec(
-                conditionRemoteAddress,
-                FWP_MATCH_EQUAL,
-                FWP_V4_ADDR_MASK,
-                pointerValue(spec.pointer),
-                listOf(spec),
-            )
-        } else {
-            val spec = V6AddressMask()
-            spec.address = address
-            spec.prefixLength = prefix.toByte()
-            spec.write()
-            ConditionSpec(
-                conditionRemoteAddress,
-                FWP_MATCH_EQUAL,
-                FWP_V6_ADDR_MASK,
-                pointerValue(spec.pointer),
-                listOf(spec),
-            )
-        }
-    }
 }
 
 private fun validateWarpTelegramFlowDetails(
@@ -266,6 +227,45 @@ internal object WindowsWfpAddressConditions {
             address.prefixLength = 128.toByte()
             address.write()
             ConditionSpec(field, FWP_MATCH_EQUAL, FWP_V6_ADDR_MASK, pointerValue(address.pointer), listOf(address))
+        }
+    }
+
+    fun remoteNetworkCondition(value: String): ConditionSpec {
+        val network = RouteInputs.network(value)
+        val address = java.net.InetAddress.getByName(network.prefix.substringBeforeLast('/')).address
+        val prefix = network.prefix.substringAfterLast('/').toInt()
+        return if (address.size == 4) {
+            val maskBytes = ByteArray(4) { index ->
+                val remaining = prefix - index * 8
+                when {
+                    remaining >= 8 -> 0xff.toByte()
+                    remaining <= 0 -> 0
+                    else -> (0xff shl (8 - remaining)).toByte()
+                }
+            }
+            val spec = V4AddressMask()
+            spec.address = ipv4HostOrder(address)
+            spec.mask = ipv4HostOrder(maskBytes)
+            spec.write()
+            ConditionSpec(
+                conditionRemoteAddress,
+                FWP_MATCH_EQUAL,
+                FWP_V4_ADDR_MASK,
+                pointerValue(spec.pointer),
+                listOf(spec),
+            )
+        } else {
+            val spec = V6AddressMask()
+            spec.address = address
+            spec.prefixLength = prefix.toByte()
+            spec.write()
+            ConditionSpec(
+                conditionRemoteAddress,
+                FWP_MATCH_EQUAL,
+                FWP_V6_ADDR_MASK,
+                pointerValue(spec.pointer),
+                listOf(spec),
+            )
         }
     }
 }

@@ -70,7 +70,16 @@ object DesktopBackupEnvelope {
         val header = archive.copyOfRange(0, HEADER_BYTES)
         val encrypted = archive.copyOfRange(HEADER_BYTES, archive.size)
         val key = deriveKey(password, salt, provider)
-        val plaintext = try {
+        val plaintext = decryptPayload(encrypted, header, nonce, key)
+        if (plaintext.size > MAX_PLAINTEXT_BYTES) {
+            plaintext.fill(0)
+            throw IOException("Backup data exceeds the size limit")
+        }
+        return Opened(version, plaintext)
+    }
+
+    private fun decryptPayload(encrypted: ByteArray, header: ByteArray, nonce: ByteArray, key: ByteArray): ByteArray =
+        try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BYTES * 8, nonce))
             cipher.updateAAD(header)
@@ -80,12 +89,6 @@ object DesktopBackupEnvelope {
         } finally {
             Arrays.fill(key, 0)
         }
-        if (plaintext.size > MAX_PLAINTEXT_BYTES) {
-            plaintext.fill(0)
-            throw IOException("Backup data exceeds the size limit")
-        }
-        return Opened(version, plaintext)
-    }
 
     private fun deriveKey(password: CharArray, salt: ByteArray, provider: Provider?): ByteArray {
         val spec = PBEKeySpec(password, salt, 310_000, 256)

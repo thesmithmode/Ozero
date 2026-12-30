@@ -55,10 +55,12 @@ class ManualProfileBackupStoreTest : SingboxBackupStoreTestFixture() {
         val source = database()
         val group = source.subscriptionGroupDao().insert(SubscriptionGroup(name = "Manual", autoUpdate = false))
         val ids = beans.map { bean ->
-            source.proxyProfileDao().insert(ProxyProfile(
-                groupId = group, name = bean.name, protocolType = RawUpdater.protocolTypeOf(bean),
-                beanBlob = KryoSerializer.serialize(bean),
-            ))
+            source.proxyProfileDao().insert(
+                ProxyProfile(
+                    groupId = group, name = bean.name, protocolType = RawUpdater.protocolTypeOf(bean),
+                    beanBlob = KryoSerializer.serialize(bean),
+                ),
+            )
         }
         val sourcePrefs = Prefs()
         sourcePrefs.edit { it[SingboxProbeService.SELECTED_PROFILE_KEY] = ids.last() }
@@ -68,9 +70,12 @@ class ManualProfileBackupStoreTest : SingboxBackupStoreTestFixture() {
         SingboxBackupStore(destination, destinationPrefs, context).restore(archive)
         val restoredGroup = destination.subscriptionGroupDao().getAll().single { it.name == "Manual" }
         val restored = destination.proxyProfileDao().getByGroupId(restoredGroup.id)
-        assertEquals(beans.map { PortableProfileJson.encode(it).toString() }, restored.map {
-            PortableProfileJson.encode(KryoSerializer.deserialize<AbstractBean>(it.beanBlob)).toString()
-        })
+        assertEquals(
+            beans.map { PortableProfileJson.encode(it).toString() },
+            restored.map {
+                PortableProfileJson.encode(KryoSerializer.deserialize<AbstractBean>(it.beanBlob)).toString()
+            },
+        )
         assertEquals(restored.last().id, destinationPrefs.data.first()[SingboxProbeService.SELECTED_PROFILE_KEY])
     }
 }
