@@ -140,14 +140,7 @@ internal suspend fun finalizeDesktopPolicyStart(
         try {
             runtime.probeSession(session, probe)
         } catch (_: CancellationException) {
-            val cleaned = withContext(NonCancellable) {
-                runtime.currentPolicySession !== session || disconnect(session)
-            }
-            return if (cleaned) {
-                DesktopEngineStartOutcome.Cancelled
-            } else {
-                DesktopEngineStartOutcome.Failed(false, "Не удалось отключить маршрут после отмены проверки.")
-            }
+            return cancelledPolicyProbeOutcome(runtime, session, disconnect)
         } catch (_: Exception) {
             LinuxPolicyProbeResult.Unavailable("Не удалось проверить доступ в интернет.")
         }
@@ -179,6 +172,21 @@ internal suspend fun finalizeDesktopPolicyStart(
         disconnectSessions = { runtime.currentPolicySession === session && disconnect(session) },
         onSessionActive = { onActive(session?.probeResult ?: result) },
     )
+}
+
+private suspend fun cancelledPolicyProbeOutcome(
+    runtime: DesktopPolicyRuntime,
+    session: PolicySession,
+    disconnect: suspend (PolicySession?) -> Boolean,
+): DesktopEngineStartOutcome {
+    val cleaned = withContext(NonCancellable) {
+        runtime.currentPolicySession !== session || disconnect(session)
+    }
+    return if (cleaned) {
+        DesktopEngineStartOutcome.Cancelled
+    } else {
+        DesktopEngineStartOutcome.Failed(false, "Не удалось отключить маршрут после отмены проверки.")
+    }
 }
 
 internal suspend fun disconnectDesktopStartupOwner(

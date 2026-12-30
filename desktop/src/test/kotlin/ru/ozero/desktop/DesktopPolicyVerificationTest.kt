@@ -261,6 +261,57 @@ internal class DesktopPolicyVerificationTest : MainOrchestrationFixture() {
     }
 
     @Test
+    fun `caller cancellation waits for suspended session cleanup`() = runBlocking {
+        runtime().use { runtime ->
+            val current = start(runtime)
+            val probing = CompletableDeferred<Unit>()
+            val cleaning = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val cleanupResult = CompletableDeferred<Result<Boolean>>()
+            val pending = async {
+                finalizeDesktopPolicyStart(
+                    runtime, "singbox", DesktopPolicyProbe {
+                        probing.complete(Unit)
+                        awaitCancellation()
+                    },
+                    advance = { _, _ ->
+                        events += "unexpected:advance"
+                        false
+                    },
+                    disconnect = { session ->
+                        cleaning.complete(Unit)
+                        val result = runCatching {
+                            assertSame(current, session)
+                            withTimeout(5_000) {
+                                release.await()
+                                runtime.disconnectSession(checkNotNull(session)).await()
+                            }
+                        }
+                        cleanupResult.complete(result)
+                        result.getOrDefault(false)
+                    },
+                    onActive = { events += "unexpected:active" },
+                )
+            }
+            try {
+                withTimeout(5_000) { probing.await() }
+                pending.cancel()
+                withTimeout(5_000) { cleaning.await() }
+                assertFalse(pending.isCompleted)
+                assertSame(current, runtime.currentPolicySession)
+            } finally {
+                release.complete(Unit)
+            }
+            withTimeout(5_000) { pending.join() }
+            assertTrue(withTimeout(5_000) { cleanupResult.await() }.getOrThrow())
+            assertTrue(pending.isCancelled)
+            assertNull(runtime.currentPolicySession)
+            assertEquals(1, events.count { it == "routes:close" })
+            assertFalse(events.any { it.startsWith("unexpected:") })
+        }
+    }
+
+    @Test
     fun `clean profile Auto skips unaccepted URnetwork and never treats standalone ByeDPI as an external route`() {
         val preferences = DesktopUserPreferences()
         val readiness = DesktopEngineReadiness(warpSupported = true, byeDpiSupported = true, urNetworkSupported = true)
