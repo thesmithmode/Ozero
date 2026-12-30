@@ -66,9 +66,8 @@ fun DesktopOperaSettingsScreen(
     )
 }
 
-/** Desktop can use an alternate Google DoH bootstrap after a Cloudflare failure. */
 internal fun desktopOperaSummary(languageTag: String): String =
-    DesktopStrings.get("settings_opera_summary", languageTag).replace("Cloudflare DoH", "DoH")
+    DesktopStrings.get("settings_opera_summary", languageTag)
 
 @Composable
 internal fun desktopOperaSummary(): String = desktopOperaSummary(LocalDesktopLanguageTag.current)

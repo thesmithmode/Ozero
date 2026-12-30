@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -25,7 +26,7 @@ class OperaProductionScreenshotTest {
             OzeroDesktopTheme(languageTag = "ru") {
                 Box(Modifier.size(360.dp, 640.dp).testTag("opera-production-viewport")) {
                     DesktopOperaSettingsScreen(
-                        region = "EU", selection = "fastest", serverAddress = null,
+                        region = "EU", selection = "FASTEST", serverAddress = null,
                         serverList = OperaDesktopServerListState(region = "EU"),
                         autoEnabled = false, saveError = null,
                         onAutoEnabledChange = {}, onCheckServers = {}, onSave = { _, _, _ -> true },
@@ -38,6 +39,7 @@ class OperaProductionScreenshotTest {
         assertEquals(360.dp, size.right - size.left)
         assertEquals(640.dp, size.bottom - size.top)
         onNodeWithText("Opera Proxy").assertIsDisplayed()
+        onNodeWithText("Самый быстрый").assertIsSelected()
         saveComparisonScreenshot(viewport, "opera-production-360.png")
     }
 }

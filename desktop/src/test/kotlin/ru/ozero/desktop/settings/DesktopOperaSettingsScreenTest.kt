@@ -9,6 +9,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onNodeWithText
@@ -76,7 +78,7 @@ class DesktopOperaSettingsScreenTest {
                 )
             }
 
-            onNodeWithText("VPN и SOCKS5 через Opera. TCP и DNS через DoH; остальной UDP не поддерживается.")
+            onNodeWithText("VPN и SOCKS5 через Opera. TCP и DNS через Cloudflare DoH; остальной UDP не поддерживается.")
                 .assertIsDisplayed()
             onNodeWithText("Использовать в авторежиме").assertIsDisplayed()
             listOf(
@@ -85,6 +87,8 @@ class DesktopOperaSettingsScreenTest {
             ).forEach {
                 onNodeWithText(it).assertIsDisplayed()
             }
+            onNodeWithText("Самый быстрый").assertIsSelected()
+            onNodeWithText("Случайный").assertIsNotSelected()
             // No manual endpoint form: Android offers only the region catalog.
             onNode(hasSetTextAction()).assertDoesNotExist()
             onNodeWithText("Сохранить").assertDoesNotExist()
@@ -92,6 +96,8 @@ class DesktopOperaSettingsScreenTest {
             onNodeWithText("Европа").performClick()
             onNodeWithText("Азия").performClick()
             onNodeWithText("Случайный").performClick()
+            onNodeWithText("Случайный").assertIsSelected()
+            onNodeWithText("Самый быстрый").assertIsNotSelected()
 
             assertEquals(listOf(Saved("AS", "FASTEST", null), Saved("AS", "RANDOM", null)), saved)
         }

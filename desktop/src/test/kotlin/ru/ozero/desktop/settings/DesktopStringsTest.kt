@@ -79,12 +79,10 @@ class DesktopStringsTest {
     }
 
     @Test
-    fun `desktop Opera summary does not promise a single DoH provider`() {
+    fun `desktop Opera summary matches Android in every language`() {
         DesktopStrings.SUPPORTED_TAGS.filter(String::isNotEmpty).forEach { language ->
             val summary = desktopOperaSummary(language)
-            assertTrue("DoH" in summary, language)
-            assertFalse("Cloudflare" in summary, language)
-            assertTrue("Cloudflare" in DesktopStrings.get("settings_opera_summary", language), language)
+            assertEquals(DesktopStrings.get("settings_opera_summary", language), summary, language)
         }
     }
 
