@@ -155,33 +155,7 @@ class EngineWatchdogCoordinator(
         val plugin = enginePlugins.firstOrNull { it.id == probeEngineId } ?: return
         val job = scope.launch {
             try {
-                var consecutiveFailures = 0
-                while (isActive) {
-                    delay(ROUTED_PROBE_WATCHDOG_POLL_MS)
-                    val result = runCatching { plugin.probe() }.getOrElse { t ->
-                        if (t is CancellationException) throw t
-                        ProbeResult.Failure("probe threw: ${t.message}")
-                    }
-                    ensureActive()
-                    when (result) {
-                        is ProbeResult.Success -> consecutiveFailures = 0
-                        is ProbeResult.Failure -> {
-                            consecutiveFailures += 1
-                            PersistentLoggers.warn(
-                                TAG,
-                                "routed probe failed engine=$engineId " +
-                                    "($consecutiveFailures/$ROUTED_PROBE_WATCHDOG_MAX_FAILURES): ${result.reason}",
-                            )
-                            if (consecutiveFailures >= ROUTED_PROBE_WATCHDOG_MAX_FAILURES) {
-                                if (generation != watcherGeneration.get() || stopping.get()) return@launch
-                                if (!retryOnce(engineId)) {
-                                    handleEngineFailure(engineId, "routed probe failed: ${result.reason}")
-                                }
-                                return@launch
-                            }
-                        }
-                    }
-                }
+                watchRoutedProbes(engineId, plugin, generation)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
@@ -191,39 +165,42 @@ class EngineWatchdogCoordinator(
         routedProbeWatchJobRef.set(job)
     }
 
+    private suspend fun CoroutineScope.watchRoutedProbes(engineId: EngineId, plugin: EnginePlugin, generation: Long) {
+        var consecutiveFailures = 0
+        while (isActive) {
+            delay(ROUTED_PROBE_WATCHDOG_POLL_MS)
+            val result = runCatching { plugin.probe() }.getOrElse { t ->
+                if (t is CancellationException) throw t
+                ProbeResult.Failure("probe threw: ${t.message}")
+            }
+            ensureActive()
+            when (result) {
+                is ProbeResult.Success -> consecutiveFailures = 0
+                is ProbeResult.Failure -> {
+                    consecutiveFailures += 1
+                    PersistentLoggers.warn(
+                        TAG,
+                        "routed probe failed engine=$engineId " +
+                            "($consecutiveFailures/$ROUTED_PROBE_WATCHDOG_MAX_FAILURES): ${result.reason}",
+                    )
+                    if (consecutiveFailures >= ROUTED_PROBE_WATCHDOG_MAX_FAILURES) {
+                        if (generation != watcherGeneration.get() || stopping.get()) return
+                        if (!retryOnce(engineId)) {
+                            handleEngineFailure(engineId, "routed probe failed: ${result.reason}")
+                        }
+                        return
+                    }
+                }
+            }
+        }
+    }
+
     fun startStagnationWatchdog(engineId: EngineId) {
         stagnationWatchJobRef.getAndSet(null)?.cancel()
         val plugin = enginePlugins.firstOrNull { it.id == engineId } ?: return
         val job = scope.launch {
             try {
-                var consecutivePolls = 0
-                while (isActive) {
-                    if (tunnelController.stagnant.value) {
-                        consecutivePolls++
-                        if (consecutivePolls * STAGNATION_POLL_MS >= STAGNATION_RECOVER_THRESHOLD_MS) {
-                            PersistentLoggers.warn(
-                                TAG,
-                                "stagnation watchdog: traffic flat ${STAGNATION_RECOVER_THRESHOLD_MS / 1000}s → recover",
-                            )
-                            val result = runCatching { plugin.recover() }.getOrElse { t ->
-                                if (t is CancellationException) throw t
-                                EnginePlugin.RecoverResult.Failed("recover threw: ${t.message}")
-                            }
-                            when (result) {
-                                EnginePlugin.RecoverResult.Success -> consecutivePolls = 0
-                                EnginePlugin.RecoverResult.NotSupported -> return@launch
-                                is EnginePlugin.RecoverResult.Failed -> {
-                                    PersistentLoggers.warn(TAG, "stagnation recover failed: ${result.reason}")
-                                    consecutivePolls = 0
-                                }
-                            }
-                            delay(STAGNATION_RECOVER_GRACE_MS)
-                        }
-                    } else {
-                        consecutivePolls = 0
-                    }
-                    delay(STAGNATION_POLL_MS)
-                }
+                watchStagnation(plugin)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
@@ -231,6 +208,37 @@ class EngineWatchdogCoordinator(
             }
         }
         stagnationWatchJobRef.set(job)
+    }
+
+    private suspend fun CoroutineScope.watchStagnation(plugin: EnginePlugin) {
+        var consecutivePolls = 0
+        while (isActive) {
+            if (tunnelController.stagnant.value) {
+                consecutivePolls++
+                if (consecutivePolls * STAGNATION_POLL_MS >= STAGNATION_RECOVER_THRESHOLD_MS) {
+                    PersistentLoggers.warn(
+                        TAG,
+                        "stagnation watchdog: traffic flat ${STAGNATION_RECOVER_THRESHOLD_MS / 1000}s → recover",
+                    )
+                    val result = runCatching { plugin.recover() }.getOrElse { t ->
+                        if (t is CancellationException) throw t
+                        EnginePlugin.RecoverResult.Failed("recover threw: ${t.message}")
+                    }
+                    when (result) {
+                        EnginePlugin.RecoverResult.Success -> consecutivePolls = 0
+                        EnginePlugin.RecoverResult.NotSupported -> return
+                        is EnginePlugin.RecoverResult.Failed -> {
+                            PersistentLoggers.warn(TAG, "stagnation recover failed: ${result.reason}")
+                            consecutivePolls = 0
+                        }
+                    }
+                    delay(STAGNATION_RECOVER_GRACE_MS)
+                }
+            } else {
+                consecutivePolls = 0
+            }
+            delay(STAGNATION_POLL_MS)
+        }
     }
 
     fun cancelWatchers() {
