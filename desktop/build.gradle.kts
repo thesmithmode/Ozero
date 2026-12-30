@@ -139,6 +139,8 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
             "../engines-core/src/main/java/ru/ozero/enginescore/settings/GfVpnOptions.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/settings/GfVpnServerCatalog.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/EngineConfig.kt",
+            "../engines-core/src/main/java/ru/ozero/enginescore/ByeDpiPortableArguments.kt",
+            "../engines-core/src/main/java/ru/ozero/enginescore/ByeDpiSavedStrategies.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/EngineId.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/EngineAttemptHistory.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/RouteLogs.kt",
@@ -165,6 +167,10 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileTestKotlin"
             // The exact Android builder ships in the desktop backup/settings path.
             "../engine-byedpi/src/test/java/ru/ozero/enginebyedpi/ByeDpiUiArgsBuilderTest.kt",
             "../engine-byedpi/src/test/java/ru/ozero/enginebyedpi/ByeDpiUiArgsBuilderBoundaryTest.kt",
+            "../engines-core/src/test/java/ru/ozero/enginescore/ByeDpiPortableArgumentsTest.kt",
+            "../engines-core/src/test/java/ru/ozero/enginescore/ByeDpiPortableArgumentsBoundaryTest.kt",
+            "../engines-core/src/test/java/ru/ozero/enginescore/ByeDpiPortableArgumentsMatrixTest.kt",
+            "../engines-core/src/test/java/ru/ozero/enginescore/ByeDpiPortableArgumentsValueShapeTest.kt",
         ),
     )
 }

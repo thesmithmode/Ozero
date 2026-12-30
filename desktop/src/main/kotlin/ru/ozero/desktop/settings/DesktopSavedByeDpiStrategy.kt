@@ -2,8 +2,9 @@ package ru.ozero.desktop.settings
 
 import java.util.UUID
 import org.json.JSONArray
-import org.json.JSONObject
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopArguments
+import ru.ozero.enginescore.ByeDpiSavedStrategies
+import ru.ozero.enginescore.ByeDpiSavedStrategy
 
 data class DesktopSavedByeDpiStrategy(
     val id: String,
@@ -14,19 +15,10 @@ data class DesktopSavedByeDpiStrategy(
 )
 
 internal object DesktopSavedByeDpiStrategies {
-    const val MAX_ENTRIES = 64
-    private const val MAX_NAME_LENGTH = 80
+    const val MAX_ENTRIES = ByeDpiSavedStrategies.MAX_ENTRIES
 
     fun validate(entries: List<DesktopSavedByeDpiStrategy>): List<DesktopSavedByeDpiStrategy> {
-        require(entries.size <= MAX_ENTRIES) { "Too many saved ByeDPI strategies" }
-        require(entries.map { it.id }.distinct().size == entries.size)
-        require(entries.map { it.args }.distinct().size == entries.size)
-        entries.forEach { entry ->
-            require(UUID.fromString(entry.id).toString() == entry.id)
-            require(entry.name.length <= MAX_NAME_LENGTH && entry.name.none(Char::isISOControl))
-            require(entry.name == entry.name.trim() && entry.addedAtMillis > 0)
-            require(ByeDpiDesktopArguments.parseSavedCommand(entry.args)?.joinToString(" ") == entry.args)
-        }
+        ByeDpiSavedStrategies.validate(entries.map { it.toPortable() })
         return entries
     }
 
@@ -46,26 +38,14 @@ internal object DesktopSavedByeDpiStrategies {
         return validate(if (current == null) entries + entry else entries.map { if (it.id == id) entry else it })
     }
 
-    fun encode(entries: List<DesktopSavedByeDpiStrategy>): JSONArray = JSONArray(
-        validate(entries).map {
-            JSONObject().put("id", it.id).put("name", it.name).put("args", it.args)
-                .put("pinned", it.pinned).put("addedAt", it.addedAtMillis)
-        }
-    )
+    fun encode(entries: List<DesktopSavedByeDpiStrategy>): JSONArray =
+        ByeDpiSavedStrategies.encode(entries.map { it.toPortable() })
 
-    fun decode(array: JSONArray): List<DesktopSavedByeDpiStrategy> {
-        require(array.length() <= MAX_ENTRIES)
-        return validate(
-            (0 until array.length()).map { index ->
-                val row = array.getJSONObject(index)
-                require(row.keys().asSequence().toSet() == setOf("id", "name", "args", "pinned", "addedAt"))
-                val timestamp = row.get("addedAt")
-                require(timestamp is Long || timestamp is Int)
-                DesktopSavedByeDpiStrategy(
-                    row.get("id") as String, row.get("name") as String, row.get("args") as String,
-                    row.get("pinned") as Boolean, (timestamp as Number).toLong(),
-                )
-            }
-        )
-    }
+    fun decode(array: JSONArray): List<DesktopSavedByeDpiStrategy> =
+        ByeDpiSavedStrategies.decode(array).map {
+            DesktopSavedByeDpiStrategy(it.id, it.name, it.args, it.pinned, it.addedAtMillis)
+        }
+
+    private fun DesktopSavedByeDpiStrategy.toPortable() =
+        ByeDpiSavedStrategy(id, name, args, pinned, addedAtMillis)
 }
