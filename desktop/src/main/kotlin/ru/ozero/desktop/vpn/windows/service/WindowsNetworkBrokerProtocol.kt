@@ -47,24 +47,26 @@ internal object WindowsNetworkBrokerProtocol {
         val requestId: UUID
         val leaseId: UUID
 
+        sealed interface HeaderOnly : Request
+
         data class Start(override val requestId: UUID, override val leaseId: UUID, val plan: RoutePlan) : Request
-        data class Stop(override val requestId: UUID, override val leaseId: UUID) : Request
+        data class Stop(override val requestId: UUID, override val leaseId: UUID) : HeaderOnly
         data class StartPacket(
             override val requestId: UUID,
             override val leaseId: UUID,
             val kind: WindowsPacketTunnelKind,
         ) : Request
-        data class StopPacket(override val requestId: UUID, override val leaseId: UUID) : Request
-        data class TransferHevToGuard(override val requestId: UUID, override val leaseId: UUID) : Request
-        data class StopHevGuard(override val requestId: UUID, override val leaseId: UUID) : Request
-        data class PrepareClassifier(override val requestId: UUID, override val leaseId: UUID) : Request
-        data class ClassifierState(override val requestId: UUID, override val leaseId: UUID) : Request
+        data class StopPacket(override val requestId: UUID, override val leaseId: UUID) : HeaderOnly
+        data class TransferHevToGuard(override val requestId: UUID, override val leaseId: UUID) : HeaderOnly
+        data class StopHevGuard(override val requestId: UUID, override val leaseId: UUID) : HeaderOnly
+        data class PrepareClassifier(override val requestId: UUID, override val leaseId: UUID) : HeaderOnly
+        data class ClassifierState(override val requestId: UUID, override val leaseId: UUID) : HeaderOnly
         data class RegisterClassifier(
             override val requestId: UUID,
             override val leaseId: UUID,
             val processId: Int,
         ) : Request
-        data class StopClassifier(override val requestId: UUID, override val leaseId: UUID) : Request
+        data class StopClassifier(override val requestId: UUID, override val leaseId: UUID) : HeaderOnly
         data class StartDirect(
             override val requestId: UUID,
             override val leaseId: UUID,
@@ -93,7 +95,7 @@ internal object WindowsNetworkBrokerProtocol {
             override val leaseId: UUID,
             val flowId: UUID,
         ) : Request
-        data class Health(override val requestId: UUID, override val leaseId: UUID) : Request
+        data class Health(override val requestId: UUID, override val leaseId: UUID) : HeaderOnly
         data class VerifyLease(
             override val requestId: UUID,
             override val leaseId: UUID,
@@ -147,106 +149,124 @@ internal object WindowsNetworkBrokerProtocol {
     fun encode(request: Request): ByteArray = frame { out ->
         out.writeInt(MAGIC)
         out.writeShort(VERSION)
-        when (request) {
-            is Request.Start -> {
-                out.writeByte(START)
-                writeUuid(out, request.requestId)
-                writeUuid(out, request.leaseId)
-                writePlan(out, request.plan)
+        RequestCodec.write(out, request)
+    }
+
+    private object RequestCodec {
+        fun write(out: DataOutputStream, request: Request) {
+            when (request) {
+                is Request.HeaderOnly -> writeHeader(out, headerOpcode(request), request)
+                is Request.Start -> {
+                    writeHeader(out, START, request)
+                    writePlan(out, request.plan)
+                }
+                is Request.StartPacket -> {
+                    writeHeader(out, START_PACKET, request)
+                    out.writeByte(packetKind(request.kind))
+                }
+                is Request.RegisterClassifier -> {
+                    require(request.processId > 0) { "Invalid classifier process identity" }
+                    writeHeader(out, REGISTER_CLASSIFIER, request)
+                    out.writeInt(request.processId)
+                }
+                is Request.StartDirect -> writeDirect(out, request)
+                is Request.StopDirect -> {
+                    writeHeader(out, STOP_DIRECT, request)
+                    writeUuid(out, request.flowId)
+                }
+                is Request.PermitWarpFlow -> {
+                    writeHeader(out, PERMIT_WARP_FLOW, request)
+                    writeUuid(out, request.flowId)
+                    writeString(out, request.interfaceName, 64)
+                    out.writeInt(request.interfaceIndex)
+                    writeString(out, request.localAddress, 64)
+                    out.writeInt(request.localPort)
+                    writeString(out, request.remoteAddress, 64)
+                }
+                is Request.ReleaseWarpFlow -> {
+                    writeHeader(out, RELEASE_WARP_FLOW, request)
+                    writeUuid(out, request.flowId)
+                }
+                is Request.VerifyLease -> {
+                    writeHeader(out, VERIFY_LEASE, request)
+                    out.writeByte(if (request.kind == WindowsVerifiedLeaseKind.WARP) 1 else 2)
+                }
+                is Request.StartWarp -> writeWarp(out, request)
+                is Request.StartHev -> writeHev(out, request)
+                is Request.AttachWarpPolicy -> writeAttachWarpPolicy(out, request)
+                is Request.DetachWarpPolicy -> writeDetachWarpPolicy(out, request)
             }
-            is Request.Stop -> {
-                out.writeByte(STOP)
-                writeUuid(out, request.requestId)
-                writeUuid(out, request.leaseId)
-            }
-            is Request.StartPacket -> {
-                out.writeByte(START_PACKET)
-                writeUuid(out, request.requestId)
-                writeUuid(out, request.leaseId)
-                out.writeByte(
-                    when (request.kind) {
-                        WindowsPacketTunnelKind.FPTN -> 1
-                        WindowsPacketTunnelKind.URNETWORK -> 2
-                    },
-                )
-            }
-            is Request.StopPacket -> {
-                out.writeByte(STOP_PACKET)
-                writeUuid(out, request.requestId)
-                writeUuid(out, request.leaseId)
-            }
-            is Request.PrepareClassifier -> {
-                out.writeByte(PREPARE_CLASSIFIER)
-                writeUuid(out, request.requestId)
-                writeUuid(out, request.leaseId)
-            }
-            is Request.ClassifierState -> {
-                out.writeByte(CLASSIFIER_STATE)
-                writeUuid(out, request.requestId)
-                writeUuid(out, request.leaseId)
-            }
-            is Request.RegisterClassifier -> {
-                require(request.processId > 0) { "Invalid classifier process identity" }
-                out.writeByte(REGISTER_CLASSIFIER)
-                writeUuid(out, request.requestId)
-                writeUuid(out, request.leaseId)
-                out.writeInt(request.processId)
-            }
-            is Request.StopClassifier -> {
-                out.writeByte(STOP_CLASSIFIER)
-                writeUuid(out, request.requestId)
-                writeUuid(out, request.leaseId)
-            }
-            is Request.StartDirect -> writeDirect(out, request)
-            is Request.StopDirect -> {
-                out.writeByte(STOP_DIRECT)
-                writeUuid(out, request.requestId)
-                writeUuid(out, request.leaseId)
-                writeUuid(out, request.flowId)
-            }
-            is Request.PermitWarpFlow -> {
-                out.writeByte(PERMIT_WARP_FLOW)
-                writeUuid(out, request.requestId)
-                writeUuid(out, request.leaseId)
-                writeUuid(out, request.flowId)
-                writeString(out, request.interfaceName, 64)
-                out.writeInt(request.interfaceIndex)
-                writeString(out, request.localAddress, 64)
-                out.writeInt(request.localPort)
-                writeString(out, request.remoteAddress, 64)
-            }
-            is Request.ReleaseWarpFlow -> {
-                out.writeByte(RELEASE_WARP_FLOW)
-                writeUuid(out, request.requestId)
-                writeUuid(out, request.leaseId)
-                writeUuid(out, request.flowId)
-            }
-            is Request.Health -> {
-                out.writeByte(HEALTH)
-                writeUuid(out, request.requestId)
-                writeUuid(out, request.leaseId)
-            }
-            is Request.VerifyLease -> {
-                out.writeByte(VERIFY_LEASE)
-                writeUuid(out, request.requestId)
-                writeUuid(out, request.leaseId)
-                out.writeByte(if (request.kind == WindowsVerifiedLeaseKind.WARP) 1 else 2)
-            }
-            is Request.StartWarp -> writeWarp(out, request)
-            is Request.StartHev -> writeHev(out, request)
-            is Request.TransferHevToGuard -> {
-                out.writeByte(TRANSFER_HEV_TO_GUARD)
-                writeUuid(out, request.requestId)
-                writeUuid(out, request.leaseId)
-            }
-            is Request.StopHevGuard -> {
-                out.writeByte(STOP_HEV_GUARD)
-                writeUuid(out, request.requestId)
-                writeUuid(out, request.leaseId)
-            }
-            is Request.AttachWarpPolicy -> writeAttachWarpPolicy(out, request)
-            is Request.DetachWarpPolicy -> writeDetachWarpPolicy(out, request)
         }
+
+        private fun headerOpcode(request: Request.HeaderOnly): Int = when (request) {
+            is Request.Stop -> STOP
+            is Request.StopPacket -> STOP_PACKET
+            is Request.TransferHevToGuard -> TRANSFER_HEV_TO_GUARD
+            is Request.StopHevGuard -> STOP_HEV_GUARD
+            is Request.PrepareClassifier -> PREPARE_CLASSIFIER
+            is Request.ClassifierState -> CLASSIFIER_STATE
+            is Request.StopClassifier -> STOP_CLASSIFIER
+            is Request.Health -> HEALTH
+        }
+
+        private fun packetKind(kind: WindowsPacketTunnelKind): Int = when (kind) {
+            WindowsPacketTunnelKind.FPTN -> 1
+            WindowsPacketTunnelKind.URNETWORK -> 2
+        }
+
+        private fun readPacketKind(input: DataInputStream): WindowsPacketTunnelKind = when (input.readUnsignedByte()) {
+            1 -> WindowsPacketTunnelKind.FPTN
+            2 -> WindowsPacketTunnelKind.URNETWORK
+            else -> throw IllegalArgumentException("Unsupported packet tunnel kind")
+        }
+
+        private fun readLeaseKind(input: DataInputStream): WindowsVerifiedLeaseKind = when (input.readUnsignedByte()) {
+            1 -> WindowsVerifiedLeaseKind.WARP
+            2 -> WindowsVerifiedLeaseKind.HEV
+            else -> throw IllegalArgumentException("Unsupported verified lease kind")
+        }
+
+        fun readModernRequest(opcode: Int, input: DataInputStream): Request = when (opcode) {
+            START_PACKET -> Request.StartPacket(
+                readUuid(input), readUuid(input),
+                readPacketKind(input),
+            )
+            STOP_PACKET -> Request.StopPacket(readUuid(input), readUuid(input))
+            PREPARE_CLASSIFIER -> Request.PrepareClassifier(readUuid(input), readUuid(input))
+            CLASSIFIER_STATE -> Request.ClassifierState(readUuid(input), readUuid(input))
+            REGISTER_CLASSIFIER -> Request.RegisterClassifier(readUuid(input), readUuid(input), input.readInt()).also {
+                require(it.processId > 0) { "Invalid classifier process identity" }
+            }
+            STOP_CLASSIFIER -> Request.StopClassifier(readUuid(input), readUuid(input))
+            START_DIRECT -> readDirect(input)
+            STOP_DIRECT -> Request.StopDirect(readUuid(input), readUuid(input), readUuid(input))
+            TRANSFER_HEV_TO_GUARD -> Request.TransferHevToGuard(readUuid(input), readUuid(input))
+            STOP_HEV_GUARD -> Request.StopHevGuard(readUuid(input), readUuid(input))
+            VERIFY_LEASE -> Request.VerifyLease(
+                readUuid(input), readUuid(input),
+                readLeaseKind(input),
+            )
+            else -> throw IllegalArgumentException("Unsupported broker operation")
+        }
+
+        private fun readDirect(input: DataInputStream): Request.StartDirect = Request.StartDirect(
+            readUuid(input), readUuid(input), readUuid(input), readUuid(input),
+            DirectIdentity(input.readInt(), input.readInt(), input.readInt().takeUnless { it == 0 }),
+            DirectDestination(
+                readString(input, 64), input.readInt(),
+                when (input.readUnsignedByte()) {
+                    1 -> WindowsDirectTransport.TCP
+                    2 -> WindowsDirectTransport.UDP
+                    else -> throw IllegalArgumentException("Unsupported direct transport")
+                },
+            ),
+        ).also(::validateDirectRequest)
+    }
+
+    private fun writeHeader(out: DataOutputStream, opcode: Int, request: Request) {
+        out.writeByte(opcode)
+        writeUuid(out, request.requestId)
+        writeUuid(out, request.leaseId)
     }
 
     private fun writeAttachWarpPolicy(out: DataOutputStream, request: Request.AttachWarpPolicy) {
@@ -258,26 +278,20 @@ internal object WindowsNetworkBrokerProtocol {
         ) {
             "WARP policy attachment must be an ordinary Windows plan with WARP route targets"
         }
-        out.writeByte(ATTACH_WARP_POLICY)
-        writeUuid(out, request.requestId)
-        writeUuid(out, request.leaseId)
+        writeHeader(out, ATTACH_WARP_POLICY, request)
         writeUuid(out, request.attachmentId)
         writePlan(out, request.plan)
     }
 
     private fun writeDetachWarpPolicy(out: DataOutputStream, request: Request.DetachWarpPolicy) {
         require(request.attachmentId != request.leaseId) { "WARP attachment identity must be distinct" }
-        out.writeByte(DETACH_WARP_POLICY)
-        writeUuid(out, request.requestId)
-        writeUuid(out, request.leaseId)
+        writeHeader(out, DETACH_WARP_POLICY, request)
         writeUuid(out, request.attachmentId)
     }
 
     private fun writeDirect(out: DataOutputStream, request: Request.StartDirect) {
         validateDirectRequest(request)
-        out.writeByte(START_DIRECT)
-        writeUuid(out, request.requestId)
-        writeUuid(out, request.leaseId)
+        writeHeader(out, START_DIRECT, request)
         writeUuid(out, request.classifierId)
         writeUuid(out, request.flowId)
         out.writeInt(request.identity.uiPort)
@@ -294,9 +308,7 @@ internal object WindowsNetworkBrokerProtocol {
                 request.configIni.toByteArray(StandardCharsets.UTF_8).size <= MAX_WARP_CONFIG_BYTES,
         ) { "WARP profile exceeds broker limit" }
         require(!request.egressOnly || !request.bypassLan) { "WARP egress mode cannot bypass LAN" }
-        out.writeByte(START_WARP)
-        writeUuid(out, request.requestId)
-        writeUuid(out, request.leaseId)
+        writeHeader(out, START_WARP, request)
         writeString(out, request.configIni, MAX_WARP_CONFIG_BYTES)
         out.writeBoolean(request.bypassLan)
         out.writeBoolean(request.egressOnly)
@@ -304,9 +316,7 @@ internal object WindowsNetworkBrokerProtocol {
 
     private fun writeHev(out: DataOutputStream, request: Request.StartHev) {
         validateHevRequest(request)
-        out.writeByte(START_HEV)
-        writeUuid(out, request.requestId)
-        writeUuid(out, request.leaseId)
+        writeHeader(out, START_HEV, request)
         writeString(out, request.proxyHost, 64)
         out.writeInt(request.proxyPort)
         out.writeBoolean(request.socksCredentials != null)
@@ -336,54 +346,12 @@ internal object WindowsNetworkBrokerProtocol {
         require(input.readUnsignedShort() == VERSION) { "Unsupported broker protocol version" }
         val opcode = input.readUnsignedByte()
         val request = if (opcode in START_PACKET..STOP_HEV_GUARD) {
-            readModernRequest(opcode, input)
+            RequestCodec.readModernRequest(opcode, input)
         } else {
             readLegacyRequest(opcode, input)
         }
         require(input.available() == 0) { "Trailing data in broker request" }
         return request
-    }
-
-    private fun readModernRequest(opcode: Int, input: DataInputStream): Request = when (opcode) {
-        START_PACKET -> Request.StartPacket(
-            readUuid(input), readUuid(input),
-            when (input.readUnsignedByte()) {
-                1 -> WindowsPacketTunnelKind.FPTN
-                2 -> WindowsPacketTunnelKind.URNETWORK
-                else -> throw IllegalArgumentException("Unsupported packet tunnel kind")
-            },
-        )
-        STOP_PACKET -> Request.StopPacket(readUuid(input), readUuid(input))
-        PREPARE_CLASSIFIER -> Request.PrepareClassifier(readUuid(input), readUuid(input))
-        CLASSIFIER_STATE -> Request.ClassifierState(readUuid(input), readUuid(input))
-        REGISTER_CLASSIFIER -> Request.RegisterClassifier(readUuid(input), readUuid(input), input.readInt()).also {
-            require(it.processId > 0) { "Invalid classifier process identity" }
-        }
-        STOP_CLASSIFIER -> Request.StopClassifier(readUuid(input), readUuid(input))
-        START_DIRECT -> Request.StartDirect(
-            readUuid(input), readUuid(input), readUuid(input), readUuid(input),
-            DirectIdentity(input.readInt(), input.readInt(), input.readInt().takeUnless { it == 0 }),
-            DirectDestination(
-                readString(input, 64), input.readInt(),
-                when (input.readUnsignedByte()) {
-                    1 -> WindowsDirectTransport.TCP
-                    2 -> WindowsDirectTransport.UDP
-                    else -> throw IllegalArgumentException("Unsupported direct transport")
-                },
-            ),
-        ).also(::validateDirectRequest)
-        STOP_DIRECT -> Request.StopDirect(readUuid(input), readUuid(input), readUuid(input))
-        TRANSFER_HEV_TO_GUARD -> Request.TransferHevToGuard(readUuid(input), readUuid(input))
-        STOP_HEV_GUARD -> Request.StopHevGuard(readUuid(input), readUuid(input))
-        VERIFY_LEASE -> Request.VerifyLease(
-            readUuid(input), readUuid(input),
-            when (input.readUnsignedByte()) {
-                1 -> WindowsVerifiedLeaseKind.WARP
-                2 -> WindowsVerifiedLeaseKind.HEV
-                else -> throw IllegalArgumentException("Unsupported verified lease kind")
-            },
-        )
-        else -> throw IllegalArgumentException("Unsupported broker operation")
     }
 
     private fun readLegacyRequest(opcode: Int, input: DataInputStream): Request = when (opcode) {
