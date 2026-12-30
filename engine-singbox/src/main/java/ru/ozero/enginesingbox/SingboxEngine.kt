@@ -100,7 +100,9 @@ class SingboxEngine @Inject constructor(
     private val bindLock = state.bindLock
     private val lifecycleMutex = state.lifecycleMutex
     private val lifecycleGeneration = state.lifecycleGeneration
-    private val binding = SingboxServiceBinding(context, engineScope, state, ::releaseDisconnectedSession, onProcessDied)
+    private val binding = SingboxServiceBinding(
+        context, engineScope, state, ::releaseDisconnectedSession, onProcessDied,
+    )
     private val health = SingboxEngineHealth(state, { routedProbe }, state::clearRuntimeState) { operation, failure ->
         binding.logIpcFailure(operation, failure)
     }

@@ -21,7 +21,8 @@ class SingboxBindServiceTimeoutSentinelTest {
 
         assertTrue(
             timeout.contains("unbindService(conn,") && timeout.contains("StartResult.Failure"),
-            "bindOrFail must call unbindService on timeout — otherwise next start() gets IllegalStateException from double-bind",
+            "bindOrFail must call unbindService on timeout — otherwise next start() " +
+                "gets IllegalStateException from double-bind",
         )
         assertTrue(
             bindOrFail.contains("await(") || bindOrFail.contains("CountDownLatch"),
@@ -133,7 +134,10 @@ class SingboxBindServiceTimeoutSentinelTest {
 
         assertTrue(
             engine.contains("private val onProcessDied: () -> Unit") &&
-                engine.contains("SingboxServiceBinding(context, engineScope, state, ::releaseDisconnectedSession, onProcessDied)") &&
+                engine.contains(
+                    "SingboxServiceBinding(\n" +
+                        "        context, engineScope, state, ::releaseDisconnectedSession, onProcessDied,\n    )",
+                ) &&
                 engine.contains("binding.bindOrFail()") &&
                 binding.contains("private val processDied: () -> Unit") &&
                 binding.contains(": SingboxServiceConnection.Host") &&

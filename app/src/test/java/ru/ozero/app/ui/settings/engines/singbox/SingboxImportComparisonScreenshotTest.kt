@@ -269,7 +269,10 @@ class SingboxImportComparisonScreenshotTest {
             val viewport = compose.activity.window.decorView
             val originalWidth = window.attributes.width
             val originalHeight = window.attributes.height
-            decor.measure(dialogMeasureSpec(viewport.width, originalWidth), dialogMeasureSpec(viewport.height, originalHeight))
+            decor.measure(
+                dialogMeasureSpec(viewport.width, originalWidth),
+                dialogMeasureSpec(viewport.height, originalHeight),
+            )
             val naturalWidth = decor.measuredWidth
             assertTrue("$label dialog must have a positive width", naturalWidth > 0)
             phase("$label: hold natural width")

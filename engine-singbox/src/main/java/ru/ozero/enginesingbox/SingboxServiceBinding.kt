@@ -83,7 +83,9 @@ internal class SingboxServiceBinding(
     override fun isCurrentConnection(generation: Long, connection: ServiceConnection): Boolean =
         state.connectionGeneration.get() == generation && serviceConn === connection
 
-    override fun invalidateLifecycle() { state.lifecycleGeneration.incrementAndGet() }
+    override fun invalidateLifecycle() {
+        state.lifecycleGeneration.incrementAndGet()
+    }
     override fun clearRuntimeState() = state.clearRuntimeState()
     override fun releaseDisconnectedSession() = releaseSession()
     override fun logProcessExit(processId: Int) = logSingboxProcessExitInfo(context, scope, processId)

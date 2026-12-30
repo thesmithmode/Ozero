@@ -56,7 +56,8 @@ class StringContractTest {
                 if (value.text.isBlank()) problems += "$locale/$key is blank"
                 if (source.formatted != value.formatted) problems += "$locale/$key formatted differs"
                 if (source.formatted && stringArguments(source.text) != stringArguments(value.text)) {
-                    problems += "$locale/$key arguments differ: ${stringArguments(source.text)} / ${stringArguments(value.text)}"
+                    problems += "$locale/$key arguments differ: " +
+                        "${stringArguments(source.text)} / ${stringArguments(value.text)}"
                 }
             }
         }

@@ -8,23 +8,40 @@ import java.util.concurrent.atomic.AtomicLong
 /** State shared by the serialized engine lifecycle and its asynchronous Binder callbacks. */
 internal class SingboxRuntimeState {
     @Volatile var manualSession: ManualProfileSession? = null
+
     @Volatile var runtimeIpv6Enabled = false
+
     @Volatile var proxy: ISingboxEngineProcess? = null
+
     @Volatile var serviceConn: ServiceConnection? = null
+
     @Volatile var engineBinder: IBinder? = null
+
     @Volatile var deathRecipient: IBinder.DeathRecipient? = null
+
     @Volatile var engineProcessId = -1
+
     @Volatile var pendingConfig: String? = null
+
     @Volatile var pendingSocksPort = 0
+
     @Volatile var chainMode = false
+
     @Volatile var pendingTunAutoSelect = false
+
     @Volatile var activeTunAutoSelect = false
+
     @Volatile var activeSocksPort = 0
+
     @Volatile var activeAutoSelect = false
+
     @Volatile var runtimeOwnerId: Long = 0
+
     @Volatile var pendingRuntimeOwnerId: Long = 0
+
     @Volatile var activeProfileId: Long? = null
     var unconfirmedStopProxy: ISingboxEngineProcess? = null
+
     @Volatile var retryStopConfirmed = true
 
     val bindLock = Any()

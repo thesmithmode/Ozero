@@ -60,7 +60,9 @@ class SingboxEngineExitIpProbeSentinelTest {
             "All sing-box TUN configs must receive probeSocksPort so exit-IP probe uses the real outbound graph.",
         )
         assertTrue(
-            source.contains("override suspend fun exitNodeStrategy(socksPort: Int): ExitNodeStrategy = health.exitNodeStrategy()") &&
+            source.contains(
+                "override suspend fun exitNodeStrategy(socksPort: Int): ExitNodeStrategy = health.exitNodeStrategy()",
+            ) &&
                 healthSource.substringAfter("fun exitNodeStrategy()").substringBefore("private companion object")
                     .contains("ExitNodeStrategy.ViaSocks(\"127.0.0.1\", port)"),
             "exitNodeStrategy for sing-box must route HTTP probe through the active local SOCKS endpoint.",
@@ -80,7 +82,8 @@ class SingboxEngineExitIpProbeSentinelTest {
         val activeIdx = attachBlock.indexOf("activeSocksPort = pendingSocksPort")
         assertTrue(
             healthIdx >= 0 && activeIdx > healthIdx,
-            "attachTun must check runtime health before publishing activeSocksPort, otherwise exit-IP probe can use stale port",
+            "attachTun must check runtime health before publishing activeSocksPort, " +
+                "otherwise exit-IP probe can use stale port",
         )
         assertTrue(
             attachBlock.contains("state.clearRuntimeState()") &&
@@ -115,12 +118,16 @@ class SingboxEngineExitIpProbeSentinelTest {
             "SingboxEngine must have one runtime-state cleanup path for stale activeSocksPort",
         )
         assertTrue(
-            source.contains("private val binding = SingboxServiceBinding(context, engineScope, state, ::releaseDisconnectedSession, onProcessDied)") &&
+            source.contains(
+                "private val binding = SingboxServiceBinding(\n" +
+                    "        context, engineScope, state, ::releaseDisconnectedSession, onProcessDied,\n    )",
+            ) &&
                 source.contains("binding.bindOrFail()") &&
                 bindingSource.substringAfter("fun bindOrFail()").substringBefore("fun close()")
                     .contains("SingboxServiceConnection(connectionId, latch, this)") &&
                 bindingSource.contains("override fun clearRuntimeState() = state.clearRuntimeState()") &&
-                connectionSource.substringAfter("IBinder.DeathRecipient {").substringBefore("host.deathRecipient = recipient")
+                connectionSource.substringAfter("IBinder.DeathRecipient {")
+                    .substringBefore("host.deathRecipient = recipient")
                     .contains("host.clearRuntimeState()"),
             "DeathRecipient must clear activeSocksPort when :engine_singbox dies",
         )
@@ -206,11 +213,13 @@ class SingboxEngineExitIpProbeSentinelTest {
         val closeIdx = stopBlock.indexOf("close()")
         assertTrue(
             stopIdx >= 0 && closeIdx > stopIdx,
-            "SingboxEngine.stop must wait for remote runtime stop before unbind/close to avoid rapid restart racing old libbox",
+            "SingboxEngine.stop must wait for remote runtime stop before unbind/close " +
+                "to avoid rapid restart racing old libbox",
         )
         assertTrue(
             source.contains("override fun stopTimeoutMs(): Long = ENGINE_STOP_TIMEOUT_MS"),
-            "SingboxEngine stop timeout must exceed remote stopAndWait timeout so ChainOrchestrator does not cancel it early",
+            "SingboxEngine stop timeout must exceed remote stopAndWait timeout " +
+                "so ChainOrchestrator does not cancel it early",
         )
     }
 
@@ -233,9 +242,12 @@ class SingboxEngineExitIpProbeSentinelTest {
         assertTrue(stateSource.contains("val connectionGeneration = AtomicLong(0)"))
         assertTrue(source.contains("private val lifecycleMutex = state.lifecycleMutex"))
         assertTrue(source.contains("private val lifecycleGeneration = state.lifecycleGeneration"))
-        assertTrue(bindingSource.contains("state.connectionGeneration.get() == generation && serviceConn === connection"))
         assertTrue(
-            connectionSource.substringAfter("IBinder.DeathRecipient {").substringBefore("host.deathRecipient = recipient")
+            bindingSource.contains("state.connectionGeneration.get() == generation && serviceConn === connection"),
+        )
+        assertTrue(
+            connectionSource.substringAfter("IBinder.DeathRecipient {")
+                .substringBefore("host.deathRecipient = recipient")
                 .contains("host.isCurrentConnection(connectionId, connection)"),
         )
         assertTrue(source.contains("isCurrentLifecycle(generation)"))
