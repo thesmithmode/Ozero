@@ -36,30 +36,8 @@ class WindowsNetworkServiceHostServeOnePipeMatrixTest {
         val deniedId = UUID(15, 16)
         val genericId = UUID(17, 18)
         val warpGenericId = UUID(19, 20)
-        val routePlan = RoutePlan(
-            "ozeroTun0",
-            tunnelRoutes = listOf("0.0.0.0/0"),
-            bypassRoutes = listOf("198.51.100.1/32"),
-            fwmark = null,
-        )
-        val operations = OperationsFake().apply {
-            onStartWarp = { _, _, config, _, _, stage ->
-                if (config == "install-error") {
-                    stage(WindowsWarpStartupStage.FAILED_TUNNEL_INSTALL)
-                    error("install failed")
-                } else {
-                    error("warp failed without a startup stage")
-                }
-            }
-            onStart = { _, _, plan ->
-                when (plan.interfaceName) {
-                    "invalid" -> throw IllegalArgumentException("invalid start")
-                    "denied" -> throw SecurityException("denied")
-                    "broken" -> error("unexpected start failure")
-                    else -> Unit
-                }
-            }
-        }
+        val routePlan = requestRoutePlan()
+        val operations = requestFailureOperations()
         val start = WindowsNetworkBrokerProtocol.Request.Start(startId, leaseId, routePlan)
         val stop = WindowsNetworkBrokerProtocol.Request.Stop(stopId, leaseId)
         val health = WindowsNetworkBrokerProtocol.Request.Health(healthId, leaseId)
@@ -124,15 +102,7 @@ class WindowsNetworkServiceHostServeOnePipeMatrixTest {
             operations.calls,
         )
         assertEquals(caller, operations.disconnectedCaller)
-        val expectedEvents = buildList {
-            addAll(listOf("discover", "create", "await", "pid", "authenticate"))
-            repeat(8) { index ->
-                add("flush")
-                if (index < 7) add("authenticate")
-            }
-            addAll(listOf("disconnect", "close", "clear"))
-        }
-        assertEquals(expectedEvents, events)
+        assertPipeEvents(events)
         assertTrue(operations.calls.size == 8)
     }
 
@@ -477,4 +447,42 @@ class WindowsNetworkServiceHostServeOnePipeMatrixTest {
             disconnectedCaller = caller
         }
     }
+
+    private fun requestFailureOperations() = OperationsFake().apply {
+        onStartWarp = { _, _, config, _, _, stage ->
+            if (config == "install-error") {
+                stage(WindowsWarpStartupStage.FAILED_TUNNEL_INSTALL)
+                error("install failed")
+            } else {
+                error("warp failed without a startup stage")
+            }
+        }
+        onStart = { _, _, plan ->
+            when (plan.interfaceName) {
+                "invalid" -> throw IllegalArgumentException("invalid start")
+                "denied" -> throw SecurityException("denied")
+                "broken" -> error("unexpected start failure")
+                else -> Unit
+            }
+        }
+    }
+
+    private fun assertPipeEvents(events: List<String>) {
+        val expectedEvents = buildList {
+            addAll(listOf("discover", "create", "await", "pid", "authenticate"))
+            repeat(8) { index ->
+                add("flush")
+                if (index < 7) add("authenticate")
+            }
+            addAll(listOf("disconnect", "close", "clear"))
+        }
+        assertEquals(expectedEvents, events)
+    }
+
+    private fun requestRoutePlan() = RoutePlan(
+        "ozeroTun0",
+        tunnelRoutes = listOf("0.0.0.0/0"),
+        bypassRoutes = listOf("198.51.100.1/32"),
+        fwmark = null,
+    )
 }

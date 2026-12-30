@@ -26,19 +26,7 @@ class WindowsNetworkServiceShutdownRecoveryTest {
                     events += "routes-close"
                 }
             },
-            journal = object : WindowsNetworkLeaseJournal {
-                override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) {
-                    events += "routes-persist"
-                }
-
-                override fun markActive(leaseId: UUID) {
-                    events += "routes-active"
-                }
-
-                override fun clear(leaseId: UUID) {
-                    events += "routes-clear"
-                }
-            },
+            journal = shutdownRouteJournal(events),
             flowBackend = WindowsWarpFlowLeaseBackend {
                 AutoCloseable {
                     flowCloseAttempts++
@@ -46,21 +34,7 @@ class WindowsNetworkServiceShutdownRecoveryTest {
                     if (flowCloseAttempts == 1) error("flow filter cleanup is pending")
                 }
             },
-            warpJournal = object : WindowsWarpTunnelJournal {
-                override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) {
-                    events += "warp-persist"
-                }
-
-                override fun markWarpActive(leaseId: UUID) {
-                    events += "warp-active"
-                }
-
-                override fun clearWarp(leaseId: UUID) {
-                    events += "warp-clear"
-                }
-
-                override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
-            },
+            warpJournal = shutdownWarpJournal(events),
             warpBackend = object : WindowsWarpTunnelBackend {
                 override fun validateAndBuildPlan(
                     configIni: String,
@@ -111,4 +85,36 @@ class WindowsNetworkServiceShutdownRecoveryTest {
             events,
         )
     }
+
+    private fun shutdownRouteJournal(events: MutableList<String>): WindowsNetworkLeaseJournal =
+        object : WindowsNetworkLeaseJournal {
+            override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) {
+                events += "routes-persist"
+            }
+
+            override fun markActive(leaseId: UUID) {
+                events += "routes-active"
+            }
+
+            override fun clear(leaseId: UUID) {
+                events += "routes-clear"
+            }
+        }
+
+    private fun shutdownWarpJournal(events: MutableList<String>): WindowsWarpTunnelJournal =
+        object : WindowsWarpTunnelJournal {
+            override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) {
+                events += "warp-persist"
+            }
+
+            override fun markWarpActive(leaseId: UUID) {
+                events += "warp-active"
+            }
+
+            override fun clearWarp(leaseId: UUID) {
+                events += "warp-clear"
+            }
+
+            override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
+        }
 }

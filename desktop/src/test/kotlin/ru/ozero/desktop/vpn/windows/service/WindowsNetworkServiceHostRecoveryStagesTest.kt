@@ -55,19 +55,7 @@ class WindowsNetworkServiceHostRecoveryStagesTest {
     @Test
     fun `host retries later recovery stages without opening clients or clearing earlier journals`() {
         val journal = WindowsNetworkServiceJournal(temp)
-        val ownerSid = "S-1-5-21-1-2-3-1001"
-        val warpLeaseId = UUID.randomUUID()
-        val routeLeaseId = UUID.randomUUID()
-        val routePlan = RoutePlan(
-            interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
-            fwmark = null,
-            tunnelRoutes = listOf("0.0.0.0/0"),
-            bypassRoutes = listOf("198.51.100.8/32"),
-        )
-        val previousDns = WindowsDnsSnapshot(listOf("9.9.9.9"), listOf("2001:4860:4860::8888"))
-        journal.persistWarpPending(warpLeaseId, ownerSid, "ozero123456789")
-        journal.persistPending(routeLeaseId, ownerSid, routePlan)
-        journal.recordTestDns(17, previousDns)
+        prepareRecoveryJournals(journal)
         val events = mutableListOf<String>()
         var tunnelRecoveryAttempts = 0
         var networkRecoveryAttempts = 0
@@ -138,6 +126,33 @@ class WindowsNetworkServiceHostRecoveryStagesTest {
         )
         clientsAccepted = true
 
+        assertRecoveryEvents(events)
+        assertTrue(clientsAccepted)
+        assertFalse(Files.exists(temp.resolve("warp-lease.bin")))
+        assertFalse(Files.exists(temp.resolve("network-lease.bin")))
+        assertFalse(Files.exists(temp.resolve("dns-recovery.bin")))
+        assertEquals(previousDns(), currentDns)
+    }
+
+    private fun prepareRecoveryJournals(journal: WindowsNetworkServiceJournal) {
+        val ownerSid = "S-1-5-21-1-2-3-1001"
+        val warpLeaseId = UUID.randomUUID()
+        val routeLeaseId = UUID.randomUUID()
+        val routePlan = RoutePlan(
+            interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
+            fwmark = null,
+            tunnelRoutes = listOf("0.0.0.0/0"),
+            bypassRoutes = listOf("198.51.100.8/32"),
+        )
+        val previousDns = previousDns()
+        journal.persistWarpPending(warpLeaseId, ownerSid, "ozero123456789")
+        journal.persistPending(routeLeaseId, ownerSid, routePlan)
+        journal.recordTestDns(17, previousDns)
+    }
+
+    private fun previousDns() = WindowsDnsSnapshot(listOf("9.9.9.9"), listOf("2001:4860:4860::8888"))
+
+    private fun assertRecoveryEvents(events: List<String>) {
         assertEquals(
             listOf(
                 "hev-recovery",
@@ -153,10 +168,5 @@ class WindowsNetworkServiceHostRecoveryStagesTest {
             ),
             events,
         )
-        assertTrue(clientsAccepted)
-        assertFalse(Files.exists(temp.resolve("warp-lease.bin")))
-        assertFalse(Files.exists(temp.resolve("network-lease.bin")))
-        assertFalse(Files.exists(temp.resolve("dns-recovery.bin")))
-        assertEquals(previousDns, currentDns)
     }
 }
