@@ -158,7 +158,7 @@ class WarpEngineSettingsViewModel @Inject constructor(
         viewModelScope.launch {
             val result = try {
                 withContext(Dispatchers.IO) {
-                    open()?.use { fileImporter.import(it) }
+                    open()?.use { fileImporter.`import`(it) }
                         ?: Result.failure(java.io.FileNotFoundException("Файл недоступен"))
                 }
             } catch (cancelled: CancellationException) {

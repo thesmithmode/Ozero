@@ -87,21 +87,28 @@ fun FptnEngineSettingsScreen(
             onAutoSelect = { viewModel.onAutoSelect() },
         ),
         categories = fptnCategories(state, viewModel),
-        sni = if (state.bypassMethod.usesSni) {
-            fptnSniEditor(
-                draft = sniDraft,
-                change = { sniDraft = it },
-                reset = {
-                    sniDraft = FptnConfig.DEFAULT_SNI_DOMAIN
-                    viewModel.onSniDomainChange(sniDraft)
-                },
-                save = { sniDraft.trim().takeIf { it.isNotBlank() }?.let(viewModel::onSniDomainChange) },
-            )
-        } else {
-            null
-        },
+        sni = fptnSniEditorFor(state, viewModel, { sniDraft }, { sniDraft = it }),
         closeLabel = stringResource(R.string.fptn_close),
         experimental = fptnExperimental(state, viewModel),
+    )
+}
+
+@Composable
+private fun fptnSniEditorFor(
+    state: FptnSettingsUiState,
+    viewModel: FptnEngineSettingsViewModel,
+    draft: () -> String,
+    change: (String) -> Unit,
+): FptnSniEditor? {
+    if (!state.bypassMethod.usesSni) return null
+    return fptnSniEditor(
+        draft = draft(),
+        change = change,
+        reset = {
+            change(FptnConfig.DEFAULT_SNI_DOMAIN)
+            viewModel.onSniDomainChange(draft())
+        },
+        save = { draft().trim().takeIf { it.isNotBlank() }?.let(viewModel::onSniDomainChange) },
     )
 }
 
