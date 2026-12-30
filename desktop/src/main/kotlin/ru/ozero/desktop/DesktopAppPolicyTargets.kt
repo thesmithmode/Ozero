@@ -119,6 +119,39 @@ internal fun byeDpiChainPolicyFactory(
     PolicyTunTargetProxy.startOwned(chain, "", selected.upstreamHosts, "byedpi-singbox")
 }
 
+private fun singboxPolicyFactory(
+    selected: SingboxDesktopProfile,
+    ipv6Enabled: Boolean,
+): PolicyTunTargetFactory = PolicyTunTargetFactory("singbox") {
+    val config = selected.runtimeJson(ipv6Enabled)
+    require(selected.upstreamHosts.isNotEmpty()) { "A proxy target must declare upstream bypass endpoints." }
+    val runtime = BundledSingboxRuntime.extract()
+    val engine = try {
+        OwnedSingboxProxyEngine(runtime, selected)
+    } catch (failure: Throwable) {
+        failPolicyTargetStartup(failure, listOf(runtime))
+    }
+    PolicyTunTargetProxy.startOwned(engine, config, selected.upstreamHosts, "singbox")
+}
+
+private fun DesktopAppState.masquePolicyFactory(profileJson: String, ipv6Enabled: Boolean): PolicyTunTargetFactory {
+    val fields = org.json.JSONObject(profileJson)
+    val upstreamHosts = masqueUpstreamHosts(fields, masqueSettings.transport, ipv6Enabled)
+    val config = org.json.JSONObject()
+        .put("profileJson", profileJson)
+        .put("transport", masqueSettings.transport.name)
+        .put("ipv6Enabled", ipv6Enabled)
+        .toString()
+    return PolicyTunTargetFactory("masque") {
+        PolicyTunTargetProxy.startOwned(
+            DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.MASQUE_ID),
+            config,
+            upstreamHosts,
+            "masque",
+        )
+    }
+}
+
 internal fun DesktopAppState.configuredProxyTargetFactories(
     requiredEngineIds: Set<String>,
     alreadyPreparedEngineIds: Set<String>,
@@ -151,21 +184,7 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
             null
         }
         if (selected != null && "singbox" in needed) {
-            add(
-                PolicyTunTargetFactory("singbox") {
-                    val config = selected.runtimeJson(ipv6Enabled)
-                    require(selected.upstreamHosts.isNotEmpty()) {
-                        "A proxy target must declare upstream bypass endpoints."
-                    }
-                    val runtime = BundledSingboxRuntime.extract()
-                    val engine = try {
-                        OwnedSingboxProxyEngine(runtime, selected)
-                    } catch (failure: Throwable) {
-                        failPolicyTargetStartup(failure, listOf(runtime))
-                    }
-                    PolicyTunTargetProxy.startOwned(engine, config, selected.upstreamHosts, "singbox")
-                }
-            )
+            add(singboxPolicyFactory(selected, ipv6Enabled))
         }
         if ("byedpi" in needed) {
             val config = byeDpiSettings.runtimeConfig()
@@ -193,24 +212,7 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
         }
         val masqueProfile = masqueSettings.profile
         if (masqueProfile != null && "masque" in needed) {
-            val profileJson = masqueProfile.exportJson()
-            val fields = org.json.JSONObject(profileJson)
-            val upstreamHosts = masqueUpstreamHosts(fields, masqueSettings.transport, ipv6Enabled)
-            val config = org.json.JSONObject()
-                .put("profileJson", profileJson)
-                .put("transport", masqueSettings.transport.name)
-                .put("ipv6Enabled", ipv6Enabled)
-                .toString()
-            add(
-                PolicyTunTargetFactory("masque") {
-                    PolicyTunTargetProxy.startOwned(
-                        DesktopProxyEngineFactory.create(DesktopProxyEngineFactory.MASQUE_ID),
-                        config,
-                        upstreamHosts,
-                        "masque",
-                    )
-                }
-            )
+            add(masquePolicyFactory(masqueProfile.exportJson(), ipv6Enabled))
         }
         if (GFVPN_ENGINE_ID in needed) add(configuredGfVpnFactory(ipv6Enabled))
     }

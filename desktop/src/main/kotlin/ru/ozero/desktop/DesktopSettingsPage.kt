@@ -61,23 +61,7 @@ internal fun SettingsPage(
                 manualEngineId, networkSettings.gfVpnSupported, onManualEngineSelect, preferencesError, onNavigate,
             ),
             engines = desktopEngineLinks(networkSettings.gfVpnSupported, onNavigate),
-            network = SettingsNetworkContentModel(
-                heading = desktopString("settings_section_network"),
-                ipv6 = SettingsSwitchOption(
-                    title = desktopString("settings_ipv6_title"),
-                    summary = desktopString("settings_ipv6_summary"),
-                    checked = networkSettings.ipv6.enabled,
-                    onCheckedChange = networkSettings.ipv6.onToggle,
-                    enabled = networkSettings.ipv6.editable,
-                    switchTag = "desktop-ipv6-toggle",
-                ),
-                error = networkSettings.ipv6.saveError,
-                allowedApps = SettingsOverviewLink(
-                    desktopString("settings_allowed_apps_title"),
-                    desktopString("settings_allowed_apps_open_summary"),
-                    onOpenSplitTunnel,
-                ),
-            ),
+            network = desktopNetworkModel(networkSettings.ipv6, onOpenSplitTunnel),
             security = SettingsSecurityContentModel(
                 heading = desktopString("settings_section_security"),
                 autoStart = SettingsSwitchOption(
@@ -117,6 +101,28 @@ internal fun SettingsPage(
         scrollModifier = Modifier.testTag(DesktopSettingsNavTestTags.SCROLL_CONTAINER),
     )
 }
+
+@Composable
+private fun desktopNetworkModel(
+    ipv6: DesktopIpv6Settings,
+    onOpenSplitTunnel: () -> Unit,
+): SettingsNetworkContentModel = SettingsNetworkContentModel(
+    heading = desktopString("settings_section_network"),
+    ipv6 = SettingsSwitchOption(
+        title = desktopString("settings_ipv6_title"),
+        summary = desktopString("settings_ipv6_summary"),
+        checked = ipv6.enabled,
+        onCheckedChange = ipv6.onToggle,
+        enabled = ipv6.editable,
+        switchTag = "desktop-ipv6-toggle",
+    ),
+    error = ipv6.saveError,
+    allowedApps = SettingsOverviewLink(
+        desktopString("settings_allowed_apps_title"),
+        desktopString("settings_allowed_apps_open_summary"),
+        onOpenSplitTunnel,
+    ),
+)
 
 @Composable
 private fun desktopConnectionModel(

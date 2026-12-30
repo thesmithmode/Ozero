@@ -369,31 +369,48 @@ def require_android_routes(source):
         raise AssertionError('expected one direct renderer per Android destination')
 
 
+DESKTOP_SETTINGS_ROUTES = {
+    'AppSettings': {
+        'null': 'AppSettingsOverview',
+        'SettingsDestination.Servers': 'DesktopServers',
+        'SettingsDestination.Singbox': 'AppSettingsSingbox',
+        'SettingsDestination.Dns': 'DesktopDnsSettingsScreen',
+        'SettingsDestination.Fptn': 'AppSettingsFptn',
+        'SettingsDestination.ByeDpi': 'AppSettingsByeDpi',
+        'SettingsDestination.Warp,SettingsDestination.Masque': 'AppSettingsWarpTransports',
+        'SettingsDestination.AutoMode': 'AppSettingsAutoMode',
+        'SettingsDestination.Opera': 'AppSettingsOpera',
+        'SettingsDestination.GfVpn': 'AppSettingsGfVpn',
+        'SettingsDestination.Urnetwork': 'AppSettingsUrnetwork',
+        'else': 'AppGeneralSettings',
+    },
+    'AppGeneralSettings': {
+        'SettingsDestination.Logs': 'AppSettingsLogs',
+        'SettingsDestination.TrafficStats': 'AppSettingsTrafficStats',
+        'SettingsDestination.About': 'DesktopAboutScreen',
+        'SettingsDestination.Backup': 'DesktopBackupScreen',
+        'SettingsDestination.Language': 'DesktopLanguageScreen',
+        'else': 'SettingsDestinationPage',
+    },
+}
+
+
 def require_desktop_routes(source):
-    code = body(source, 'AppSettings')
-    branches = outer_code(code, '{')
-    branch = re.compile(r'\s*(?:if\s*\(([^()]*)\)\s*)?\{(\s*)}\s*')
-    seen = set()
-    offset = 0
-    while True:
-        match = branch.match(branches, offset)
-        if not match:
-            raise AssertionError('expected a desktop destination branch')
-        content = code[match.start(2):match.end(2)]
-        if not re.fullmatch(r'\s*\w+\s*\(\s*\)\s*;?\s*', outer_code(content)):
-            raise AssertionError('expected one direct renderer per desktop destination')
-        if match[1] is None:
-            if not seen or match.end() != len(branches):
-                raise AssertionError('unexpected desktop fallback')
-            return
-        for condition in match[1].split('||'):
-            route = re.fullmatch(r'\s*settingsDestination\s*==\s*(?:SettingsDestination\s*\.\s*(\w+)|null)\s*', condition)
-            if not route or route[1] in seen:
-                raise AssertionError('ambiguous desktop destination')
-            seen.add(route[1])
-        if not branches.startswith('else', match.end()):
-            raise AssertionError('missing desktop fallback')
-        offset = match.end() + len('else')
+    branch = re.compile(r'([\w.,]+)->(\w+)\(\)')
+    for function, expected in DESKTOP_SETTINGS_ROUTES.items():
+        dispatch = re.fullmatch(r'\s*when\s*\(\s*settingsDestination\s*\)\s*\{(.*)}\s*', body(source, function), re.S)
+        if not dispatch:
+            raise AssertionError(f'{function}: expected a single settings dispatch')
+        branches = re.sub(r'\s+', '', outer_code(dispatch.group(1)))
+        routes = branch.findall(branches)
+        if branch.sub('', branches) or len(routes) != len(expected) or dict(routes) != expected:
+            raise AssertionError(f'{function}: unexpected desktop routes {routes}')
+    if not re.search(r'else\s*->\s*AppGeneralSettings\s*\(\s*modifier\s*\)\s*}\s*$', body(source, 'AppSettings')):
+        raise AssertionError('missing desktop general settings delegation')
+    fallback = (r'else\s*->\s*SettingsDestinationPage\s*\(\s*destination\s*=\s*requireNotNull\(settingsDestination\)'
+                r'\s*,\s*modifier\s*=\s*modifier\s*,?\s*\)\s*}\s*$')
+    if not re.search(fallback, body(source, 'AppGeneralSettings')):
+        raise AssertionError('unexpected desktop fallback')
 
 
 def require_route(source, function, route, callee):
@@ -543,7 +560,7 @@ class SharedRoutes(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 self.assertRegex(body(changed, 'RootNavigationScreens'), android_pattern)
         desktop = read(DESKTOP + 'DesktopAppSettingsContent.kt')
-        desktop_pattern = (r'SettingsDestination\.Servers\s*\)\s*\{\s*DesktopServers\s*\('
+        desktop_pattern = (r'SettingsDestination\.Servers\s*->\s*DesktopServers\s*\('
                            r'\s*onBack\s*=\s*navigationState::back\s*,\s*modifier\s*=\s*modifier\s*\)')
         self.assertRegex(body(desktop, 'AppSettings'), desktop_pattern)
         for original, replacement in (('onBack = navigationState::back', 'onBack = {}'),
@@ -622,20 +639,13 @@ class SharedRoutes(unittest.TestCase):
     def test_desktop_routes_and_adapters(self):
         nav = read(DESKTOP + 'DesktopAppSettingsContent.kt')
         require_desktop_routes(nav)
-        for route, callee in [('Logs', 'AppSettingsLogs'), ('Backup', 'DesktopBackupScreen'), ('Language', 'DesktopLanguageScreen'),
-                              ('About', 'DesktopAboutScreen'), ('Fptn', 'AppSettingsFptn'),
-                              ('AutoMode', 'AppSettingsAutoMode'), ('Opera', 'AppSettingsOpera'), ('ByeDpi', 'AppSettingsByeDpi'), ('GfVpn', 'AppSettingsGfVpn'),
-                              ('Urnetwork', 'AppSettingsUrnetwork'), ('Singbox', 'AppSettingsSingbox'),
-                              ('Servers', 'DesktopServers'),
-                              ('TrafficStats', 'AppSettingsTrafficStats')]:
-            pattern = r'settingsDestination\s*==\s*SettingsDestination\.' + route + r'\s*\)\s*\{\s*' + callee + r'\s*\('
-            self.assertRegex(body(nav, 'AppSettings'), pattern)
-            changed, count = re.subn('(' + pattern[:-len(callee + r'\s*\(')] + ')' + callee,
-                                     r'\1LocalContractRenderer', nav, count=1)
-            self.assertEqual(count, 1)
-            with self.assertRaises(AssertionError):
-                self.assertRegex(body(changed, 'AppSettings'), pattern)
-        self.assertRegex(body(nav, 'AppSettings'), r'SettingsDestination\.Warp\s*\|\|\s*settingsDestination\s*==\s*SettingsDestination\.Masque\s*\)\s*\{\s*AppSettingsWarpTransports\s*\(')
+        for function, routes in DESKTOP_SETTINGS_ROUTES.items():
+            start, end = body_span(nav, function)
+            for callee in routes.values():
+                changed, count = re.subn(r'\b' + callee + r'(?=\s*\()', 'LocalContractRenderer', nav[start:end])
+                self.assertEqual(count, 1)
+                with self.subTest(function=function, callee=callee), self.assertRaises(AssertionError):
+                    require_desktop_routes(nav[:start] + changed + nav[end:])
         for path, caller, callee in [
             ('settings/DesktopServersAdapter.kt', 'DesktopServers', 'SharedServersScreen'),
             ('DesktopAppSettingsContent.kt', 'AppSettingsTrafficStats', 'DesktopTrafficStatsScreen'),
@@ -1354,11 +1364,11 @@ class SharedSingboxAndSettingsRoutes(unittest.TestCase):
         require_route(opera, 'Routes', r'TopScreen\.OperaSettings', 'OperaEngineSettingsScreen')
         with self.assertRaises(AssertionError):
             require_route(opera.replace('OperaEngineSettingsScreen()', 'LocalOpera()'), 'Routes', r'TopScreen\.OperaSettings', 'OperaEngineSettingsScreen')
-        desktop = 'fun Settings() { if (settingsDestination == SettingsDestination.About) { DesktopAboutScreen() } }'
-        pattern = r'settingsDestination\s*==\s*SettingsDestination\.About\s*\)\s*\{\s*DesktopAboutScreen\s*\('
-        self.assertRegex(body(desktop, 'Settings'), pattern)
+        desktop = 'fun Settings() { when (settingsDestination) { SettingsDestination.About -> DesktopAboutScreen() } }'
+        require_route(desktop, 'Settings', r'SettingsDestination\.About', 'DesktopAboutScreen')
         with self.assertRaises(AssertionError):
-            self.assertRegex(body(desktop.replace('DesktopAboutScreen()', 'RenamedLocalAbout()'), 'Settings'), pattern)
+            require_route(desktop.replace('DesktopAboutScreen()', 'RenamedLocalAbout()'), 'Settings',
+                          r'SettingsDestination\.About', 'DesktopAboutScreen')
         for shared in ('SharedAboutScreen', 'SharedBackupScreen'):
             with self.assertRaises(AssertionError):
                 require_call('fun Adapter() { RenamedLocalRenderer() }', 'Adapter', shared)

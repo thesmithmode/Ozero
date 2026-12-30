@@ -130,6 +130,20 @@ internal fun applyDesktopWindowIcons(frame: Frame): AutoCloseable {
     }
 }
 
+internal fun dispatchNativeTrayEvent(
+    event: String,
+    action: DesktopPowerAction,
+    actions: DesktopHomePageActions,
+    show: () -> Unit,
+    exit: () -> Unit,
+) {
+    when (event) {
+        "SHOW" -> show()
+        "QUIT" -> exit()
+        "POWER\t${action.name}" -> if (action.enabled) action.perform(actions)
+    }
+}
+
 @Composable
 internal fun DesktopTray(host: DesktopTrayHost, action: DesktopPowerAction, actions: DesktopHomePageActions) {
     var native by remember(host) { mutableStateOf<LinuxDesktopTraySession?>(null) }
@@ -149,13 +163,7 @@ internal fun DesktopTray(host: DesktopTrayHost, action: DesktopPowerAction, acti
             try {
                 while (true) {
                     val event = withContext(Dispatchers.IO) { session.readEvent() } ?: break
-                    when (event) {
-                        "SHOW" -> host.show()
-                        "QUIT" -> host.exit()
-                        "POWER\t${currentAction.name}" -> {
-                            if (currentAction.enabled) currentAction.perform(currentActions)
-                        }
-                    }
+                    dispatchNativeTrayEvent(event, currentAction, currentActions, host::show, host.exit)
                 }
             } catch (_: IOException) {
                 // Optional native tray unavailable: retain the existing desktop fallback.

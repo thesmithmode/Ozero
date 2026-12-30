@@ -73,40 +73,34 @@ internal fun DesktopAppState.AppSettings(
     onSingboxAdvancedOpen: () -> Unit = {},
     onGfVpnAdvancedChanged: (Boolean) -> Unit = {},
 ) {
-    if (settingsDestination == null) {
-        AppSettingsOverview(modifier)
-    } else if (settingsDestination == SettingsDestination.Servers) {
-        DesktopServers(onBack = navigationState::back, modifier = modifier)
-    } else if (settingsDestination == SettingsDestination.Singbox) {
-        AppSettingsSingbox(modifier, singboxAdvanced, onSingboxAdvancedBack, onSingboxBack, onSingboxAdvancedOpen)
-    } else if (settingsDestination == SettingsDestination.Dns) {
-        DesktopDnsSettingsScreen(
+    when (settingsDestination) {
+        null -> AppSettingsOverview(modifier)
+        SettingsDestination.Servers -> DesktopServers(onBack = navigationState::back, modifier = modifier)
+        SettingsDestination.Singbox ->
+            AppSettingsSingbox(modifier, singboxAdvanced, onSingboxAdvancedBack, onSingboxBack, onSingboxAdvancedOpen)
+        SettingsDestination.Dns -> DesktopDnsSettingsScreen(
             modifier = modifier,
             settings = desktopDnsSettings,
             preferencesError = profileSaveError,
         )
-    } else if (settingsDestination == SettingsDestination.Fptn) {
-        AppSettingsFptn(modifier)
-    } else if (settingsDestination == SettingsDestination.ByeDpi) {
-        AppSettingsByeDpi(modifier)
-    } else if (settingsDestination == SettingsDestination.Warp || settingsDestination == SettingsDestination.Masque) {
-        AppSettingsWarpTransports(modifier)
-    } else if (settingsDestination == SettingsDestination.AutoMode) {
-        AppSettingsAutoMode(modifier)
-    } else if (settingsDestination == SettingsDestination.Opera) {
-        AppSettingsOpera(modifier)
-    } else if (settingsDestination == SettingsDestination.GfVpn) {
-        AppSettingsGfVpn(modifier, gfVpnAdvanced, onGfVpnAdvancedChanged)
-    } else if (settingsDestination == SettingsDestination.Logs) {
-        AppSettingsLogs(modifier)
-    } else if (settingsDestination == SettingsDestination.TrafficStats) {
-        AppSettingsTrafficStats(modifier)
-    } else if (settingsDestination == SettingsDestination.About) {
-        DesktopAboutScreen(onBack = navigationState::back, modifier = modifier)
-    } else if (settingsDestination == SettingsDestination.Urnetwork) {
-        AppSettingsUrnetwork(modifier)
-    } else if (settingsDestination == SettingsDestination.Backup) {
-        DesktopBackupScreen(
+        SettingsDestination.Fptn -> AppSettingsFptn(modifier)
+        SettingsDestination.ByeDpi -> AppSettingsByeDpi(modifier)
+        SettingsDestination.Warp, SettingsDestination.Masque -> AppSettingsWarpTransports(modifier)
+        SettingsDestination.AutoMode -> AppSettingsAutoMode(modifier)
+        SettingsDestination.Opera -> AppSettingsOpera(modifier)
+        SettingsDestination.GfVpn -> AppSettingsGfVpn(modifier, gfVpnAdvanced, onGfVpnAdvancedChanged)
+        SettingsDestination.Urnetwork -> AppSettingsUrnetwork(modifier)
+        else -> AppGeneralSettings(modifier)
+    }
+}
+
+@Composable
+private fun DesktopAppState.AppGeneralSettings(modifier: Modifier) {
+    when (settingsDestination) {
+        SettingsDestination.Logs -> AppSettingsLogs(modifier)
+        SettingsDestination.TrafficStats -> AppSettingsTrafficStats(modifier)
+        SettingsDestination.About -> DesktopAboutScreen(onBack = navigationState::back, modifier = modifier)
+        SettingsDestination.Backup -> DesktopBackupScreen(
             onBack = navigationState::back,
             modifier = modifier,
             message = desktopBackupMessage,
@@ -115,8 +109,7 @@ internal fun DesktopAppState.AppSettings(
             onImport = this::previewDesktopBackup,
             onMessageDismissed = { if (desktopBackupMessage == it) desktopBackupMessage = null },
         )
-    } else if (settingsDestination == SettingsDestination.Language) {
-        DesktopLanguageScreen(
+        SettingsDestination.Language -> DesktopLanguageScreen(
             modifier = modifier,
             onBack = navigationState::back,
             currentTag = userPreferences.languageTag,
@@ -125,8 +118,7 @@ internal fun DesktopAppState.AppSettings(
                 saveLocalizedPreferenceChange(userPreferences.copy(languageTag = tag), "desktop_pref_language")
             },
         )
-    } else {
-        SettingsDestinationPage(
+        else -> SettingsDestinationPage(
             destination = requireNotNull(settingsDestination),
             modifier = modifier,
         )

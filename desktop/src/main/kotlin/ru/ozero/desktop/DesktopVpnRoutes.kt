@@ -239,10 +239,7 @@ internal object DesktopVpnRoutes {
         }
     """.trimIndent()
 
-    internal fun windows(
-        ignoreKnownInterfaces: Boolean = true,
-        runCommand: (List<String>) -> String = ::desktopWindowsRouteCommand,
-    ): Set<DesktopVpnRouteOwner> {
+    private fun windowsRouteArguments(): List<String> {
         val script = """
             [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
             ${'$'}ErrorActionPreference = 'Stop'
@@ -312,10 +309,16 @@ internal object DesktopVpnRoutes {
             })
             ConvertTo-Json -InputObject ${'$'}rows -Compress -Depth 4
         """.trimIndent()
-        val arguments = listOf(
+        return listOf(
             "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$windowsDefaultCoverage\n$script",
         )
-        val rows = JSONArray(runCommand(arguments))
+    }
+
+    internal fun windows(
+        ignoreKnownInterfaces: Boolean = true,
+        runCommand: (List<String>) -> String = ::desktopWindowsRouteCommand,
+    ): Set<DesktopVpnRouteOwner> {
+        val rows = JSONArray(runCommand(windowsRouteArguments()))
         val prefixes = mutableMapOf<Pair<DesktopVpnRouteOwner, String>, MutableSet<String>>()
         for (index in 0 until rows.length()) {
             val row: JSONObject = rows.getJSONObject(index)

@@ -69,9 +69,13 @@ class RouteGuards(unittest.TestCase):
                     require_root_renderer(changed, function, renderer, allowed)
 
     def test_navigation_has_one_active_branch_per_destination(self):
-        for path, function, guard in (
-            (ANDROID + 'RootNavigationScreens.kt', 'RootNavigationScreens', require_android_routes),
-            (DESKTOP + 'DesktopAppSettingsContent.kt', 'AppSettings', require_desktop_routes),
+        for path, function, guard, renderer, route, duplicate in (
+            (ANDROID + 'RootNavigationScreens.kt', 'RootNavigationScreens', require_android_routes,
+             'AboutScreen', '.Logs', '.About'),
+            (DESKTOP + 'DesktopAppSettingsContent.kt', 'AppSettings', require_desktop_routes,
+             'AppSettingsOpera', '.Fptn', '.Opera'),
+            (DESKTOP + 'DesktopAppSettingsContent.kt', 'AppGeneralSettings', require_desktop_routes,
+             'DesktopAboutScreen', '.Logs', '.About'),
         ):
             source = read(path)
             guard(source)
@@ -80,14 +84,28 @@ class RouteGuards(unittest.TestCase):
                 lambda code: 'fun unused() {' + code + '}; Copy()',
                 lambda code: 'return; ' + code,
                 lambda code: code + '\nCopy()',
-                lambda code: re.sub(r'\b(Desktop)?AboutScreen\s*\(', r'Copy(); \g<0>', code),
-                lambda code: code.replace('.Logs', '.About'),
-                lambda code: re.sub(r'\b(Desktop)?AboutScreen\s*\(', r'if (flag) \g<0>', code),
+                lambda code: re.sub(r'\b' + renderer + r'\s*\(', r'Copy(); \g<0>', code),
+                lambda code: code.replace(route, duplicate),
+                lambda code: re.sub(r'\b' + renderer + r'\s*\(', r'if (flag) \g<0>', code),
             ):
                 changed = replace_body(source, function, transform)
                 self.assertNotEqual(source, changed)
                 with self.subTest(function=function, changed=changed), self.assertRaises(AssertionError):
                     guard(changed)
+
+    def test_desktop_settings_reject_misrouted_destinations_and_fallbacks(self):
+        source = read(DESKTOP + 'DesktopAppSettingsContent.kt')
+        for function, original, replacement in (
+            ('AppSettings', 'SettingsDestination.Masque', 'SettingsDestination.Warp'),
+            ('AppSettings', 'AppGeneralSettings(modifier)', 'AppGeneralSettings(Modifier)'),
+            ('AppSettings', 'SettingsDestination.Dns', 'SettingsDestination.Logs'),
+            ('AppGeneralSettings', 'requireNotNull(settingsDestination)', 'SettingsDestination.Language'),
+            ('AppGeneralSettings', 'when (settingsDestination)', 'when (SettingsDestination.Backup)'),
+        ):
+            changed = replace_body(source, function, lambda code: code.replace(original, replacement, 1))
+            self.assertNotEqual(source, changed)
+            with self.subTest(original=original), self.assertRaises(AssertionError):
+                require_desktop_routes(changed)
 
     def test_intermediate_desktop_adapter_cannot_render_a_second_screen(self):
         source = read(DESKTOP + 'DesktopAppSettingsContent.kt')
