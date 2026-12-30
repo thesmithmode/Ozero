@@ -73,7 +73,64 @@ class SingboxImportComparisonScreenshotTest {
 
     @Test
     @LooperMode(LooperMode.Mode.PAUSED)
+    fun emptyScreenAndImportMenu() {
+        setupImportScreen()
+        val viewport = compose.onNodeWithTag("singbox_import_screen").assertIsDisplayed()
+        compose.onNodeWithTag("singbox_auto_mode_item").assertDoesNotExist()
+        val bounds = viewport.fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-empty-360.png") }
+        phase("import menu")
+        compose.onNodeWithTag("singbox_add_button").performClick()
+        compose.onNodeWithText("Import from file").assertIsDisplayed()
+        saveSingboxStateScreenshot(compose, compose.onNode(isPopup()), "import-menu")
+    }
+
+    @Test
+    @LooperMode(LooperMode.Mode.PAUSED)
     fun emptyScreenAndImportDialogs() {
+        val (state, model) = setupImportScreen()
+        compose.onNodeWithTag("singbox_add_button").performClick()
+        compose.onNodeWithText("Add subscription").assertIsDisplayed()
+        compose.mainClock.autoAdvance = false
+        phase("open subscription")
+        compose.onNodeWithText("Add subscription").performClick()
+        compose.mainClock.advanceTimeBy(300)
+        withDialogNaturalWidth("Subscription") {
+            finishDialogLayout("Subscription")
+            try {
+                compose.onNodeWithText("New subscription").assertIsDisplayed()
+            } catch (failure: AppNotIdleException) {
+                addIdleDiagnostic(failure, state.value)
+                throw failure
+            }
+            compose.onNodeWithTag("singbox_add_group_confirm").assertIsEnabled()
+            saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "subscription-empty-dialog")
+            fillSubscriptionDialog()
+            phase("close subscription")
+            compose.onNodeWithText("Cancel").performClick()
+            compose.mainClock.advanceTimeBy(300)
+        }
+        verify(exactly = 1) { model.onAddGroupDialog(false) }
+        phase("subscription closed")
+        compose.onNodeWithText("New subscription").assertDoesNotExist()
+        phase("reopen import menu")
+        compose.onNodeWithTag("singbox_add_button").performClick()
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithText("Add links manually").assertIsDisplayed()
+        phase("open manual links")
+        compose.onNodeWithText("Add links manually").performClick()
+        compose.mainClock.advanceTimeBy(300)
+        withDialogNaturalWidth("Manual links") {
+            finishDialogLayout("Manual links")
+            compose.onNodeWithText("Add links manually").assertIsDisplayed()
+            saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "manual-links-dialog")
+            compose.onNodeWithText("Cancel").performClick()
+            compose.mainClock.advanceTimeBy(300)
+        }
+        verify(exactly = 1) { model.onShowAddManualLinksDialog(false) }
+    }
+
+    private fun setupImportScreen(): Pair<MutableStateFlow<SingboxSettingsUiState>, SingboxEngineSettingsViewModel> {
         phase("setup")
         val state = MutableStateFlow(SingboxSettingsUiState(isAutoSelectMode = true))
         val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
@@ -101,42 +158,7 @@ class SingboxImportComparisonScreenshotTest {
                 }
             }
         }
-        val viewport = compose.onNodeWithTag("singbox_import_screen").assertIsDisplayed()
-        compose.onNodeWithTag("singbox_auto_mode_item").assertDoesNotExist()
-        val bounds = viewport.fetchSemanticsNode().boundsInRoot
-        compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-empty-360.png") }
-        phase("import menu")
-        compose.onNodeWithTag("singbox_add_button").performClick()
-        compose.onNodeWithText("Import from file").assertIsDisplayed()
-        saveSingboxStateScreenshot(compose, compose.onNode(isPopup()), "import-menu")
-        compose.mainClock.autoAdvance = false
-        phase("open subscription")
-        compose.onNodeWithText("Add subscription").performClick()
-        compose.mainClock.advanceTimeBy(300)
-        finishDialogLayout("Subscription")
-        try {
-            compose.onNodeWithText("New subscription").assertIsDisplayed()
-        } catch (failure: AppNotIdleException) {
-            addIdleDiagnostic(failure, state.value)
-            throw failure
-        }
-        compose.onNodeWithTag("singbox_add_group_confirm").assertIsEnabled()
-        saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "subscription-empty-dialog")
-        fillSubscriptionDialog()
-        phase("close subscription")
-        compose.onNodeWithText("Cancel").performClick()
-        compose.mainClock.advanceTimeBy(300)
-        verify(exactly = 1) { model.onAddGroupDialog(false) }
-        compose.onNodeWithTag("singbox_add_button").performClick()
-        compose.mainClock.advanceTimeBy(300)
-        phase("open manual links")
-        compose.onNodeWithText("Add links manually").performClick()
-        compose.mainClock.advanceTimeBy(300)
-        finishDialogLayout("Manual links")
-        compose.onNodeWithText("Add links manually").assertIsDisplayed()
-        saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "manual-links-dialog")
-        compose.onNodeWithText("Cancel").performClick()
-        verify(exactly = 1) { model.onShowAddManualLinksDialog(false) }
+        return state to model
     }
 
     private fun fillSubscriptionDialog() {
@@ -238,31 +260,45 @@ class SingboxImportComparisonScreenshotTest {
             " lifecycleResumed=${root.isLifecycleInResumedState}"
     }
 
+    private fun withDialogNaturalWidth(label: String, block: () -> Unit) {
+        val (window, originalWidth, originalHeight) = compose.runOnUiThread {
+            drainReadyDialogTasks(label)
+            val dialog = requireNotNull(ShadowDialog.getLatestDialog())
+            val window = requireNotNull(dialog.window)
+            val decor = window.decorView
+            val viewport = compose.activity.window.decorView
+            val originalWidth = window.attributes.width
+            val originalHeight = window.attributes.height
+            decor.measure(dialogMeasureSpec(viewport.width, originalWidth), dialogMeasureSpec(viewport.height, originalHeight))
+            val naturalWidth = decor.measuredWidth
+            assertTrue("$label dialog must have a positive width", naturalWidth > 0)
+            phase("$label: hold natural width")
+            window.setLayout(naturalWidth, originalHeight)
+            Triple(window, originalWidth, originalHeight)
+        }
+        try {
+            block()
+        } finally {
+            compose.runOnUiThread {
+                phase("$label: restore window width")
+                window.setLayout(originalWidth, originalHeight)
+            }
+        }
+    }
+
     @OptIn(ExperimentalComposeUiApi::class)
     private fun finishDialogLayout(label: String) {
         compose.runOnUiThread {
-            drainReadyDialogTasks(label)
             val dialog = requireNotNull(ShadowDialog.getLatestDialog())
             val window = requireNotNull(dialog.window)
             val decor = window.decorView
             val root = requireNotNull(findComposeRoot(decor))
             assertTrue("$label dialog must be showing", dialog.isShowing && root.view.isAttachedToWindow)
             val viewport = compose.activity.window.decorView
-            val originalWidth = window.attributes.width
-            val originalHeight = window.attributes.height
-            val widthSpec = dialogMeasureSpec(viewport.width, originalWidth)
-            val heightSpec = dialogMeasureSpec(viewport.height, originalHeight)
-            decor.measure(widthSpec, heightSpec)
-            val naturalWidth = decor.measuredWidth
-            assertTrue("$label dialog must have a positive width", naturalWidth > 0)
-            try {
-                window.setLayout(naturalWidth, originalHeight)
-                phase("$label: idle looper")
-                drainReadyDialogTasks(label)
-            } finally {
-                window.setLayout(originalWidth, originalHeight)
-            }
-            phase("$label: idle looper after restoring width")
+            val naturalWidth = window.attributes.width
+            val widthSpec = dialogMeasureSpec(viewport.width, naturalWidth)
+            val heightSpec = dialogMeasureSpec(viewport.height, window.attributes.height)
+            phase("$label: idle looper")
             drainReadyDialogTasks(label)
             phase("$label: measure decor")
             root.view.requestLayout()
