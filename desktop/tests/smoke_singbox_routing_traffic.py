@@ -717,12 +717,16 @@ def cleanup_routing_interface(owned_addresses, wintun_owner, interface_may_exist
         if owned_addresses:
             remove_owned_windows_addresses(owned_addresses)
     finally:
-        if wintun_owner is not None:
-            api, handle, _ = wintun_owner
-            api.WintunCloseAdapter(handle)
-        if interface_may_exist:
-            remove_interface()
-        assert_interface_unused()
+        try:
+            if wintun_owner is not None:
+                api, handle, _ = wintun_owner
+                api.WintunCloseAdapter(handle)
+        finally:
+            try:
+                if interface_may_exist:
+                    remove_interface()
+            finally:
+                assert_interface_unused()
 
 
 def start_marker_servers():
@@ -759,7 +763,6 @@ def run_routing_smoke(singbox, wintun, curl, markers, auth_outbound):
     process = None
     with tempfile.TemporaryDirectory(prefix="ozero-singbox-route-smoke-") as directory:
         log_path = os.path.join(directory, "sing-box.log")
-        log_file = open(log_path, "w+b")
         config_path = os.path.join(directory, "config.json")
         path_curl_name = "ozero-path-curl.exe" if os.name == "nt" else "ozero-path-curl"
         path_curl = os.path.realpath(os.path.join(directory, path_curl_name))
@@ -772,6 +775,7 @@ def run_routing_smoke(singbox, wintun, curl, markers, auth_outbound):
         owned_addresses = []
         wintun_owner = None
         interface_may_exist = False
+        log_file = open(log_path, "w+b")
         try:
             assert_interface_unused()
             assert_route_unused()

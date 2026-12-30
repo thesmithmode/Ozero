@@ -1,10 +1,11 @@
 import ast
 import importlib.util
 import io
+import os
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock, mock_open, patch
 
 
 SMOKE_PATH = Path(__file__).with_name("smoke_singbox_routing_traffic.py")
@@ -80,7 +81,7 @@ class SingboxRoutingSmokeContractTest(unittest.TestCase):
 
     def test_opened_adapter_is_held_through_process_and_address_cleanup(self):
         setup = FUNCTIONS["open_windows_tun_adapter"]
-        main = FUNCTIONS["main"]
+        main = FUNCTIONS["run_routing_smoke"]
         cleanup = FUNCTIONS["cleanup_routing_smoke"]
         interface_cleanup = FUNCTIONS["cleanup_routing_interface"]
         self.assertIn("WintunOpenAdapter(INTERFACE)", setup)
@@ -115,6 +116,138 @@ class SingboxRoutingSmokeContractTest(unittest.TestCase):
             events,
         )
 
+    def test_interface_cleanup_continues_after_each_failure(self):
+        for failing in ("address", "adapter", "interface"):
+            with self.subTest(failing=failing):
+                smoke = self.windows_smoke("")
+                events = []
+
+                def action(name):
+                    def call(*_args):
+                        events.append(name)
+                        if name == failing:
+                            raise RuntimeError(name)
+                    return call
+
+                smoke.remove_owned_windows_addresses = action("address")
+                smoke.remove_interface = action("interface")
+                smoke.assert_interface_unused = action("interface checked")
+                api = SimpleNamespace(WintunCloseAdapter=action("adapter"))
+                with self.assertRaisesRegex(RuntimeError, failing):
+                    smoke.cleanup_routing_interface([1], (api, object(), 1), True)
+                self.assertEqual(["address", "adapter", "interface", "interface checked"], events)
+
+    def test_main_passes_arguments_to_smoke_and_closes_servers_on_failure(self):
+        smoke = self.windows_smoke("")
+        smoke.os = SimpleNamespace(name="nt", path=os.path)
+        smoke.ctypes = SimpleNamespace(windll=SimpleNamespace(shell32=SimpleNamespace(IsUserAnAdmin=lambda: True)))
+        parser = Mock()
+        parser.parse_args.return_value = SimpleNamespace(singbox="singbox", wintun="wintun")
+        smoke.argparse = SimpleNamespace(ArgumentParser=lambda: parser)
+        smoke.shutil = SimpleNamespace(which=lambda _name: "curl")
+        server = Mock()
+        smoke.start_marker_servers = Mock(return_value=({"process": server}, {"tag": "auth"}))
+        smoke.run_routing_smoke = Mock(side_effect=RuntimeError("failure"))
+        with self.assertRaisesRegex(RuntimeError, "failure"):
+            smoke.main()
+        smoke.run_routing_smoke.assert_called_once_with(
+            os.path.abspath("singbox"), "wintun", os.path.realpath("curl"), {"process": server}, {"tag": "auth"}
+        )
+        server.shutdown.assert_called_once_with()
+        server.server_close.assert_called_once_with()
+
+    def test_preparation_failure_does_not_open_log(self):
+        for failing in ("copy", "validate"):
+            with self.subTest(failing=failing):
+                smoke = self.windows_smoke("")
+                smoke.os = SimpleNamespace(name="nt", path=os.path)
+                directory = MagicMock()
+                directory.__enter__.return_value = "/tmp/smoke"
+                smoke.tempfile = SimpleNamespace(TemporaryDirectory=lambda **_kwargs: directory)
+                smoke.shutil = SimpleNamespace(copy2=Mock(side_effect=RuntimeError("copy") if failing == "copy" else None))
+                smoke.build_routing_config = Mock(return_value={})
+                smoke.validate_routing_config = Mock(side_effect=RuntimeError("validate") if failing == "validate" else None)
+                with patch("builtins.open", mock_open()) as opened:
+                    self.assertRaisesRegex(
+                        RuntimeError, failing, smoke.run_routing_smoke, "singbox", "wintun", "curl", {}, {}
+                    )
+                opened.assert_not_called()
+
+    def test_smoke_orders_runtime_calls_and_cleans_owned_resources_on_failure(self):
+        for failing in (None, "check", "start", "ready", "open", "install", "verify"):
+            with self.subTest(failing=failing):
+                smoke = self.windows_smoke("")
+                smoke.os = SimpleNamespace(name="nt", path=os.path)
+                directory = MagicMock()
+                directory.__enter__.return_value = "/tmp/smoke"
+                smoke.tempfile = SimpleNamespace(TemporaryDirectory=lambda **_kwargs: directory)
+                smoke.shutil = SimpleNamespace(copy2=Mock())
+                smoke.json = SimpleNamespace(dump=Mock())
+                events = []
+                process, handle = object(), object()
+                api = SimpleNamespace(WintunCloseAdapter=lambda _handle: events.append("adapter"))
+                owner = (api, handle, 42)
+
+                def step(name, result=None):
+                    def call(*_args, **_kwargs):
+                        events.append(name)
+                        if name == failing:
+                            raise RuntimeError(name)
+                        return result
+                    return call
+
+                def install(routes, addresses, index):
+                    self.assertEqual(42, index)
+                    routes.append(1)
+                    addresses.append(1)
+                    step("install")()
+
+                smoke.subprocess = SimpleNamespace(Popen=step("start", process), DEVNULL=0, STDOUT=1)
+                smoke.build_routing_config = step("config", {})
+                smoke.validate_routing_config = step("validate")
+                smoke.assert_interface_unused = step("interface checked")
+                smoke.assert_route_unused = step("route checked")
+                smoke.run = step("check")
+                smoke.interface_ready = step("ready")
+                smoke.open_windows_tun_adapter = Mock(side_effect=step("open", owner))
+                smoke.install_route = install
+                smoke.verify_routing_traffic = step("verify")
+                smoke.report_routing_failure = step("report")
+                smoke.stop_process = Mock(side_effect=step("stop"))
+                smoke.remove_route = Mock(side_effect=step("route"))
+                smoke.remove_owned_windows_addresses = Mock(side_effect=step("address"))
+                smoke.remove_interface = step("interface")
+                log = mock_open().return_value
+                output = mock_open().return_value
+                writer = mock_open().return_value
+                opened = Mock(side_effect=lambda _path, mode, **_kwargs: {"w+b": log, "w": output, "ab": writer}[mode])
+                with patch("builtins.open", opened):
+                    if failing:
+                        self.assertRaisesRegex(
+                            RuntimeError, failing, smoke.run_routing_smoke, "singbox", "wintun", "curl", {}, {}
+                        )
+                    else:
+                        smoke.run_routing_smoke("singbox", "wintun", "curl", {}, {})
+                setup = ["check", "start", "ready", "open", "install", "verify"]
+                reached = setup[:setup.index(failing) + 1] if failing else setup
+                cleanup = ["stop"]
+                if "install" in reached:
+                    cleanup += ["route", "address"]
+                if "open" in reached and failing != "open":
+                    cleanup.append("adapter")
+                if failing != "check":
+                    cleanup.append("interface")
+                cleanup += ["interface checked", "route checked"]
+                self.assertEqual(["config", "validate", "interface checked", "route checked"] + reached
+                                 + (["report"] if failing else []) + cleanup, events)
+                smoke.stop_process.assert_called_once_with(None if failing in ("check", "start") else process)
+                if "open" in reached:
+                    smoke.open_windows_tun_adapter.assert_called_once_with("wintun")
+                if "install" in reached:
+                    smoke.remove_route.assert_called_once_with([1])
+                    smoke.remove_owned_windows_addresses.assert_called_once_with([1])
+                log.close.assert_called_once_with()
+
     def test_windows_tun_address_is_bound_to_the_exact_adapter_before_routes(self):
         ensure_address = FUNCTIONS["ensure_windows_tun_address"]
         install_route = FUNCTIONS["install_route"]
@@ -141,7 +274,7 @@ class SingboxRoutingSmokeContractTest(unittest.TestCase):
         self.assertIn("owned_addresses.clear()", cleanup)
 
     def test_owned_address_is_removed_before_the_temporary_pnp_adapter(self):
-        main = FUNCTIONS["main"]
+        main = FUNCTIONS["run_routing_smoke"]
         cleanup = FUNCTIONS["cleanup_routing_smoke"]
         interface_cleanup = FUNCTIONS["cleanup_routing_interface"]
 
@@ -154,13 +287,13 @@ class SingboxRoutingSmokeContractTest(unittest.TestCase):
         self.assertLess(cleanup.index("remove_route(owned_routes)"), cleanup.index("cleanup_routing_interface("))
 
     def test_windows_tun_is_created_once_by_singbox_and_pinned_before_routes(self):
-        main = FUNCTIONS["main"]
-        setup = main.index("open_windows_tun_adapter(args.wintun)")
+        main = FUNCTIONS["run_routing_smoke"]
+        setup = main.index("open_windows_tun_adapter(wintun)")
         self.assertNotIn("WintunCreateAdapter", SMOKE_SOURCE)
         self.assertLess(main.index("subprocess.Popen("), main.index("interface_ready(process, log_file)"))
         self.assertLess(main.index("interface_ready(process, log_file)"), setup)
         self.assertLess(setup, main.index("install_route("))
-        self.assertIn("--wintun is required for the Windows sing-box routing smoke", main)
+        self.assertIn("--wintun is required for the Windows sing-box routing smoke", FUNCTIONS["main"])
         self.assertIn("$adapter.ifIndex -ne {adapter_index}", FUNCTIONS["install_route"])
 
     def test_windows_visible_adapter_cannot_hide_singbox_startup_failure(self):
@@ -190,12 +323,12 @@ class SingboxRoutingSmokeContractTest(unittest.TestCase):
         self.assertIn("--wintun desktop/src/main/resources/native/warp/windows-x86_64/wintun.dll", windows_routing)
 
     def test_fakeip_probe_hijacks_sniffed_dns_and_port_53(self):
-        main = FUNCTIONS["main"]
+        main = FUNCTIONS["run_routing_smoke"]
         config = FUNCTIONS["build_routing_config"]
 
         self.assertIn("build_routing_config(curl, path_curl, auth_outbound, markers)", main)
-        self.assertIn('{"protocol": ["dns"], "action": "hijack-dns"}', SMOKE_SOURCE)
-        self.assertIn('{"port": [53], "action": "hijack-dns"}', SMOKE_SOURCE)
+        self.assertIn('{"protocol": ["dns"], "action": "hijack-dns"}', config)
+        self.assertIn('{"port": [53], "action": "hijack-dns"}', config)
         self.assertLess(
             config.index('{"action": "sniff", "sniffer": ["http", "quic", "dns"]}'),
             config.index('{"protocol": ["dns"], "action": "hijack-dns"}'),
