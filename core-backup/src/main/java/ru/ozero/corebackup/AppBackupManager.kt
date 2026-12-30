@@ -83,6 +83,10 @@ class AppBackupManager(
 
     private fun exportSettings(prefs: Preferences, categories: Set<BackupCategory>): BackupSettings {
         val general = BackupCategory.GENERAL_SETTINGS in categories
+        val split = BackupCategory.SPLIT_TUNNEL in categories
+        val byedpi = BackupCategory.BYEDPI in categories
+        val urnetwork = BackupCategory.URNETWORK in categories
+        val dnsHosts = BackupCategory.DNS_HOSTS in categories
         val needsConfirmation = prefs[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED] == true ||
             LegacyEngineMigration.removedSelection(
                 prefs[SettingsKeys.MANUAL_ENGINE],
@@ -90,80 +94,36 @@ class AppBackupManager(
                 prefs[SettingsKeys.OPERA_AUTO_ENABLED] == true,
             )
         return BackupSettings(
-            splitMode = fromCategory(
-                BackupCategory.SPLIT_TUNNEL in categories,
-            ) { prefs[SettingsKeys.SPLIT_MODE] },
-            ipv6Enabled = fromCategory(
-                BackupCategory.GENERAL_SETTINGS in categories,
-            ) { prefs[SettingsKeys.IPV6_ENABLED] },
+            splitMode = fromCategory(split) { prefs[SettingsKeys.SPLIT_MODE] },
+            ipv6Enabled = fromCategory(general) { prefs[SettingsKeys.IPV6_ENABLED] },
             autoStart = fromCategory(general) { if (needsConfirmation) false else prefs[SettingsKeys.AUTO_START] },
             engineConfirmationRequired = true.takeIf { general && needsConfirmation },
-            manualEngine = fromCategory(
-                BackupCategory.GENERAL_SETTINGS in categories,
-            ) { prefs[SettingsKeys.MANUAL_ENGINE]?.takeUnless(LegacyEngineMigration::isRemoved) },
-            bydpiWinningArgs = fromCategory(
-                BackupCategory.BYEDPI in categories,
-            ) { prefs[SettingsKeys.BYDPI_WINNING_ARGS] },
-            urnetworkEnabled = fromCategory(
-                BackupCategory.URNETWORK in categories,
-            ) { prefs[SettingsKeys.URNETWORK_ENABLED] },
-            urnetworkJwt = fromCategory(
-                BackupCategory.URNETWORK in categories,
-            ) { prefs[SettingsKeys.URNETWORK_JWT] },
-            customDnsServers = fromCategory(
-                BackupCategory.DNS_HOSTS in categories,
-            ) { prefs[SettingsKeys.CUSTOM_DNS_SERVERS] },
-            hostsMode = fromCategory(
-                BackupCategory.DNS_HOSTS in categories,
-            ) { prefs[SettingsKeys.HOSTS_MODE] },
-            hostsList = fromCategory(
-                BackupCategory.DNS_HOSTS in categories,
-            ) { prefs[SettingsKeys.HOSTS_LIST] },
-            uiLocaleTag = fromCategory(
-                BackupCategory.GENERAL_SETTINGS in categories,
-            ) { prefs[SettingsKeys.UI_LOCALE_TAG] },
-            appMode = fromCategory(
-                BackupCategory.GENERAL_SETTINGS in categories,
-            ) { prefs[SettingsKeys.APP_MODE] },
-            operaRegion = fromCategory(
-                BackupCategory.GENERAL_SETTINGS in categories,
-            ) { prefs[SettingsKeys.OPERA_REGION] },
-            operaSelection = fromCategory(
-                BackupCategory.GENERAL_SETTINGS in categories,
-            ) { prefs[SettingsKeys.OPERA_SELECTION] },
-            operaServerAddress = fromCategory(
-                BackupCategory.GENERAL_SETTINGS in categories,
-            ) { prefs[SettingsKeys.OPERA_SERVER_ADDRESS] },
-            gfVpnOptions = fromCategory(
-                BackupCategory.GENERAL_SETTINGS in categories,
-            ) { prefs[SettingsKeys.GFVPN_OPTIONS] },
-            routingConfigJson = fromCategory(
-                BackupCategory.SPLIT_TUNNEL in categories,
-            ) { prefs[SettingsKeys.ROUTING_CONFIG_JSON] ?: "" },
-            operaAutoEnabled = fromCategory(
-                BackupCategory.GENERAL_SETTINGS in categories,
-            ) { prefs[SettingsKeys.OPERA_AUTO_ENABLED] },
-            engineAutoPriority = fromCategory(
-                BackupCategory.GENERAL_SETTINGS in categories,
-            ) { prefs[SettingsKeys.ENGINE_AUTO_PRIORITY]?.let(LegacyEngineMigration::cleanPriority) },
-            trafficMode = fromCategory(
-                BackupCategory.GENERAL_SETTINGS in categories,
-            ) { prefs[SettingsKeys.TRAFFIC_MODE] },
-            bydpiUseUiMode = fromCategory(
-                BackupCategory.BYEDPI in categories,
-            ) { prefs[SettingsKeys.BYDPI_USE_UI_MODE] },
-            bydpiUiSettingsJson = fromCategory(
-                BackupCategory.BYEDPI in categories,
-            ) { prefs[SettingsKeys.BYDPI_UI_SETTINGS_JSON] },
-            bydpiDefaultAccepted = fromCategory(
-                BackupCategory.BYEDPI in categories,
-            ) { prefs[SettingsKeys.BYDPI_DEFAULT_ACCEPTED] },
-            urnetworkCountryCode = fromCategory(
-                BackupCategory.URNETWORK in categories,
-            ) { prefs[SettingsKeys.URNETWORK_COUNTRY_CODE] },
-            fptnToken = fromCategory(
-                BackupCategory.GENERAL_SETTINGS in categories,
-            ) { fptnStore?.currentConfig()?.token?.takeIf { it.isNotBlank() } },
+            manualEngine = fromCategory(general) {
+                prefs[SettingsKeys.MANUAL_ENGINE]?.takeUnless(LegacyEngineMigration::isRemoved)
+            },
+            bydpiWinningArgs = fromCategory(byedpi) { prefs[SettingsKeys.BYDPI_WINNING_ARGS] },
+            urnetworkEnabled = fromCategory(urnetwork) { prefs[SettingsKeys.URNETWORK_ENABLED] },
+            urnetworkJwt = fromCategory(urnetwork) { prefs[SettingsKeys.URNETWORK_JWT] },
+            customDnsServers = fromCategory(dnsHosts) { prefs[SettingsKeys.CUSTOM_DNS_SERVERS] },
+            hostsMode = fromCategory(dnsHosts) { prefs[SettingsKeys.HOSTS_MODE] },
+            hostsList = fromCategory(dnsHosts) { prefs[SettingsKeys.HOSTS_LIST] },
+            uiLocaleTag = fromCategory(general) { prefs[SettingsKeys.UI_LOCALE_TAG] },
+            appMode = fromCategory(general) { prefs[SettingsKeys.APP_MODE] },
+            operaRegion = fromCategory(general) { prefs[SettingsKeys.OPERA_REGION] },
+            operaSelection = fromCategory(general) { prefs[SettingsKeys.OPERA_SELECTION] },
+            operaServerAddress = fromCategory(general) { prefs[SettingsKeys.OPERA_SERVER_ADDRESS] },
+            gfVpnOptions = fromCategory(general) { prefs[SettingsKeys.GFVPN_OPTIONS] },
+            routingConfigJson = fromCategory(split) { prefs[SettingsKeys.ROUTING_CONFIG_JSON] ?: "" },
+            operaAutoEnabled = fromCategory(general) { prefs[SettingsKeys.OPERA_AUTO_ENABLED] },
+            engineAutoPriority = fromCategory(general) {
+                prefs[SettingsKeys.ENGINE_AUTO_PRIORITY]?.let(LegacyEngineMigration::cleanPriority)
+            },
+            trafficMode = fromCategory(general) { prefs[SettingsKeys.TRAFFIC_MODE] },
+            bydpiUseUiMode = fromCategory(byedpi) { prefs[SettingsKeys.BYDPI_USE_UI_MODE] },
+            bydpiUiSettingsJson = fromCategory(byedpi) { prefs[SettingsKeys.BYDPI_UI_SETTINGS_JSON] },
+            bydpiDefaultAccepted = fromCategory(byedpi) { prefs[SettingsKeys.BYDPI_DEFAULT_ACCEPTED] },
+            urnetworkCountryCode = fromCategory(urnetwork) { prefs[SettingsKeys.URNETWORK_COUNTRY_CODE] },
+            fptnToken = fromCategory(general) { fptnStore?.currentConfig()?.token?.takeIf { it.isNotBlank() } },
         )
     }
 
