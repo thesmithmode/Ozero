@@ -83,7 +83,7 @@ class ExpertDockNavigationTest {
 
     private fun chip(name: String) = rule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIP_PREFIX + name)
 
-    private fun open(tab: String, target: TopScreen) {
+    private fun openDockTab(tab: String, target: TopScreen) {
         rule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + tab).performClick()
         rule.onNodeWithText(target.name).assertExists()
         rule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIPS_ROW).assertDoesNotExist()
@@ -99,19 +99,19 @@ class ExpertDockNavigationTest {
         val tester = render()
         chip("WARP").performClick()
         chip("WARP").assertIsSelected()
-        open("servers", TopScreen.WarpEngineSettings)
+        openDockTab("servers", TopScreen.WarpEngineSettings)
         rule.runOnIdle { state.value = state.value.copy(tunnelState = TunnelState.Failed(EngineId.OPERA, "offline")) }
         tester.emulateSavedInstanceStateRestore()
         rule.onNodeWithText(TopScreen.WarpEngineSettings.name).assertExists()
         back()
         chip("OPERA").assertIsSelected()
-        open("servers", TopScreen.OperaSettings)
+        openDockTab("servers", TopScreen.OperaSettings)
         rule.runOnIdle { state.value = state.value.copy(tunnelState = TunnelState.Disconnecting) }
         back()
         chip("WARP").assertIsSelected()
         chip("AUTO").performClick()
         chip("AUTO").assertIsSelected()
-        open("servers", TopScreen.AutoModeSettings)
+        openDockTab("servers", TopScreen.AutoModeSettings)
         back()
         chip("AUTO").assertIsSelected()
     }
@@ -126,14 +126,14 @@ class ExpertDockNavigationTest {
             powerState = PowerDiscState.Switching,
         )
         render()
-        open("servers", TopScreen.ByeDpiEngineSettings)
+        openDockTab("servers", TopScreen.ByeDpiEngineSettings)
         rule.runOnIdle { state.value = state.value.copy(tunnelState = TunnelState.Probing()) }
         back()
-        open("servers", TopScreen.WarpEngineSettings)
+        openDockTab("servers", TopScreen.WarpEngineSettings)
         back()
-        open("split_tunnel", TopScreen.SplitTunnel)
+        openDockTab("split_tunnel", TopScreen.SplitTunnel)
         back()
-        open("settings", TopScreen.Settings)
+        openDockTab("settings", TopScreen.Settings)
         back()
     }
 }

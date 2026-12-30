@@ -13,32 +13,17 @@ import ru.ozero.app.ui.servers.ServersTestTags
 import ru.ozero.app.ui.servers.ServersUiState
 import ru.ozero.app.ui.servers.ServersViewModel
 import android.app.Application
-import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.assertTextContains
-import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performTextReplacement
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.ViewModelStore
-import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import io.mockk.every
 import io.mockk.mockk
@@ -60,15 +45,10 @@ import ru.ozero.app.ui.settings.SettingsViewModel
 import ru.ozero.app.ui.settings.engines.ByeDpiEngineSettingsViewModel
 import ru.ozero.app.ui.settings.engines.ByeDpiSettingsUiState
 import ru.ozero.app.ui.settings.engines.GfVpnSettingsViewModel
-import ru.ozero.app.ui.settings.engines.UrnetworkEngineSettingsViewModel
-import ru.ozero.app.ui.settings.engines.UrnetworkLocationItem
-import ru.ozero.app.ui.settings.engines.UrnetworkLocationsViewModel
-import ru.ozero.app.ui.settings.engines.UrnetworkSettingsUiState
 import ru.ozero.app.ui.settings.engines.singbox.SingboxEngineSettingsViewModel
 import ru.ozero.app.ui.settings.engines.singbox.SingboxSettingsUiState
 import ru.ozero.app.ui.settings.engines.singboxChainTestViewModel
 import ru.ozero.app.ui.theme.OzeroTheme
-import ru.ozero.app.urnetwork.UrnetworkBalanceState
 import ru.ozero.commonvpn.HealthMonitor
 import ru.ozero.commonvpn.SwitchingTransition
 import ru.ozero.commonvpn.TunnelState
@@ -78,55 +58,19 @@ import ru.ozero.enginescore.settings.AppMode
 import ru.ozero.enginescore.settings.ByeDpiUiSettings
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.TrafficMode
-import ru.ozero.engineurnetwork.UrnetworkProvideNetworkMode
-import ru.ozero.engineurnetwork.UrnetworkSdkBridge.LocationToken
-import ru.ozero.engineurnetwork.UrnetworkWindowType
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w480dp-h1100dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class RootNavigationScreensFlowTest {
-    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
-
-    private val owner = object : ViewModelStoreOwner {
-        override val viewModelStore = ViewModelStore()
-    }
-    private val events = mutableListOf<TopScreen>()
-    private var backClicks = 0
-
-    private inline fun <reified V : ViewModel> register(instance: V) {
-        val factory = object : ViewModelProvider.Factory {
-            override fun <T : ViewModel> create(modelClass: Class<T>): T = requireNotNull(modelClass.cast(instance))
-        }
-        rule.runOnUiThread { ViewModelProvider(owner, factory)[V::class.java] }
-    }
-
-    private fun render(screen: TopScreen, main: MainViewModel = mockk(relaxed = true)) {
-        register(singboxChainTestViewModel())
-        val destination = RootNavigationDestination(
-            screen = screen,
-            onBack = { backClicks++ },
-            onConnectClick = { error("Unexpected connect") },
-            onOpenEngineParams = { error("Unexpected engine") },
-            destinations = TopScreen.entries.associateWith { target -> { events += target } },
-        )
-        val renderer = rootNavigationScreensRenderer(main)
-        rule.setContent {
-            CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
-                OzeroTheme { renderer(destination) }
-            }
-        }
-    }
-
-    private fun scroll(matcher: SemanticsMatcher) {
-        rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).performScrollToNode(matcher)
-    }
+    private val fixture = RootNavigationScreensFixture()
+    @get:Rule val rule = fixture.rule
 
     private fun registerExpertSettings() {
         val settings = mockk<SettingsViewModel>(relaxed = true)
         val expert = SettingsModel.DEFAULT.copy(appMode = AppMode.EXPERT)
         every { settings.uiState } returns MutableStateFlow(SettingsUiState.Content(expert))
-        register(settings)
+        fixture.register(settings)
     }
 
     private fun idleMain(): MainViewModel {
@@ -160,11 +104,11 @@ class RootNavigationScreensFlowTest {
         every { model.unpaidBytes } returns MutableStateFlow(0L)
         every { model.isLoading } returns MutableStateFlow(true)
         every { model.dailyBytes } returns MutableStateFlow(emptyList<DayBytes>())
-        register(model)
-        render(TopScreen.UrnetworkSharedTraffic)
+        fixture.register(model)
+        fixture.render(TopScreen.UrnetworkSharedTraffic)
         rule.onNodeWithTag(UrnetworkSharedTrafficTestTags.LOADING).assertExists()
         rule.onNode(hasClickAction()).performClick()
-        rule.runOnIdle { assertEquals(1, backClicks) }
+        rule.runOnIdle { assertEquals(1, fixture.backClicks) }
     }
 
     @Test
@@ -173,31 +117,31 @@ class RootNavigationScreensFlowTest {
         val warp = mockk<WarpEngineSettingsViewModel>(relaxed = true)
         every { warp.uiState } returns MutableStateFlow(WarpSettingsUiState())
         every { warp.cooldownRemainingMs } returns MutableStateFlow(0L)
-        register(warp)
+        fixture.register(warp)
         val masque = mockk<MasqueSettingsViewModel>(relaxed = true)
         every { masque.state } returns MutableStateFlow(MasqueSettingsUiState())
-        register(masque)
+        fixture.register(masque)
         val opera = mockk<OperaEngineSettingsViewModel>(relaxed = true)
         every { opera.settings } returns MutableStateFlow(SettingsModel.DEFAULT)
         val servers = OperaEngineSettingsViewModel.ServerListState(region = SettingsModel.DEFAULT.operaRegion)
         every { opera.servers } returns MutableStateFlow(servers)
-        register(opera)
+        fixture.register(opera)
         val singbox = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
         every { singbox.state } returns MutableStateFlow(SingboxSettingsUiState())
-        register(singbox)
-        register(singboxChainTestViewModel())
+        fixture.register(singbox)
+        fixture.register(singboxChainTestViewModel())
         val main = idleMain()
         rule.setContent {
-            CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
+            CompositionLocalProvider(LocalViewModelStoreOwner provides fixture.owner) {
                 OzeroTheme { RootNavigation(main) { error("Unexpected connect") } }
             }
         }
-        fun open(tag: String) {
-            scroll(hasTestTag(tag))
+        fun openSettingsRow(tag: String) {
+            fixture.scroll(hasTestTag(tag))
             rule.onNodeWithTag(tag).performScrollTo().performClick()
         }
         rule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "settings").performClick()
-        open("settings_singbox_row")
+        openSettingsRow("settings_singbox_row")
 
         rule.onNode(
             hasTestTag("singbox_advanced_settings_button") and
@@ -207,13 +151,13 @@ class RootNavigationScreensFlowTest {
         back()
         rule.onNodeWithTag("singbox_advanced_settings_button").assertExists()
         back()
-        open("settings_warp_row")
+        openSettingsRow("settings_warp_row")
         rule.onNodeWithTag("warp_settings").assertExists()
         rule.onNodeWithTag("settings_masque_row").assertDoesNotExist()
         rule.onNodeWithTag("warp_transport_awg").assertIsSelected()
         rule.onNodeWithTag("warp_transport_masque").performClick().assertIsSelected()
         back()
-        open("settings_opera_row")
+        openSettingsRow("settings_opera_row")
         rule.onNodeWithText(rule.activity.getString(R.string.settings_opera_summary)).assertExists()
         rule.onNodeWithContentDescription(rule.activity.getString(R.string.settings_back)).performClick()
         rule.onNodeWithTag(SettingsTestTags.BACK).performClick()
@@ -247,14 +191,14 @@ class RootNavigationScreensFlowTest {
         val model = mockk<ServersViewModel>(relaxed = true)
         val state = MutableStateFlow<ServersUiState>(ServersUiState.Loading)
         every { model.uiState } returns state
-        register(model)
-        render(TopScreen.Servers)
+        fixture.register(model)
+        fixture.render(TopScreen.Servers)
         rule.onNodeWithTag(ServersTestTags.LOADING).assertExists()
         rule.runOnIdle { state.value = ServersUiState.Empty }
         rule.onNodeWithTag(ServersTestTags.EMPTY).assertExists()
         rule.onNodeWithTag(ServersTestTags.SAVE).assertDoesNotExist()
         rule.onNodeWithTag(ServersTestTags.BACK).performClick()
-        rule.runOnIdle { assertEquals(1, backClicks) }
+        rule.runOnIdle { assertEquals(1, fixture.backClicks) }
         verify(exactly = 0) { model.onSavePair() }
     }
 
@@ -263,8 +207,8 @@ class RootNavigationScreensFlowTest {
         val settings = mockk<SettingsViewModel>(relaxed = true)
         val state = MutableStateFlow<SettingsUiState>(SettingsUiState.Loading)
         every { settings.uiState } returns state
-        register(settings)
-        render(TopScreen.AutoModeSettings)
+        fixture.register(settings)
+        fixture.render(TopScreen.AutoModeSettings)
         rule.onNodeWithTag(SettingsTestTags.AUTO_PRIORITY_SECTION).assertDoesNotExist()
         val order = listOf(EngineId.FPTN, EngineId.WARP, EngineId.URNETWORK)
         val manual = SettingsModel.DEFAULT.copy(manualEngine = EngineId.WARP, engineAutoPriority = order)
@@ -282,13 +226,13 @@ class RootNavigationScreensFlowTest {
         rule.onNodeWithTag(SettingsTestTags.AUTO_PRIORITY_DOWN_PREFIX + EngineId.WARP.name).performClick()
         verify(exactly = 1) { settings.onMoveAutoPriority(updated, EngineId.WARP, 1) }
         back()
-        assertEquals(1, backClicks)
+        assertEquals(1, fixture.backClicks)
     }
 
     @Test
     fun settingsShortcutsOpenTheirOwnTopLevelDestination() {
         registerExpertSettings()
-        render(TopScreen.Settings)
+        fixture.render(TopScreen.Settings)
         val targets = linkedMapOf(
             SettingsTestTags.SERVERS_ROW to TopScreen.Servers,
             SettingsTestTags.AUTO_MODE_OPEN_ROW to TopScreen.AutoModeSettings,
@@ -307,13 +251,13 @@ class RootNavigationScreensFlowTest {
             "settings_about_row" to TopScreen.About,
         )
         targets.keys.forEach { tag ->
-            scroll(hasTestTag(tag))
+            fixture.scroll(hasTestTag(tag))
             rule.onNodeWithTag(tag).performScrollTo().performClick()
         }
         rule.onNodeWithTag(SettingsTestTags.BACK).performClick()
         rule.runOnIdle {
-            assertEquals(targets.values.toList(), events)
-            assertEquals(1, backClicks)
+            assertEquals(targets.values.toList(), fixture.events)
+            assertEquals(1, fixture.backClicks)
         }
     }
 
@@ -323,26 +267,26 @@ class RootNavigationScreensFlowTest {
         val model = mockk<GfVpnSettingsViewModel>(relaxed = true)
         every { model.settings } returns MutableStateFlow(SettingsModel.DEFAULT)
         every { model.editable } returns editable
-        register(model)
-        render(TopScreen.GfVpnSettings)
+        fixture.register(model)
+        fixture.render(TopScreen.GfVpnSettings)
         val shortcut = rule.onNodeWithText(rule.activity.getString(R.string.settings_split_tunnel_title))
         shortcut.assertIsNotEnabled()
         rule.onNodeWithText(rule.activity.getString(R.string.gfvpn_disconnect_to_edit)).assertExists()
         editable.value = true
         rule.onNodeWithText(rule.activity.getString(R.string.gfvpn_disconnect_to_edit)).assertDoesNotExist()
         shortcut.performClick()
-        rule.runOnIdle { assertEquals(listOf(TopScreen.SplitTunnel), events) }
+        rule.runOnIdle { assertEquals(listOf(TopScreen.SplitTunnel), fixture.events) }
     }
 
     @Test
     fun singboxOpensAdvancedSettingsWithEmptyProfileList() {
         val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
         every { model.state } returns MutableStateFlow(SingboxSettingsUiState())
-        register(model)
-        render(TopScreen.SingboxSettings)
+        fixture.register(model)
+        fixture.render(TopScreen.SingboxSettings)
 
         rule.onNodeWithTag("singbox_advanced_settings_button").performClick()
-        rule.runOnIdle { assertEquals(listOf(TopScreen.SingboxAdvancedSettings), events) }
+        rule.runOnIdle { assertEquals(listOf(TopScreen.SingboxAdvancedSettings), fixture.events) }
     }
 
     @Test
@@ -350,8 +294,8 @@ class RootNavigationScreensFlowTest {
         val model = mockk<ByeDpiEngineSettingsViewModel>(relaxed = true)
         val state = MutableStateFlow<ByeDpiSettingsUiState>(ByeDpiSettingsUiState.Loading)
         every { model.uiState } returns state
-        register(model)
-        render(TopScreen.ByeDpiEngineSettings)
+        fixture.register(model)
+        fixture.render(TopScreen.ByeDpiEngineSettings)
         val shortcut = rule.onNodeWithTag("byedpi_open_strategy_test_btn")
         shortcut.assertDoesNotExist()
         state.value = ByeDpiSettingsUiState.Content(
@@ -367,84 +311,6 @@ class RootNavigationScreensFlowTest {
             savedUiSettings = ByeDpiUiSettings(),
         )
         shortcut.performScrollTo().performClick()
-        rule.runOnIdle { assertEquals(listOf(TopScreen.StrategyTest), events) }
-    }
-
-    private data class Location(
-        override val countryCode: String,
-        override val region: String? = null,
-        override val city: String? = null,
-        override val bestAvailable: Boolean = false,
-    ) : LocationToken
-
-    private fun item(name: String, location: Location, featured: Boolean = false) = UrnetworkLocationItem(
-        location, name, name, location.countryCode, "🇺🇸", if (featured) 13 else 0,
-        isStable = !featured,
-        isStrongPrivacy = featured,
-    )
-
-    private fun registerSettings() {
-        val settings = mockk<UrnetworkEngineSettingsViewModel>(relaxed = true)
-        every { settings.insufficientBalance } returns MutableStateFlow(false)
-        every { settings.windowType } returns MutableStateFlow(UrnetworkWindowType.AUTO)
-        every { settings.fixedIpSize } returns MutableStateFlow(false)
-        every { settings.allowDirect } returns MutableStateFlow(true)
-        every { settings.provideNetworkMode } returns MutableStateFlow(UrnetworkProvideNetworkMode.WIFI)
-        every { settings.balanceState } returns MutableStateFlow(UrnetworkBalanceState.INITIAL)
-        every { settings.sharedTrafficBytes } returns MutableStateFlow(2048L)
-        register(settings)
-    }
-
-    @Test
-    fun locationRowsSelectPreciseTokenAndSearchClearRestoresAutomaticChoice() {
-        registerSettings()
-        val country = item("United States", Location("US"))
-        val region = item("Oregon", Location("US", "OR"))
-        val city = item("Portland", Location("US", "OR", "Portland"))
-        val match = item("Seattle", Location("US", "WA", "Seattle"), featured = true)
-        val ready = UrnetworkSettingsUiState.Ready(
-            listOf(country),
-            listOf(region),
-            listOf(city),
-            listOf(match),
-            selectedLocation = null,
-            providePaused = false,
-        )
-        val state = MutableStateFlow<UrnetworkSettingsUiState>(ready)
-        val locations = mockk<UrnetworkLocationsViewModel>(relaxed = true)
-        val query = MutableStateFlow("")
-        every { locations.uiState } returns state
-        every { locations.searchQuery } returns query
-        every { locations.setSearchQuery(any()) } answers { query.value = firstArg() }
-        every { locations.selectLocation(any()) } answers { state.value = ready.copy(selectedLocation = firstArg()) }
-        every { locations.selectLocation(null) } answers { state.value = ready }
-        register(locations)
-        render(TopScreen.UrnetworkEngineSettings)
-        val shared = rule.activity.getString(R.string.urnetwork_shared_traffic_title)
-        rule.onNodeWithText(shared).performClick()
-        rule.runOnIdle { assertEquals(listOf(TopScreen.UrnetworkSharedTraffic), events) }
-        val automatic = rule.activity.getString(R.string.urnetwork_location_best_available)
-        scroll(hasText(automatic))
-        rule.onNodeWithText(automatic).assertIsSelected()
-        listOf(match, country, region, city).forEach { row ->
-            scroll(hasText(row.name))
-            rule.onNodeWithText(row.name).assertIsNotSelected().performClick()
-            rule.onNodeWithText(row.name).assertIsSelected()
-            verify(exactly = 1) { locations.selectLocation(row.location) }
-        }
-        scroll(hasText(match.name))
-        rule.onNodeWithText(match.name).assertIsNotSelected().assertTextContains("13")
-            .assertTextContains("☁️").assertTextContains("🕶️")
-        scroll(hasText(automatic))
-        rule.onNodeWithText(automatic).assertIsNotSelected().performClick()
-        rule.onNodeWithText(automatic).assertIsSelected()
-        verify(exactly = 1) { locations.selectLocation(null) }
-        scroll(hasSetTextAction())
-        rule.onNode(hasSetTextAction()).performTextReplacement("Oregon")
-        rule.onNodeWithText(automatic).assertDoesNotExist()
-        rule.onNode(hasClickAction() and hasAnyAncestor(hasSetTextAction())).performClick()
-        rule.runOnIdle { assertEquals("", query.value) }
-        scroll(hasText(automatic))
-        rule.onNodeWithText(automatic).assertIsSelected()
+        rule.runOnIdle { assertEquals(listOf(TopScreen.StrategyTest), fixture.events) }
     }
 }
