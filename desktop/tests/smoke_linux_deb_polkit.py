@@ -879,6 +879,28 @@ def report_retained_process_origin(pid, service_unit, login_unit):
     stage("OZERO_POLKIT_RETAINED_PARENT_" + parent)
 
 
+def report_retained_executable_and_uid(pid):
+    executable = "UNKNOWN"
+    try:
+        name = Path(os.readlink(f"/proc/{pid}/exe")).name
+        executable = {
+            "systemd": "SYSTEMD", "dbus-daemon": "DBUS", "dbus-broker": "DBUS_BROKER",
+            "polkitd": "POLKITD", "ozero-net-helper": "HELPER", "sing-box": "SING_BOX",
+            "Xvfb": "XVFB", "java": "JAVA", "python3": "PYTHON",
+        }.get(name, "OTHER")
+    except OSError:
+        pass
+    stage("OZERO_POLKIT_RETAINED_EXE_" + executable)
+    uid = "UNKNOWN"
+    try:
+        _, _, uids = process_identity(int(pid))
+        if uids:
+            uid = "ROOT" if uids[0] == 0 else "NONROOT"
+    except (OSError, ValueError, RuntimeError):
+        pass
+    stage("OZERO_POLKIT_RETAINED_UID_" + uid)
+
+
 def report_retained_processes(pids, service_unit, login_unit):
     # No command lines, arbitrary process names, user names or PIDs in CI.
     for pid in pids.split():
@@ -891,6 +913,7 @@ def report_retained_processes(pids, service_unit, login_unit):
         stage("OZERO_POLKIT_RETAINED_" + retained_process_category(name))
         report_retained_process_state(pid)
         report_retained_process_origin(pid, service_unit, login_unit)
+        report_retained_executable_and_uid(pid)
 
 
 def retire_fixture_namespace(namespace, namespace_path, state, service_unit, login_unit):

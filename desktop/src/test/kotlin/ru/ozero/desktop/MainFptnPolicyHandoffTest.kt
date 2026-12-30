@@ -79,9 +79,9 @@ internal class MainFptnPolicyHandoffTest : MainOrchestrationFixture() {
 
     @Test
     fun `missing rule target closes the bridge before classifier startup`() {
-        savePolicy("urnetwork")
+        savePolicy("masque")
         verifyFailure(
-            "Routing policy references unavailable live targets: urnetwork. " +
+            "Routing policy references unavailable live targets: masque. " +
                 "Configure the referenced engine before connecting.",
             nativeStartExpected = !isLinuxNativePolicyEngine("fptn"),
         )

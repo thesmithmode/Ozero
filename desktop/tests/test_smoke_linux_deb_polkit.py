@@ -155,6 +155,7 @@ class PolkitFixtureTest(unittest.TestCase):
         with patch.object(lab.Path, "read_bytes", side_effect=[b"Xvfb\n", b"java\n", b"private-data\n", FileNotFoundError]), \
              patch.object(lab, "report_retained_process_state") as state, \
              patch.object(lab, "report_retained_process_origin") as origin, \
+             patch.object(lab, "report_retained_executable_and_uid") as details, \
              patch.object(lab, "stage") as stage:
             lab.report_retained_processes("123\n456\n789\n101\n", "service.service", "login.service")
         self.assertEqual(stage.call_args_list, [call("OZERO_POLKIT_RETAINED_XVFB"),
@@ -164,6 +165,7 @@ class PolkitFixtureTest(unittest.TestCase):
         self.assertEqual(origin.call_args_list, [call("123", "service.service", "login.service"),
                                                  call("456", "service.service", "login.service"),
                                                  call("789", "service.service", "login.service")])
+        self.assertEqual(details.call_args_list, [call("123"), call("456"), call("789")])
 
     def test_retained_origin_only_reports_fixed_cgroup_and_parent_categories(self):
         for cgroup, parent, expected in (
@@ -194,6 +196,22 @@ class PolkitFixtureTest(unittest.TestCase):
                               return_value=status), patch.object(lab, "stage") as stage:
                 lab.report_retained_process_state("123")
                 stage.assert_called_once_with("OZERO_POLKIT_RETAINED_STATE_" + expected)
+
+    def test_retained_executable_and_uid_diagnostics_are_fixed_and_fail_closed(self):
+        for executable, identity, expected in (
+            ("/usr/lib/systemd/systemd", ("private", 1, (1000,)), ("SYSTEMD", "NONROOT")),
+            ("/usr/bin/dbus-broker", ("private", 1, (0,)), ("DBUS_BROKER", "ROOT")),
+            ("/private/name", ("private", 1, ()), ("OTHER", "UNKNOWN")),
+            (FileNotFoundError(), FileNotFoundError(), ("UNKNOWN", "UNKNOWN")),
+        ):
+            with self.subTest(expected=expected), \
+                 patch.object(lab.os, "readlink", side_effect=executable if isinstance(executable, Exception) else None,
+                              return_value=executable), \
+                 patch.object(lab, "process_identity", side_effect=identity if isinstance(identity, Exception) else None,
+                              return_value=identity), patch.object(lab, "stage") as stage:
+                lab.report_retained_executable_and_uid("123")
+            self.assertEqual(stage.call_args_list, [call("OZERO_POLKIT_RETAINED_EXE_" + expected[0]),
+                                                    call("OZERO_POLKIT_RETAINED_UID_" + expected[1])])
 
     def test_busy_account_diagnostics_only_report_fixture_uid_and_fixed_roles(self):
         entries = [lab.Path("/proc/123"), lab.Path("/proc/456"), lab.Path("/proc/789"),

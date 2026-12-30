@@ -110,7 +110,9 @@ internal class MainLinuxFirstRunTest : MainOrchestrationFixture() {
             click(onNodeWithTag("onboarding_skip"))
             val store = DesktopPreferencesStore()
             click(onNodeWithContentDescription("Подключить VPN"))
-            awaitState { fixture.logStore.readRecent().any { "offline helper" in it } }
+            awaitState {
+                fixture.logStore.readRecent().any { "Linux URnetwork requires the privileged TUN lease helper" in it }
+            }
             settle()
             onNodeWithText("Подробнее").assertDoesNotExist()
             click("Настройки")
