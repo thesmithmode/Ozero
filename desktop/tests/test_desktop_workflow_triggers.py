@@ -28,6 +28,15 @@ def job_block(workflow_path, job):
 
 
 class DesktopWorkflowTriggersTest(unittest.TestCase):
+    def test_android_desktop_validation_isolated_for_each_pc_push(self):
+        ci = (REPOSITORY_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        concurrency = ci.split("\nconcurrency:\n", 1)[1].split("\njobs:", 1)[0]
+        groups = [line for line in concurrency.splitlines() if line.startswith("  group:")]
+        self.assertEqual(groups, [
+            "  group: android-ci-${{ github.ref }}-${{ github.event_name }}-${{ inputs.desktop-validation && 'desktop' || (inputs.compare_android_run != '' || inputs.compare_desktop_run != '') && 'ui-comparison' || 'build' }}${{ inputs.desktop-validation && github.event_name == 'push' && github.ref == 'refs/heads/PC' && format('-{0}', github.run_id) || '' }}"
+        ])
+        self.assertIn("cancel-in-progress: true", concurrency)
+
     def test_pc_pull_request_requires_same_run_ui_comparison(self):
         workflow = ".github/workflows/desktop.yml"
         android = job_block(workflow, "android-ci")

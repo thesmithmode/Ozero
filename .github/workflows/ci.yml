@@ -34,7 +34,7 @@ env:
   GH_TOKEN: ${{ github.token }}
 
 concurrency:
-  group: android-ci-${{ github.ref }}-${{ github.event_name }}-${{ inputs.desktop-validation && 'desktop' || (inputs.compare_android_run != '' || inputs.compare_desktop_run != '') && 'ui-comparison' || 'build' }}
+  group: android-ci-${{ github.ref }}-${{ github.event_name }}-${{ inputs.desktop-validation && 'desktop' || (inputs.compare_android_run != '' || inputs.compare_desktop_run != '') && 'ui-comparison' || 'build' }}${{ inputs.desktop-validation && github.event_name == 'push' && github.ref == 'refs/heads/PC' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
