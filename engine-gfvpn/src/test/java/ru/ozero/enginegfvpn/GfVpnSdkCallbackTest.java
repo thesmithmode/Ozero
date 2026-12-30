@@ -74,7 +74,7 @@ public class GfVpnSdkCallbackTest {
 
     private Callback callback(String name) throws Exception {
         for (Method handler : GfVpnSdk.class.getDeclaredMethods()) {
-            if (!handler.isSynthetic() || !handler.getName().startsWith("lambda$load$")) continue;
+            if (!handler.isSynthetic() || !handler.getName().startsWith("lambda$install")) continue;
             handler.setAccessible(true);
             Callback proxy = (Callback) Proxy.newProxyInstance(Callback.class.getClassLoader(),
                 new Class<?>[]{Callback.class}, (target, method, args) -> {

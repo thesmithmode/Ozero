@@ -61,7 +61,7 @@ public final class GfVpnProcessService extends Service {
     }
 
     static String operationName(int operation) {
-        switch (operation) {
+            switch (operation) {
             case START: return "start";
             case ATTACH_TUN: return "attach-tun";
             case STOP: return "stop";
@@ -174,42 +174,7 @@ public final class GfVpnProcessService extends Service {
         }, operation == START ? 120 : 12, TimeUnit.SECONDS);
         Bundle response = new Bundle();
         try {
-            switch (operation) {
-                case START:
-                    GfVpnSdk.Session session = sdk.start(input.getString("country", "RU"),
-                        input.getString("clientIdentifier", ""), GfVpnOptions.decode(input.getString("options")));
-                    response.putInt("port", session.port);
-                    response.putString("username", session.username);
-                    response.putString("password", session.password);
-                    break;
-                case ATTACH_TUN:
-                    ParcelFileDescriptor descriptor = input.getParcelable("tun");
-                    if (descriptor == null) throw new java.io.IOException("Missing TUN descriptor");
-                    try {
-                        tun.start(descriptor, sdk.requireSession());
-                    } catch (Exception | LinkageError error) {
-                        try { descriptor.close(); } catch (java.io.IOException ignored) { }
-                        throw error;
-                    }
-                    break;
-                case STOP:
-                    try { tun.stop(); } finally { sdk.stop(); }
-                    break;
-                case PROBE:
-                    response.putLong("latencyMs", sdk.probe());
-                    break;
-                case PROBE_TUN:
-                    GfVpnTunProbe.Result evidence = GfVpnTunProbe.run(tun::counters, sdk::probe);
-                    response.putLong("latencyMs", evidence.latencyMs);
-                    response.putLong("bytesOut", evidence.bytesOut);
-                    response.putLong("bytesIn", evidence.bytesIn);
-                    break;
-                case NETWORK_CHANGED:
-                    sdk.networkChanged();
-                    break;
-                default:
-                    throw new IllegalArgumentException("Unknown operation");
-            }
+            dispatchOperation(operation, input, response);
             response.putBoolean("ok", true);
         } catch (Exception | LinkageError failure) {
             response.putBoolean("ok", false);
@@ -226,6 +191,49 @@ public final class GfVpnProcessService extends Service {
             // Never reuse an unverified or stopped native runtime.
             if (operation == STOP || ((operation == START || operation == ATTACH_TUN) && !response.getBoolean("ok"))) terminate();
         });
+    }
+
+    private void dispatchOperation(int operation, Bundle input, Bundle response) throws Exception {
+        switch (operation) {
+            case START:
+                GfVpnSdk.Session session = sdk.start(input.getString("country", "RU"),
+                    input.getString("clientIdentifier", ""), GfVpnOptions.decode(input.getString("options")));
+                response.putInt("port", session.port);
+                response.putString("username", session.username);
+                response.putString("password", session.password);
+                break;
+            case ATTACH_TUN:
+                attachTun(input);
+                break;
+            case STOP:
+                try { tun.stop(); } finally { sdk.stop(); }
+                break;
+            case PROBE:
+                response.putLong("latencyMs", sdk.probe());
+                break;
+            case PROBE_TUN:
+                GfVpnTunProbe.Result evidence = GfVpnTunProbe.run(tun::counters, sdk::probe);
+                response.putLong("latencyMs", evidence.latencyMs);
+                response.putLong("bytesOut", evidence.bytesOut);
+                response.putLong("bytesIn", evidence.bytesIn);
+                break;
+            case NETWORK_CHANGED:
+                sdk.networkChanged();
+                break;
+            default:
+                throw new IllegalArgumentException("Unknown operation");
+        }
+    }
+
+    private void attachTun(Bundle input) throws Exception {
+        ParcelFileDescriptor descriptor = input.getParcelable("tun");
+        if (descriptor == null) throw new java.io.IOException("Missing TUN descriptor");
+        try {
+            tun.start(descriptor, sdk.requireSession());
+        } catch (Exception | LinkageError error) {
+            try { descriptor.close(); } catch (java.io.IOException ignored) { }
+            throw error;
+        }
     }
 
     private static Bundle failure(String reason) {

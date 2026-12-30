@@ -87,6 +87,13 @@ final class GfVpnSdk {
         seq.getMethod("setContext", Context.class).invoke(null, context);
         Class<?> loadedConfig = Class.forName("gfvpnclient.ClientConfig", true, loader);
         Class<?> loadedApi = Class.forName("gfvpnclient.Gfvpnclient", true, loader);
+        installNetworkDnsCallback(loader, loadedApi);
+        installCaptchaCallback(loader, loadedApi);
+        configType = loadedConfig;
+        api = loadedApi;
+    }
+
+    private void installNetworkDnsCallback(ClassLoader loader, Class<?> loadedApi) throws Exception {
         Class<?> callbackType = Class.forName("gfvpnclient.NetworkDNSCallback", true, loader);
         // The reference Android client supplies current physical-network DNS servers
         // through this SDK callback. Resolve dynamically after Wi-Fi/mobile switches.
@@ -102,6 +109,9 @@ final class GfVpnSdk {
             });
         loadedApi.getMethod("setNetworkDNSCallback", callbackType).invoke(null, callback);
         networkDnsCallback = callback;
+    }
+
+    private void installCaptchaCallback(ClassLoader loader, Class<?> loadedApi) throws Exception {
         Class<?> captchaType = Class.forName("gfvpnclient.CaptchaCallback", true, loader);
         Object captcha = java.lang.reflect.Proxy.newProxyInstance(loader, new Class<?>[]{captchaType},
             (proxy, method, args) -> {
@@ -116,8 +126,6 @@ final class GfVpnSdk {
             });
         loadedApi.getMethod("setCaptchaCallback", captchaType).invoke(null, captcha);
         captchaCallback = captcha;
-        configType = loadedConfig;
-        api = loadedApi;
     }
 
     synchronized Session start(String country, String clientIdentifier, GfVpnOptions options) throws Exception {

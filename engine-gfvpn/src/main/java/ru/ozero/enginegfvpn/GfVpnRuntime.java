@@ -209,23 +209,7 @@ public final class GfVpnRuntime implements AutoCloseable {
     private boolean receive(Message message) {
         if (message.sendingUid != context.getApplicationInfo().uid || closed) return true;
         if (message.what == GfVpnProcessService.CAPTCHA_EVENT) {
-            String url = message.getData().getString("url");
-            if (url == null || url.isEmpty()) {
-                clearCaptcha();
-            } else if (GfVpnCaptchaState.publish(this, url, () -> {
-                captchaNotifier.cancel();
-                dismissCaptcha();
-            })) {
-                if (pending != null && pendingOperation == GfVpnProcessService.START) {
-                    manualVerificationSeen = true;
-                }
-                captchaNotifier.show();
-            } else {
-                clearCaptcha();
-                ru.ozero.enginescore.PersistentLoggers.INSTANCE.warn("GfVpnRuntime",
-                    "Rejected non-local CAPTCHA URL", null);
-                dismissCaptcha();
-            }
+            receiveCaptcha(message);
             return true;
         }
         if (message.what != GfVpnProcessService.RESULT || pending == null) return true;
@@ -242,6 +226,26 @@ public final class GfVpnRuntime implements AutoCloseable {
             if (operation == GfVpnProcessService.START || operation == GfVpnProcessService.STOP) release();
         }
         return true;
+    }
+
+    private void receiveCaptcha(Message message) {
+        String url = message.getData().getString("url");
+        if (url == null || url.isEmpty()) {
+            clearCaptcha();
+        } else if (GfVpnCaptchaState.publish(this, url, () -> {
+            captchaNotifier.cancel();
+            dismissCaptcha();
+        })) {
+            if (pending != null && pendingOperation == GfVpnProcessService.START) {
+                manualVerificationSeen = true;
+            }
+            captchaNotifier.show();
+        } else {
+            clearCaptcha();
+            ru.ozero.enginescore.PersistentLoggers.INSTANCE.warn("GfVpnRuntime",
+                "Rejected non-local CAPTCHA URL", null);
+            dismissCaptcha();
+        }
     }
 
     private void clearCaptcha() {

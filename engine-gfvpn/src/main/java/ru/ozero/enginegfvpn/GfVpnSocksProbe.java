@@ -55,6 +55,16 @@ final class GfVpnSocksProbe {
         }
         OutputStream out = socket.getOutputStream();
         DataInputStream in = new DataInputStream(socket.getInputStream());
+        authenticate(out, in, u, p);
+        out.write(new byte[] {5, 1, 0, 3, (byte) h.length});
+        out.write(h);
+        out.write(port >>> 8);
+        out.write(port & 255);
+        out.flush();
+        readConnectReply(in);
+    }
+
+    private static void authenticate(OutputStream out, DataInputStream in, byte[] u, byte[] p) throws IOException {
         out.write(new byte[] {5, 1, 2});
         out.flush();
         if (in.readUnsignedByte() != 5 || in.readUnsignedByte() != 2) throw new IOException("SOCKS authentication required");
@@ -64,11 +74,9 @@ final class GfVpnSocksProbe {
         out.write(p);
         out.flush();
         if (in.readUnsignedByte() != 1 || in.readUnsignedByte() != 0) throw new IOException("SOCKS authentication failed");
-        out.write(new byte[] {5, 1, 0, 3, (byte) h.length});
-        out.write(h);
-        out.write(port >>> 8);
-        out.write(port & 255);
-        out.flush();
+    }
+
+    private static void readConnectReply(DataInputStream in) throws IOException {
         if (in.readUnsignedByte() != 5 || in.readUnsignedByte() != 0 || in.readUnsignedByte() != 0) {
             throw new IOException("SOCKS connection failed");
         }
