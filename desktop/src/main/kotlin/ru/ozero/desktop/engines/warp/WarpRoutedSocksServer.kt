@@ -170,23 +170,27 @@ internal class WarpRoutedSocksServer(
 
     private fun accept(server: ServerSocket) {
         try {
-            while (!closed.get()) {
-                if (!isRouteActive()) {
-                    closeResources()
-                    return
-                }
-                val client = try {
-                    server.accept()
-                } catch (_: SocketTimeoutException) {
-                    continue
-                } catch (_: IOException) {
-                    if (!closed.get()) closeResources()
-                    return
-                }
-                if (!handleAccepted(client)) return
-            }
+            acceptClients(server)
         } finally {
             if (!closed.get() && !isRouteActive()) closeResources()
+        }
+    }
+
+    private fun acceptClients(server: ServerSocket) {
+        while (!closed.get()) {
+            if (!isRouteActive()) {
+                closeResources()
+                return
+            }
+            val client = try {
+                server.accept()
+            } catch (_: SocketTimeoutException) {
+                continue
+            } catch (_: IOException) {
+                if (!closed.get()) closeResources()
+                return
+            }
+            if (!handleAccepted(client)) return
         }
     }
 
