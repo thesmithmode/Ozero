@@ -33,6 +33,129 @@ private const val RESOURCES = "desktop/src/main/resources/"
 private data class Snapshot(val kotlin: Map<String, String>, val resources: Map<String, String>)
 private data class RequiredRoute(val path: String, val host: String, val target: String)
 
+private const val ENGINES_UI = "ru.ozero.app.ui.settings.engines."
+
+private fun androidRoute(path: String, host: String, target: String): RequiredRoute =
+    RequiredRoute("${ANDROID}ru/ozero/app/ui/" + path, host, target)
+
+private fun desktopRoute(path: String, host: String, target: String): RequiredRoute =
+    RequiredRoute("${DESKTOP}ru/ozero/desktop/" + path, host, target)
+
+private fun sharedRoute(path: String, host: String, target: String): RequiredRoute =
+    RequiredRoute("${SHARED}ru/ozero/app/ui/" + path, host, target)
+
+private fun homeAndEngineRoutes(): List<RequiredRoute> = listOf(
+    androidRoute("servers/ServersScreen.kt", "ServersScreenContent", "ru.ozero.app.ui.servers.SharedServersScreen"),
+    desktopRoute("settings/DesktopServersAdapter.kt", "DesktopServers", "ru.ozero.app.ui.servers.SharedServersScreen"),
+    androidRoute("settings/SettingsScreen.kt", "SettingsScreenContent", "ru.ozero.app.ui.settings.SettingsScreenRenderer"),
+    desktopRoute("DesktopSettingsPage.kt", "SettingsPage", "ru.ozero.app.ui.settings.SettingsScreenRenderer"),
+    sharedRoute(
+        "settings/SettingsScreenFrame.kt", "SettingsScreenRenderer",
+        "ru.ozero.app.ui.settings.SettingsScreenFrame",
+    ),
+    sharedRoute(
+        "settings/SettingsScreenFrame.kt", "SettingsScreenRenderer",
+        "ru.ozero.app.ui.settings.SettingsOverviewContent",
+    ),
+    sharedRoute("components/HomeLayout.kt", "CompactHomeLayout", "ru.ozero.app.ui.components.HomeConnectionStatus"),
+    sharedRoute("components/HomeLayout.kt", "RegularHomeLayout", "ru.ozero.app.ui.components.HomeConnectionStatus"),
+    sharedRoute("components/HomeStatus.kt", "HomeStatusCards", "ru.ozero.app.ui.components.HomeTrafficCard"),
+    sharedRoute("components/HomeTrafficCard.kt", "HomeTrafficCard", "ru.ozero.app.ui.components.TrafficCard"),
+    desktopRoute(
+        "settings/DesktopLiveTrafficCard.kt", "DesktopLiveTrafficCard",
+        "ru.ozero.app.ui.components.HomeTrafficCard",
+    ),
+    androidRoute("MainScreen.kt", "IpInfoCard", "ru.ozero.app.ui.components.HomeIpCard"),
+    androidRoute("settings/engines/GfVpnSettingsScreen.kt", "GfVpnSettingsScreen", ENGINES_UI + "gfVpnMainScreen"),
+    desktopRoute("settings/DesktopGfVpnSettingsScreen.kt", "DesktopGfVpnSettingsScreen", ENGINES_UI + "gfVpnMainScreen"),
+    androidRoute(
+        "settings/engines/singbox/SingboxEngineSettingsScreen.kt",
+        "SingboxEngineSettingsScreen",
+        ENGINES_UI + "SingboxMainScreen",
+    ),
+    desktopRoute(
+        "settings/DesktopSingboxMainAdapter.kt",
+        "DesktopSingboxMain",
+        ENGINES_UI + "SingboxMainScreen",
+    ),
+    androidRoute(
+        "settings/engines/UrnetworkEngineSettingsScreen.kt",
+        "UrnetworkEngineSettingsScreen",
+        ENGINES_UI + "UrnetworkSettingsScreen",
+    ),
+    desktopRoute(
+        "settings/UrnetworkDesktopSettingsScreen.kt",
+        "UrnetworkDesktopSettingsScreen",
+        ENGINES_UI + "UrnetworkSettingsScreen",
+    ),
+    sharedRoute(
+        "settings/engines/UrnetworkSettingsScreen.kt",
+        "UrnetworkSettingsScreen",
+        ENGINES_UI + "UrnetworkReadyContent",
+    ),
+    sharedRoute(
+        "settings/engines/UrnetworkSettingsScreen.kt",
+        "UrnetworkSettingsScreen",
+        ENGINES_UI + "UrnetworkDisconnectedContent",
+    ),
+    sharedRoute(
+        "settings/engines/UrnetworkSettingsScreen.kt",
+        "UrnetworkSettingsScreen",
+        ENGINES_UI + "UrnetworkLoadingContent",
+    ),
+)
+
+private fun settingsDestinationRoutes(): List<RequiredRoute> = listOf(
+    sharedRoute("backup/BackupScreenContent.kt", "SharedBackupScreen", "ru.ozero.app.ui.backup.BackupScreenContent"),
+    sharedRoute("settings/LanguageScreenContent.kt", "SharedLanguageScreen", "ru.ozero.app.ui.settings.LanguageList"),
+    sharedRoute(
+        "stats/SharedTrafficStatsScreen.kt",
+        "SharedTrafficStatsScreen",
+        "ru.ozero.app.ui.stats.TrafficStatsList",
+    ),
+    androidRoute(
+        "onboarding/OnboardingScreen.kt",
+        "OnboardingContentInternal",
+        "ru.ozero.app.ui.onboarding.SharedOnboardingScreen",
+    ),
+    desktopRoute(
+        "DesktopOnboardingScreen.kt",
+        "DesktopOnboardingScreen",
+        "ru.ozero.app.ui.onboarding.SharedOnboardingScreen",
+    ),
+    sharedRoute("onboarding/OnboardingPages.kt", "OnboardingBackup", "ru.ozero.app.ui.backup.SharedBackupScreen"),
+    androidRoute("backup/BackupScreen.kt", "BackupScreen", "ru.ozero.app.ui.backup.SharedBackupScreen"),
+    desktopRoute("DesktopBackupScreen.kt", "DesktopBackupScreen", "ru.ozero.app.ui.backup.SharedBackupScreen"),
+    androidRoute("settings/LanguageScreen.kt", "LanguageScreenContent", "ru.ozero.app.ui.settings.SharedLanguageScreen"),
+    desktopRoute(
+        "settings/DesktopLanguageScreen.kt",
+        "DesktopLanguageScreen",
+        "ru.ozero.app.ui.settings.SharedLanguageScreen",
+    ),
+    androidRoute("logs/LogsScreen.kt", "LogsScreenContent", "ru.ozero.app.ui.logs.SharedLogsScreen"),
+    desktopRoute("DesktopLogsScreen.kt", "DesktopLogsScreen", "ru.ozero.app.ui.logs.SharedLogsScreen"),
+    androidRoute(
+        "stats/TrafficStatsScreen.kt",
+        "TrafficStatsScreenContent",
+        "ru.ozero.app.ui.stats.SharedTrafficStatsScreen",
+    ),
+    desktopRoute(
+        "settings/DesktopTrafficStatsScreen.kt",
+        "DesktopTrafficStatsScreen",
+        "ru.ozero.app.ui.stats.SharedTrafficStatsScreen",
+    ),
+    androidRoute(
+        "settings/engines/singbox/SingboxAdvancedSettingsScreen.kt",
+        "SingboxAdvancedSettingsScreen",
+        ENGINES_UI + "SingboxAdvancedScreen",
+    ),
+    desktopRoute(
+        "settings/SingboxProfileSettingsScreen.kt",
+        "SingboxProfileSettingsScreen",
+        ENGINES_UI + "SingboxAdvancedScreen",
+    ),
+)
+
 private val homeRoutes = listOf(
     RequiredRoute(
         "${ANDROID}ru/ozero/app/ui/MainScreen.kt", "ExpertMainContent", "ru.ozero.app.ui.components.SharedHomeScreen",
@@ -637,122 +760,8 @@ class SharedUiArchitectureTest {
 
     @Test
     fun `both platforms keep their new shared ui connections`() = withGuard { guard ->
-        val android = "${ANDROID}ru/ozero/app/ui/"
-        val desktop = "${DESKTOP}ru/ozero/desktop/"
-        val engines = "ru.ozero.app.ui.settings.engines."
-        fun a(path: String, host: String, target: String) = RequiredRoute(android + path, host, target)
-        fun d(path: String, host: String, target: String) = RequiredRoute(desktop + path, host, target)
-        fun s(path: String, host: String, target: String) =
-            RequiredRoute("${SHARED}ru/ozero/app/ui/" + path, host, target)
-        val routes = listOf(
-            a("servers/ServersScreen.kt", "ServersScreenContent", "ru.ozero.app.ui.servers.SharedServersScreen"),
-            d("settings/DesktopServersAdapter.kt", "DesktopServers", "ru.ozero.app.ui.servers.SharedServersScreen"),
-            a("settings/SettingsScreen.kt", "SettingsScreenContent", "ru.ozero.app.ui.settings.SettingsScreenRenderer"),
-            d("DesktopSettingsPage.kt", "SettingsPage", "ru.ozero.app.ui.settings.SettingsScreenRenderer"),
-            s(
-                "settings/SettingsScreenFrame.kt", "SettingsScreenRenderer",
-                "ru.ozero.app.ui.settings.SettingsScreenFrame",
-            ),
-            s(
-                "settings/SettingsScreenFrame.kt", "SettingsScreenRenderer",
-                "ru.ozero.app.ui.settings.SettingsOverviewContent",
-            ),
-            s("components/HomeLayout.kt", "CompactHomeLayout", "ru.ozero.app.ui.components.HomeConnectionStatus"),
-            s("components/HomeLayout.kt", "RegularHomeLayout", "ru.ozero.app.ui.components.HomeConnectionStatus"),
-            s("components/HomeStatus.kt", "HomeStatusCards", "ru.ozero.app.ui.components.HomeTrafficCard"),
-            s("components/HomeTrafficCard.kt", "HomeTrafficCard", "ru.ozero.app.ui.components.TrafficCard"),
-            d(
-                "settings/DesktopLiveTrafficCard.kt", "DesktopLiveTrafficCard",
-                "ru.ozero.app.ui.components.HomeTrafficCard",
-            ),
-            a("MainScreen.kt", "IpInfoCard", "ru.ozero.app.ui.components.HomeIpCard"),
-            a("settings/engines/GfVpnSettingsScreen.kt", "GfVpnSettingsScreen", engines + "gfVpnMainScreen"),
-            d("settings/DesktopGfVpnSettingsScreen.kt", "DesktopGfVpnSettingsScreen", engines + "gfVpnMainScreen"),
-            a(
-                "settings/engines/singbox/SingboxEngineSettingsScreen.kt",
-                "SingboxEngineSettingsScreen",
-                engines + "SingboxMainScreen",
-            ),
-            d(
-                "settings/DesktopSingboxMainAdapter.kt",
-                "DesktopSingboxMain",
-                engines + "SingboxMainScreen",
-            ),
-            a(
-                "settings/engines/UrnetworkEngineSettingsScreen.kt",
-                "UrnetworkEngineSettingsScreen",
-                engines + "UrnetworkSettingsScreen",
-            ),
-            d(
-                "settings/UrnetworkDesktopSettingsScreen.kt",
-                "UrnetworkDesktopSettingsScreen",
-                engines + "UrnetworkSettingsScreen",
-            ),
-            s(
-                "settings/engines/UrnetworkSettingsScreen.kt",
-                "UrnetworkSettingsScreen",
-                engines + "UrnetworkReadyContent",
-            ),
-            s(
-                "settings/engines/UrnetworkSettingsScreen.kt",
-                "UrnetworkSettingsScreen",
-                engines + "UrnetworkDisconnectedContent",
-            ),
-            s(
-                "settings/engines/UrnetworkSettingsScreen.kt",
-                "UrnetworkSettingsScreen",
-                engines + "UrnetworkLoadingContent",
-            ),
-            s("backup/BackupScreenContent.kt", "SharedBackupScreen", "ru.ozero.app.ui.backup.BackupScreenContent"),
-            s("settings/LanguageScreenContent.kt", "SharedLanguageScreen", "ru.ozero.app.ui.settings.LanguageList"),
-            s(
-                "stats/SharedTrafficStatsScreen.kt",
-                "SharedTrafficStatsScreen",
-                "ru.ozero.app.ui.stats.TrafficStatsList",
-            ),
-            a(
-                "onboarding/OnboardingScreen.kt",
-                "OnboardingContentInternal",
-                "ru.ozero.app.ui.onboarding.SharedOnboardingScreen",
-            ),
-            d(
-                "DesktopOnboardingScreen.kt",
-                "DesktopOnboardingScreen",
-                "ru.ozero.app.ui.onboarding.SharedOnboardingScreen",
-            ),
-            s("onboarding/OnboardingPages.kt", "OnboardingBackup", "ru.ozero.app.ui.backup.SharedBackupScreen"),
-            a("backup/BackupScreen.kt", "BackupScreen", "ru.ozero.app.ui.backup.SharedBackupScreen"),
-            d("DesktopBackupScreen.kt", "DesktopBackupScreen", "ru.ozero.app.ui.backup.SharedBackupScreen"),
-            a("settings/LanguageScreen.kt", "LanguageScreenContent", "ru.ozero.app.ui.settings.SharedLanguageScreen"),
-            d(
-                "settings/DesktopLanguageScreen.kt",
-                "DesktopLanguageScreen",
-                "ru.ozero.app.ui.settings.SharedLanguageScreen",
-            ),
-            a("logs/LogsScreen.kt", "LogsScreenContent", "ru.ozero.app.ui.logs.SharedLogsScreen"),
-            d("DesktopLogsScreen.kt", "DesktopLogsScreen", "ru.ozero.app.ui.logs.SharedLogsScreen"),
-            a(
-                "stats/TrafficStatsScreen.kt",
-                "TrafficStatsScreenContent",
-                "ru.ozero.app.ui.stats.SharedTrafficStatsScreen",
-            ),
-            d(
-                "settings/DesktopTrafficStatsScreen.kt",
-                "DesktopTrafficStatsScreen",
-                "ru.ozero.app.ui.stats.SharedTrafficStatsScreen",
-            ),
-            a(
-                "settings/engines/singbox/SingboxAdvancedSettingsScreen.kt",
-                "SingboxAdvancedSettingsScreen",
-                engines + "SingboxAdvancedScreen",
-            ),
-            d(
-                "settings/SingboxProfileSettingsScreen.kt",
-                "SingboxProfileSettingsScreen",
-                engines + "SingboxAdvancedScreen",
-            ),
-        )
-        val violations = guard.missingRequiredRoutes(current(), routes + homeRoutes + warpRoutes() + fptnRoutes)
+        val routes = homeAndEngineRoutes() + settingsDestinationRoutes() + homeRoutes + warpRoutes() + fptnRoutes
+        val violations = guard.missingRequiredRoutes(current(), routes)
         assertTrue(violations.isEmpty(), violations.joinToString("\n"))
     }
 

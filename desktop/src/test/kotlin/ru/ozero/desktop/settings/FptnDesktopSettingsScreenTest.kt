@@ -2,6 +2,7 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -34,77 +35,11 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 class FptnDesktopSettingsScreenTest {
     @Test
     fun `empty import error leads to selectable server SNI settings and connected state`() = runComposeUiTest {
-        val server = FptnDesktopServer(
-            name = "Primary server",
-            host = "primary.example",
-            port = 443,
-            md5Fingerprint = "fingerprint",
-            countryCode = "US",
-        )
-        var servers by mutableStateOf(emptyList<FptnDesktopServer>())
-        var selectedServer by mutableStateOf<FptnDesktopServer?>(null)
-        var importError by mutableStateOf<String?>("Не удалось прочитать токен FPTN.")
-        var state by mutableStateOf(DesktopVpnController.State.STOPPED)
-        var operationPending by mutableStateOf(false)
-        var sniState by mutableStateOf(
-            FptnSniEditorUiState(
-                saved = DEFAULT_FPTN_SNI_DOMAIN,
-                draft = DEFAULT_FPTN_SNI_DOMAIN,
-                error = null,
-            ),
-        )
-        val events = CopyOnWriteArrayList<String>()
-
-        setContent {
-            OzeroDesktopTheme {
-                Box(Modifier.size(460.dp, 560.dp)) {
-                    FptnDesktopSettingsScreen(
-                        servers = servers,
-                        selectedServer = selectedServer,
-                        sniEditorState = sniState,
-                        sniEditorActions = FptnSniEditorUiActions(
-                            onChange = { draft -> sniState = sniState.copy(draft = draft, error = null) },
-                            onSave = {
-                                events += "save-sni"
-                                sniState = sniState.copy(saved = sniState.draft)
-                            },
-                            onReset = {
-                                events += "reset-sni"
-                                sniState = FptnSniEditorUiState(
-                                    saved = DEFAULT_FPTN_SNI_DOMAIN,
-                                    draft = DEFAULT_FPTN_SNI_DOMAIN,
-                                    error = null,
-                                )
-                            },
-                        ),
-                        state = state,
-                        operationPending = operationPending,
-                        failure = null,
-                        tokenActions = FptnTokenActions(
-                            importError = importError,
-                            save = {
-                                if (it == "valid-draft") {
-                                    events += "save-token"
-                                    servers = listOf(server)
-                                    importError = null
-                                    true
-                                } else {
-                                    false
-                                }
-                            },
-                            clearError = { importError = null },
-                        ),
-                        onSelectServer = {
-                            events += "select:${it.name}"
-                            selectedServer = it
-                        },
-                    )
-                }
-            }
-        }
+        val scenario = FptnTokenImportScenario()
+        setContent { scenario.Content() }
 
         assertUnreadableTokenState()
-        runOnIdle { importError = null }
+        runOnIdle { scenario.importError = null }
         onNodeWithTag("fptn_server_list").assertHasNoClickAction()
         onNodeWithText("Введите токен, чтобы увидеть список серверов").assertExists()
         onNodeWithText("Токен хранится локально, чтобы его не приходилось импортировать при каждом запуске.")
@@ -117,7 +52,7 @@ class FptnDesktopSettingsScreenTest {
         checkTokenDraft()
         waitForIdle()
 
-        runOnIdle { assertEquals(listOf("save-token"), events.toList()) }
+        runOnIdle { assertEquals(listOf("save-token"), scenario.events.toList()) }
         onNodeWithTag("fptn_token_edit").assertIsEnabled()
         onNodeWithText("Подключить FPTN").assertDoesNotExist()
         onNodeWithTag("fptn_server_list").assertExists()
@@ -125,9 +60,9 @@ class FptnDesktopSettingsScreenTest {
         onNodeWithTag("fptn_server_list").performScrollTo().performClick()
         onNodeWithText("🇺🇸").assertExists()
         onNodeWithText("primary.example:443").assertDoesNotExist()
-        onNodeWithTag("fptn_server_${FptnDesktopServerSelection.serverId(server)}").performClick()
+        onNodeWithTag("fptn_server_${FptnDesktopServerSelection.serverId(scenario.server)}").performClick()
         waitForIdle()
-        runOnIdle { assertEquals(server, selectedServer) }
+        runOnIdle { assertEquals(scenario.server, scenario.selectedServer) }
         onNodeWithText("Подключить FPTN").assertDoesNotExist()
 
         onNodeWithTag("fptn_bypass_card").performScrollTo().performClick()
@@ -136,22 +71,22 @@ class FptnDesktopSettingsScreenTest {
         onNodeWithTag("fptn_sni_save").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         waitForIdle()
         onNodeWithText("Сохранённое значение:", substring = true).assertDoesNotExist()
-        runOnIdle { assertEquals("custom.example", sniState.saved) }
+        runOnIdle { assertEquals("custom.example", scenario.sniState.saved) }
         onNodeWithTag("fptn_sni_save").assertIsEnabled()
         onNodeWithTag("fptn_sni_reset").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         waitForIdle()
         onNodeWithTag("fptn_sni_field").assertTextContains(DEFAULT_FPTN_SNI_DOMAIN)
-        runOnIdle { assertEquals(DEFAULT_FPTN_SNI_DOMAIN, sniState.saved) }
+        runOnIdle { assertEquals(DEFAULT_FPTN_SNI_DOMAIN, scenario.sniState.saved) }
         onNodeWithTag("fptn_sni_reset").assertIsEnabled()
 
-        state = DesktopVpnController.State.VERIFIED
+        scenario.state = DesktopVpnController.State.VERIFIED
         waitForIdle()
         onNodeWithTag("fptn_token_edit").assertIsNotEnabled()
         onNodeWithText("Отключить FPTN").assertDoesNotExist()
         runOnIdle {
-            assertEquals(listOf("save-token", "select:Primary server", "save-sni", "reset-sni"), events.toList())
+            assertEquals(listOf("save-token", "select:Primary server", "save-sni", "reset-sni"), scenario.events.toList())
         }
-        operationPending = true
+        scenario.operationPending = true
         waitForIdle()
         onNodeWithTag("fptn_sni_save").assertIsEnabled()
     }
@@ -507,5 +442,79 @@ class FptnDesktopSettingsScreenTest {
         onNodeWithText("Ключ сохранён").assertDoesNotExist()
         onNodeWithTag("fptn_token_edit").assertIsEnabled()
         mainClock.autoAdvance = true
+    }
+}
+
+private class FptnTokenImportScenario {
+    val server = FptnDesktopServer(
+        name = "Primary server",
+        host = "primary.example",
+        port = 443,
+        md5Fingerprint = "fingerprint",
+        countryCode = "US",
+    )
+    private var servers by mutableStateOf(emptyList<FptnDesktopServer>())
+    var selectedServer by mutableStateOf<FptnDesktopServer?>(null)
+        private set
+    var importError by mutableStateOf<String?>("Не удалось прочитать токен FPTN.")
+    var state by mutableStateOf(DesktopVpnController.State.STOPPED)
+    var operationPending by mutableStateOf(false)
+    var sniState by mutableStateOf(
+        FptnSniEditorUiState(
+            saved = DEFAULT_FPTN_SNI_DOMAIN,
+            draft = DEFAULT_FPTN_SNI_DOMAIN,
+            error = null,
+        ),
+    )
+        private set
+    val events = CopyOnWriteArrayList<String>()
+
+    @Composable
+    fun Content() {
+        OzeroDesktopTheme {
+            Box(Modifier.size(460.dp, 560.dp)) {
+                FptnDesktopSettingsScreen(
+                    servers = servers,
+                    selectedServer = selectedServer,
+                    sniEditorState = sniState,
+                    sniEditorActions = FptnSniEditorUiActions(
+                        onChange = { draft -> sniState = sniState.copy(draft = draft, error = null) },
+                        onSave = {
+                            events += "save-sni"
+                            sniState = sniState.copy(saved = sniState.draft)
+                        },
+                        onReset = {
+                            events += "reset-sni"
+                            sniState = FptnSniEditorUiState(
+                                saved = DEFAULT_FPTN_SNI_DOMAIN,
+                                draft = DEFAULT_FPTN_SNI_DOMAIN,
+                                error = null,
+                            )
+                        },
+                    ),
+                    state = state,
+                    operationPending = operationPending,
+                    failure = null,
+                    tokenActions = FptnTokenActions(
+                        importError = importError,
+                        save = {
+                            if (it == "valid-draft") {
+                                events += "save-token"
+                                servers = listOf(server)
+                                importError = null
+                                true
+                            } else {
+                                false
+                            }
+                        },
+                        clearError = { importError = null },
+                    ),
+                    onSelectServer = {
+                        events += "select:${it.name}"
+                        selectedServer = it
+                    },
+                )
+            }
+        }
     }
 }

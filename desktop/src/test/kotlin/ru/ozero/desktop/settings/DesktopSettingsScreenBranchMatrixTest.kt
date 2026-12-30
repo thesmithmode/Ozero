@@ -3,6 +3,7 @@ package ru.ozero.desktop.settings
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -39,7 +40,7 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 class DesktopSettingsScreenBranchMatrixTest {
     @Test
     fun `Opera and MASQUE settings cover server catalog and account action states`() = runComposeUiTest {
-        var operaState by mutableStateOf(OperaDesktopServerListState())
+        val operaState = mutableStateOf(OperaDesktopServerListState())
         var masqueActive by mutableStateOf(false)
         var masqueBusy by mutableStateOf(false)
         var masqueRegistered by mutableStateOf(false)
@@ -62,7 +63,7 @@ class DesktopSettingsScreenBranchMatrixTest {
                         } else {
                             DesktopOperaSettingsScreen(
                                 region = "EU", selection = "FASTEST", serverAddress = null,
-                                serverList = operaState, autoEnabled = true, saveError = null,
+                                serverList = operaState.value, autoEnabled = true, saveError = null,
                                 onAutoEnabledChange = { events += "auto:$it" },
                                 onCheckServers = { events += "check:$it" },
                                 onSave = { region, selection, address ->
@@ -75,27 +76,7 @@ class DesktopSettingsScreenBranchMatrixTest {
                 }
             }
         }
-        // A missing catalog for the saved region is requested automatically, as on Android.
-        waitForIdle()
-        assertTrue("check:EU" in events)
-        operaState = OperaDesktopServerListState(region = "EU", loading = true)
-        waitForIdle()
-        onNodeWithText("Проверяем серверы…").assertIsDisplayed()
-        operaState = OperaDesktopServerListState(region = "EU")
-        waitForIdle()
-        onNodeWithText("Серверы не найдены").assertIsDisplayed()
-        operaState = OperaDesktopServerListState(region = "EU", failed = true)
-        waitForIdle()
-        onNodeWithText("Не удалось получить список серверов").assertIsDisplayed()
-        onNodeWithText("Проверить серверы").performClick()
-        assertEquals(2, events.count { it == "check:EU" })
-        operaState = OperaDesktopServerListState(
-            region = "EU", servers = listOf(OperaDesktopServer("US", "United States", "us.example", "192.0.2.1", 443)),
-        )
-        waitForIdle()
-        onNodeWithText("United States (1)").assertIsDisplayed()
-        onNodeWithText("us.example").performClick()
-        assertTrue(events.any { it.startsWith("save:EU:FASTEST:us.example,192.0.2.1:443") })
+        verifyOperaServerCatalog(operaState, events)
 
         showMasque = true
         waitForIdle()
@@ -121,6 +102,33 @@ class DesktopSettingsScreenBranchMatrixTest {
         onNodeWithText("Профиль зарегистрирован").assertIsDisplayed()
         onNodeWithText("Удалить профиль").assertIsNotEnabled()
         onNodeWithText("HTTP/3").assertIsNotEnabled()
+    }
+
+    private fun ComposeUiTest.verifyOperaServerCatalog(
+        operaState: MutableState<OperaDesktopServerListState>,
+        events: List<String>,
+    ) {
+        // A missing catalog for the saved region is requested automatically, as on Android.
+        waitForIdle()
+        assertTrue("check:EU" in events)
+        operaState.value = OperaDesktopServerListState(region = "EU", loading = true)
+        waitForIdle()
+        onNodeWithText("Проверяем серверы…").assertIsDisplayed()
+        operaState.value = OperaDesktopServerListState(region = "EU")
+        waitForIdle()
+        onNodeWithText("Серверы не найдены").assertIsDisplayed()
+        operaState.value = OperaDesktopServerListState(region = "EU", failed = true)
+        waitForIdle()
+        onNodeWithText("Не удалось получить список серверов").assertIsDisplayed()
+        onNodeWithText("Проверить серверы").performClick()
+        assertEquals(2, events.count { it == "check:EU" })
+        operaState.value = OperaDesktopServerListState(
+            region = "EU", servers = listOf(OperaDesktopServer("US", "United States", "us.example", "192.0.2.1", 443)),
+        )
+        waitForIdle()
+        onNodeWithText("United States (1)").assertIsDisplayed()
+        onNodeWithText("us.example").performClick()
+        assertTrue(events.any { it.startsWith("save:EU:FASTEST:us.example,192.0.2.1:443") })
     }
 
     @Test

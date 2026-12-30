@@ -21,7 +21,6 @@ import ru.ozero.enginescore.settings.ByeDpiUiSettings
 import ru.ozero.enginefptn.FptnBypassMethod
 import ru.ozero.shared.routingui.RoutingConfig
 
-@Suppress("LargeClass")
 class DesktopBackupArchiveTest {
     @Test
     fun `archive preserves separate singbox selection and group policy`() {
@@ -546,6 +545,42 @@ class DesktopBackupArchiveTest {
         )
     }
 
+    private fun subscriptionGroup(): DesktopSubscriptionGroup {
+        val profileJson = """
+            {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],
+             "outbounds":[{"type":"vless","server":"node.example","server_port":443,
+             "uuid":"123e4567-e89b-12d3-a456-426614174000"}]}
+        """.trimIndent().replace("node.example", "subscription-profile-secret.example")
+        return DesktopSubscriptionGroup(
+            id = "subscription-group",
+            name = "Private subscription",
+            url = "https://example.com/sub?token=subscription-url-secret",
+            allowInsecureTls = true,
+            autoUpdate = false,
+            autoUpdateDelayMinutes = 720,
+            lastUpdated = 1_700_000_000_000L,
+            lastAttemptAt = 1_700_000_000_100L,
+            lastRefreshErrorCode = "tls_certificate",
+            serverCount = 1,
+            bytesUsed = 100,
+            bytesRemaining = 200,
+            expiryDate = 1_800_000_000L,
+            userOrder = 0,
+            profiles = listOf(
+                DesktopSubscriptionProfile(
+                    id = DesktopSubscriptionStore.profileId("subscription-group", profileJson),
+                    name = "Private node",
+                    profileJson = profileJson,
+                ),
+            ),
+        )
+    }
+}
+
+class DesktopBackupArchiveIntegrityTest {
+    @TempDir
+    lateinit var directory: Path
+
     @Test
     fun `decrypt rejects wrong password and modified archive`() {
         val archive = DesktopBackupArchive.encrypt(
@@ -770,6 +805,99 @@ class DesktopBackupArchiveTest {
         }
     }
 
+    @Test
+    fun `backup enforces subscription group count limit`() {
+        val groups = (0..DesktopSubscriptionStore.MAX_GROUPS).map { index ->
+            DesktopSubscriptionGroup(
+                id = "subscription-$index",
+                name = "Group $index",
+                url = "https://example.com/$index",
+                userOrder = index,
+            )
+        }
+
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopBackupArchive.encrypt(
+                DesktopBackupData(DesktopUserPreferences(), emptyList(), subscriptionGroups = groups),
+                "correct horse battery staple".toCharArray(),
+            )
+        }
+    }
+
+    @Test
+    fun `write and read use a private encrypted archive`() {
+        val target = directory.resolve("backup.ozbk")
+        val password = "correct horse battery staple".toCharArray()
+        val data = DesktopBackupData(
+            DesktopUserPreferences(
+                languageTag = "en", singboxSortByName = true, singboxProbeTimeoutSeconds = 8,
+                urNetworkPerformance = ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopPerformanceSettings(
+                    ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopWindow.SPEED, true, false,
+                ),
+                urNetworkLocation = ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationChoice(
+                    "11111111-1111-4111-8111-111111111111", "Germany", "country", "DE",
+                ),
+            ),
+            listOf(warpSlot()),
+        )
+
+        DesktopBackupArchive.write(target, data, password)
+        val restored = DesktopBackupArchive.read(target, password)
+
+        assertEquals(data.preferences, restored.preferences)
+        assertEquals(data.warpProfiles.single().id, restored.warpProfiles.single().id)
+        if ("posix" in FileSystems.getDefault().supportedFileAttributeViews()) {
+            assertEquals(
+                setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+                Files.getPosixFilePermissions(target),
+            )
+        }
+    }
+
+    @Test
+    fun `restore rejects malformed WARP entries even after a valid first slot`() {
+        val password = "archive test password".toCharArray()
+        val first = warpEntry()
+        val cases = listOf(
+            JSONObject.NULL,
+            warpEntry().put("id", false),
+            warpEntry().put("name", 17),
+            warpEntry().put("config", JSONArray()),
+            warpEntry(config = "not a WARP configuration"),
+            warpEntry(id = "not-a-uuid"),
+            warpEntry(id = first.getString("id")),
+            warpEntry(name = "Я".repeat(65)),
+        )
+        cases.forEachIndexed { index, entry ->
+            val document = versionSixDocument(JSONArray().put(first).put(entry))
+            val bytes = legacyArchive(document.toString(), 6, password)
+            val failure =
+                assertThrows(java.io.IOException::class.java) { DesktopBackupArchive.decrypt(bytes, password) }
+            assertEquals("Backup WARP profile is invalid", failure.message, "case $index")
+        }
+    }
+
+    @Test
+    fun `WARP count is bounded on export and restore before individual profiles are processed`() {
+        val password = "archive test password".toCharArray()
+        val slot = warpSlot()
+        val data = DesktopBackupData(DesktopUserPreferences(), List(51) { slot })
+        val export = assertThrows(IllegalArgumentException::class.java) { DesktopBackupArchive.encrypt(data, password) }
+        assertEquals("Too many WARP profiles in backup", export.message)
+        val document = versionSixDocument(JSONArray(List(51) { JSONObject() }))
+        val bytes = legacyArchive(document.toString(), 6, password)
+        val restore = assertThrows(java.io.IOException::class.java) { DesktopBackupArchive.decrypt(bytes, password) }
+        assertEquals("Backup has too many WARP profiles", restore.message)
+    }
+
+    private fun warpEntry(
+        id: String = UUID.randomUUID().toString(),
+        name: String = "Main",
+        config: String = WARP_CONFIG,
+    ): JSONObject = JSONObject().put("id", id).put("name", name).put("config", config)
+}
+
+class DesktopBackupArchiveCompatibilityTest {
     @Test
     fun `version one through four archives remain readable`() {
         val password = "correct horse battery staple".toCharArray()
@@ -1100,25 +1228,6 @@ class DesktopBackupArchiveTest {
     }
 
     @Test
-    fun `backup enforces subscription group count limit`() {
-        val groups = (0..DesktopSubscriptionStore.MAX_GROUPS).map { index ->
-            DesktopSubscriptionGroup(
-                id = "subscription-$index",
-                name = "Group $index",
-                url = "https://example.com/$index",
-                userOrder = index,
-            )
-        }
-
-        assertThrows(IllegalArgumentException::class.java) {
-            DesktopBackupArchive.encrypt(
-                DesktopBackupData(DesktopUserPreferences(), emptyList(), subscriptionGroups = groups),
-                "correct horse battery staple".toCharArray(),
-            )
-        }
-    }
-
-    @Test
     fun `default exports omit the probe timeout unknown to legacy desktop readers`() {
         val defaults = DesktopUserPreferences(languageTag = "ru")
         val legacy = DesktopBackupArchive.encodePreferences(defaults)
@@ -1126,80 +1235,6 @@ class DesktopBackupArchiveTest {
         assertEquals("ru", legacy.getString("languageTag"))
         val custom = DesktopBackupArchive.encodePreferences(defaults.copy(singboxProbeTimeoutSeconds = 8))
         assertEquals("8", custom.getString("singboxProbeTimeoutSeconds"))
-    }
-
-    @Test
-    fun `write and read use a private encrypted archive`() {
-        val target = directory.resolve("backup.ozbk")
-        val password = "correct horse battery staple".toCharArray()
-        val data = DesktopBackupData(
-            DesktopUserPreferences(
-                languageTag = "en", singboxSortByName = true, singboxProbeTimeoutSeconds = 8,
-                urNetworkPerformance = ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopPerformanceSettings(
-                    ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopWindow.SPEED, true, false,
-                ),
-                urNetworkLocation = ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationChoice(
-                    "11111111-1111-4111-8111-111111111111", "Germany", "country", "DE",
-                ),
-            ),
-            listOf(warpSlot()),
-        )
-
-        DesktopBackupArchive.write(target, data, password)
-        val restored = DesktopBackupArchive.read(target, password)
-
-        assertEquals(data.preferences, restored.preferences)
-        assertEquals(data.warpProfiles.single().id, restored.warpProfiles.single().id)
-        if ("posix" in FileSystems.getDefault().supportedFileAttributeViews()) {
-            assertEquals(
-                setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
-                Files.getPosixFilePermissions(target),
-            )
-        }
-    }
-
-    @Test
-    fun `restore rejects malformed WARP entries even after a valid first slot`() {
-        val password = "archive test password".toCharArray()
-        val first = warpEntry()
-        val cases = listOf(
-            JSONObject.NULL,
-            warpEntry().put("id", false),
-            warpEntry().put("name", 17),
-            warpEntry().put("config", JSONArray()),
-            warpEntry(config = "not a WARP configuration"),
-            warpEntry(id = "not-a-uuid"),
-            warpEntry(id = first.getString("id")),
-            warpEntry(name = "Я".repeat(65)),
-        )
-        cases.forEachIndexed { index, entry ->
-            val document = versionSixDocument(JSONArray().put(first).put(entry))
-            val bytes = legacyArchive(document.toString(), 6, password)
-            val failure =
-                assertThrows(java.io.IOException::class.java) { DesktopBackupArchive.decrypt(bytes, password) }
-            assertEquals("Backup WARP profile is invalid", failure.message, "case $index")
-        }
-    }
-
-    @Test
-    fun `WARP count is bounded on export and restore before individual profiles are processed`() {
-        val password = "archive test password".toCharArray()
-        val slot = warpSlot()
-        val data = DesktopBackupData(DesktopUserPreferences(), List(51) { slot })
-        val export = assertThrows(IllegalArgumentException::class.java) { DesktopBackupArchive.encrypt(data, password) }
-        assertEquals("Too many WARP profiles in backup", export.message)
-        val document = versionSixDocument(JSONArray(List(51) { JSONObject() }))
-        val bytes = legacyArchive(document.toString(), 6, password)
-        val restore = assertThrows(java.io.IOException::class.java) { DesktopBackupArchive.decrypt(bytes, password) }
-        assertEquals("Backup has too many WARP profiles", restore.message)
-    }
-
-    private fun warpSlot(name: String = "Main"): DesktopWarpProfileSlot {
-        val profile = when (val parsed = ru.ozero.desktop.engines.warp.DesktopWarpProfile.parse(WARP_CONFIG)) {
-            is ru.ozero.desktop.engines.warp.DesktopWarpProfileResult.Parsed -> parsed.profile
-            else -> error("Test WARP profile must parse")
-        }
-        return DesktopWarpProfileSlot(UUID.randomUUID().toString(), name, profile)
     }
 
     private fun validByeDpiSettings(): JSONObject = JSONObject()
@@ -1210,69 +1245,40 @@ class DesktopBackupArchiveTest {
     private fun masterDnsJson(): JSONObject = JSONObject()
         .put("configToml", "")
         .put("resolvers", JSONArray())
+}
 
-    private fun warpEntry(
-        id: String = UUID.randomUUID().toString(),
-        name: String = "Main",
-        config: String = WARP_CONFIG,
-    ): JSONObject = JSONObject().put("id", id).put("name", name).put("config", config)
-
-    private fun subscriptionGroup(): DesktopSubscriptionGroup {
-        val profileJson = """
-            {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],
-             "outbounds":[{"type":"vless","server":"node.example","server_port":443,
-             "uuid":"123e4567-e89b-12d3-a456-426614174000"}]}
-        """.trimIndent().replace("node.example", "subscription-profile-secret.example")
-        return DesktopSubscriptionGroup(
-            id = "subscription-group",
-            name = "Private subscription",
-            url = "https://example.com/sub?token=subscription-url-secret",
-            allowInsecureTls = true,
-            autoUpdate = false,
-            autoUpdateDelayMinutes = 720,
-            lastUpdated = 1_700_000_000_000L,
-            lastAttemptAt = 1_700_000_000_100L,
-            lastRefreshErrorCode = "tls_certificate",
-            serverCount = 1,
-            bytesUsed = 100,
-            bytesRemaining = 200,
-            expiryDate = 1_800_000_000L,
-            userOrder = 0,
-            profiles = listOf(
-                DesktopSubscriptionProfile(
-                    id = DesktopSubscriptionStore.profileId("subscription-group", profileJson),
-                    name = "Private node",
-                    profileJson = profileJson,
-                ),
-            ),
-        )
+private fun warpSlot(name: String = "Main"): DesktopWarpProfileSlot {
+    val profile = when (val parsed = ru.ozero.desktop.engines.warp.DesktopWarpProfile.parse(WARP_CONFIG)) {
+        is ru.ozero.desktop.engines.warp.DesktopWarpProfileResult.Parsed -> parsed.profile
+        else -> error("Test WARP profile must parse")
     }
+    return DesktopWarpProfileSlot(UUID.randomUUID().toString(), name, profile)
+}
 
-    private companion object {
-        private fun fptnToken(username: String, password: String): String {
-            val json = JSONObject()
-                .put("username", username)
-                .put("password", password)
-                .put(
-                    "servers",
-                    JSONArray().put(JSONObject().put("name", "Test").put("host", "198.51.100.8").put("port", 443)),
-                )
-                .toString()
-            return "fptn:" + Base64.getEncoder().encodeToString(json.toByteArray(Charsets.UTF_8))
-        }
+private fun fptnToken(username: String, password: String): String {
+    val json = JSONObject()
+        .put("username", username)
+        .put("password", password)
+        .put(
+            "servers",
+            JSONArray().put(JSONObject().put("name", "Test").put("host", "198.51.100.8").put("port", 443)),
+        )
+        .toString()
+    return "fptn:" + Base64.getEncoder().encodeToString(json.toByteArray(Charsets.UTF_8))
+}
 
-        val PRIVATE_KEY = Base64.getEncoder().encodeToString(ByteArray(32) { 1 })
-        const val MAX_ARCHIVE_BYTES = 6_300_128
-        const val MAX_PROFILE_BYTES = 65_536
-        const val SINGBOX_UUID = "123e4567-e89b-12d3-a456-426614174000"
-        const val FPTN_USERNAME = "fptn-user-secret"
-        const val FPTN_PASSWORD = "fptn-password-secret"
-        val FPTN_TOKEN = fptnToken(FPTN_USERNAME, FPTN_PASSWORD)
-        const val MASQUE_PROFILE_JSON =
-            """{"private_key":"private","endpoint_pub_key":"public","endpoint_v4":"192.0.2.1","ipv4":"172.16.0.2",""" +
-                """"ipv6":"2001:db8::2","id":"account-id","access_token":"masque-secret-token"}"""
-        const val MASTER_DNS_TOML = "ENCRYPTION_KEY = \"masterdns-encryption-secret\"\nDOMAINS = [\"example.com\"]"
-        val WARP_CONFIG = """
+private val PRIVATE_KEY = Base64.getEncoder().encodeToString(ByteArray(32) { 1 })
+private const val MAX_ARCHIVE_BYTES = 6_300_128
+private const val MAX_PROFILE_BYTES = 65_536
+private const val SINGBOX_UUID = "123e4567-e89b-12d3-a456-426614174000"
+private const val FPTN_USERNAME = "fptn-user-secret"
+private const val FPTN_PASSWORD = "fptn-password-secret"
+private val FPTN_TOKEN = fptnToken(FPTN_USERNAME, FPTN_PASSWORD)
+private const val MASQUE_PROFILE_JSON =
+    """{"private_key":"private","endpoint_pub_key":"public","endpoint_v4":"192.0.2.1","ipv4":"172.16.0.2",""" +
+        """"ipv6":"2001:db8::2","id":"account-id","access_token":"masque-secret-token"}"""
+private const val MASTER_DNS_TOML = "ENCRYPTION_KEY = \"masterdns-encryption-secret\"\nDOMAINS = [\"example.com\"]"
+private val WARP_CONFIG = """
             [Interface]
             PrivateKey = $PRIVATE_KEY
             Address = 10.64.0.2/32
@@ -1285,12 +1291,10 @@ class DesktopBackupArchiveTest {
             Endpoint = 198.51.100.1:2408
             PersistentKeepalive = 25
         """
-        const val SINGBOX_JSON = """
+private const val SINGBOX_JSON = """
             {
               "inbounds": [{"type": "socks", "listen": "127.0.0.1", "listen_port": 1080}],
               "outbounds": [{"type": "vless", "server": "proxy.example.com", "server_port": 443,
                 "uuid": "$SINGBOX_UUID"}]
             }
         """
-    }
-}

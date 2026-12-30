@@ -222,32 +222,36 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                 back()
                 onNode(hasText("Главная") and hasClickAction()).assertExists()
 
-                clickDock("Настройки")
-                val settings = onNodeWithTag("desktop-settings-list")
-                val about = onAllNodesWithText("О приложении").filterToOne(hasClickAction() and !isSelectable())
-                scrollToTarget(settingsScroll, DesktopSettingsNavTestTags.SCROLL_CONTAINER, about)
-                settle()
-                val scrollBefore = settings.fetchSemanticsNode()
-                    .config[SemanticsProperties.VerticalScrollAxisRange].value()
-                assertTrue(scrollBefore > 0f)
-                clickText("О приложении")
-                onNodeWithTag("about").assertIsDisplayed()
-                onNodeWithTag("about_telegram").assertIsDisplayed()
-                val aboutPage = hasAnyAncestor(hasTestTag("about"))
-                val channel = hasAnyAncestor(hasTestTag("about_telegram"))
-                onNode(aboutPage and hasClickAction() and !channel).assertIsEnabled().performClick()
-                settle()
-                onNodeWithTag("about").assertDoesNotExist()
-                val scrollAfter = settings.fetchSemanticsNode()
-                    .config[SemanticsProperties.VerticalScrollAxisRange].value()
-                assertEquals(scrollBefore, scrollAfter)
-                back()
+                verifyAboutPreservesSettingsScroll(settingsScroll)
 
                 clickDock("Туннелирование")
                 back()
             }
         }
         assertTrue(Files.isDirectory(home))
+    }
+
+    private fun ComposeUiTest.verifyAboutPreservesSettingsScroll(settingsScroll: LazyListState) {
+        clickDock("Настройки")
+        val settings = onNodeWithTag("desktop-settings-list")
+        val about = onAllNodesWithText("О приложении").filterToOne(hasClickAction() and !isSelectable())
+        scrollToTarget(settingsScroll, DesktopSettingsNavTestTags.SCROLL_CONTAINER, about)
+        settle()
+        val scrollBefore = settings.fetchSemanticsNode()
+            .config[SemanticsProperties.VerticalScrollAxisRange].value()
+        assertTrue(scrollBefore > 0f)
+        clickText("О приложении")
+        onNodeWithTag("about").assertIsDisplayed()
+        onNodeWithTag("about_telegram").assertIsDisplayed()
+        val aboutPage = hasAnyAncestor(hasTestTag("about"))
+        val channel = hasAnyAncestor(hasTestTag("about_telegram"))
+        onNode(aboutPage and hasClickAction() and !channel).assertIsEnabled().performClick()
+        settle()
+        onNodeWithTag("about").assertDoesNotExist()
+        val scrollAfter = settings.fetchSemanticsNode()
+            .config[SemanticsProperties.VerticalScrollAxisRange].value()
+        assertEquals(scrollBefore, scrollAfter)
+        back()
     }
 
     private fun ComposeUiTest.verifySettingsDestinations(splitTunnelScroll: ScrollState, gfVpnScroll: LazyListState) {
