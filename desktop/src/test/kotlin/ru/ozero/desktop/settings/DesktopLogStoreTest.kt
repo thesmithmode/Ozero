@@ -80,6 +80,18 @@ class DesktopLogStoreTest {
     }
 
     @Test
+    fun `connection diagnostics preserve classification priority for overlapping failures`() {
+        assertEquals(
+            "Обнаружен конфликт сетевых маршрутов. Отключите другой VPN и повторите подключение.",
+            DesktopConnectionDiagnostics.sanitizeMessage("MASQUE route conflict timeout", "fallback"),
+        )
+        assertEquals(
+            "Не удалось запустить MASQUE. Подробности и причина ошибки доступны в журнале.",
+            DesktopConnectionDiagnostics.sanitizeMessage("MASQUE dependency unavailable timeout", "fallback"),
+        )
+    }
+
+    @Test
     fun `connection diagnostics limit classification input and hide arbitrary Russian messages`() {
         val prefix = "я".repeat(2_048)
         val generic = "Не удалось выполнить операцию VPN. Подробности и причина ошибки доступны в журнале."

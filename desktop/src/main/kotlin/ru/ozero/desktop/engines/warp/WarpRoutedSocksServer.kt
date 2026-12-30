@@ -197,19 +197,21 @@ internal class WarpRoutedSocksServer(
                     return
                 }
                 try {
-                    workers.execute {
-                        try {
-                            serve(client)
-                        } finally {
-                            release(client)
-                        }
-                    }
+                    workers.execute { serveAndRelease(client) }
                 } catch (_: RuntimeException) {
                     release(client)
                 }
             }
         } finally {
             if (!closed.get() && !isRouteActive()) closeResources()
+        }
+    }
+
+    private fun serveAndRelease(client: Socket) {
+        try {
+            serve(client)
+        } finally {
+            release(client)
         }
     }
 

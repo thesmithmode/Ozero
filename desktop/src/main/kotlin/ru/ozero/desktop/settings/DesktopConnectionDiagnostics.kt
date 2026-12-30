@@ -78,6 +78,12 @@ object DesktopConnectionDiagnostics {
             "fptn" in text -> "Не удалось запустить FPTN. Подробности доступны в журнале."
             operaToken.containsMatchIn(text) ->
                 "Не удалось запустить Opera. Подробности доступны в журнале."
+            else -> systemFailureText(text)
+        }
+    }
+
+    private fun systemFailureText(text: String): String =
+        when {
             "dependency" in text || "unavailable" in text || "not installed" in text ->
                 "Необходимый системный компонент недоступен. Установите его и повторите попытку."
             "timeout" in text || "timed out" in text ->
@@ -85,7 +91,6 @@ object DesktopConnectionDiagnostics {
             "cancel" in text || "interrupt" in text -> "Подключение отменено."
             else -> "Не удалось выполнить операцию VPN. Подробности и причина ошибки доступны в журнале."
         }
-    }
 
     private fun isKnownFailureText(value: String): Boolean =
         value == "Ошибка сети" ||

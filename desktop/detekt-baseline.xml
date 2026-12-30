@@ -182,7 +182,6 @@
     <ID>NestedBlockDepth:SingboxDesktopConfigInspector.kt$SingboxDesktopConfigInspector$private fun collectUpstreamHosts(outbound: JSONObject, hosts: MutableSet&lt;String&gt;)</ID>
     <ID>NestedBlockDepth:SingboxPolicyTunRunner.kt$SingboxPolicyTunRunner$private fun startLocked( configJson: String, targets: List&lt;PolicyTunTarget&gt;, bypassLan: Boolean, consentHandover: Boolean, ipv6Enabled: Boolean, ): State</ID>
     <ID>NestedBlockDepth:UrnetworkNativeApi.kt$UrnetworkNativeLibrary$private fun copyResource(resource: String, destination: java.nio.file.Path)</ID>
-    <ID>NestedBlockDepth:WarpRoutedSocksServer.kt$WarpRoutedSocksServer$private fun accept(server: ServerSocket)</ID>
     <ID>NestedBlockDepth:WarpRoutedSocksServer.kt$WarpRoutedSocksServer$private fun receiveUdp( client: Socket, relay: DatagramSocket, controlClosed: AtomicBoolean, request: SocksRequest, )</ID>
     <ID>NestedBlockDepth:WarpRoutedSocksServerTest.kt$WarpRoutedSocksServerTest$@Test fun `UDP ASSOCIATE enforces the requested nonzero client port`()</ID>
     <ID>NestedBlockDepth:WarpRoutedSocksServerTest.kt$WarpRoutedSocksServerTest$@Test fun `UDP ASSOCIATE never forwards destinations rejected by route policy`()</ID>

@@ -168,6 +168,10 @@ internal object WindowsPolicySocksSocketOwnership {
             }
         }
         if (clients != 1 || servers != 1) return false
+        return matchesTcpStates(clientState, serverState, allowHalfClosed)
+    }
+
+    private fun matchesTcpStates(clientState: Int, serverState: Int, allowHalfClosed: Boolean): Boolean {
         if (clientState == TCP_ESTABLISHED && serverState == TCP_ESTABLISHED) return true
         if (!allowHalfClosed) return false
         val clientClosing = clientState == TCP_FIN_WAIT_1 || clientState == TCP_FIN_WAIT_2
