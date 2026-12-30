@@ -67,8 +67,7 @@ sealed class EngineConfig {
                 blobListsEqual(autoSelectBeanBlobs, other.autoSelectBeanBlobs) &&
                 autoSelectProfileIds == other.autoSelectProfileIds &&
                 blobListsEqual(chainBeanBlobs, other.chainBeanBlobs) &&
-                chainProfileIds == other.chainProfileIds &&
-                missingChainProfileIds == other.missingChainProfileIds &&
+                chainSettingsEqual(other) &&
                 wireGuardConfig == other.wireGuardConfig &&
                 proxyMode == other.proxyMode &&
                 dnsServers == other.dnsServers &&
@@ -76,6 +75,9 @@ sealed class EngineConfig {
                 routingConfigJson == other.routingConfigJson &&
                 localSocksBridge == other.localSocksBridge
         }
+
+        private fun chainSettingsEqual(other: Singbox): Boolean =
+            chainProfileIds == other.chainProfileIds && missingChainProfileIds == other.missingChainProfileIds
 
         private fun blobListsEqual(first: List<ByteArray>, second: List<ByteArray>): Boolean =
             first.size == second.size && first.zip(second).all { (a, b) -> a.contentEquals(b) }

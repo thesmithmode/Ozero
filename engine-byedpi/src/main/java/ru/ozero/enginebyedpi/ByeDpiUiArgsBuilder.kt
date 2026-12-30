@@ -56,7 +56,6 @@ internal object ByeDpiUiArgsBuilder {
             }
         }
         if (protocols.isNotEmpty()) args.add("-K$protocols")
-
     }
 
     private fun addDesyncArgs(settings: ByeDpiUiSettings, args: MutableList<String>) {
@@ -73,18 +72,21 @@ internal object ByeDpiUiArgsBuilder {
             if (option.isNotEmpty()) args.add("$option$pos")
         }
 
+        addFakeArgs(settings, args)
+
+        if (settings.desyncMethod == DesyncMethod.OOB || settings.desyncMethod == DesyncMethod.DISOOB) {
+            val ch = settings.oobChar.firstOrNull() ?: 'a'
+            args.add("-e${ch.code.toByte().toInt()}")
+        }
+    }
+
+    private fun addFakeArgs(settings: ByeDpiUiSettings, args: MutableList<String>) {
         if (settings.desyncMethod == DesyncMethod.FAKE) {
             if (settings.fakeTtl > 0) args.add("-t${settings.fakeTtl}")
             val fakeSni = settings.fakeSni.trim()
             if (fakeSni.isNotEmpty() && isValidFakeSni(fakeSni)) args.add("-n$fakeSni")
             if (settings.fakeOffset != 0) args.add("-O${settings.fakeOffset}")
         }
-
-        if (settings.desyncMethod == DesyncMethod.OOB || settings.desyncMethod == DesyncMethod.DISOOB) {
-            val ch = settings.oobChar.firstOrNull() ?: 'a'
-            args.add("-e${ch.code.toByte().toInt()}")
-        }
-
     }
 
     private fun addHttpModificationArgs(settings: ByeDpiUiSettings, args: MutableList<String>) {
@@ -100,7 +102,6 @@ internal object ByeDpiUiArgsBuilder {
             }
         }
         if (modFlags.isNotEmpty()) args.add("-M$modFlags")
-
     }
 
     private fun isValidFakeSni(value: String): Boolean {
