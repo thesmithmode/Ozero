@@ -200,12 +200,16 @@ class GfVpnV2Runtime internal constructor(
 internal inline fun <T> cleanupGfVpnOnFailure(cleanup: () -> Unit, block: () -> T): T = try {
     block()
 } catch (failure: Throwable) {
+    cleanupGfVpnAfterFailure(cleanup, failure)
+    throw failure
+}
+
+private inline fun cleanupGfVpnAfterFailure(cleanup: () -> Unit, failure: Throwable) {
     try {
         cleanup()
     } catch (cleanupFailure: Throwable) {
         if (failure !== cleanupFailure) failure.addSuppressed(cleanupFailure)
     }
-    throw failure
 }
 
 /** gfVPN v2 engine that owns its staged runtimes; closing it removes them. */

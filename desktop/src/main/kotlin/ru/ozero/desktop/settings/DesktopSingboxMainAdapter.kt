@@ -3,8 +3,7 @@ package ru.ozero.desktop.settings
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,24 +56,24 @@ internal fun DesktopSingboxMain(
     val access = inputs.access
     val groups = state.subscriptions.sortedBy(DesktopSubscriptionGroup::userOrder)
     val profiles = groups.flatMap { it.profiles }.associateBy { it.id }
-    val expandedGroup = remember { mutableStateOf<String?>(null) }
-    var expandedGroupId by expandedGroup
+    var expandedGroupId by remember { mutableStateOf<String?>(null) }
     val pendingRefresh = remember { DesktopPendingGroupRefresh() }
-    manageExpandedGroup(expandedGroup, pendingRefresh, groups, access.canEditSubscriptions,
-        actions.subscriptions.onRefreshSubscription)
+    LaunchedEffect(expandedGroupId, groups, access.canEditSubscriptions) {
+        if (expandedGroupId != null && groups.none { it.id == expandedGroupId }) expandedGroupId = null
+        pendingRefresh.take(expandedGroupId, groups, access.canEditSubscriptions)
+            ?.let(actions.subscriptions.onRefreshSubscription)
+    }
     var addMenu by remember { mutableStateOf(false) }
     val chainPresentation = singboxChainPresentation(
         profiles.values.toList(), { it.id }, selection.selectedSubscriptionProfileId, selection.chainProfileIds,
     )
     val canReorder = access.canEditChain && chainPresentation.canReorder
     val chain = desktopSingboxChain(chainPresentation.chain, groups, canReorder, access.canEditChain)
-    val uiGroups = desktopSingboxGroups(groups, inputs, expandedGroupId)
-    val labels = desktopSingboxMainLabels()
     SingboxMainScreen(
         modifier = modifier,
         listState = scrollState,
         state = SingboxMainState(
-            groups = uiGroups,
+            groups = desktopSingboxGroups(groups, inputs, expandedGroupId),
             autoSelected = selection.automaticSelected && selection.autoGroupId == null,
             currentServer = desktopSingboxCurrentServer(selection, profiles),
             chain = chain,
@@ -105,7 +104,7 @@ internal fun DesktopSingboxMain(
             canCancelRefresh = actions.subscriptions.onCancelRefresh != null,
             listTag = DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG,
         ),
-        labels = labels,
+        labels = desktopSingboxMainLabels(),
         actions = desktopSingboxActions(
             inputs, actions, dialogs, groups, profiles, { id ->
                 groups.firstOrNull { it.id == id }?.let { group ->
@@ -118,20 +117,6 @@ internal fun DesktopSingboxMain(
         extraDialogs = extraDialogs,
         snackbarHostState = snackbarHostState,
     )
-}
-
-@Composable
-private fun manageExpandedGroup(
-    expanded: MutableState<String?>,
-    pending: DesktopPendingGroupRefresh,
-    groups: List<DesktopSubscriptionGroup>,
-    canRefresh: Boolean,
-    refresh: (String) -> Unit,
-) {
-    SideEffect {
-        if (expanded.value != null && groups.none { it.id == expanded.value }) expanded.value = null
-        pending.take(expanded.value, groups, canRefresh)?.let(refresh)
-    }
 }
 
 internal fun emptyRemoteGroupToRefresh(
