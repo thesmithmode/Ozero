@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.enginescore.settings.ByeDpiUiSettings
 import java.net.InetAddress
-import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.Path
@@ -20,7 +19,7 @@ import java.util.concurrent.atomic.AtomicReference
 internal class ByeDpiDesktopEngineLifecycleTest : ByeDpiEngineLifecycleFixture() {
     @Test
     fun `production SOCKS readiness probe accepts loopback no-auth handshake`() = withExecutable { executable ->
-        val server = ServerSocket()
+        val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
         val greeting = AtomicReference<ByteArray>()
         val responder = Thread {
             server.accept().use { socket ->
@@ -36,12 +35,13 @@ internal class ByeDpiDesktopEngineLifecycleTest : ByeDpiEngineLifecycleFixture()
         val engine = engine(
             executable,
             ByeDpiProcessLauncher { _, port, _ ->
-                server.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 1)
+                assertEquals(server.localPort, port)
                 responder.start()
                 process
             },
             startupTimeoutMillis = 1_000,
-            portAllocator = ru.ozero.desktop.vpn.core.DesktopLoopbackPorts::allocate,
+            portAllocator = { server.localPort },
+            isPortTaken = { false },
             readinessProbe = null,
         )
 
@@ -61,7 +61,7 @@ internal class ByeDpiDesktopEngineLifecycleTest : ByeDpiEngineLifecycleFixture()
     @Test
     fun `production SOCKS readiness probe rejects unsupported authentication reply`() =
         withExecutable { executable ->
-            val server = ServerSocket()
+            val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
             val greeting = AtomicReference<ByteArray>()
             val responder = Thread {
                 server.accept().use { socket ->
@@ -77,12 +77,13 @@ internal class ByeDpiDesktopEngineLifecycleTest : ByeDpiEngineLifecycleFixture()
             val engine = engine(
                 executable,
                 ByeDpiProcessLauncher { _, port, _ ->
-                    server.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 1)
+                    assertEquals(server.localPort, port)
                     responder.start()
                     process
                 },
                 startupTimeoutMillis = 1_000,
-                portAllocator = ru.ozero.desktop.vpn.core.DesktopLoopbackPorts::allocate,
+                portAllocator = { server.localPort },
+                isPortTaken = { false },
                 readinessProbe = null,
             )
 
@@ -342,6 +343,8 @@ internal class ByeDpiDesktopEngineLifecycleTest : ByeDpiEngineLifecycleFixture()
                 processLauncher = ByeDpiProcessLauncher { _, _, _ -> processes.removeFirst() },
                 availabilityProvider = ::readyCapabilities,
                 readinessProbe = { true },
+                portAllocator = { 24_001 },
+                isPortTaken = { false },
                 record = { level, message -> events += "$level $message" },
             )
             engine.start("{\"socksPort\":0}").close()

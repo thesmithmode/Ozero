@@ -31,7 +31,14 @@ object DesktopByeDpiSection {
         val dns = version == DesktopBackupVersions.BYEDPI_DNS_VERSION ||
             (version >= DesktopBackupVersions.SINGBOX_POLICY_VERSION && value?.has("dnsServers") == true)
         if (ui && !saved) invalid()
-        return Section(if (version < DesktopBackupVersions.BYEDPI_FORMAT_VERSION) DesktopByeDpiPortableSettings() else decodeValue(value ?: invalid(), saved, ui, dns), saved)
+        return Section(
+            if (version < DesktopBackupVersions.BYEDPI_FORMAT_VERSION) {
+                DesktopByeDpiPortableSettings()
+            } else {
+                decodeValue(value ?: invalid(), saved, ui, dns)
+            },
+            saved,
+        )
     }
 
     fun decodeStored(root: JSONObject, version: Int): DesktopByeDpiPortableSettings {
@@ -47,9 +54,13 @@ object DesktopByeDpiSection {
         val hosts = value.getJSONArray("hosts")
         val hostList = (0 until hosts.length()).map { hosts.opt(it) as? String ?: invalid() }
         return try {
-            val savedEntries = if (saved) ByeDpiSavedStrategies.decode(value.getJSONArray("savedStrategies")).also {
-                require(!requireSavedEntries || ui || it.isNotEmpty())
-            } else emptyList()
+            val savedEntries = if (saved) {
+                ByeDpiSavedStrategies.decode(value.getJSONArray("savedStrategies")).also {
+                    require(!requireSavedEntries || ui || it.isNotEmpty())
+                }
+            } else {
+                emptyList()
+            }
             val uiJson = if (ui) value.getJSONObject("uiSettings") else null
             val uiSettings = uiJson?.let { ByeDpiUiSettings.fromJson(it.toString()) } ?: ByeDpiUiSettings.DEFAULT
             require(uiJson == null || matchesUiSettings(uiJson, JSONObject(uiSettings.toJson())))
@@ -65,16 +76,18 @@ object DesktopByeDpiSection {
 
     private fun matchesUiSettings(actual: JSONObject, expected: JSONObject): Boolean {
         val keys = expected.keys().asSequence().toSet()
-        return actual.keys().asSequence().toSet() == keys && keys.all { key ->
-            val value = actual.get(key)
-            val reference = expected.get(key)
-            when (reference) {
-                is Number -> value is Number && BigDecimal(value.toString()).compareTo(BigDecimal(reference.toString())) == 0
-                is String -> value is String && value == reference
-                is Boolean -> value is Boolean && value == reference
-                else -> false
+        return actual.keys().asSequence().toSet() == keys &&
+            keys.all { key ->
+                val value = actual.get(key)
+                val reference = expected.get(key)
+                when (reference) {
+                    is Number -> value is Number &&
+                        BigDecimal(value.toString()).compareTo(BigDecimal(reference.toString())) == 0
+                    is String -> value is String && value == reference
+                    is Boolean -> value is Boolean && value == reference
+                    else -> false
+                }
             }
-        }
     }
 
     private fun validateFields(value: JSONObject, saved: Boolean, ui: Boolean, dns: Boolean) {
@@ -83,7 +96,8 @@ object DesktopByeDpiSection {
             (if (ui) setOf("useUiMode", "uiSettings") else emptySet()) +
             (if (dns) setOf("dnsServers") else emptySet())
         val validTypes = value.opt("args") is String &&
-            value.opt("hostsMode") is String && value.opt("hosts") is JSONArray
+            value.opt("hostsMode") is String &&
+            value.opt("hosts") is JSONArray
         if (value.keys().asSequence().toSet() != fields || !validTypes) invalid()
     }
 
