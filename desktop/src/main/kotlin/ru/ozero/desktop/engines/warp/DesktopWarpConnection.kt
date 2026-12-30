@@ -132,7 +132,8 @@ class DesktopWarpConnection internal constructor(
     private var egressOnlySession = false
 
     private val routedSocksLease = DesktopWarpRoutedSocksLease(
-        lock, { sessionState.session }, { sessionState.activeEgressTarget }, ::isRoutedSocksLeaseActive, linuxScopedConnectorFactory,
+        lock, { sessionState.session }, { sessionState.activeEgressTarget },
+        ::isRoutedSocksLeaseActive, linuxScopedConnectorFactory,
     )
 
     private val trafficMonitor = DesktopWarpTrafficMonitor(
@@ -173,7 +174,9 @@ class DesktopWarpConnection internal constructor(
     }
 
     fun markVerified(): Boolean = synchronized(lock) {
-        if (sessionState.state != State.ACTIVE_UNVERIFIED || operation != null || physicalNetworkChanged) return@synchronized false
+        if (sessionState.state != State.ACTIVE_UNVERIFIED || operation != null || physicalNetworkChanged) {
+            return@synchronized false
+        }
         sessionState.state = State.VERIFIED
         publishSnapshot()
         true
@@ -190,9 +193,12 @@ class DesktopWarpConnection internal constructor(
         val unavailable = sessionState.state != State.ACTIVE_UNVERIFIED || operation != null
         val invalidNetwork = physicalNetworkChanged || egressOnlySession
         if (unavailable || invalidNetwork) return@synchronized null
-        val active = sessionState.session as? WindowsNetworkBrokerClient.WindowsWarpBrokerSession ?: return@synchronized null
+        val active = sessionState.session as? WindowsNetworkBrokerClient.WindowsWarpBrokerSession
+            ?: return@synchronized null
         if (sessionState.activeProbeDnsServers.isEmpty()) return@synchronized null
-        WindowsProbeLease(generation, active.interfaceName, sessionState.activeProbeDnsServers.toList(), active::verifyWarpLease)
+        WindowsProbeLease(
+            generation, active.interfaceName, sessionState.activeProbeDnsServers.toList(), active::verifyWarpLease,
+        )
     }
 
     internal fun completeWindowsProbe(generation: Long, result: LinuxPolicyProbeResult): Boolean = synchronized(lock) {
@@ -221,7 +227,9 @@ class DesktopWarpConnection internal constructor(
 
     /** Network evidence belongs to one session; stale observers cannot change a newer connection. */
     internal fun markPhysicalNetworkChanged(expectedGeneration: Long): Boolean = synchronized(lock) {
-        if (generation != expectedGeneration || !sessionState.state.isActive() || operation != null) return@synchronized false
+        if (generation != expectedGeneration || !sessionState.state.isActive() || operation != null) {
+            return@synchronized false
+        }
         if (egressOnlySession) return@synchronized false
         if (physicalNetworkChanged) return@synchronized true
         physicalNetworkChanged = true
@@ -349,7 +357,9 @@ class DesktopWarpConnection internal constructor(
                     result = if (shouldCancelPublication) {
                         startupPublisher.cancelPublication(sessionGeneration, startupOutcome, result)
                     } else {
-                        startupPublisher.publishStartup(sessionGeneration, startupOutcome, egressOnly, profile, ipv6Enabled, result)
+                        startupPublisher.publishStartup(
+                            sessionGeneration, startupOutcome, egressOnly, profile, ipv6Enabled, result,
+                        )
                     }
                 } catch (failure: Throwable) {
                     result = startupPublisher.handleConnectFailure(sessionGeneration, failure, result)
@@ -517,13 +527,17 @@ class DesktopWarpConnection internal constructor(
             if (!cleanupFailed) routedSocksLease.clearClosedServer(server)
             exitCleanup = null
             cleanup.complete(Unit)
-            if (generation != generationAtStart || sessionState.state == State.STOPPING || sessionState.state == State.STOPPED) return
+            if (generation != generationAtStart || sessionState.state == State.STOPPING ||
+                sessionState.state == State.STOPPED
+            ) return
             trafficMonitor.clear()
             sessionState.peerHandshakeConfirmed = false
             sessionState.activeEgressTarget = null
             routedSocksLease.retainAfterExit(server, cleanupFailed)
             sessionState.state = State.FAILED
-            sessionState.errorMessage = if (sessionState.session is WindowsNetworkBrokerClient.WindowsWarpBrokerSession) {
+            sessionState.errorMessage = if (
+                sessionState.session is WindowsNetworkBrokerClient.WindowsWarpBrokerSession
+            ) {
                 "Потеряна связь со службой WARP в Windows. Трафик может идти без VPN. " +
                     "Нажмите «Отключить» и подключитесь заново."
             } else if (failure == null && exitCode == 0) {

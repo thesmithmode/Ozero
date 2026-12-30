@@ -15,7 +15,6 @@ import java.util.UUID
 class WindowsWfpEngineNativeBoundaryTest {
     @Test
     fun `temporary block rejects private and IPv6 destinations and releases its session on close`() {
-        val guard = WindowsEgressGuard
         for (invalid in listOf("127.0.0.1", "10.0.0.1", "2606:4700:4700::1111")) {
             assertThrows(IllegalArgumentException::class.java) { WindowsWfpTestSupport.differentialBlockSpec(invalid) }
         }

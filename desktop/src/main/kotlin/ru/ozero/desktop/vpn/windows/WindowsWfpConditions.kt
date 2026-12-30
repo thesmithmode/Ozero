@@ -37,6 +37,13 @@ import ru.ozero.desktop.vpn.windows.WindowsEgressGuard.conditionProtocol
 import ru.ozero.desktop.vpn.windows.WindowsEgressGuard.conditionLocalPort
 import ru.ozero.desktop.vpn.windows.WindowsEgressGuard.conditionRemotePort
 import ru.ozero.desktop.vpn.windows.WindowsEgressGuard.conditionFlags
+import ru.ozero.desktop.vpn.windows.WindowsWfpAddressConditions.addressCondition
+import ru.ozero.desktop.vpn.windows.WindowsWfpAddressConditions.localAddressCondition
+import ru.ozero.desktop.vpn.windows.WindowsWfpConditionValues.ipv4HostOrder
+import ru.ozero.desktop.vpn.windows.WindowsWfpConditionValues.pointerValue
+import ru.ozero.desktop.vpn.windows.WindowsWfpConditionValues.uint16Value
+import ru.ozero.desktop.vpn.windows.WindowsWfpConditionValues.uint32Value
+import ru.ozero.desktop.vpn.windows.WindowsWfpConditionValues.uint8Value
 
 internal object WindowsWfpConditions {
     internal fun interfaceLuid(interfaceIndex: Int): Long =
@@ -79,38 +86,6 @@ internal object WindowsWfpConditions {
 
     internal fun remoteAddressCondition(value: String): ConditionSpec {
         return addressCondition(conditionRemoteAddress, value)
-    }
-
-    private fun localAddressCondition(value: String): ConditionSpec =
-        addressCondition(conditionLocalAddress, value)
-
-    private fun addressCondition(field: Guid, value: String): ConditionSpec {
-        val bytes = RouteInputs.ip(value).let { java.net.InetAddress.getByName(it.literal).address }
-        return if (bytes.size == 4) {
-            val address = V4AddressMask()
-            address.address = ipv4HostOrder(bytes)
-            address.mask = -1
-            address.write()
-            ConditionSpec(
-                field,
-                FWP_MATCH_EQUAL,
-                FWP_V4_ADDR_MASK,
-                pointerValue(address.pointer),
-                listOf(address),
-            )
-        } else {
-            val address = V6AddressMask()
-            address.address = bytes
-            address.prefixLength = 128.toByte()
-            address.write()
-            ConditionSpec(
-                field,
-                FWP_MATCH_EQUAL,
-                FWP_V6_ADDR_MASK,
-                pointerValue(address.pointer),
-                listOf(address),
-            )
-        }
     }
 
     internal fun protocolCondition(protocol: Int, matchType: Int): ConditionSpec =
@@ -199,28 +174,10 @@ internal object WindowsWfpConditions {
         plannedInterfaces: Map<String, Int>,
         interfaceName: String,
         localAddresses: Set<String>,
-    ) = validateWarpTelegramFlow(flow, plannedInterfaces, interfaceName, localAddresses)
+    ) = validateWarpTelegramFlowDetails(flow, plannedInterfaces, interfaceName, localAddresses)
 
     internal fun buildWarpTelegramFlowPermitForTest(flow: WarpTelegramFlow, interfaceLuid: Long): FilterSpec =
         buildWarpTelegramFlowPermit(flow, interfaceLuid)
-
-    private fun validateWarpTelegramFlow(
-        flow: WarpTelegramFlow,
-        plannedInterfaces: Map<String, Int>,
-        interfaceName: String,
-        localAddresses: Set<String>,
-    ) {
-        require(flow.interfaceName == interfaceName)
-        require(flow.interfaceIndex > 0 && plannedInterfaces[flow.remoteAddress] == flow.interfaceIndex)
-        require(flow.remotePort == 443 && flow.protocol == IPPROTO_TCP)
-        require(flow.localPort in 1..65_535)
-        val local = RouteInputs.ip(flow.localAddress)
-        val remote = RouteInputs.ip(flow.remoteAddress)
-        require(local.family == 4 && local.literal == flow.localAddress)
-        require(remote.family == 4 && remote.literal == flow.remoteAddress)
-        require(isScopedWarpTargetAddress(remote.literal, 443))
-        require(localAddresses.any { it == local.literal })
-    }
 
     internal fun validateWarpTelegramFlow(flow: WarpTelegramFlow, plannedInterfaces: Map<String, Int>) {
         val networkInterface = java.net.NetworkInterface.getByName(flow.interfaceName)
@@ -231,7 +188,7 @@ internal object WindowsWfpConditions {
         val localAddresses = networkInterface.inetAddresses.asSequence().map {
             it.hostAddress.substringBefore('%')
         }.toSet()
-        validateWarpTelegramFlow(flow, plannedInterfaces, networkInterface.name, localAddresses)
+        validateWarpTelegramFlowDetails(flow, plannedInterfaces, networkInterface.name, localAddresses)
     }
 
     internal fun remoteNetworkCondition(value: String): ConditionSpec {
@@ -272,23 +229,64 @@ internal object WindowsWfpConditions {
             )
         }
     }
+}
 
+private fun validateWarpTelegramFlowDetails(
+    flow: WarpTelegramFlow,
+    plannedInterfaces: Map<String, Int>,
+    interfaceName: String,
+    localAddresses: Set<String>,
+) {
+    require(flow.interfaceName == interfaceName)
+    require(flow.interfaceIndex > 0 && plannedInterfaces[flow.remoteAddress] == flow.interfaceIndex)
+    require(flow.remotePort == 443 && flow.protocol == IPPROTO_TCP)
+    require(flow.localPort in 1..65_535)
+    val local = RouteInputs.ip(flow.localAddress)
+    val remote = RouteInputs.ip(flow.remoteAddress)
+    require(local.family == 4 && local.literal == flow.localAddress)
+    require(remote.family == 4 && remote.literal == flow.remoteAddress)
+    require(isScopedWarpTargetAddress(remote.literal, 443))
+    require(localAddresses.any { it == local.literal })
+}
+
+internal object WindowsWfpAddressConditions {
+    fun localAddressCondition(value: String): ConditionSpec = addressCondition(conditionLocalAddress, value)
+
+    fun addressCondition(field: Guid, value: String): ConditionSpec {
+        val bytes = RouteInputs.ip(value).let { java.net.InetAddress.getByName(it.literal).address }
+        return if (bytes.size == 4) {
+            val address = V4AddressMask()
+            address.address = ipv4HostOrder(bytes)
+            address.mask = -1
+            address.write()
+            ConditionSpec(field, FWP_MATCH_EQUAL, FWP_V4_ADDR_MASK, pointerValue(address.pointer), listOf(address))
+        } else {
+            val address = V6AddressMask()
+            address.address = bytes
+            address.prefixLength = 128.toByte()
+            address.write()
+            ConditionSpec(field, FWP_MATCH_EQUAL, FWP_V6_ADDR_MASK, pointerValue(address.pointer), listOf(address))
+        }
+    }
+}
+
+internal object WindowsWfpConditionValues {
     // FWP_V4_ADDR_AND_MASK stores numeric IPv4 addresses and masks in host order.
-    private fun ipv4HostOrder(bytes: ByteArray): Int = ByteBuffer.wrap(bytes).int
+    fun ipv4HostOrder(bytes: ByteArray): Int = ByteBuffer.wrap(bytes).int
 
-    private fun pointerValue(pointer: Pointer): ConditionUnion = ConditionUnion().apply {
+    fun pointerValue(pointer: Pointer): ConditionUnion = ConditionUnion().apply {
         setType("pointer")
         this.pointer = pointer
         write()
     }
 
-    private fun uint32Value(value: Int): ConditionUnion = ConditionUnion().apply {
+    fun uint32Value(value: Int): ConditionUnion = ConditionUnion().apply {
         setType("uint32")
         uint32 = value
         write()
     }
 
-    internal fun uint8Value(value: Int): ConditionUnion {
+    fun uint8Value(value: Int): ConditionUnion {
         require(value in 0..255)
         return ConditionUnion().apply {
             setType("uint8")
@@ -297,7 +295,7 @@ internal object WindowsWfpConditions {
         }
     }
 
-    internal fun uint16Value(value: Int): ConditionUnion {
+    fun uint16Value(value: Int): ConditionUnion {
         require(value in 0..65_535)
         return ConditionUnion().apply {
             setType("uint16")
@@ -305,5 +303,4 @@ internal object WindowsWfpConditions {
             write()
         }
     }
-
 }

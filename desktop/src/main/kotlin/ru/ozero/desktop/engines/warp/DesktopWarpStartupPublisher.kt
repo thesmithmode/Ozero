@@ -6,13 +6,26 @@ import ru.ozero.desktop.engines.warp.DesktopWarpConnection.StartupOutcome
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection.State
 
 internal class DesktopWarpSessionState {
-    @Volatile var state = State.STOPPED
-    @Volatile var session: AutoCloseable? = null
-    @Volatile var diagnosticFailure: Throwable? = null
-    @Volatile var errorMessage: String? = null
-    @Volatile var activeProfileName: String? = null
-    @Volatile var peerHandshakeConfirmed = false
-    @Volatile var activeEgressTarget: DesktopWarpEgressTarget? = null
+    @Volatile
+    var state = State.STOPPED
+
+    @Volatile
+    var session: AutoCloseable? = null
+
+    @Volatile
+    var diagnosticFailure: Throwable? = null
+
+    @Volatile
+    var errorMessage: String? = null
+
+    @Volatile
+    var activeProfileName: String? = null
+
+    @Volatile
+    var peerHandshakeConfirmed = false
+
+    @Volatile
+    var activeEgressTarget: DesktopWarpEgressTarget? = null
     var activeProbeDnsServers: List<String> = emptyList()
 }
 

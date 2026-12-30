@@ -16,7 +16,10 @@ class WindowsEgressGuardFilterCompositionTest {
             permittedEgressInterfaceIndices = listOf(3),
             bypassEndpoints = listOf(WindowsEgressGuard.BypassEndpoint("1.1.1.1", 2, true)),
             protectedNetworks = listOf("10.20.0.0/16"),
-            interfaceLuidResolver = { resolved.add(it); it.toLong() },
+            interfaceLuidResolver = {
+                resolved.add(it)
+                it.toLong()
+            },
             warpTelegramEndpoints = listOf(WindowsEgressGuard.WarpTelegramEndpoint("149.154.175.50", 12)),
         )
         assertEquals(listOf(7, 3, 3, 3, 3, 12, 2, 2), resolved)

@@ -441,9 +441,9 @@ internal object WindowsEgressGuard {
 
     private fun portCondition(field: Guid, port: Int): ConditionSpec = WindowsWfpConditions.portCondition(field, port)
 
-    private fun uint8Value(value: Int): ConditionUnion = WindowsWfpConditions.uint8Value(value)
+    private fun uint8Value(value: Int): ConditionUnion = WindowsWfpConditionValues.uint8Value(value)
 
-    private fun uint16Value(value: Int): ConditionUnion = WindowsWfpConditions.uint16Value(value)
+    private fun uint16Value(value: Int): ConditionUnion = WindowsWfpConditionValues.uint16Value(value)
 
     private fun acquireGlobalSemaphore(): SemaphoreLease =
         acquireGuardSemaphore { JnaWindowsLibrary(WindowsSystemLibraries.kernel32) }
