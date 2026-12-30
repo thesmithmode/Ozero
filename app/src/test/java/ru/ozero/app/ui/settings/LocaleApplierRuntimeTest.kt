@@ -1,6 +1,7 @@
 package ru.ozero.app.ui.settings
 
 import android.app.Application
+import android.os.Looper
 import android.view.View
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
@@ -9,7 +10,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
 import ru.ozero.app.R
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -39,6 +42,7 @@ class LocaleApplierRuntimeTest {
 
     @Test
     @Config(qualifiers = "en")
+    @LooperMode(LooperMode.Mode.PAUSED)
     fun applyingSystemArabicAndEnglishUpdatesActivityResourcesAndDirection() {
         LocaleApplier.apply(null)
         val controller = Robolectric.buildActivity(AppCompatActivity::class.java).setup()
@@ -53,10 +57,12 @@ class LocaleApplierRuntimeTest {
             assertActivityLanguage("Language", View.LAYOUT_DIRECTION_LTR)
 
             LocaleApplier.apply("ar")
+            shadowOf(Looper.getMainLooper()).idle()
             assertEquals("ar", AppCompatDelegate.getApplicationLocales().toLanguageTags())
             assertActivityLanguage("اللغة", View.LAYOUT_DIRECTION_RTL)
 
             LocaleApplier.apply("en")
+            shadowOf(Looper.getMainLooper()).idle()
             assertEquals("en", AppCompatDelegate.getApplicationLocales().toLanguageTags())
             assertActivityLanguage("Language", View.LAYOUT_DIRECTION_LTR)
         } finally {

@@ -18,6 +18,8 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -122,7 +124,7 @@ class SingboxImportComparisonScreenshotTest {
         compose.mainClock.advanceTimeBy(300)
         withDialogNaturalWidth("Manual links") {
             finishDialogLayout("Manual links")
-            compose.onNodeWithText("Add links manually").assertIsDisplayed()
+            compose.onNode(hasText("Add links manually") and hasAnyAncestor(isDialog())).assertIsDisplayed()
             saveSingboxStateScreenshot(compose, compose.onNode(isDialog()), "manual-links-dialog")
             compose.onNodeWithText("Cancel").performClick()
             compose.mainClock.advanceTimeBy(300)
