@@ -311,16 +311,18 @@ jobs:
           OZERO_LINUX_TEST_PROGRESS_DIR: ${{ runner.temp }}/ozero-linux-test-progress
         run: |
           python3 - <<'PY'
+          import importlib.util
           import os
           from pathlib import Path
-          import re
 
+          spec = importlib.util.spec_from_file_location("watchdog", ".github/scripts/linux-test-watchdog.py")
+          watchdog = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(watchdog)
           directory = Path(os.environ["OZERO_LINUX_TEST_PROGRESS_DIR"])
-          pattern = r"(?:STARTING|SUITE|RUNNING|FINISHED) class=[A-Za-z0-9_$.]+ method_id=(?:[a-f0-9]{12}|unknown) sequence=[0-9]+"
           for label in ("desktop", "shared-routing"):
               path = directory / f"{label}.progress"
               value = path.read_text().strip() if path.is_file() else ""
-              status = value if re.fullmatch(pattern, value) else "no test event recorded"
+              status = watchdog.progress_status(value)
               print(f"Linux {label}: {status}")
           PY
       - name: Summarize desktop Kotlin test and coverage results

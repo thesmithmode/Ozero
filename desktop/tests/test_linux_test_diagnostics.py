@@ -20,6 +20,25 @@ watchdog_spec.loader.exec_module(watchdog)
 
 
 class LinuxThreadDiagnosticsTest(unittest.TestCase):
+    def test_progress_report_accepts_only_complete_safe_events(self):
+        for state in ('STARTING', 'SUITE', 'RUNNING', 'FINISHED'):
+            for method_id in ('012345abcdef', 'unknown'):
+                value = f'{state} class=ru.ozero.Test method_id={method_id} sequence=0 attempt=2'
+                with self.subTest(value=value):
+                    self.assertEqual(value, watchdog.progress_status(value))
+        for value in (
+            'RUNNING class=ru.ozero.Test method_id=012345abcdef sequence=1',
+            'RUNNING class=ru.ozero.Test method_id=012345abcdef sequence=1 attempt=0',
+            'RUNNING class=ru.ozero.Test method_id=012345abcdef sequence=1 attempt=01',
+            'RUNNING class=ru.ozero.Test method_id=012345abcdef sequence=1 attempt=1 secret',
+            'RUNNING class=ru.ozero.Test method_id=secret sequence=1 attempt=1',
+            'RUNNING class=ru.ozero.Test/secret method_id=unknown sequence=1 attempt=1',
+            'OTHER class=ru.ozero.Test method_id=unknown sequence=1 attempt=1',
+            '',
+        ):
+            with self.subTest(value=value):
+                self.assertEqual('no test event recorded', watchdog.progress_status(value))
+
     def test_watchdog_captures_each_retry_with_same_sequence_and_timestamp(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
