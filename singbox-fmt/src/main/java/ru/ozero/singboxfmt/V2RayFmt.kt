@@ -72,6 +72,7 @@ object V2RayFmt {
         bean.host = parsed.getQueryParameter("host") ?: ""
         bean.path = parsed.getQueryParameter("path") ?: "/"
         bean.splithttpMode = parsed.getQueryParameter("mode") ?: "auto"
+        bean.splithttpExtra = parsed.getQueryParameter("extra") ?: ""
     }
 
     private fun parseKcpParams(bean: VLESSBean, parsed: UriCompat) {
