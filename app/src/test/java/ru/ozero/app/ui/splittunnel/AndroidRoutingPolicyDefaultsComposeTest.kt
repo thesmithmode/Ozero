@@ -61,7 +61,11 @@ class AndroidRoutingPolicyDefaultsComposeTest {
             .performScrollTo().assertIsOff().performClick().assertIsOn()
         compose.runOnIdle {
             assertEquals(
-                original.copy(finalAction = RoutingGroupAction.Direct, dnsProvider = DnsProvider.GOOGLE, privateDirect = true),
+                original.copy(
+                    finalAction = RoutingGroupAction.Direct,
+                    dnsProvider = DnsProvider.GOOGLE,
+                    privateDirect = true,
+                ),
                 config.value,
             )
         }

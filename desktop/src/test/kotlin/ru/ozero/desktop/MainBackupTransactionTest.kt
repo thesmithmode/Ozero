@@ -44,8 +44,14 @@ internal class MainBackupTransactionTest : MainAppContentFixture() {
         val selection = "sb-${profile.id}"
         val target = home.resolve("xhttp-selection.ozbk")
         val dialogs = MainBackupTestDialogs(target)
-        val preferences = DesktopUserPreferences(lastEngineId = "singbox", selectedServerId = selection, singboxSelectionId = selection)
-        DesktopBackupArchive.write(target, DesktopBackupData(preferences = preferences, subscriptionGroups = listOf(group)), MAIN_BACKUP_PASSWORD.toCharArray())
+        val preferences = DesktopUserPreferences(
+            lastEngineId = "singbox", selectedServerId = selection, singboxSelectionId = selection,
+        )
+        DesktopBackupArchive.write(
+            target,
+            DesktopBackupData(preferences = preferences, warpProfiles = emptyList(), subscriptionGroups = listOf(group)),
+            MAIN_BACKUP_PASSWORD.toCharArray(),
+        )
         app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
             confirmBackupImport()
             awaitState { onAllNodesWithText(MAIN_BACKUP_RESTORED).fetchSemanticsNodes().isNotEmpty() }
