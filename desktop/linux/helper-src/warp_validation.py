@@ -1,4 +1,4 @@
-def validate_warp_request(value):
+def validate_warp_request_identity(value):
     fields = {
         "version",
         "mode",
@@ -29,6 +29,10 @@ def validate_warp_request(value):
     group_id = validate_uuid(value["policyGroupId"]) if "policyGroupId" in value else None
     if group_id is not None and not egress_only:
         raise HelperError("A policy group requires an egress-only WARP lease")
+    return egress_only, consent_handover, group_id
+
+
+def validate_warp_request_plan(value, egress_only, consent_handover):
     route_value = {
         "version": value["version"],
         "mode": "routes",
@@ -42,8 +46,11 @@ def validate_warp_request(value):
         "consentHandover": consent_handover,
         **({"handoverIdentity": value["handoverIdentity"]} if "handoverIdentity" in value else {}),
     }
-    plan = validate_routes_request(route_value, allow_egress_only=True)
-    raw_dns = require_list(value["dnsServers"], 1, 8, "WARP DNS server list is invalid")
+    return validate_routes_request(route_value, allow_egress_only=True)
+
+
+def validate_warp_request_dns(raw_servers):
+    raw_dns = require_list(raw_servers, 1, 8, "WARP DNS server list is invalid")
     dns_servers = []
     seen_dns = set()
     for raw in raw_dns:
@@ -60,6 +67,13 @@ def validate_warp_request(value):
             raise HelperError("WARP DNS server list contains duplicates")
         seen_dns.add(canonical)
         dns_servers.append(canonical)
+    return dns_servers
+
+
+def validate_warp_request(value):
+    egress_only, consent_handover, group_id = validate_warp_request_identity(value)
+    plan = validate_warp_request_plan(value, egress_only, consent_handover)
+    dns_servers = validate_warp_request_dns(value["dnsServers"])
     raw_profile = value["profile"]
     if not isinstance(raw_profile, str) or not raw_profile or len(raw_profile.encode("utf-8")) > 65536:
         raise HelperError("WARP profile input is invalid")
@@ -103,12 +117,29 @@ def validate_warp_peer_endpoints(raw, profile, plan):
     return result
 
 
-def parse_warp_profile(raw_profile, plan, dns_servers):
-    allowed_interface = {
-        "privatekey", "address", "dns", "mtu", "jc", "jmin", "jmax", "s1", "s2", "s3", "s4",
-        "h1", "h2", "h3", "h4", "i1", "i2", "i3", "i4", "i5",
+WARP_AWG_LABELS = {
+    "jc": "Jc", "jmin": "Jmin", "jmax": "Jmax", "s1": "S1", "s2": "S2", "s3": "S3", "s4": "S4",
+    "h1": "H1", "h2": "H2", "h3": "H3", "h4": "H4", "i1": "I1", "i2": "I2", "i3": "I3",
+    "i4": "I4", "i5": "I5",
+}
+
+
+def parse_warp_profile_setting(line, fields, allowed):
+    key, raw_value = line.split("=", 1)
+    key = key.strip().lower()
+    parsed_value = raw_value.strip()
+    if key not in allowed or key in fields or not parsed_value:
+        raise HelperError("WARP profile contains an unsupported or duplicate setting")
+    if any(ord(character) < 0x20 or ord(character) == 0x7f for character in parsed_value):
+        raise HelperError("WARP profile contains invalid control characters")
+    fields[key] = parsed_value
+
+
+def parse_warp_profile_sections(raw_profile):
+    allowed = {
+        "interface": {"privatekey", "address", "dns", "mtu"} | set(WARP_AWG_LABELS),
+        "peer": {"publickey", "allowedips", "endpoint", "persistentkeepalive"},
     }
-    allowed_peer = {"publickey", "allowedips", "endpoint", "persistentkeepalive"}
     sections = {"interface": {}, "peer": {}}
     current = None
     seen_sections = set()
@@ -127,22 +158,13 @@ def parse_warp_profile(raw_profile, plan, dns_servers):
             continue
         if current is None or "=" not in line:
             raise HelperError("WARP profile syntax is invalid")
-        key, raw_value = line.split("=", 1)
-        key = key.strip().lower()
-        parsed_value = raw_value.strip()
-        allowed = allowed_interface if current == "interface" else allowed_peer
-        if key not in allowed or key in sections[current] or not parsed_value:
-            raise HelperError("WARP profile contains an unsupported or duplicate setting")
-        if any(ord(character) < 0x20 or ord(character) == 0x7f for character in parsed_value):
-            raise HelperError("WARP profile contains invalid control characters")
-        sections[current][key] = parsed_value
+        parse_warp_profile_setting(line, sections[current], allowed[current])
     if seen_sections != {"interface", "peer"}:
         raise HelperError("WARP profile must contain one Interface and one Peer section")
+    return sections
 
-    interface = sections["interface"]
-    peer = sections["peer"]
-    if not valid_wg_key(interface.get("privatekey")) or not valid_wg_key(peer.get("publickey")):
-        raise HelperError("WARP profile key material is invalid")
+
+def validate_warp_profile_interface(interface, plan, dns_servers):
     addresses = split_csv(interface.get("address", ""), "WARP addresses")
     canonical_addresses = [parse_address(address).with_prefixlen for address in addresses]
     if canonical_addresses != plan["addresses"]:
@@ -160,6 +182,19 @@ def parse_warp_profile(raw_profile, plan, dns_servers):
     if profile_dns != dns_servers:
         raise HelperError("WARP profile DNS servers do not match the route request")
 
+
+def warp_profile_egress_families(plan, expected_routes):
+    address_families = {ipaddress.ip_interface(address).version for address in plan["addresses"]}
+    egress_families = []
+    for family, full_routes in ((4, {"0.0.0.0/1", "128.0.0.0/1"}), (6, {"::/1", "8000::/1"})):
+        if family in address_families and full_routes.issubset(expected_routes):
+            egress_families.append(family)
+    if not egress_families:
+        raise HelperError("Egress-only WARP requires full IPv4 or IPv6 peer routes with a matching tunnel address")
+    return egress_families
+
+
+def validate_warp_profile_routes(peer, plan):
     allowed_ips = split_csv(peer.get("allowedips", ""), "WARP allowed routes")
     canonical_allowed = [parse_network(route).with_prefixlen for route in allowed_ips]
     expected_routes = set()
@@ -170,42 +205,51 @@ def parse_warp_profile(raw_profile, plan, dns_servers):
             expected_routes.update(("::/1", "8000::/1"))
         else:
             expected_routes.add(route)
-    egress_families = []
     if plan["egressOnly"]:
-        address_families = {ipaddress.ip_interface(address).version for address in plan["addresses"]}
-        for family, full_routes in ((4, {"0.0.0.0/1", "128.0.0.0/1"}), (6, {"::/1", "8000::/1"})):
-            if family in address_families and full_routes.issubset(expected_routes):
-                egress_families.append(family)
-        if not egress_families:
-            raise HelperError("Egress-only WARP requires full IPv4 or IPv6 peer routes with a matching tunnel address")
-    elif set(plan["tunnelRoutes"]) != expected_routes:
+        return canonical_allowed, warp_profile_egress_families(plan, expected_routes)
+    if set(plan["tunnelRoutes"]) != expected_routes:
         raise HelperError("WARP allowed routes do not match the route request")
+    return canonical_allowed, []
 
+
+def validate_warp_awg_parameter(key, raw_value):
+    if key.startswith("h"):
+        parse_decimal(raw_value, 1, 0xFFFFFFFF, "WARP AWG header is invalid")
+    elif raw_value.startswith("<b 0x") and raw_value.endswith(">"):
+        payload = raw_value[5:-1]
+        if len(payload) < 2 or len(payload) > 4096 or len(payload) % 2 or re.fullmatch(r"[0-9a-fA-F]+", payload) is None:
+            raise HelperError("WARP AWG payload is invalid")
+    else:
+        max_value = 128 if key == "jc" else 1500
+        parse_decimal(raw_value, 0, max_value, "WARP AWG parameter is invalid")
+
+
+def warp_awg_lines(interface):
+    lines = []
+    for key, label in WARP_AWG_LABELS.items():
+        raw_value = interface.get(key)
+        if raw_value is None:
+            continue
+        validate_warp_awg_parameter(key, raw_value)
+        lines.append(label + " = " + raw_value)
+    if int(interface.get("jmin", "0")) > int(interface.get("jmax", "1500")):
+        raise HelperError("WARP Jmin must not exceed Jmax")
+    return lines
+
+
+def parse_warp_profile(raw_profile, plan, dns_servers):
+    sections = parse_warp_profile_sections(raw_profile)
+    interface = sections["interface"]
+    peer = sections["peer"]
+    if not valid_wg_key(interface.get("privatekey")) or not valid_wg_key(peer.get("publickey")):
+        raise HelperError("WARP profile key material is invalid")
+    validate_warp_profile_interface(interface, plan, dns_servers)
+    canonical_allowed, egress_families = validate_warp_profile_routes(peer, plan)
     endpoint = peer.get("endpoint", "")
     endpoint_host, endpoint_port = parse_numeric_endpoint(endpoint)
     keepalive = parse_decimal(peer.get("persistentkeepalive", "0"), 0, 65535, "WARP keepalive is invalid")
     output = ["[Interface]", "PrivateKey = " + interface["privatekey"], "FwMark = " + str(FWMARK)]
-    awg_labels = {
-        "jc": "Jc", "jmin": "Jmin", "jmax": "Jmax", "s1": "S1", "s2": "S2", "s3": "S3", "s4": "S4",
-        "h1": "H1", "h2": "H2", "h3": "H3", "h4": "H4", "i1": "I1", "i2": "I2", "i3": "I3",
-        "i4": "I4", "i5": "I5",
-    }
-    for key, label in awg_labels.items():
-        raw_value = interface.get(key)
-        if raw_value is None:
-            continue
-        if key.startswith("h"):
-            parse_decimal(raw_value, 1, 0xFFFFFFFF, "WARP AWG header is invalid")
-        elif raw_value.startswith("<b 0x") and raw_value.endswith(">"):
-            payload = raw_value[5:-1]
-            if len(payload) < 2 or len(payload) > 4096 or len(payload) % 2 or re.fullmatch(r"[0-9a-fA-F]+", payload) is None:
-                raise HelperError("WARP AWG payload is invalid")
-        else:
-            max_value = 128 if key == "jc" else 1500
-            parse_decimal(raw_value, 0, max_value, "WARP AWG parameter is invalid")
-        output.append(label + " = " + raw_value)
-    if int(interface.get("jmin", "0")) > int(interface.get("jmax", "1500")):
-        raise HelperError("WARP Jmin must not exceed Jmax")
+    output.extend(warp_awg_lines(interface))
     if endpoint_host.version == 6:
         endpoint_value = "[" + endpoint_host.compressed + "]:" + str(endpoint_port)
     else:

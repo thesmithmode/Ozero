@@ -10,7 +10,7 @@ def parse_loopback_host(value):
     return address.compressed
 
 
-def parse_hev_request(value):
+def validate_hev_runtime(value):
     fields = {
         "version",
         "mode",
@@ -41,31 +41,21 @@ def parse_hev_request(value):
         or re.fullmatch(r"[a-f0-9]{64}", value["runtimeSha256"]) is None
     ):
         raise HelperError("The HEV runtime identity is unsupported")
-    interface_name = validate_interface_name(value["interfaceName"])
-    mtu = value["mtu"]
-    if type(mtu) is not int or not MIN_MTU <= mtu <= MAX_MTU:
-        raise HelperError("HEV MTU is invalid")
-    ipv4_raw = value["ipv4Address"]
-    if not isinstance(ipv4_raw, str) or len(ipv4_raw) > 45 or ipv4_raw != ipv4_raw.strip() or "%" in ipv4_raw:
-        raise HelperError("HEV IPv4 address is invalid")
+
+
+def parse_hev_address(raw, address_type, error):
+    if not isinstance(raw, str) or len(raw) > 45 or raw != raw.strip() or "%" in raw:
+        raise HelperError(error)
     try:
-        ipv4_address = ipaddress.IPv4Address(ipv4_raw)
+        address = address_type(raw)
     except (ipaddress.AddressValueError, TypeError):
-        raise HelperError("HEV IPv4 address is invalid") from None
-    if ipv4_address.is_unspecified or ipv4_address.is_multicast or ipv4_address.is_loopback:
-        raise HelperError("HEV IPv4 address is invalid")
-    ipv6_raw = value["ipv6Address"]
-    if ipv6_raw is None:
-        ipv6_address = None
-    else:
-        if not isinstance(ipv6_raw, str) or len(ipv6_raw) > 45 or ipv6_raw != ipv6_raw.strip() or "%" in ipv6_raw:
-            raise HelperError("HEV IPv6 address is invalid")
-        try:
-            ipv6_address = ipaddress.IPv6Address(ipv6_raw)
-        except (ipaddress.AddressValueError, TypeError):
-            raise HelperError("HEV IPv6 address is invalid") from None
-        if ipv6_address.is_unspecified or ipv6_address.is_multicast or ipv6_address.is_loopback:
-            raise HelperError("HEV IPv6 address is invalid")
+        raise HelperError(error) from None
+    if address.is_unspecified or address.is_multicast or address.is_loopback:
+        raise HelperError(error)
+    return address.compressed
+
+
+def validate_hev_proxy(value):
     proxy_host = parse_loopback_host(value["socksHost"])
     proxy_port = value["socksPort"]
     if type(proxy_port) is not int or not 1024 <= proxy_port <= 65535:
@@ -75,24 +65,42 @@ def parse_hev_request(value):
         raise HelperError("The HEV UDP mode is invalid")
     if type(value["fwmark"]) is not int or value["fwmark"] != FWMARK:
         raise HelperError("The HEV fwmark is unsupported")
+    return {"socksHost": proxy_host, "socksPort": proxy_port, "udpMode": udp_mode, "fwmark": FWMARK}
+
+
+def validate_hev_credentials(value):
     username = value.get("socksUsername")
     password = value.get("socksPassword")
     if (username is None) != (password is None):
         raise HelperError("HEV SOCKS authentication is incomplete")
-    if username is not None:
-        for credential in (username, password):
-            if not isinstance(credential, str) or not credential:
-                raise HelperError("HEV SOCKS authentication is invalid")
-            try:
-                encoded_credential = credential.encode("utf-8")
-            except UnicodeEncodeError:
-                raise HelperError("HEV SOCKS authentication is invalid") from None
-            if len(encoded_credential) > 255 or any(
-                ord(char) < 32 or 0x7F <= ord(char) <= 0x9F or ord(char) in {0x2028, 0x2029}
-                for char in credential
-            ):
-                raise HelperError("HEV SOCKS authentication is invalid")
-    request = {
+    if username is None:
+        return {}
+    for credential in (username, password):
+        if not isinstance(credential, str) or not credential:
+            raise HelperError("HEV SOCKS authentication is invalid")
+        try:
+            encoded_credential = credential.encode("utf-8")
+        except UnicodeEncodeError:
+            raise HelperError("HEV SOCKS authentication is invalid") from None
+        if len(encoded_credential) > 255 or any(
+            ord(char) < 32 or 0x7F <= ord(char) <= 0x9F or ord(char) in {0x2028, 0x2029}
+            for char in credential
+        ):
+            raise HelperError("HEV SOCKS authentication is invalid")
+    return {"socksUsername": username, "socksPassword": password}
+
+
+def parse_hev_request(value):
+    validate_hev_runtime(value)
+    interface_name = validate_interface_name(value["interfaceName"])
+    mtu = value["mtu"]
+    if type(mtu) is not int or not MIN_MTU <= mtu <= MAX_MTU:
+        raise HelperError("HEV MTU is invalid")
+    ipv4_address = parse_hev_address(value["ipv4Address"], ipaddress.IPv4Address, "HEV IPv4 address is invalid")
+    ipv6_raw = value["ipv6Address"]
+    ipv6_address = (None if ipv6_raw is None else
+                    parse_hev_address(ipv6_raw, ipaddress.IPv6Address, "HEV IPv6 address is invalid"))
+    return {
         "version": PLAN_VERSION,
         "mode": "hev",
         "runtimeVersion": HEV_VERSION,
@@ -100,17 +108,11 @@ def parse_hev_request(value):
         "runtimeSha256": value["runtimeSha256"],
         "interfaceName": interface_name,
         "mtu": mtu,
-        "ipv4Address": ipv4_address.compressed,
-        "ipv6Address": None if ipv6_address is None else ipv6_address.compressed,
-        "socksHost": proxy_host,
-        "socksPort": proxy_port,
-        "udpMode": udp_mode,
-        "fwmark": FWMARK,
+        "ipv4Address": ipv4_address,
+        "ipv6Address": ipv6_address,
+        **validate_hev_proxy(value),
+        **validate_hev_credentials(value),
     }
-    if username is not None:
-        request["socksUsername"] = username
-        request["socksPassword"] = password
-    return request
 
 
 BYEDPI_SHORT_OPTIONS = {
@@ -144,59 +146,89 @@ BYEDPI_LONG_OPTIONS = {
 }
 
 
+def is_bydpi_printable(value):
+    return bool(value) and all(0x20 <= ord(character) <= 0x7E for character in value)
+
+
+def valid_bydpi_number(kind, value):
+    if re.fullmatch(r"[+-]?[0-9]+", value) is None:
+        return False
+    number = int(value)
+    minimum, maximum = {
+        "signed_integer": (-128, 255),
+        "non_negative_integer": (0, 2 ** 31 - 1),
+        "positive_integer": (1, 2 ** 31 - 1),
+    }[kind]
+    return minimum <= number <= maximum
+
+
+def valid_bydpi_domain(value):
+    if len(value) > 253 or value.startswith(".") or value.endswith("."):
+        return False
+    return all(
+        1 <= len(label) <= 63
+        and not label.startswith("-")
+        and not label.endswith("-")
+        and re.fullmatch(r"[A-Za-z0-9-]+", label) is not None
+        for label in value.split(".")
+    )
+
+
+def valid_bydpi_inline_value(kind, value):
+    if not value.startswith(":") or len(value) <= 1:
+        return False
+    data = value[1:]
+    if kind == "inline_fake_data":
+        return all(0x21 <= ord(character) <= 0x7E for character in data)
+    punctuation = ".- " if kind == "inline_hosts" else ".,:/"
+    return all(character.isascii() and (character.isalnum() or character in punctuation) for character in data)
+
+
 def valid_bydpi_value(kind, value):
-    if not isinstance(value, str) or not value or any(ord(character) < 0x20 or ord(character) > 0x7E for character in value):
+    if not isinstance(value, str) or not is_bydpi_printable(value):
         return False
     if kind in {"signed_integer", "non_negative_integer", "positive_integer"}:
-        if re.fullmatch(r"[+-]?[0-9]+", value) is None:
-            return False
-        number = int(value)
-        if not -(2 ** 31) <= number <= 2 ** 31 - 1:
-            return False
-        if kind == "signed_integer":
-            return -128 <= number <= 255
-        if kind == "non_negative_integer":
-            return number >= 0
-        return number > 0
+        return valid_bydpi_number(kind, value)
     if kind == "position":
         return re.fullmatch(r"-?[0-9]+(?::[0-9]+:[0-9]+)?(?:\+[A-Za-z]+)?", value) is not None
-    if kind == "round" or kind == "port_range":
+    if kind in {"round", "port_range"}:
         return re.fullmatch(r"[0-9]+(?:-[0-9]+)?", value) is not None
     if kind == "domain":
-        if len(value) > 253 or value.startswith(".") or value.endswith("."):
-            return False
-        return all(
-            1 <= len(label) <= 63
-            and not label.startswith("-")
-            and not label.endswith("-")
-            and re.fullmatch(r"[A-Za-z0-9-]+", label) is not None
-            for label in value.split(".")
-        )
-    if kind == "auto_events":
-        return all(character in "trs,nc" for character in value)
-    if kind == "protocols":
-        return all(character in "thui," for character in value)
-    if kind == "http_modifiers":
-        return all(character in "hdr," for character in value)
-    if kind == "inline_fake_data":
-        return value.startswith(":") and len(value) > 1 and all(
-            0x21 <= ord(character) <= 0x7E for character in value[1:]
-        )
-    if kind == "inline_hosts":
-        return value.startswith(":") and len(value) > 1 and all(
-            character.isascii() and (character.isalnum() or character in ".- ")
-            for character in value[1:]
-        )
-    if kind == "inline_ipset":
-        return value.startswith(":") and len(value) > 1 and all(
-            character.isascii() and (character.isalnum() or character in ".,:/")
-            for character in value[1:]
-        )
+        return valid_bydpi_domain(value)
+    if kind in {"inline_fake_data", "inline_hosts", "inline_ipset"}:
+        return valid_bydpi_inline_value(kind, value)
     if kind == "fake_tls_modifier":
         return value == "r"
     if kind == "auto_mode":
         return len(value) == 1 and value in "0123"
-    return False
+    alphabet = {"auto_events": "trs,nc", "protocols": "thui,", "http_modifiers": "hdr,"}.get(kind, "")
+    return all(character in alphabet for character in value)
+
+
+def parse_bydpi_option(token):
+    if token.startswith("--"):
+        name, separator, attached = token[2:].partition("=")
+        if name not in BYEDPI_LONG_OPTIONS:
+            raise HelperError("ByeDPI arguments are unsupported")
+        return BYEDPI_LONG_OPTIONS[name], attached if separator else None
+    if not token.startswith("-") or len(token) < 2 or token[1] not in BYEDPI_SHORT_OPTIONS:
+        raise HelperError("ByeDPI arguments are unsupported")
+    return BYEDPI_SHORT_OPTIONS[token[1]], token[2:] or None
+
+
+def validate_bydpi_option(value, index):
+    token = value[index]
+    if not is_bydpi_printable(token):
+        raise HelperError("ByeDPI arguments are invalid")
+    kind, attached = parse_bydpi_option(token)
+    if attached is not None:
+        if kind is None or not valid_bydpi_value(kind, attached):
+            raise HelperError("ByeDPI argument value is invalid")
+    elif kind is not None:
+        index += 1
+        if index >= len(value) or not valid_bydpi_value(kind, value[index]):
+            raise HelperError("ByeDPI argument value is invalid")
+    return index + 1
 
 
 def validate_bydpi_arguments(value):
@@ -207,36 +239,7 @@ def validate_bydpi_arguments(value):
 
     index = 0
     while index < len(value):
-        token = value[index]
-        if not token or any(ord(character) < 0x20 or ord(character) > 0x7E for character in token):
-            raise HelperError("ByeDPI arguments are invalid")
-        if token.startswith("--"):
-            name, separator, attached = token[2:].partition("=")
-            if name not in BYEDPI_LONG_OPTIONS:
-                raise HelperError("ByeDPI arguments are unsupported")
-            kind = BYEDPI_LONG_OPTIONS[name]
-            if separator:
-                if kind is None or not valid_bydpi_value(kind, attached):
-                    raise HelperError("ByeDPI argument value is invalid")
-            elif kind is not None:
-                index += 1
-                if index >= len(value) or not valid_bydpi_value(kind, value[index]):
-                    raise HelperError("ByeDPI argument value is invalid")
-        else:
-            if not token.startswith("-") or len(token) < 2:
-                raise HelperError("ByeDPI arguments are unsupported")
-            kind = BYEDPI_SHORT_OPTIONS.get(token[1], "unsupported")
-            if kind == "unsupported":
-                raise HelperError("ByeDPI arguments are unsupported")
-            attached = token[2:]
-            if attached:
-                if kind is None or not valid_bydpi_value(kind, attached):
-                    raise HelperError("ByeDPI argument value is invalid")
-            elif kind is not None:
-                index += 1
-                if index >= len(value) or not valid_bydpi_value(kind, value[index]):
-                    raise HelperError("ByeDPI argument value is invalid")
-        index += 1
+        index = validate_bydpi_option(value, index)
     return list(value)
 
 

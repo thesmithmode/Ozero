@@ -757,7 +757,7 @@ def validate_interface_name(value):
     return value
 
 
-def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
+def validate_route_request_schema(value):
     fields = {
         "version",
         "mode",
@@ -780,6 +780,9 @@ def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
         raise HelperError("Route plan schema is invalid")
     if type(value["version"]) is not int or value["version"] != PLAN_VERSION or value["mode"] != "routes":
         raise HelperError("Route plan version or mode is unsupported")
+
+
+def validate_route_request_interface(value):
     interface_name = validate_interface_name(value["interfaceName"])
     mtu = value["mtu"]
     if type(mtu) is not int or not MIN_MTU <= mtu <= MAX_MTU:
@@ -792,9 +795,12 @@ def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
         or (external_tunnel and interface_name not in {"ozero-fptn", "ozero-urnet", POLICY_TUN_INTERFACE})
     ):
         raise HelperError("Route plan external tunnel is invalid")
+    return interface_name, mtu, external_tunnel
 
+
+def validate_route_bridge_tables(raw_tables, interface_name, external_tunnel):
     raw_bridge_tables = require_list(
-        value.get("bridgeRouteTables", []),
+        raw_tables,
         0,
         BRIDGE_TABLE_INDEX_COUNT,
         "Route plan Bridge tables are invalid",
@@ -806,9 +812,12 @@ def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
         bridge_tables.append(raw_table)
     if bridge_tables and (not external_tunnel or interface_name != POLICY_TUN_INTERFACE):
         raise HelperError("Bridge route tables require the helper-owned sing-box TUN")
+    return bridge_tables
 
+
+def validate_route_dns_servers(raw_servers, external_tunnel):
     raw_dns_servers = require_list(
-        value.get("dnsServers", []),
+        raw_servers,
         0,
         8,
         "Route plan DNS servers are invalid",
@@ -824,7 +833,10 @@ def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
         if canonical in dns_servers:
             raise HelperError("Route plan DNS servers contain duplicates")
         dns_servers.append(canonical)
+    return dns_servers
 
+
+def validate_route_request_settings(value, allow_egress_only, restoring):
     bypass_lan = value.get("bypassLan", False)
     if type(bypass_lan) is not bool:
         raise HelperError("Route plan LAN bypass setting is invalid")
@@ -835,54 +847,58 @@ def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
     if type(consent_handover) is not bool:
         raise HelperError("Route plan VPN handover consent is invalid")
     handover_identity = value.get("handoverIdentity")
-    if consent_handover != (handover_identity is not None) and not restoring:
-        raise HelperError("VPN handover consent requires one confirmed interface owner")
-    if handover_identity is not None:
-        if not isinstance(handover_identity, dict) or set(handover_identity) != {
-            "interfaceName", "interfaceIndex", "manager",
-        }:
-            raise HelperError("Confirmed VPN handover identity is invalid")
-        if (
-            not isinstance(handover_identity["interfaceName"], str)
-            or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", handover_identity["interfaceName"]) is None
-            or handover_identity["interfaceName"] == "lo"
-            or type(handover_identity["interfaceIndex"]) is not int
-            or handover_identity["interfaceIndex"] <= 0
-            or not isinstance(handover_identity["manager"], str)
-            or handover_identity["manager"] not in {
-                "network-manager", "systemd-openvpn", "systemd-wg-quick", "systemd-awg-quick",
-            }
-        ):
-            raise HelperError("Confirmed VPN handover identity is invalid")
+    validate_route_handover_identity(handover_identity, consent_handover, restoring)
     if egress_only and not allow_egress_only:
         raise HelperError("Egress-only route plans are not allowed for this operation")
+    return bypass_lan, egress_only, consent_handover, handover_identity
 
-    raw_addresses = require_list(value["addresses"], 0, MAX_ADDRESSES, "Route plan has too many addresses")
-    addresses = []
-    seen_addresses = set()
-    for raw in raw_addresses:
-        address = parse_address(raw)
-        canonical = address.with_prefixlen
-        if canonical in seen_addresses:
-            raise HelperError("Route plan contains duplicate addresses")
-        seen_addresses.add(canonical)
-        addresses.append(canonical)
 
+def validate_route_handover_identity(handover_identity, consent_handover, restoring):
+    if consent_handover != (handover_identity is not None) and not restoring:
+        raise HelperError("VPN handover consent requires one confirmed interface owner")
+    if handover_identity is None:
+        return
+    error = "Confirmed VPN handover identity is invalid"
+    if not isinstance(handover_identity, dict) or set(handover_identity) != {
+        "interfaceName", "interfaceIndex", "manager",
+    }:
+        raise HelperError(error)
+    if (
+        not isinstance(handover_identity["interfaceName"], str)
+        or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", handover_identity["interfaceName"]) is None
+        or handover_identity["interfaceName"] == "lo"
+        or type(handover_identity["interfaceIndex"]) is not int
+        or handover_identity["interfaceIndex"] <= 0
+        or not isinstance(handover_identity["manager"], str)
+        or handover_identity["manager"] not in {
+            "network-manager", "systemd-openvpn", "systemd-wg-quick", "systemd-awg-quick",
+        }
+    ):
+        raise HelperError(error)
+
+
+def normalize_route_entries(entries, parse_entry, duplicate_error):
+    normalized = []
+    seen = set()
+    for raw in entries:
+        canonical = parse_entry(raw).with_prefixlen
+        if canonical in seen:
+            raise HelperError(duplicate_error)
+        seen.add(canonical)
+        normalized.append(canonical)
+    return normalized
+
+
+def validate_route_tunnel_routes(value, bypass_lan, egress_only, bridge_tables):
     raw_tunnel_routes = require_list(
         value["tunnelRoutes"],
         0 if egress_only else 1,
         MAX_ROUTES,
         "Route plan tunnel routes are invalid",
     )
-    tunnel_routes = []
-    seen_tunnel_routes = set()
-    for raw in raw_tunnel_routes:
-        route = parse_network(raw)
-        canonical = route.with_prefixlen
-        if canonical in seen_tunnel_routes:
-            raise HelperError("Route plan contains duplicate tunnel routes")
-        seen_tunnel_routes.add(canonical)
-        tunnel_routes.append(canonical)
+    tunnel_routes = normalize_route_entries(
+        raw_tunnel_routes, parse_network, "Route plan contains duplicate tunnel routes",
+    )
 
     if bypass_lan:
         expected_public_routes = set(LAN_PUBLIC_IPV4)
@@ -892,25 +908,24 @@ def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
             raise HelperError("LAN bypass requires the validated public-unicast route set")
     if egress_only and (tunnel_routes or bypass_lan or value.get("dnsServers") or bridge_tables):
         raise HelperError("Egress-only route plans cannot own tunnel routes, LAN policy, DNS, or Bridge tables")
+    return tunnel_routes
 
+
+def validate_route_bypass_routes(raw_routes):
     # Marked CIADPI sockets use the fwmark/main rule, so no endpoint bypass routes are needed.
     raw_bypass_routes = require_list(
-        value["bypassRoutes"],
+        raw_routes,
         0,
         MAX_BYPASS_ROUTES,
         "Route plan bypass routes are invalid",
     )
-    bypass_routes = []
-    seen_bypass_routes = set()
-    for raw in raw_bypass_routes:
-        route = parse_network(raw, host_only=True)
-        canonical = route.with_prefixlen
-        if canonical in seen_bypass_routes:
-            raise HelperError("Route plan contains duplicate bypass routes")
-        seen_bypass_routes.add(canonical)
-        bypass_routes.append(canonical)
+    return normalize_route_entries(
+        raw_bypass_routes, lambda raw: parse_network(raw, host_only=True),
+        "Route plan contains duplicate bypass routes",
+    )
 
-    policy_tun = external_tunnel and interface_name == POLICY_TUN_INTERFACE
+
+def validate_route_fake_ip_policy(value, policy_tun, bypass_lan, addresses, tunnel_routes, restoring):
     if "policyFakeIpV6" in value:
         if not policy_tun or not bypass_lan or value["policyFakeIpV6"] is not True:
             raise HelperError("Invalid policy TUN FakeIP protection")
@@ -919,18 +934,38 @@ def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
             raise HelperError("Policy TUN addresses and IPv6 routes do not match")
     elif policy_tun and bypass_lan and not restoring:
         raise HelperError("Policy TUN LAN bypass requires FakeIP protection")
+
+
+def validate_route_fake_ip_bypass(bypass_routes, fake_ip_v6, restoring):
     # Explicit host rules precede the tunnel, even without LAN bypass. Older
     # journals may own IPv4 FakeIP rules that still need to be removed.
-    if policy_tun:
-        fake_v4 = ipaddress.ip_network(SINGBOX_FAKEIP_INET4_RANGE)
-        fake_v6 = ipaddress.ip_network(SINGBOX_FAKEIP_INET6_RANGE)
-        for route in bypass_routes:
-            address = ipaddress.ip_network(route).network_address
-            if (not restoring and address in fake_v4) or (
-                (not restoring or "policyFakeIpV6" in value) and address in fake_v6
-            ):
-                raise HelperError("Policy TUN bypass cannot target FakeIP")
+    fake_v4 = ipaddress.ip_network(SINGBOX_FAKEIP_INET4_RANGE)
+    fake_v6 = ipaddress.ip_network(SINGBOX_FAKEIP_INET6_RANGE)
+    for route in bypass_routes:
+        address = ipaddress.ip_network(route).network_address
+        if (not restoring and address in fake_v4) or (
+            (not restoring or fake_ip_v6) and address in fake_v6
+        ):
+            raise HelperError("Policy TUN bypass cannot target FakeIP")
 
+
+def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
+    validate_route_request_schema(value)
+    interface_name, mtu, external_tunnel = validate_route_request_interface(value)
+    bridge_tables = validate_route_bridge_tables(value.get("bridgeRouteTables", []), interface_name, external_tunnel)
+    dns_servers = validate_route_dns_servers(value.get("dnsServers", []), external_tunnel)
+    bypass_lan, egress_only, consent_handover, handover_identity = validate_route_request_settings(
+        value, allow_egress_only, restoring,
+    )
+    raw_addresses = require_list(value["addresses"], 0, MAX_ADDRESSES, "Route plan has too many addresses")
+    addresses = normalize_route_entries(raw_addresses, parse_address, "Route plan contains duplicate addresses")
+    tunnel_routes = validate_route_tunnel_routes(value, bypass_lan, egress_only, bridge_tables)
+    bypass_routes = validate_route_bypass_routes(value["bypassRoutes"])
+
+    policy_tun = external_tunnel and interface_name == POLICY_TUN_INTERFACE
+    validate_route_fake_ip_policy(value, policy_tun, bypass_lan, addresses, tunnel_routes, restoring)
+    if policy_tun:
+        validate_route_fake_ip_bypass(bypass_routes, "policyFakeIpV6" in value, restoring)
     return {
         "version": PLAN_VERSION,
         "mode": "routes",
@@ -993,18 +1028,8 @@ def validate_urnetwork_tun_request(value):
     }
 
 
-def validate_singbox_tun_request(value):
-    fields = {"version", "mode", "interfaceName", "addresses", "mtu"}
-    optional_fields = {"parentLeaseId", "parentLeaseIds", "byeDpiLeaseId"}
-    if not isinstance(value, dict) or not fields.issubset(value) or not set(value).issubset(fields | optional_fields):
-        raise HelperError("sing-box TUN request schema is invalid")
-    if type(value["version"]) is not int or value["version"] != PLAN_VERSION or value["mode"] != "singbox-tun":
-        raise HelperError("sing-box TUN request version or mode is unsupported")
-    if value["interfaceName"] != POLICY_TUN_INTERFACE:
-        raise HelperError("The sing-box TUN interface name is invalid")
-    if type(value["mtu"]) is not int or value["mtu"] != POLICY_TUN_MTU:
-        raise HelperError("The sing-box TUN MTU is invalid")
-    addresses = require_list(value["addresses"], 1, 2, "The sing-box TUN addresses are invalid")
+def validate_singbox_tun_addresses(raw_addresses):
+    addresses = require_list(raw_addresses, 1, 2, "The sing-box TUN addresses are invalid")
     canonical = []
     for raw in addresses:
         try:
@@ -1016,25 +1041,45 @@ def validate_singbox_tun_request(value):
         canonical.append(address)
     if canonical not in (POLICY_TUN_IPV4_ADDRESSES, POLICY_TUN_ADDRESSES):
         raise HelperError("The sing-box TUN addresses are unsupported")
+    return canonical
+
+
+def validate_singbox_tun_parents(value):
     if "parentLeaseId" in value and "parentLeaseIds" in value:
         raise HelperError("The policy TUN parent lease list is ambiguous")
-    parents = None
     if "parentLeaseIds" in value:
         parents = [validate_uuid(item) for item in require_list(
             value["parentLeaseIds"], 1, BRIDGE_TABLE_INDEX_COUNT, "Policy TUN parent leases are invalid",
         )]
         if len(set(parents)) != len(parents):
             raise HelperError("Policy TUN parent leases must be unique")
+        return {"parentLeaseIds": parents}
     parent_lease_id = value.get("parentLeaseId")
     if parent_lease_id is not None:
         parent_lease_id = validate_uuid(parent_lease_id)
+    return {"parentLeaseId": parent_lease_id}
+
+
+def validate_singbox_tun_request(value):
+    fields = {"version", "mode", "interfaceName", "addresses", "mtu"}
+    optional_fields = {"parentLeaseId", "parentLeaseIds", "byeDpiLeaseId"}
+    if not isinstance(value, dict) or not fields.issubset(value) or not set(value).issubset(fields | optional_fields):
+        raise HelperError("sing-box TUN request schema is invalid")
+    if type(value["version"]) is not int or value["version"] != PLAN_VERSION or value["mode"] != "singbox-tun":
+        raise HelperError("sing-box TUN request version or mode is unsupported")
+    if value["interfaceName"] != POLICY_TUN_INTERFACE:
+        raise HelperError("The sing-box TUN interface name is invalid")
+    if type(value["mtu"]) is not int or value["mtu"] != POLICY_TUN_MTU:
+        raise HelperError("The sing-box TUN MTU is invalid")
+    canonical = validate_singbox_tun_addresses(value["addresses"])
+    parents = validate_singbox_tun_parents(value)
     return {
         "version": PLAN_VERSION,
         "mode": "singbox-tun",
         "interfaceName": POLICY_TUN_INTERFACE,
         "addresses": canonical,
         "mtu": POLICY_TUN_MTU,
-        **({"parentLeaseIds": parents} if parents is not None else {"parentLeaseId": parent_lease_id}),
+        **parents,
         **({"byeDpiLeaseId": validate_uuid(value["byeDpiLeaseId"])} if "byeDpiLeaseId" in value else {}),
     }
 
@@ -1051,7 +1096,7 @@ def parse_loopback_host(value):
     return address.compressed
 
 
-def parse_hev_request(value):
+def validate_hev_runtime(value):
     fields = {
         "version",
         "mode",
@@ -1082,31 +1127,21 @@ def parse_hev_request(value):
         or re.fullmatch(r"[a-f0-9]{64}", value["runtimeSha256"]) is None
     ):
         raise HelperError("The HEV runtime identity is unsupported")
-    interface_name = validate_interface_name(value["interfaceName"])
-    mtu = value["mtu"]
-    if type(mtu) is not int or not MIN_MTU <= mtu <= MAX_MTU:
-        raise HelperError("HEV MTU is invalid")
-    ipv4_raw = value["ipv4Address"]
-    if not isinstance(ipv4_raw, str) or len(ipv4_raw) > 45 or ipv4_raw != ipv4_raw.strip() or "%" in ipv4_raw:
-        raise HelperError("HEV IPv4 address is invalid")
+
+
+def parse_hev_address(raw, address_type, error):
+    if not isinstance(raw, str) or len(raw) > 45 or raw != raw.strip() or "%" in raw:
+        raise HelperError(error)
     try:
-        ipv4_address = ipaddress.IPv4Address(ipv4_raw)
+        address = address_type(raw)
     except (ipaddress.AddressValueError, TypeError):
-        raise HelperError("HEV IPv4 address is invalid") from None
-    if ipv4_address.is_unspecified or ipv4_address.is_multicast or ipv4_address.is_loopback:
-        raise HelperError("HEV IPv4 address is invalid")
-    ipv6_raw = value["ipv6Address"]
-    if ipv6_raw is None:
-        ipv6_address = None
-    else:
-        if not isinstance(ipv6_raw, str) or len(ipv6_raw) > 45 or ipv6_raw != ipv6_raw.strip() or "%" in ipv6_raw:
-            raise HelperError("HEV IPv6 address is invalid")
-        try:
-            ipv6_address = ipaddress.IPv6Address(ipv6_raw)
-        except (ipaddress.AddressValueError, TypeError):
-            raise HelperError("HEV IPv6 address is invalid") from None
-        if ipv6_address.is_unspecified or ipv6_address.is_multicast or ipv6_address.is_loopback:
-            raise HelperError("HEV IPv6 address is invalid")
+        raise HelperError(error) from None
+    if address.is_unspecified or address.is_multicast or address.is_loopback:
+        raise HelperError(error)
+    return address.compressed
+
+
+def validate_hev_proxy(value):
     proxy_host = parse_loopback_host(value["socksHost"])
     proxy_port = value["socksPort"]
     if type(proxy_port) is not int or not 1024 <= proxy_port <= 65535:
@@ -1116,24 +1151,42 @@ def parse_hev_request(value):
         raise HelperError("The HEV UDP mode is invalid")
     if type(value["fwmark"]) is not int or value["fwmark"] != FWMARK:
         raise HelperError("The HEV fwmark is unsupported")
+    return {"socksHost": proxy_host, "socksPort": proxy_port, "udpMode": udp_mode, "fwmark": FWMARK}
+
+
+def validate_hev_credentials(value):
     username = value.get("socksUsername")
     password = value.get("socksPassword")
     if (username is None) != (password is None):
         raise HelperError("HEV SOCKS authentication is incomplete")
-    if username is not None:
-        for credential in (username, password):
-            if not isinstance(credential, str) or not credential:
-                raise HelperError("HEV SOCKS authentication is invalid")
-            try:
-                encoded_credential = credential.encode("utf-8")
-            except UnicodeEncodeError:
-                raise HelperError("HEV SOCKS authentication is invalid") from None
-            if len(encoded_credential) > 255 or any(
-                ord(char) < 32 or 0x7F <= ord(char) <= 0x9F or ord(char) in {0x2028, 0x2029}
-                for char in credential
-            ):
-                raise HelperError("HEV SOCKS authentication is invalid")
-    request = {
+    if username is None:
+        return {}
+    for credential in (username, password):
+        if not isinstance(credential, str) or not credential:
+            raise HelperError("HEV SOCKS authentication is invalid")
+        try:
+            encoded_credential = credential.encode("utf-8")
+        except UnicodeEncodeError:
+            raise HelperError("HEV SOCKS authentication is invalid") from None
+        if len(encoded_credential) > 255 or any(
+            ord(char) < 32 or 0x7F <= ord(char) <= 0x9F or ord(char) in {0x2028, 0x2029}
+            for char in credential
+        ):
+            raise HelperError("HEV SOCKS authentication is invalid")
+    return {"socksUsername": username, "socksPassword": password}
+
+
+def parse_hev_request(value):
+    validate_hev_runtime(value)
+    interface_name = validate_interface_name(value["interfaceName"])
+    mtu = value["mtu"]
+    if type(mtu) is not int or not MIN_MTU <= mtu <= MAX_MTU:
+        raise HelperError("HEV MTU is invalid")
+    ipv4_address = parse_hev_address(value["ipv4Address"], ipaddress.IPv4Address, "HEV IPv4 address is invalid")
+    ipv6_raw = value["ipv6Address"]
+    ipv6_address = (None if ipv6_raw is None else
+                    parse_hev_address(ipv6_raw, ipaddress.IPv6Address, "HEV IPv6 address is invalid"))
+    return {
         "version": PLAN_VERSION,
         "mode": "hev",
         "runtimeVersion": HEV_VERSION,
@@ -1141,17 +1194,11 @@ def parse_hev_request(value):
         "runtimeSha256": value["runtimeSha256"],
         "interfaceName": interface_name,
         "mtu": mtu,
-        "ipv4Address": ipv4_address.compressed,
-        "ipv6Address": None if ipv6_address is None else ipv6_address.compressed,
-        "socksHost": proxy_host,
-        "socksPort": proxy_port,
-        "udpMode": udp_mode,
-        "fwmark": FWMARK,
+        "ipv4Address": ipv4_address,
+        "ipv6Address": ipv6_address,
+        **validate_hev_proxy(value),
+        **validate_hev_credentials(value),
     }
-    if username is not None:
-        request["socksUsername"] = username
-        request["socksPassword"] = password
-    return request
 
 
 BYEDPI_SHORT_OPTIONS = {
@@ -1185,59 +1232,89 @@ BYEDPI_LONG_OPTIONS = {
 }
 
 
+def is_bydpi_printable(value):
+    return bool(value) and all(0x20 <= ord(character) <= 0x7E for character in value)
+
+
+def valid_bydpi_number(kind, value):
+    if re.fullmatch(r"[+-]?[0-9]+", value) is None:
+        return False
+    number = int(value)
+    minimum, maximum = {
+        "signed_integer": (-128, 255),
+        "non_negative_integer": (0, 2 ** 31 - 1),
+        "positive_integer": (1, 2 ** 31 - 1),
+    }[kind]
+    return minimum <= number <= maximum
+
+
+def valid_bydpi_domain(value):
+    if len(value) > 253 or value.startswith(".") or value.endswith("."):
+        return False
+    return all(
+        1 <= len(label) <= 63
+        and not label.startswith("-")
+        and not label.endswith("-")
+        and re.fullmatch(r"[A-Za-z0-9-]+", label) is not None
+        for label in value.split(".")
+    )
+
+
+def valid_bydpi_inline_value(kind, value):
+    if not value.startswith(":") or len(value) <= 1:
+        return False
+    data = value[1:]
+    if kind == "inline_fake_data":
+        return all(0x21 <= ord(character) <= 0x7E for character in data)
+    punctuation = ".- " if kind == "inline_hosts" else ".,:/"
+    return all(character.isascii() and (character.isalnum() or character in punctuation) for character in data)
+
+
 def valid_bydpi_value(kind, value):
-    if not isinstance(value, str) or not value or any(ord(character) < 0x20 or ord(character) > 0x7E for character in value):
+    if not isinstance(value, str) or not is_bydpi_printable(value):
         return False
     if kind in {"signed_integer", "non_negative_integer", "positive_integer"}:
-        if re.fullmatch(r"[+-]?[0-9]+", value) is None:
-            return False
-        number = int(value)
-        if not -(2 ** 31) <= number <= 2 ** 31 - 1:
-            return False
-        if kind == "signed_integer":
-            return -128 <= number <= 255
-        if kind == "non_negative_integer":
-            return number >= 0
-        return number > 0
+        return valid_bydpi_number(kind, value)
     if kind == "position":
         return re.fullmatch(r"-?[0-9]+(?::[0-9]+:[0-9]+)?(?:\+[A-Za-z]+)?", value) is not None
-    if kind == "round" or kind == "port_range":
+    if kind in {"round", "port_range"}:
         return re.fullmatch(r"[0-9]+(?:-[0-9]+)?", value) is not None
     if kind == "domain":
-        if len(value) > 253 or value.startswith(".") or value.endswith("."):
-            return False
-        return all(
-            1 <= len(label) <= 63
-            and not label.startswith("-")
-            and not label.endswith("-")
-            and re.fullmatch(r"[A-Za-z0-9-]+", label) is not None
-            for label in value.split(".")
-        )
-    if kind == "auto_events":
-        return all(character in "trs,nc" for character in value)
-    if kind == "protocols":
-        return all(character in "thui," for character in value)
-    if kind == "http_modifiers":
-        return all(character in "hdr," for character in value)
-    if kind == "inline_fake_data":
-        return value.startswith(":") and len(value) > 1 and all(
-            0x21 <= ord(character) <= 0x7E for character in value[1:]
-        )
-    if kind == "inline_hosts":
-        return value.startswith(":") and len(value) > 1 and all(
-            character.isascii() and (character.isalnum() or character in ".- ")
-            for character in value[1:]
-        )
-    if kind == "inline_ipset":
-        return value.startswith(":") and len(value) > 1 and all(
-            character.isascii() and (character.isalnum() or character in ".,:/")
-            for character in value[1:]
-        )
+        return valid_bydpi_domain(value)
+    if kind in {"inline_fake_data", "inline_hosts", "inline_ipset"}:
+        return valid_bydpi_inline_value(kind, value)
     if kind == "fake_tls_modifier":
         return value == "r"
     if kind == "auto_mode":
         return len(value) == 1 and value in "0123"
-    return False
+    alphabet = {"auto_events": "trs,nc", "protocols": "thui,", "http_modifiers": "hdr,"}.get(kind, "")
+    return all(character in alphabet for character in value)
+
+
+def parse_bydpi_option(token):
+    if token.startswith("--"):
+        name, separator, attached = token[2:].partition("=")
+        if name not in BYEDPI_LONG_OPTIONS:
+            raise HelperError("ByeDPI arguments are unsupported")
+        return BYEDPI_LONG_OPTIONS[name], attached if separator else None
+    if not token.startswith("-") or len(token) < 2 or token[1] not in BYEDPI_SHORT_OPTIONS:
+        raise HelperError("ByeDPI arguments are unsupported")
+    return BYEDPI_SHORT_OPTIONS[token[1]], token[2:] or None
+
+
+def validate_bydpi_option(value, index):
+    token = value[index]
+    if not is_bydpi_printable(token):
+        raise HelperError("ByeDPI arguments are invalid")
+    kind, attached = parse_bydpi_option(token)
+    if attached is not None:
+        if kind is None or not valid_bydpi_value(kind, attached):
+            raise HelperError("ByeDPI argument value is invalid")
+    elif kind is not None:
+        index += 1
+        if index >= len(value) or not valid_bydpi_value(kind, value[index]):
+            raise HelperError("ByeDPI argument value is invalid")
+    return index + 1
 
 
 def validate_bydpi_arguments(value):
@@ -1248,36 +1325,7 @@ def validate_bydpi_arguments(value):
 
     index = 0
     while index < len(value):
-        token = value[index]
-        if not token or any(ord(character) < 0x20 or ord(character) > 0x7E for character in token):
-            raise HelperError("ByeDPI arguments are invalid")
-        if token.startswith("--"):
-            name, separator, attached = token[2:].partition("=")
-            if name not in BYEDPI_LONG_OPTIONS:
-                raise HelperError("ByeDPI arguments are unsupported")
-            kind = BYEDPI_LONG_OPTIONS[name]
-            if separator:
-                if kind is None or not valid_bydpi_value(kind, attached):
-                    raise HelperError("ByeDPI argument value is invalid")
-            elif kind is not None:
-                index += 1
-                if index >= len(value) or not valid_bydpi_value(kind, value[index]):
-                    raise HelperError("ByeDPI argument value is invalid")
-        else:
-            if not token.startswith("-") or len(token) < 2:
-                raise HelperError("ByeDPI arguments are unsupported")
-            kind = BYEDPI_SHORT_OPTIONS.get(token[1], "unsupported")
-            if kind == "unsupported":
-                raise HelperError("ByeDPI arguments are unsupported")
-            attached = token[2:]
-            if attached:
-                if kind is None or not valid_bydpi_value(kind, attached):
-                    raise HelperError("ByeDPI argument value is invalid")
-            elif kind is not None:
-                index += 1
-                if index >= len(value) or not valid_bydpi_value(kind, value[index]):
-                    raise HelperError("ByeDPI argument value is invalid")
-        index += 1
+        index = validate_bydpi_option(value, index)
     return list(value)
 
 
@@ -1332,7 +1380,7 @@ def read_request():
     raise HelperError("Request mode is unsupported")
 
 
-def validate_warp_request(value):
+def validate_warp_request_identity(value):
     fields = {
         "version",
         "mode",
@@ -1363,6 +1411,10 @@ def validate_warp_request(value):
     group_id = validate_uuid(value["policyGroupId"]) if "policyGroupId" in value else None
     if group_id is not None and not egress_only:
         raise HelperError("A policy group requires an egress-only WARP lease")
+    return egress_only, consent_handover, group_id
+
+
+def validate_warp_request_plan(value, egress_only, consent_handover):
     route_value = {
         "version": value["version"],
         "mode": "routes",
@@ -1376,8 +1428,11 @@ def validate_warp_request(value):
         "consentHandover": consent_handover,
         **({"handoverIdentity": value["handoverIdentity"]} if "handoverIdentity" in value else {}),
     }
-    plan = validate_routes_request(route_value, allow_egress_only=True)
-    raw_dns = require_list(value["dnsServers"], 1, 8, "WARP DNS server list is invalid")
+    return validate_routes_request(route_value, allow_egress_only=True)
+
+
+def validate_warp_request_dns(raw_servers):
+    raw_dns = require_list(raw_servers, 1, 8, "WARP DNS server list is invalid")
     dns_servers = []
     seen_dns = set()
     for raw in raw_dns:
@@ -1394,6 +1449,13 @@ def validate_warp_request(value):
             raise HelperError("WARP DNS server list contains duplicates")
         seen_dns.add(canonical)
         dns_servers.append(canonical)
+    return dns_servers
+
+
+def validate_warp_request(value):
+    egress_only, consent_handover, group_id = validate_warp_request_identity(value)
+    plan = validate_warp_request_plan(value, egress_only, consent_handover)
+    dns_servers = validate_warp_request_dns(value["dnsServers"])
     raw_profile = value["profile"]
     if not isinstance(raw_profile, str) or not raw_profile or len(raw_profile.encode("utf-8")) > 65536:
         raise HelperError("WARP profile input is invalid")
@@ -1437,12 +1499,29 @@ def validate_warp_peer_endpoints(raw, profile, plan):
     return result
 
 
-def parse_warp_profile(raw_profile, plan, dns_servers):
-    allowed_interface = {
-        "privatekey", "address", "dns", "mtu", "jc", "jmin", "jmax", "s1", "s2", "s3", "s4",
-        "h1", "h2", "h3", "h4", "i1", "i2", "i3", "i4", "i5",
+WARP_AWG_LABELS = {
+    "jc": "Jc", "jmin": "Jmin", "jmax": "Jmax", "s1": "S1", "s2": "S2", "s3": "S3", "s4": "S4",
+    "h1": "H1", "h2": "H2", "h3": "H3", "h4": "H4", "i1": "I1", "i2": "I2", "i3": "I3",
+    "i4": "I4", "i5": "I5",
+}
+
+
+def parse_warp_profile_setting(line, fields, allowed):
+    key, raw_value = line.split("=", 1)
+    key = key.strip().lower()
+    parsed_value = raw_value.strip()
+    if key not in allowed or key in fields or not parsed_value:
+        raise HelperError("WARP profile contains an unsupported or duplicate setting")
+    if any(ord(character) < 0x20 or ord(character) == 0x7f for character in parsed_value):
+        raise HelperError("WARP profile contains invalid control characters")
+    fields[key] = parsed_value
+
+
+def parse_warp_profile_sections(raw_profile):
+    allowed = {
+        "interface": {"privatekey", "address", "dns", "mtu"} | set(WARP_AWG_LABELS),
+        "peer": {"publickey", "allowedips", "endpoint", "persistentkeepalive"},
     }
-    allowed_peer = {"publickey", "allowedips", "endpoint", "persistentkeepalive"}
     sections = {"interface": {}, "peer": {}}
     current = None
     seen_sections = set()
@@ -1461,22 +1540,13 @@ def parse_warp_profile(raw_profile, plan, dns_servers):
             continue
         if current is None or "=" not in line:
             raise HelperError("WARP profile syntax is invalid")
-        key, raw_value = line.split("=", 1)
-        key = key.strip().lower()
-        parsed_value = raw_value.strip()
-        allowed = allowed_interface if current == "interface" else allowed_peer
-        if key not in allowed or key in sections[current] or not parsed_value:
-            raise HelperError("WARP profile contains an unsupported or duplicate setting")
-        if any(ord(character) < 0x20 or ord(character) == 0x7f for character in parsed_value):
-            raise HelperError("WARP profile contains invalid control characters")
-        sections[current][key] = parsed_value
+        parse_warp_profile_setting(line, sections[current], allowed[current])
     if seen_sections != {"interface", "peer"}:
         raise HelperError("WARP profile must contain one Interface and one Peer section")
+    return sections
 
-    interface = sections["interface"]
-    peer = sections["peer"]
-    if not valid_wg_key(interface.get("privatekey")) or not valid_wg_key(peer.get("publickey")):
-        raise HelperError("WARP profile key material is invalid")
+
+def validate_warp_profile_interface(interface, plan, dns_servers):
     addresses = split_csv(interface.get("address", ""), "WARP addresses")
     canonical_addresses = [parse_address(address).with_prefixlen for address in addresses]
     if canonical_addresses != plan["addresses"]:
@@ -1494,6 +1564,19 @@ def parse_warp_profile(raw_profile, plan, dns_servers):
     if profile_dns != dns_servers:
         raise HelperError("WARP profile DNS servers do not match the route request")
 
+
+def warp_profile_egress_families(plan, expected_routes):
+    address_families = {ipaddress.ip_interface(address).version for address in plan["addresses"]}
+    egress_families = []
+    for family, full_routes in ((4, {"0.0.0.0/1", "128.0.0.0/1"}), (6, {"::/1", "8000::/1"})):
+        if family in address_families and full_routes.issubset(expected_routes):
+            egress_families.append(family)
+    if not egress_families:
+        raise HelperError("Egress-only WARP requires full IPv4 or IPv6 peer routes with a matching tunnel address")
+    return egress_families
+
+
+def validate_warp_profile_routes(peer, plan):
     allowed_ips = split_csv(peer.get("allowedips", ""), "WARP allowed routes")
     canonical_allowed = [parse_network(route).with_prefixlen for route in allowed_ips]
     expected_routes = set()
@@ -1504,42 +1587,51 @@ def parse_warp_profile(raw_profile, plan, dns_servers):
             expected_routes.update(("::/1", "8000::/1"))
         else:
             expected_routes.add(route)
-    egress_families = []
     if plan["egressOnly"]:
-        address_families = {ipaddress.ip_interface(address).version for address in plan["addresses"]}
-        for family, full_routes in ((4, {"0.0.0.0/1", "128.0.0.0/1"}), (6, {"::/1", "8000::/1"})):
-            if family in address_families and full_routes.issubset(expected_routes):
-                egress_families.append(family)
-        if not egress_families:
-            raise HelperError("Egress-only WARP requires full IPv4 or IPv6 peer routes with a matching tunnel address")
-    elif set(plan["tunnelRoutes"]) != expected_routes:
+        return canonical_allowed, warp_profile_egress_families(plan, expected_routes)
+    if set(plan["tunnelRoutes"]) != expected_routes:
         raise HelperError("WARP allowed routes do not match the route request")
+    return canonical_allowed, []
 
+
+def validate_warp_awg_parameter(key, raw_value):
+    if key.startswith("h"):
+        parse_decimal(raw_value, 1, 0xFFFFFFFF, "WARP AWG header is invalid")
+    elif raw_value.startswith("<b 0x") and raw_value.endswith(">"):
+        payload = raw_value[5:-1]
+        if len(payload) < 2 or len(payload) > 4096 or len(payload) % 2 or re.fullmatch(r"[0-9a-fA-F]+", payload) is None:
+            raise HelperError("WARP AWG payload is invalid")
+    else:
+        max_value = 128 if key == "jc" else 1500
+        parse_decimal(raw_value, 0, max_value, "WARP AWG parameter is invalid")
+
+
+def warp_awg_lines(interface):
+    lines = []
+    for key, label in WARP_AWG_LABELS.items():
+        raw_value = interface.get(key)
+        if raw_value is None:
+            continue
+        validate_warp_awg_parameter(key, raw_value)
+        lines.append(label + " = " + raw_value)
+    if int(interface.get("jmin", "0")) > int(interface.get("jmax", "1500")):
+        raise HelperError("WARP Jmin must not exceed Jmax")
+    return lines
+
+
+def parse_warp_profile(raw_profile, plan, dns_servers):
+    sections = parse_warp_profile_sections(raw_profile)
+    interface = sections["interface"]
+    peer = sections["peer"]
+    if not valid_wg_key(interface.get("privatekey")) or not valid_wg_key(peer.get("publickey")):
+        raise HelperError("WARP profile key material is invalid")
+    validate_warp_profile_interface(interface, plan, dns_servers)
+    canonical_allowed, egress_families = validate_warp_profile_routes(peer, plan)
     endpoint = peer.get("endpoint", "")
     endpoint_host, endpoint_port = parse_numeric_endpoint(endpoint)
     keepalive = parse_decimal(peer.get("persistentkeepalive", "0"), 0, 65535, "WARP keepalive is invalid")
     output = ["[Interface]", "PrivateKey = " + interface["privatekey"], "FwMark = " + str(FWMARK)]
-    awg_labels = {
-        "jc": "Jc", "jmin": "Jmin", "jmax": "Jmax", "s1": "S1", "s2": "S2", "s3": "S3", "s4": "S4",
-        "h1": "H1", "h2": "H2", "h3": "H3", "h4": "H4", "i1": "I1", "i2": "I2", "i3": "I3",
-        "i4": "I4", "i5": "I5",
-    }
-    for key, label in awg_labels.items():
-        raw_value = interface.get(key)
-        if raw_value is None:
-            continue
-        if key.startswith("h"):
-            parse_decimal(raw_value, 1, 0xFFFFFFFF, "WARP AWG header is invalid")
-        elif raw_value.startswith("<b 0x") and raw_value.endswith(">"):
-            payload = raw_value[5:-1]
-            if len(payload) < 2 or len(payload) > 4096 or len(payload) % 2 or re.fullmatch(r"[0-9a-fA-F]+", payload) is None:
-                raise HelperError("WARP AWG payload is invalid")
-        else:
-            max_value = 128 if key == "jc" else 1500
-            parse_decimal(raw_value, 0, max_value, "WARP AWG parameter is invalid")
-        output.append(label + " = " + raw_value)
-    if int(interface.get("jmin", "0")) > int(interface.get("jmax", "1500")):
-        raise HelperError("WARP Jmin must not exceed Jmax")
+    output.extend(warp_awg_lines(interface))
     if endpoint_host.version == 6:
         endpoint_value = "[" + endpoint_host.compressed + "]:" + str(endpoint_port)
     else:
@@ -2205,62 +2297,76 @@ def validate_resolved_guard_journal(value, backend, has_dns):
     return dict(guard)
 
 
-def validate_route_state(value, lease_id):
-    if isinstance(value, dict) and "dnsGuardFingerprint" in value:
-        fingerprint = value["dnsGuardFingerprint"]
-        if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
-            raise HelperError("The DNS guard fingerprint is invalid")
-        if value.get("dnsBackend") != "nftables":
-            raise HelperError("The DNS guard fingerprint requires its nftables lease")
-        state = validate_route_state({key: item for key, item in value.items() if key != "dnsGuardFingerprint"}, lease_id)
-        state["dnsGuardFingerprint"] = fingerprint
-        return state
-    if isinstance(value, dict) and "preserveOnConflict" in value:
+def validate_lease_dns_fingerprint(fingerprint, error):
+    if not isinstance(fingerprint, str) or re.fullmatch(r"[0-9a-f]{64}", fingerprint) is None:
+        raise HelperError(error)
+    return fingerprint
+
+
+def validate_route_link_journal(value, error):
+    result = {}
+    preserve = None
+    if "preserveOnConflict" in value:
         preserve = value["preserveOnConflict"]
         if type(preserve) is not bool or value.get("phase") != "stopping":
-            raise HelperError("The route lease state is invalid")
-        state = validate_route_state({key: item for key, item in value.items() if key != "preserveOnConflict"}, lease_id)
-        state["preserveOnConflict"] = preserve
-        return state
-    if isinstance(value, dict) and "linkIndex" in value:
+            raise HelperError(error)
+    if "linkIndex" in value:
         index = value["linkIndex"]
         if type(index) is not int or not 0 < index <= 2147483647:
             raise HelperError("The route lease link identity is invalid")
-        state = validate_route_state({key: item for key, item in value.items() if key != "linkIndex"}, lease_id)
-        state["linkIndex"] = index
-        return state
+        result["linkIndex"] = index
+    if preserve is not None:
+        result["preserveOnConflict"] = preserve
+    return result
+
+
+def validate_route_state(value, lease_id):
+    error = "The route lease state is invalid"
+    if not isinstance(value, dict):
+        raise HelperError(error)
+    fingerprint = None
+    if "dnsGuardFingerprint" in value:
+        fingerprint = validate_lease_dns_fingerprint(value["dnsGuardFingerprint"], "The DNS guard fingerprint is invalid")
+        if value.get("dnsBackend") != "nftables":
+            raise HelperError("The DNS guard fingerprint requires its nftables lease")
+    link = validate_route_link_journal(value, error)
+    state = validate_route_journal(value, lease_id, error)
+    return {**state, **link, **({"dnsGuardFingerprint": fingerprint} if fingerprint is not None else {})}
+
+
+def validate_route_journal_header(value, lease_id, error):
     old_fields = {"version", "uuid", "uid", "hevUuid", "mode", "phase", "plan", "applied"}
     fields = {"version", "uuid", "uid", "tunnelUuid", "mode", "phase", "plan", "applied"}
-    handoff_fields = fields | {"handoffConnections"}
-    backend_fields = fields | {"dnsBackend"}
-    if not isinstance(value, dict):
-        raise HelperError("The route lease state is invalid")
     guard_bridge_returns = value.get("bridgeReturnGuards", False)
     early_capture = value.get("earlyLocalCapture", False)
     if "earlyLocalCapture" in value and early_capture is not True:
         raise HelperError("The early local route guard journal is invalid")
     if "bridgeReturnGuards" in value and guard_bridge_returns is not True:
         raise HelperError("The route lease Bridge guard journal is invalid")
-    allowed_fields = set(value) - {"bridgeReturnGuards", "bridgeHostState", "bridgeProbeLookups", "dnsResolvedGuard", "startupGuardUuid", "earlyLocalCapture", "boundGuardFingerprint"}
-    if allowed_fields not in (old_fields, fields, handoff_fields, backend_fields, backend_fields | {"handoffConnections"}):
-        raise HelperError("The route lease state is invalid")
+    allowed_fields = set(value) - {
+        "bridgeReturnGuards", "bridgeHostState", "bridgeProbeLookups", "dnsResolvedGuard", "startupGuardUuid",
+        "earlyLocalCapture", "boundGuardFingerprint", "dnsGuardFingerprint", "linkIndex", "preserveOnConflict",
+    }
+    if allowed_fields != old_fields and allowed_fields - {"dnsBackend", "handoffConnections"} != fields:
+        raise HelperError(error)
     tunnel_uuid = value.get("tunnelUuid", value.get("hevUuid"))
-    if (
-        type(value["version"]) is not int
-        or value["version"] != STATE_VERSION
-        or value["mode"] != "routes"
-        or value["uuid"] != lease_id
-        or type(value["uid"]) is not int
-        or value["uid"] <= 0
-        or not isinstance(tunnel_uuid, str)
-        or value["phase"] not in {"starting", "active", "stopping"}
-    ):
-        raise HelperError("The route lease state is invalid")
+    if not isinstance(tunnel_uuid, str):
+        raise HelperError(error)
+    validate_network_lease_header(value, lease_id, "routes", {"starting", "active", "stopping"}, error)
     tunnel_uuid = validate_uuid(tunnel_uuid)
     if tunnel_uuid == lease_id:
-        raise HelperError("The route lease state is invalid")
-    # Older journals have no FakeIP flag. Rebuild exactly the operations they installed.
-    plan = validate_routes_request(value["plan"], restoring=True)
+        raise HelperError(error)
+    return tunnel_uuid, guard_bridge_returns, early_capture
+
+
+def validate_network_lease_header(value, lease_id, mode, phases, error):
+    if (type(value["version"]) is not int or value["version"] != STATE_VERSION or value["mode"] != mode
+            or value["uuid"] != lease_id or type(value["uid"]) is not int or value["uid"] <= 0
+            or value["phase"] not in phases):
+        raise HelperError(error)
+
+
+def validate_route_bridge_journals(value, plan, guard_bridge_returns, early_capture, lease_id, tunnel_uuid):
     if guard_bridge_returns and not plan["bridgeRouteTables"]:
         raise HelperError("The route lease Bridge guard journal is invalid")
     if "bridgeHostState" in value and not guard_bridge_returns:
@@ -2272,19 +2378,48 @@ def validate_route_state(value, lease_id):
                      if "bridgeProbeLookups" in value else None)
     if bridge_probes and any(record["parentUuid"] in (lease_id, tunnel_uuid) for record in bridge_probes):
         raise HelperError("The Bridge probe parent lease identity is invalid")
+    return {
+        **({"bridgeHostState": bridge_host} if bridge_host is not None else {}),
+        **({"bridgeProbeLookups": bridge_probes} if bridge_probes is not None else {}),
+    }
+
+
+def validate_route_applied_prefix(applied, expected, error):
+    if not isinstance(applied, list) or len(applied) > len(expected) or applied != expected[: len(applied)]:
+        raise HelperError(error)
+
+
+def validate_network_lease_dns_backend(value, has_applied_dns, error):
+    backend = value.get("dnsBackend")
+    if backend not in (None, "resolved", "nftables", "resolved-guarded") or (
+        has_applied_dns and "dnsBackend" in value and backend is None
+    ):
+        raise HelperError(error)
+    return backend
+
+
+def validate_route_startup_guard(value, plan, lease_id, tunnel_uuid):
+    if "startupGuardUuid" not in value:
+        return {}
+    guard_uuid = validate_uuid(value["startupGuardUuid"])
+    if (guard_uuid in (lease_id, tunnel_uuid) or plan["bridgeRouteTables"] or plan["consentHandover"] or
+            (plan["externalTunnel"] and plan["interfaceName"] != POLICY_TUN_INTERFACE)):
+        raise HelperError("The route startup guard identity is invalid")
+    return {"startupGuardUuid": guard_uuid}
+
+
+def validate_route_journal(value, lease_id, error):
+    tunnel_uuid, guard_bridge_returns, early_capture = validate_route_journal_header(value, lease_id, error)
+    # Older journals have no FakeIP flag. Rebuild exactly the operations they installed.
+    plan = validate_routes_request(value["plan"], restoring=True)
+    bridge_journals = validate_route_bridge_journals(value, plan, guard_bridge_returns, early_capture, lease_id, tunnel_uuid)
     expected = planned_route_operations(plan, guard_bridge_returns, early_capture)
     applied = value["applied"]
-    if not isinstance(applied, list) or len(applied) > len(expected) or applied != expected[: len(applied)]:
-        raise HelperError("The route lease state is invalid")
+    validate_route_applied_prefix(applied, expected, error)
     if value["phase"] == "active" and applied != expected:
-        raise HelperError("The route lease state is invalid")
-    dns_backend = value.get("dnsBackend")
-    has_dns_backend = "dnsBackend" in value
+        raise HelperError(error)
     has_applied_dns = any(op["kind"] == "dns" for op in applied)
-    if dns_backend not in (None, "resolved", "nftables", "resolved-guarded") or (
-        has_applied_dns and has_dns_backend and dns_backend is None
-    ):
-        raise HelperError("The route lease state is invalid")
+    dns_backend = validate_network_lease_dns_backend(value, has_applied_dns, error)
     result = {
         "version": STATE_VERSION,
         "uuid": lease_id,
@@ -2297,16 +2432,10 @@ def validate_route_state(value, lease_id):
         **({"bridgeReturnGuards": True} if guard_bridge_returns else {}),
         **({"earlyLocalCapture": True} if early_capture else {}),
         **bound_guard_journal(value, early_capture, applied),
-        **({"bridgeHostState": bridge_host} if bridge_host is not None else {}),
-        **({"bridgeProbeLookups": bridge_probes} if bridge_probes is not None else {}),
+        **bridge_journals,
+        **validate_route_startup_guard(value, plan, lease_id, tunnel_uuid),
     }
-    if "startupGuardUuid" in value:
-        guard_uuid = validate_uuid(value["startupGuardUuid"])
-        if (guard_uuid in (lease_id, tunnel_uuid) or plan["bridgeRouteTables"] or plan["consentHandover"] or
-                (plan["externalTunnel"] and plan["interfaceName"] != POLICY_TUN_INTERFACE)):
-            raise HelperError("The route startup guard identity is invalid")
-        result["startupGuardUuid"] = guard_uuid
-    if has_dns_backend or not has_applied_dns:
+    if "dnsBackend" in value or not has_applied_dns:
         result["dnsBackend"] = dns_backend
     resolved_guard = validate_resolved_guard_journal(value, dns_backend, has_applied_dns)
     if resolved_guard is not None:
@@ -2570,113 +2699,107 @@ def validate_hev_state(value, lease_id):
 
 
 def validate_warp_state(value, lease_id):
-    if isinstance(value, dict) and "dnsGuardFingerprint" in value:
-        fingerprint = value["dnsGuardFingerprint"]
-        if not isinstance(fingerprint, str) or re.fullmatch(r"[0-9a-f]{64}", fingerprint) is None:
-            raise HelperError("The WARP DNS guard fingerprint is invalid")
-        state = validate_warp_state({key: item for key, item in value.items() if key != "dnsGuardFingerprint"}, lease_id)
-        if state.get("dnsBackend") != "nftables" or state["dnsApplied"] is not True or state["plan"]["egressOnly"]:
-            raise HelperError("The WARP DNS guard fingerprint requires its active nftables DNS lease")
-        state["dnsGuardFingerprint"] = fingerprint
-        return state
-    if isinstance(value, dict) and "egressFamilies" in value:
-        state = validate_warp_state({key: item for key, item in value.items() if key != "egressFamilies"}, lease_id)
-        families = value["egressFamilies"]
-        address_families = {ipaddress.ip_interface(address).version for address in state["plan"]["addresses"]}
-        if (
-            not state["plan"]["egressOnly"] or not isinstance(families, list)
-            or len(families) not in (1, 2) or any(type(family) is not int for family in families)
-            or families not in ([4], [6], [4, 6]) or not set(families).issubset(address_families)
-        ):
-            raise HelperError("The WARP egress peer families are invalid")
-        state["egressFamilies"] = families
-        return state
-    if isinstance(value, dict) and "policyGroupId" in value:
-        group = validate_uuid(value["policyGroupId"])
-        state = validate_warp_state({key: item for key, item in value.items() if key != "policyGroupId"}, lease_id)
+    error = "The WARP lease state is invalid"
+    if not isinstance(value, dict):
+        raise HelperError(error)
+    fingerprint = None
+    if "dnsGuardFingerprint" in value:
+        fingerprint = validate_lease_dns_fingerprint(
+            value["dnsGuardFingerprint"], "The WARP DNS guard fingerprint is invalid",
+        )
+    group = validate_uuid(value["policyGroupId"]) if "policyGroupId" in value else None
+    link = validate_route_link_journal(value, error)
+    state = validate_warp_journal(value, lease_id, error)
+    state.update(link)
+    if group is not None:
         if not state["plan"]["egressOnly"]:
             raise HelperError("A policy group requires an egress-only WARP lease")
         state["policyGroupId"] = group
-        return state
-    if isinstance(value, dict) and "preserveOnConflict" in value:
-        preserve = value["preserveOnConflict"]
-        if type(preserve) is not bool or value.get("phase") != "stopping":
-            raise HelperError("The WARP lease state is invalid")
-        state = validate_warp_state({key: item for key, item in value.items() if key != "preserveOnConflict"}, lease_id)
-        state["preserveOnConflict"] = preserve
-        return state
-    if isinstance(value, dict) and "linkIndex" in value:
-        index = value["linkIndex"]
-        if type(index) is not int or not 0 < index <= 2147483647:
-            raise HelperError("The route lease link identity is invalid")
-        state = validate_warp_state({key: item for key, item in value.items() if key != "linkIndex"}, lease_id)
-        state["linkIndex"] = index
-        return state
+    if "egressFamilies" in value:
+        state["egressFamilies"] = validate_warp_egress_families(value["egressFamilies"], state["plan"])
+    if fingerprint is not None:
+        if state.get("dnsBackend") != "nftables" or state["dnsApplied"] is not True or state["plan"]["egressOnly"]:
+            raise HelperError("The WARP DNS guard fingerprint requires its active nftables DNS lease")
+        state["dnsGuardFingerprint"] = fingerprint
+    return state
+
+
+def validate_warp_egress_families(families, plan):
+    address_families = {ipaddress.ip_interface(address).version for address in plan["addresses"]}
+    if (not plan["egressOnly"] or not isinstance(families, list) or len(families) not in (1, 2)
+            or any(type(family) is not int for family in families)
+            or families not in ([4], [6], [4, 6]) or not set(families).issubset(address_families)):
+        raise HelperError("The WARP egress peer families are invalid")
+    return families
+
+
+def validate_warp_journal_plan(value, lease_id, error):
     fields = {
         "version", "uuid", "uid", "mode", "phase", "interfaceName", "socketName", "pid", "startTicks",
         "plan", "dnsServers", "dnsApplied", "applied",
     }
-    backend_fields = fields | {"dnsBackend"}
-    handoff_fields = fields | {"handoffConnections"}
-    if not isinstance(value, dict) or set(value) - {"dnsResolvedGuard", "earlyLocalCapture", "boundGuardFingerprint"} not in (
-        fields, handoff_fields, backend_fields, backend_fields | {"handoffConnections"}
-    ):
-        raise HelperError("The WARP lease state is invalid")
-    if (
-        type(value["version"]) is not int
-        or value["version"] != STATE_VERSION
-        or value["uuid"] != lease_id
-        or type(value["uid"]) is not int
-        or value["uid"] <= 0
-        or value["mode"] != "warp"
-        or value["phase"] not in {"starting", "active", "failed", "stopping"}
-    ):
-        raise HelperError("The WARP lease state is invalid")
+    optional = {"dnsBackend", "handoffConnections", "dnsResolvedGuard", "earlyLocalCapture", "boundGuardFingerprint",
+                "dnsGuardFingerprint", "egressFamilies", "policyGroupId", "preserveOnConflict", "linkIndex"}
+    if set(value) - optional != fields:
+        raise HelperError(error)
+    validate_network_lease_header(value, lease_id, "warp", {"starting", "active", "failed", "stopping"}, error)
     interface_name = validate_interface_name(value["interfaceName"])
     if value["socketName"] != interface_name + ".sock":
-        raise HelperError("The WARP lease state is invalid")
+        raise HelperError(error)
     plan_value = value["plan"]
     if not isinstance(plan_value, dict) or plan_value.get("mode") != "routes":
-        raise HelperError("The WARP lease state is invalid")
+        raise HelperError(error)
     plan = validate_routes_request(plan_value, allow_egress_only=True)
     if plan["interfaceName"] != interface_name:
-        raise HelperError("The WARP lease state is invalid")
-    raw_dns = require_list(value["dnsServers"], 1, 8, "The WARP lease state is invalid")
+        raise HelperError(error)
+    return interface_name, plan
+
+
+def validate_warp_journal_dns(value, error):
+    raw_dns = require_list(value["dnsServers"], 1, 8, error)
     dns_servers = []
     for raw in raw_dns:
         try:
             canonical = ipaddress.ip_address(raw).compressed
         except (ValueError, TypeError):
-            raise HelperError("The WARP lease state is invalid") from None
+            raise HelperError(error) from None
         dns_servers.append(canonical)
     if len(set(dns_servers)) != len(dns_servers) or type(value["dnsApplied"]) is not bool:
-        raise HelperError("The WARP lease state is invalid")
-    dns_backend = value.get("dnsBackend")
-    has_dns_backend = "dnsBackend" in value
-    has_applied_dns = value["dnsApplied"]
-    if dns_backend not in (None, "resolved", "nftables", "resolved-guarded") or (
-        has_applied_dns and has_dns_backend and dns_backend is None
-    ):
-        raise HelperError("The WARP lease state is invalid")
+        raise HelperError(error)
+    return dns_servers, validate_network_lease_dns_backend(value, value["dnsApplied"], error)
+
+
+def validate_warp_process_identity(value, error):
     pid = value["pid"]
     start_ticks = value["startTicks"]
     if pid is not None and (type(pid) is not int or pid <= 1):
-        raise HelperError("The WARP lease state is invalid")
+        raise HelperError(error)
     if start_ticks is not None and (type(start_ticks) is not int or start_ticks < 0):
-        raise HelperError("The WARP lease state is invalid")
+        raise HelperError(error)
     if (pid is None) != (start_ticks is None):
-        raise HelperError("The WARP lease state is invalid")
+        raise HelperError(error)
+    return pid, start_ticks
+
+
+def validate_warp_applied(value, plan, pid, error):
     early_capture = value.get("earlyLocalCapture", False)
     if "earlyLocalCapture" in value and (early_capture is not True or plan["egressOnly"]):
         raise HelperError("The WARP early local route guard journal is invalid")
     expected = planned_route_operations(plan, early_capture=early_capture)
     applied = value["applied"]
-    if not isinstance(applied, list) or len(applied) > len(expected) or applied != expected[: len(applied)]:
-        raise HelperError("The WARP lease state is invalid")
+    validate_route_applied_prefix(applied, expected, error)
     if value["phase"] == "active" and (
         pid is None or applied != expected or (not value["dnsApplied"] and not plan["egressOnly"])
     ):
-        raise HelperError("The WARP lease state is invalid")
+        raise HelperError(error)
+    return applied, early_capture
+
+
+def validate_warp_journal(value, lease_id, error):
+    interface_name, plan = validate_warp_journal_plan(value, lease_id, error)
+    dns_servers, dns_backend = validate_warp_journal_dns(value, error)
+    pid, start_ticks = validate_warp_process_identity(value, error)
+    applied, early_capture = validate_warp_applied(value, plan, pid, error)
     result = {
         "version": STATE_VERSION,
         "uuid": lease_id,
@@ -2694,9 +2817,9 @@ def validate_warp_state(value, lease_id):
         "dnsApplied": value["dnsApplied"],
         "applied": applied,
     }
-    if has_dns_backend or not has_applied_dns:
+    if "dnsBackend" in value or not value["dnsApplied"]:
         result["dnsBackend"] = dns_backend
-    resolved_guard = validate_resolved_guard_journal(value, dns_backend, has_applied_dns)
+    resolved_guard = validate_resolved_guard_journal(value, dns_backend, value["dnsApplied"])
     if resolved_guard is not None:
         if plan["egressOnly"]:
             raise HelperError("An egress-only WARP lease cannot own the resolver guard")

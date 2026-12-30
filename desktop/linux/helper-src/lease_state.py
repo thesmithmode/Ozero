@@ -129,62 +129,76 @@ def validate_resolved_guard_journal(value, backend, has_dns):
     return dict(guard)
 
 
-def validate_route_state(value, lease_id):
-    if isinstance(value, dict) and "dnsGuardFingerprint" in value:
-        fingerprint = value["dnsGuardFingerprint"]
-        if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
-            raise HelperError("The DNS guard fingerprint is invalid")
-        if value.get("dnsBackend") != "nftables":
-            raise HelperError("The DNS guard fingerprint requires its nftables lease")
-        state = validate_route_state({key: item for key, item in value.items() if key != "dnsGuardFingerprint"}, lease_id)
-        state["dnsGuardFingerprint"] = fingerprint
-        return state
-    if isinstance(value, dict) and "preserveOnConflict" in value:
+def validate_lease_dns_fingerprint(fingerprint, error):
+    if not isinstance(fingerprint, str) or re.fullmatch(r"[0-9a-f]{64}", fingerprint) is None:
+        raise HelperError(error)
+    return fingerprint
+
+
+def validate_route_link_journal(value, error):
+    result = {}
+    preserve = None
+    if "preserveOnConflict" in value:
         preserve = value["preserveOnConflict"]
         if type(preserve) is not bool or value.get("phase") != "stopping":
-            raise HelperError("The route lease state is invalid")
-        state = validate_route_state({key: item for key, item in value.items() if key != "preserveOnConflict"}, lease_id)
-        state["preserveOnConflict"] = preserve
-        return state
-    if isinstance(value, dict) and "linkIndex" in value:
+            raise HelperError(error)
+    if "linkIndex" in value:
         index = value["linkIndex"]
         if type(index) is not int or not 0 < index <= 2147483647:
             raise HelperError("The route lease link identity is invalid")
-        state = validate_route_state({key: item for key, item in value.items() if key != "linkIndex"}, lease_id)
-        state["linkIndex"] = index
-        return state
+        result["linkIndex"] = index
+    if preserve is not None:
+        result["preserveOnConflict"] = preserve
+    return result
+
+
+def validate_route_state(value, lease_id):
+    error = "The route lease state is invalid"
+    if not isinstance(value, dict):
+        raise HelperError(error)
+    fingerprint = None
+    if "dnsGuardFingerprint" in value:
+        fingerprint = validate_lease_dns_fingerprint(value["dnsGuardFingerprint"], "The DNS guard fingerprint is invalid")
+        if value.get("dnsBackend") != "nftables":
+            raise HelperError("The DNS guard fingerprint requires its nftables lease")
+    link = validate_route_link_journal(value, error)
+    state = validate_route_journal(value, lease_id, error)
+    return {**state, **link, **({"dnsGuardFingerprint": fingerprint} if fingerprint is not None else {})}
+
+
+def validate_route_journal_header(value, lease_id, error):
     old_fields = {"version", "uuid", "uid", "hevUuid", "mode", "phase", "plan", "applied"}
     fields = {"version", "uuid", "uid", "tunnelUuid", "mode", "phase", "plan", "applied"}
-    handoff_fields = fields | {"handoffConnections"}
-    backend_fields = fields | {"dnsBackend"}
-    if not isinstance(value, dict):
-        raise HelperError("The route lease state is invalid")
     guard_bridge_returns = value.get("bridgeReturnGuards", False)
     early_capture = value.get("earlyLocalCapture", False)
     if "earlyLocalCapture" in value and early_capture is not True:
         raise HelperError("The early local route guard journal is invalid")
     if "bridgeReturnGuards" in value and guard_bridge_returns is not True:
         raise HelperError("The route lease Bridge guard journal is invalid")
-    allowed_fields = set(value) - {"bridgeReturnGuards", "bridgeHostState", "bridgeProbeLookups", "dnsResolvedGuard", "startupGuardUuid", "earlyLocalCapture", "boundGuardFingerprint"}
-    if allowed_fields not in (old_fields, fields, handoff_fields, backend_fields, backend_fields | {"handoffConnections"}):
-        raise HelperError("The route lease state is invalid")
+    allowed_fields = set(value) - {
+        "bridgeReturnGuards", "bridgeHostState", "bridgeProbeLookups", "dnsResolvedGuard", "startupGuardUuid",
+        "earlyLocalCapture", "boundGuardFingerprint", "dnsGuardFingerprint", "linkIndex", "preserveOnConflict",
+    }
+    if allowed_fields != old_fields and allowed_fields - {"dnsBackend", "handoffConnections"} != fields:
+        raise HelperError(error)
     tunnel_uuid = value.get("tunnelUuid", value.get("hevUuid"))
-    if (
-        type(value["version"]) is not int
-        or value["version"] != STATE_VERSION
-        or value["mode"] != "routes"
-        or value["uuid"] != lease_id
-        or type(value["uid"]) is not int
-        or value["uid"] <= 0
-        or not isinstance(tunnel_uuid, str)
-        or value["phase"] not in {"starting", "active", "stopping"}
-    ):
-        raise HelperError("The route lease state is invalid")
+    if not isinstance(tunnel_uuid, str):
+        raise HelperError(error)
+    validate_network_lease_header(value, lease_id, "routes", {"starting", "active", "stopping"}, error)
     tunnel_uuid = validate_uuid(tunnel_uuid)
     if tunnel_uuid == lease_id:
-        raise HelperError("The route lease state is invalid")
-    # Older journals have no FakeIP flag. Rebuild exactly the operations they installed.
-    plan = validate_routes_request(value["plan"], restoring=True)
+        raise HelperError(error)
+    return tunnel_uuid, guard_bridge_returns, early_capture
+
+
+def validate_network_lease_header(value, lease_id, mode, phases, error):
+    if (type(value["version"]) is not int or value["version"] != STATE_VERSION or value["mode"] != mode
+            or value["uuid"] != lease_id or type(value["uid"]) is not int or value["uid"] <= 0
+            or value["phase"] not in phases):
+        raise HelperError(error)
+
+
+def validate_route_bridge_journals(value, plan, guard_bridge_returns, early_capture, lease_id, tunnel_uuid):
     if guard_bridge_returns and not plan["bridgeRouteTables"]:
         raise HelperError("The route lease Bridge guard journal is invalid")
     if "bridgeHostState" in value and not guard_bridge_returns:
@@ -196,19 +210,48 @@ def validate_route_state(value, lease_id):
                      if "bridgeProbeLookups" in value else None)
     if bridge_probes and any(record["parentUuid"] in (lease_id, tunnel_uuid) for record in bridge_probes):
         raise HelperError("The Bridge probe parent lease identity is invalid")
+    return {
+        **({"bridgeHostState": bridge_host} if bridge_host is not None else {}),
+        **({"bridgeProbeLookups": bridge_probes} if bridge_probes is not None else {}),
+    }
+
+
+def validate_route_applied_prefix(applied, expected, error):
+    if not isinstance(applied, list) or len(applied) > len(expected) or applied != expected[: len(applied)]:
+        raise HelperError(error)
+
+
+def validate_network_lease_dns_backend(value, has_applied_dns, error):
+    backend = value.get("dnsBackend")
+    if backend not in (None, "resolved", "nftables", "resolved-guarded") or (
+        has_applied_dns and "dnsBackend" in value and backend is None
+    ):
+        raise HelperError(error)
+    return backend
+
+
+def validate_route_startup_guard(value, plan, lease_id, tunnel_uuid):
+    if "startupGuardUuid" not in value:
+        return {}
+    guard_uuid = validate_uuid(value["startupGuardUuid"])
+    if (guard_uuid in (lease_id, tunnel_uuid) or plan["bridgeRouteTables"] or plan["consentHandover"] or
+            (plan["externalTunnel"] and plan["interfaceName"] != POLICY_TUN_INTERFACE)):
+        raise HelperError("The route startup guard identity is invalid")
+    return {"startupGuardUuid": guard_uuid}
+
+
+def validate_route_journal(value, lease_id, error):
+    tunnel_uuid, guard_bridge_returns, early_capture = validate_route_journal_header(value, lease_id, error)
+    # Older journals have no FakeIP flag. Rebuild exactly the operations they installed.
+    plan = validate_routes_request(value["plan"], restoring=True)
+    bridge_journals = validate_route_bridge_journals(value, plan, guard_bridge_returns, early_capture, lease_id, tunnel_uuid)
     expected = planned_route_operations(plan, guard_bridge_returns, early_capture)
     applied = value["applied"]
-    if not isinstance(applied, list) or len(applied) > len(expected) or applied != expected[: len(applied)]:
-        raise HelperError("The route lease state is invalid")
+    validate_route_applied_prefix(applied, expected, error)
     if value["phase"] == "active" and applied != expected:
-        raise HelperError("The route lease state is invalid")
-    dns_backend = value.get("dnsBackend")
-    has_dns_backend = "dnsBackend" in value
+        raise HelperError(error)
     has_applied_dns = any(op["kind"] == "dns" for op in applied)
-    if dns_backend not in (None, "resolved", "nftables", "resolved-guarded") or (
-        has_applied_dns and has_dns_backend and dns_backend is None
-    ):
-        raise HelperError("The route lease state is invalid")
+    dns_backend = validate_network_lease_dns_backend(value, has_applied_dns, error)
     result = {
         "version": STATE_VERSION,
         "uuid": lease_id,
@@ -221,16 +264,10 @@ def validate_route_state(value, lease_id):
         **({"bridgeReturnGuards": True} if guard_bridge_returns else {}),
         **({"earlyLocalCapture": True} if early_capture else {}),
         **bound_guard_journal(value, early_capture, applied),
-        **({"bridgeHostState": bridge_host} if bridge_host is not None else {}),
-        **({"bridgeProbeLookups": bridge_probes} if bridge_probes is not None else {}),
+        **bridge_journals,
+        **validate_route_startup_guard(value, plan, lease_id, tunnel_uuid),
     }
-    if "startupGuardUuid" in value:
-        guard_uuid = validate_uuid(value["startupGuardUuid"])
-        if (guard_uuid in (lease_id, tunnel_uuid) or plan["bridgeRouteTables"] or plan["consentHandover"] or
-                (plan["externalTunnel"] and plan["interfaceName"] != POLICY_TUN_INTERFACE)):
-            raise HelperError("The route startup guard identity is invalid")
-        result["startupGuardUuid"] = guard_uuid
-    if has_dns_backend or not has_applied_dns:
+    if "dnsBackend" in value or not has_applied_dns:
         result["dnsBackend"] = dns_backend
     resolved_guard = validate_resolved_guard_journal(value, dns_backend, has_applied_dns)
     if resolved_guard is not None:
@@ -494,113 +531,107 @@ def validate_hev_state(value, lease_id):
 
 
 def validate_warp_state(value, lease_id):
-    if isinstance(value, dict) and "dnsGuardFingerprint" in value:
-        fingerprint = value["dnsGuardFingerprint"]
-        if not isinstance(fingerprint, str) or re.fullmatch(r"[0-9a-f]{64}", fingerprint) is None:
-            raise HelperError("The WARP DNS guard fingerprint is invalid")
-        state = validate_warp_state({key: item for key, item in value.items() if key != "dnsGuardFingerprint"}, lease_id)
-        if state.get("dnsBackend") != "nftables" or state["dnsApplied"] is not True or state["plan"]["egressOnly"]:
-            raise HelperError("The WARP DNS guard fingerprint requires its active nftables DNS lease")
-        state["dnsGuardFingerprint"] = fingerprint
-        return state
-    if isinstance(value, dict) and "egressFamilies" in value:
-        state = validate_warp_state({key: item for key, item in value.items() if key != "egressFamilies"}, lease_id)
-        families = value["egressFamilies"]
-        address_families = {ipaddress.ip_interface(address).version for address in state["plan"]["addresses"]}
-        if (
-            not state["plan"]["egressOnly"] or not isinstance(families, list)
-            or len(families) not in (1, 2) or any(type(family) is not int for family in families)
-            or families not in ([4], [6], [4, 6]) or not set(families).issubset(address_families)
-        ):
-            raise HelperError("The WARP egress peer families are invalid")
-        state["egressFamilies"] = families
-        return state
-    if isinstance(value, dict) and "policyGroupId" in value:
-        group = validate_uuid(value["policyGroupId"])
-        state = validate_warp_state({key: item for key, item in value.items() if key != "policyGroupId"}, lease_id)
+    error = "The WARP lease state is invalid"
+    if not isinstance(value, dict):
+        raise HelperError(error)
+    fingerprint = None
+    if "dnsGuardFingerprint" in value:
+        fingerprint = validate_lease_dns_fingerprint(
+            value["dnsGuardFingerprint"], "The WARP DNS guard fingerprint is invalid",
+        )
+    group = validate_uuid(value["policyGroupId"]) if "policyGroupId" in value else None
+    link = validate_route_link_journal(value, error)
+    state = validate_warp_journal(value, lease_id, error)
+    state.update(link)
+    if group is not None:
         if not state["plan"]["egressOnly"]:
             raise HelperError("A policy group requires an egress-only WARP lease")
         state["policyGroupId"] = group
-        return state
-    if isinstance(value, dict) and "preserveOnConflict" in value:
-        preserve = value["preserveOnConflict"]
-        if type(preserve) is not bool or value.get("phase") != "stopping":
-            raise HelperError("The WARP lease state is invalid")
-        state = validate_warp_state({key: item for key, item in value.items() if key != "preserveOnConflict"}, lease_id)
-        state["preserveOnConflict"] = preserve
-        return state
-    if isinstance(value, dict) and "linkIndex" in value:
-        index = value["linkIndex"]
-        if type(index) is not int or not 0 < index <= 2147483647:
-            raise HelperError("The route lease link identity is invalid")
-        state = validate_warp_state({key: item for key, item in value.items() if key != "linkIndex"}, lease_id)
-        state["linkIndex"] = index
-        return state
+    if "egressFamilies" in value:
+        state["egressFamilies"] = validate_warp_egress_families(value["egressFamilies"], state["plan"])
+    if fingerprint is not None:
+        if state.get("dnsBackend") != "nftables" or state["dnsApplied"] is not True or state["plan"]["egressOnly"]:
+            raise HelperError("The WARP DNS guard fingerprint requires its active nftables DNS lease")
+        state["dnsGuardFingerprint"] = fingerprint
+    return state
+
+
+def validate_warp_egress_families(families, plan):
+    address_families = {ipaddress.ip_interface(address).version for address in plan["addresses"]}
+    if (not plan["egressOnly"] or not isinstance(families, list) or len(families) not in (1, 2)
+            or any(type(family) is not int for family in families)
+            or families not in ([4], [6], [4, 6]) or not set(families).issubset(address_families)):
+        raise HelperError("The WARP egress peer families are invalid")
+    return families
+
+
+def validate_warp_journal_plan(value, lease_id, error):
     fields = {
         "version", "uuid", "uid", "mode", "phase", "interfaceName", "socketName", "pid", "startTicks",
         "plan", "dnsServers", "dnsApplied", "applied",
     }
-    backend_fields = fields | {"dnsBackend"}
-    handoff_fields = fields | {"handoffConnections"}
-    if not isinstance(value, dict) or set(value) - {"dnsResolvedGuard", "earlyLocalCapture", "boundGuardFingerprint"} not in (
-        fields, handoff_fields, backend_fields, backend_fields | {"handoffConnections"}
-    ):
-        raise HelperError("The WARP lease state is invalid")
-    if (
-        type(value["version"]) is not int
-        or value["version"] != STATE_VERSION
-        or value["uuid"] != lease_id
-        or type(value["uid"]) is not int
-        or value["uid"] <= 0
-        or value["mode"] != "warp"
-        or value["phase"] not in {"starting", "active", "failed", "stopping"}
-    ):
-        raise HelperError("The WARP lease state is invalid")
+    optional = {"dnsBackend", "handoffConnections", "dnsResolvedGuard", "earlyLocalCapture", "boundGuardFingerprint",
+                "dnsGuardFingerprint", "egressFamilies", "policyGroupId", "preserveOnConflict", "linkIndex"}
+    if set(value) - optional != fields:
+        raise HelperError(error)
+    validate_network_lease_header(value, lease_id, "warp", {"starting", "active", "failed", "stopping"}, error)
     interface_name = validate_interface_name(value["interfaceName"])
     if value["socketName"] != interface_name + ".sock":
-        raise HelperError("The WARP lease state is invalid")
+        raise HelperError(error)
     plan_value = value["plan"]
     if not isinstance(plan_value, dict) or plan_value.get("mode") != "routes":
-        raise HelperError("The WARP lease state is invalid")
+        raise HelperError(error)
     plan = validate_routes_request(plan_value, allow_egress_only=True)
     if plan["interfaceName"] != interface_name:
-        raise HelperError("The WARP lease state is invalid")
-    raw_dns = require_list(value["dnsServers"], 1, 8, "The WARP lease state is invalid")
+        raise HelperError(error)
+    return interface_name, plan
+
+
+def validate_warp_journal_dns(value, error):
+    raw_dns = require_list(value["dnsServers"], 1, 8, error)
     dns_servers = []
     for raw in raw_dns:
         try:
             canonical = ipaddress.ip_address(raw).compressed
         except (ValueError, TypeError):
-            raise HelperError("The WARP lease state is invalid") from None
+            raise HelperError(error) from None
         dns_servers.append(canonical)
     if len(set(dns_servers)) != len(dns_servers) or type(value["dnsApplied"]) is not bool:
-        raise HelperError("The WARP lease state is invalid")
-    dns_backend = value.get("dnsBackend")
-    has_dns_backend = "dnsBackend" in value
-    has_applied_dns = value["dnsApplied"]
-    if dns_backend not in (None, "resolved", "nftables", "resolved-guarded") or (
-        has_applied_dns and has_dns_backend and dns_backend is None
-    ):
-        raise HelperError("The WARP lease state is invalid")
+        raise HelperError(error)
+    return dns_servers, validate_network_lease_dns_backend(value, value["dnsApplied"], error)
+
+
+def validate_warp_process_identity(value, error):
     pid = value["pid"]
     start_ticks = value["startTicks"]
     if pid is not None and (type(pid) is not int or pid <= 1):
-        raise HelperError("The WARP lease state is invalid")
+        raise HelperError(error)
     if start_ticks is not None and (type(start_ticks) is not int or start_ticks < 0):
-        raise HelperError("The WARP lease state is invalid")
+        raise HelperError(error)
     if (pid is None) != (start_ticks is None):
-        raise HelperError("The WARP lease state is invalid")
+        raise HelperError(error)
+    return pid, start_ticks
+
+
+def validate_warp_applied(value, plan, pid, error):
     early_capture = value.get("earlyLocalCapture", False)
     if "earlyLocalCapture" in value and (early_capture is not True or plan["egressOnly"]):
         raise HelperError("The WARP early local route guard journal is invalid")
     expected = planned_route_operations(plan, early_capture=early_capture)
     applied = value["applied"]
-    if not isinstance(applied, list) or len(applied) > len(expected) or applied != expected[: len(applied)]:
-        raise HelperError("The WARP lease state is invalid")
+    validate_route_applied_prefix(applied, expected, error)
     if value["phase"] == "active" and (
         pid is None or applied != expected or (not value["dnsApplied"] and not plan["egressOnly"])
     ):
-        raise HelperError("The WARP lease state is invalid")
+        raise HelperError(error)
+    return applied, early_capture
+
+
+def validate_warp_journal(value, lease_id, error):
+    interface_name, plan = validate_warp_journal_plan(value, lease_id, error)
+    dns_servers, dns_backend = validate_warp_journal_dns(value, error)
+    pid, start_ticks = validate_warp_process_identity(value, error)
+    applied, early_capture = validate_warp_applied(value, plan, pid, error)
     result = {
         "version": STATE_VERSION,
         "uuid": lease_id,
@@ -618,9 +649,9 @@ def validate_warp_state(value, lease_id):
         "dnsApplied": value["dnsApplied"],
         "applied": applied,
     }
-    if has_dns_backend or not has_applied_dns:
+    if "dnsBackend" in value or not value["dnsApplied"]:
         result["dnsBackend"] = dns_backend
-    resolved_guard = validate_resolved_guard_journal(value, dns_backend, has_applied_dns)
+    resolved_guard = validate_resolved_guard_journal(value, dns_backend, value["dnsApplied"])
     if resolved_guard is not None:
         if plan["egressOnly"]:
             raise HelperError("An egress-only WARP lease cannot own the resolver guard")
