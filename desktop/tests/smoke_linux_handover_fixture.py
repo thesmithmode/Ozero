@@ -85,6 +85,15 @@ def answer_restored_query(data, state_path):
     return answer if dns_state(state_path) is None else None
 
 
+def reply_restored_dns(listener, data, source, state):
+    answer = answer_restored_query(data, state)
+    if answer is not None:
+        try:
+            listener.sendto(answer, source)
+        except OSError:
+            pass
+
+
 def resolver(uid):
     state = Path("/run/ozero-policy-lab/simulated-dns-state.json")
     slots = threading.BoundedSemaphore(8)
@@ -108,12 +117,7 @@ def resolver(uid):
         while True:
             data, source = listener.recvfrom(4096)
             if dns_state(state) is None:
-                answer = answer_restored_query(data, state)
-                if answer is not None:
-                    try:
-                        listener.sendto(answer, source)
-                    except OSError:
-                        pass
+                reply_restored_dns(listener, data, source, state)
                 continue
             # Bound in-flight requests so an unavailable old tunnel cannot block
             # a new system lookup after DNS has been restored.
@@ -275,6 +279,27 @@ class Competitor:
                             "Fixture left a TUN device")
 
 
+def serve_control_request(client, competitor):
+    with client:
+        client.settimeout(5)
+        try:
+            with client.makefile("rb") as request:
+                command = request.readline(32)
+            if command == b"connect\n":
+                competitor.connect()
+            elif command == b"disconnect\n":
+                competitor.disconnect()
+            elif command == b"idle\n":
+                require(competitor.process is None and not competitor.rule and not competitor.table
+                        and not competitor.peer_route,
+                        "Fixture is still active")
+            else:
+                raise RuntimeError("Unknown fixture command")
+            client.sendall(b"ok\n")
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            client.sendall(b"failed\n")
+
+
 def supervisor(executable, underlay="standard"):
     competitor = Competitor(executable, underlay)
     path = ROOT / "control.sock"
@@ -289,24 +314,7 @@ def supervisor(executable, underlay="standard"):
             print("ready", flush=True)
             while True:
                 client, _ = listener.accept()
-                with client:
-                    client.settimeout(5)
-                    try:
-                        with client.makefile("rb") as request:
-                            command = request.readline(32)
-                        if command == b"connect\n":
-                            competitor.connect()
-                        elif command == b"disconnect\n":
-                            competitor.disconnect()
-                        elif command == b"idle\n":
-                            require(competitor.process is None and not competitor.rule and not competitor.table
-                                    and not competitor.peer_route,
-                                    "Fixture is still active")
-                        else:
-                            raise RuntimeError("Unknown fixture command")
-                        client.sendall(b"ok\n")
-                    except (OSError, RuntimeError, subprocess.SubprocessError):
-                        client.sendall(b"failed\n")
+                serve_control_request(client, competitor)
     finally:
         competitor.disconnect()
 

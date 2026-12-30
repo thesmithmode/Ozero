@@ -49,6 +49,25 @@ class DnsPeer(BaseHTTPRequestHandler):
         self.server.served.set()
 
 
+def await_doh_roundtrip(process, log, port, peer, seen_sni):
+    deadline = time.monotonic() + 9
+    while time.monotonic() < deadline and process.poll() is None:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+            client.settimeout(0.45)
+            client.sendto(WIRE_QUERY, ("127.0.0.1", port))
+            try:
+                data = client.recv(4096)
+            except TimeoutError:
+                continue
+        if data[:2] == WIRE_QUERY[:2] and data.endswith(ANSWER) and peer.served.wait(1):
+            assert TEST_NAME in seen_sni
+            print("OZERO_PACKAGED_EXPLICIT_DOH_ROUNDTRIP_OK")
+            return
+    log.flush()
+    log.seek(0)
+    raise RuntimeError("Local DoH round trip failed: " + log.read()[-2000:])
+
+
 def exercise(binary, helper):
     prepare = runpy.run_path(str(helper))["materialize_singbox_rule_sets"]
     original = {"type": "udp", "tag": "ozero-direct-dns", "server": "77.88.8.8", "server_port": 53}
@@ -92,32 +111,19 @@ def exercise(binary, helper):
         transport.update(server="127.0.0.1", server_port=peer.server_port)
         transport["tls"]["server_name"] = TEST_NAME
         p.write_text(json.dumps(cfg))
-        with (work / "runtime.log").open("w+") as log:
-            with subprocess.Popen([str(binary), "run", "-c", str(p)], stdout=log, stderr=log,
-                                  env={**os.environ, "SSL_CERT_FILE": str(cert)}) as process:
+        with (
+            (work / "runtime.log").open("w+") as log,
+            subprocess.Popen([str(binary), "run", "-c", str(p)], stdout=log, stderr=log,
+                             env={**os.environ, "SSL_CERT_FILE": str(cert)}) as process,
+        ):
+            try:
+                await_doh_roundtrip(process, log, port, peer, seen_sni)
+            finally:
+                process.terminate()
                 try:
-                    deadline = time.monotonic() + 9
-                    while time.monotonic() < deadline and process.poll() is None:
-                        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
-                            client.settimeout(0.45)
-                            client.sendto(WIRE_QUERY, ("127.0.0.1", port))
-                            try:
-                                data = client.recv(4096)
-                            except TimeoutError:
-                                continue
-                        if data[:2] == WIRE_QUERY[:2] and data.endswith(ANSWER) and peer.served.wait(1):
-                            assert TEST_NAME in seen_sni
-                            print("OZERO_PACKAGED_EXPLICIT_DOH_ROUNDTRIP_OK")
-                            return
-                    log.flush()
-                    log.seek(0)
-                    raise RuntimeError("Local DoH round trip failed: " + log.read()[-2000:])
-                finally:
-                    process.terminate()
-                    try:
-                        process.wait(3)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
+                    process.wait(3)
+                except subprocess.TimeoutExpired:
+                    process.kill()
 
 
 if __name__ == "__main__":

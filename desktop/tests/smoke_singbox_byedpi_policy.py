@@ -744,6 +744,23 @@ def verify_attempt_gate_removed(src_marks, original_src_marks):
     print("OZERO_ATTEMPT_PACKET_GATE_MARKED_BOOTSTRAP_AND_ROUTED_FORWARDING_OK", flush=True)
 
 
+def require_reverse_path_validation(rpf_paths, mode, description):
+    if any(path.read_text(encoding="ascii").strip() != mode for path in rpf_paths):
+        raise RuntimeError(f"Marked bootstrap changed {description} reverse-path validation")
+
+
+def fail_strict_rpf_candidate(candidate, rpf_paths):
+    require_reverse_path_validation(rpf_paths, "1", "strict")
+    # Candidate-owned endpoint bypass rules must not bypass the packet
+    # gate for ordinary processes. Simulate their cleanup across failure.
+    candidate_bypass_rules("add")
+    plain_probe(False)
+    # An actual child-process loss, followed by candidate-only cleanup.
+    candidate.kill()
+    if candidate.wait(timeout=3) != -signal.SIGKILL:
+        raise RuntimeError("Expected the first marked candidate to exit by SIGKILL")
+
+
 def run_attempt_packet_gate(byedpi, staging):
     configure_forward_peer()
     peer = None
@@ -776,16 +793,7 @@ def run_attempt_packet_gate(byedpi, staging):
             verify_existing_stream_blocked(existing)
         verify_attempt_gate_blocks_decoys()
         candidate = marked_candidate(byedpi, log)
-        if any(path.read_text(encoding="ascii").strip() != "1" for path in rpf_paths):
-            raise RuntimeError("Marked bootstrap changed strict reverse-path validation")
-        # Candidate-owned endpoint bypass rules must not bypass the packet
-        # gate for ordinary processes. Simulate their cleanup across failure.
-        candidate_bypass_rules("add")
-        plain_probe(False)
-        # An actual child-process loss, followed by candidate-only cleanup.
-        candidate.kill()
-        if candidate.wait(timeout=3) != -signal.SIGKILL:
-            raise RuntimeError("Expected the first marked candidate to exit by SIGKILL")
+        fail_strict_rpf_candidate(candidate, rpf_paths)
         candidate = None
         candidate_bypass_rules("del")
         plain_probe(False, namespace=FORWARD_NAMESPACE)
@@ -794,8 +802,7 @@ def run_attempt_packet_gate(byedpi, staging):
         # Exercise cold IPv6 neighbor discovery under the new independent gate.
         run(["ip", "-6", "neigh", "flush", "dev", "ozbph1"])
         candidate = marked_candidate(byedpi, log)
-        if any(path.read_text(encoding="ascii").strip() != "2" for path in rpf_paths):
-            raise RuntimeError("Marked bootstrap changed loose reverse-path validation")
+        require_reverse_path_validation(rpf_paths, "2", "loose")
         plain_probe(False)
         stop_process(candidate)
         candidate = None

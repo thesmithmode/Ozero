@@ -292,6 +292,21 @@ class UrnetworkFixtureHttpsTest(unittest.TestCase):
         ):
             self.assertFalse(allowed(packet))
 
+    def test_multicast_listener_reports_reject_malformed_hop_options(self):
+        allowed = smoke["local_ipv6_control"]
+        alert = b"\x05\x02\0\0"
+        for options, expected in (
+            (b"\x3a\x00" + alert + b"\0\0", True),
+            (b"\x3a\x00" + alert + b"\x01\x00", True),
+            (b"\x3a\x01" + alert + alert + b"\0" * 6, False),
+            (b"\x3a\x00" + alert + b"\0\x01", False),
+            (b"\x3a\x01" + alert + b"\x01\x08\x01" + b"\0" * 7, False),
+            (b"\x3a\x04" + alert + b"\0\0", False),
+            (b"\x3a\x00\x05\x02\0\x01\0\0", False),
+        ):
+            with self.subTest(options=options):
+                self.assertEqual(expected, allowed(ipv6_control(143, destination="ff02::16", hop=1, options=options)))
+
     def test_only_allowlisted_pump_categories_can_be_reported(self):
         safe = smoke["safe_peer_error"]
         self.assertTrue(safe("OZERO_URNETWORK_FIXTURE_PUMP_ERROR=unexpected_ipv6"))

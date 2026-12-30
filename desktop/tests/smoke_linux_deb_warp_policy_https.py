@@ -75,6 +75,123 @@ def owned_warp(uid, client, expected_public):
     return parent['uuid'], parent['linkIndex'], classifier['uuid'], interface
 
 
+def write_peer_profile(user):
+    helper = SimpleNamespace(**runpy.run_path(warp.deb.HELPER))
+    private, public = warp.keypair(helper.AWG_PATH)
+    peer_private, peer_public = warp.keypair(helper.AWG_PATH)
+    config = warp.request(helper, private, peer_public)['profile']
+    original_endpoint = 'Endpoint = ' + warp.ENDPOINT + ':2408'
+    require(config.count(original_endpoint) == 1, 'Unexpected synthetic WARP endpoint')
+    config = config.replace(original_endpoint, 'Endpoint = ' + warp.BRIDGE_ENDPOINT + ':2408')
+    profile = policy.LAB / 'warp-fixture.conf'
+    profile.write_text(config, encoding='ascii')
+    os.chown(profile, 0, user.pw_gid)
+    profile.chmod(0o640)
+    return helper, public, peer_private, peer_public
+
+
+def install_fallback_route(client):
+    warp.deb.run_ip(client, 'route', 'add', '192.0.2.10/32', 'via', warp.BRIDGE_ENDPOINT, 'dev', 'lab0')
+    fallback_route = json.loads(warp.deb.run_ip(client, '-j', 'route', 'get', '192.0.2.10'))
+    require(len(fallback_route) == 1 and fallback_route[0]['dev'] == 'lab0'
+            and fallback_route[0].get('gateway') == warp.BRIDGE_ENDPOINT, 'Fixture first peer route is invalid')
+    fallback_entry = json.loads(warp.deb.run_ip(client, '-j', 'route', 'show', 'exact', '192.0.2.10/32'))
+    require(len(fallback_entry) == 1, 'Fixture first peer route is ambiguous')
+    rules = ('add table inet ozero_warp_fallback_fixture\n'
+             'add chain inet ozero_warp_fallback_fixture output '
+             '{ type filter hook output priority -10; policy accept; }\n'
+             'add rule inet ozero_warp_fallback_fixture output ip daddr 192.0.2.10 udp dport 2408 counter drop\n')
+    warp.command(*warp.netns(client), '/usr/sbin/nft', '-f', '-', data=rules)
+    return fallback_entry
+
+
+def wait_application_ready(control, app, log):
+    try:
+        gfvpn.wait_ready(control / 'ready', app)
+    except Exception:
+        log.flush()
+        log.seek(0)
+        prefix = 'OZERO_WARP_POLICY_FIXTURE_APP_STAGE='
+        allowed = {'profile', 'egress_start', 'egress_failed', 'egress_active', 'policy_start',
+                   'policy_failed', 'policy_started', 'route_check', 'await_https'}
+        observed = [line.strip()[len(prefix):] for line in log if line.strip().startswith(prefix)]
+        safe_stage = observed[-1] if observed and observed[-1] in allowed else 'not_entered'
+        print(prefix + safe_stage, flush=True)
+        raise
+
+
+def assert_fallback_peer(client, helper, interface, peer_public):
+    endpoint = warp.command(*warp.netns(client), helper.AWG_PATH, 'show', interface, 'endpoints').split()
+    require(endpoint == [peer_public, warp.BRIDGE_ENDPOINT + ':2408'], 'WARP did not select the second fixture IP')
+    document = json.loads(warp.command(*warp.netns(client), '/usr/sbin/nft', '-j', 'list', 'chain',
+                                       'inet', 'ozero_warp_fallback_fixture', 'output'))
+    counters = [expr['counter']['packets'] for item in document['nftables'] if 'rule' in item
+                for expr in item['rule']['expr'] if isinstance(expr.get('counter'), dict)]
+    require(len(counters) == 1 and counters[0] > 0, 'First fixture endpoint was not attempted')
+
+
+def verify_policy_https(client, user, uid, identity, peer_public, relay, gate):
+    global stage
+    route = json.loads(warp.deb.run_ip(client, '-j', 'route', 'get', DESTINATION, 'uid', str(uid)))
+    require(len(route) == 1 and route[0]['dev'] == policy.TUN, 'HTTPS bypassed policy TUN')
+    classifier_before = proxy.tunnel_counters(warp, client, policy.TUN)
+    warp_before = json.loads(warp.deb.run_ip(client, '-j', '-s', 'link', 'show', 'dev', identity[3]))
+    gate.sendall(b'G')
+    gate.close()
+    stage = 'https'
+    subprocess.run(gfvpn.client_command(client, user.pw_name, 'client_https', DESTINATION),
+                   check=True, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    require(relay.wait(timeout=10) == 0 and relay.stdout.readline() == 'relayed\n',
+            'HTTPS did not pass the AWG peer')
+    classifier_after = proxy.tunnel_counters(warp, client, policy.TUN)
+    require(all(end > start for start, end in zip(classifier_before, classifier_after)),
+            'Policy TUN did not transfer HTTPS in both directions')
+    warp_after = json.loads(warp.deb.run_ip(client, '-j', '-s', 'link', 'show', 'dev', identity[3]))
+    for direction in ('rx', 'tx'):
+        before = warp_before[0].get('stats64', warp_before[0].get('stats', {}))[direction]['bytes']
+        after = warp_after[0].get('stats64', warp_after[0].get('stats', {}))[direction]['bytes']
+        require(after > before, 'WARP TUN did not transfer HTTPS in both directions')
+    require(owned_warp(uid, client, peer_public) == identity, 'WARP lease changed during HTTPS')
+
+
+def finish_policy_application(control, app, log, handover, dns_fallback):
+    global stage
+    pending = control / 'result.pending'
+    pending.write_text('ok', encoding='ascii')
+    pending.replace(control / 'result')
+    stage = 'application_cleanup'
+    exit_code = app.wait(timeout=120)
+    log.flush()
+    log.seek(0)
+    lines = log.read().splitlines()
+    if exit_code != 0:
+        prefix = 'OZERO_INSTALLED_LINUX_VPN_STAGE='
+        allowed = {'network-mismatch-links', 'network-mismatch-ipv4-routes',
+                   'network-mismatch-ipv6-routes', 'network-mismatch-ipv4-rules',
+                   'network-mismatch-ipv6-rules'}
+        for line in lines:
+            if line.startswith(prefix) and line[len(prefix):] in allowed:
+                print(line, flush=True)
+    require(exit_code == 0, 'Installed WARP policy smoke failed')
+    stage = 'cleanup_markers'
+    if handover:
+        handover.verify('\n'.join(lines))
+    if dns_fallback:
+        require('OZERO_INSTALLED_WARP_DNS_FALLBACK_FIXTURE_OK' in lines, 'Missing fallback assertion')
+    require('OZERO_INSTALLED_WARP_POLICY_FIXTURE_CLEANUP_OK' in lines
+            and 'OZERO_INSTALLED_LINUX_POLICY_TUN_OK' in lines, 'Missing installed WARP cleanup')
+
+
+def remove_fallback_route(client, fallback_entry):
+    after_route = json.loads(warp.deb.run_ip(client, '-j', 'route', 'show', 'exact', '192.0.2.10/32'))
+    require(after_route == fallback_entry, 'Fixture first peer route changed during cleanup')
+    warp.command(*warp.netns(client), '/usr/sbin/nft', 'delete', 'table', 'inet',
+                 'ozero_warp_fallback_fixture')
+    warp.deb.run_ip(client, 'route', 'del', '192.0.2.10/32', 'via', warp.BRIDGE_ENDPOINT, 'dev', 'lab0')
+    require(not json.loads(warp.deb.run_ip(client, '-j', 'route', 'show', 'exact', '192.0.2.10/32')),
+            'Fixture first peer route survived cleanup')
+
+
 def exercise(uid, launcher, channel, gate, handover_fixture=False, dns_fallback=False):
     global stage
     user = pwd.getpwuid(uid)
@@ -89,17 +206,7 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False, dns_fallback=
     stage = 'setup-resolver'
     calls, state = policy.install_private_resolver()
     stage = 'setup-peer-keys'
-    helper = SimpleNamespace(**runpy.run_path(warp.deb.HELPER))
-    private, public = warp.keypair(helper.AWG_PATH)
-    peer_private, peer_public = warp.keypair(helper.AWG_PATH)
-    config = warp.request(helper, private, peer_public)['profile']
-    original_endpoint = 'Endpoint = ' + warp.ENDPOINT + ':2408'
-    require(config.count(original_endpoint) == 1, 'Unexpected synthetic WARP endpoint')
-    config = config.replace(original_endpoint, 'Endpoint = ' + warp.BRIDGE_ENDPOINT + ':2408')
-    profile = policy.LAB / 'warp-fixture.conf'
-    profile.write_text(config, encoding='ascii')
-    os.chown(profile, 0, user.pw_gid)
-    profile.chmod(0o640)
+    helper, public, peer_private, peer_public = write_peer_profile(user)
     warp.deb.run_ip(peer, 'address', 'add', DESTINATION + '/32', 'dev', 'lo')
     control = policy.LAB / 'warp-https-control'
     control.mkdir(mode=0o700)
@@ -107,17 +214,7 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False, dns_fallback=
     stage = 'setup-direct-block'
     singbox.assert_direct_blocked(client, user.pw_name)
     if dns_fallback:
-        warp.deb.run_ip(client, 'route', 'add', '192.0.2.10/32', 'via', warp.BRIDGE_ENDPOINT, 'dev', 'lab0')
-        fallback_route = json.loads(warp.deb.run_ip(client, '-j', 'route', 'get', '192.0.2.10'))
-        require(len(fallback_route) == 1 and fallback_route[0]['dev'] == 'lab0'
-                and fallback_route[0].get('gateway') == warp.BRIDGE_ENDPOINT, 'Fixture first peer route is invalid')
-        fallback_entry = json.loads(warp.deb.run_ip(client, '-j', 'route', 'show', 'exact', '192.0.2.10/32'))
-        require(len(fallback_entry) == 1, 'Fixture first peer route is ambiguous')
-        rules = ('add table inet ozero_warp_fallback_fixture\n'
-                 'add chain inet ozero_warp_fallback_fixture output '
-                 '{ type filter hook output priority -10; policy accept; }\n'
-                 'add rule inet ozero_warp_fallback_fixture output ip daddr 192.0.2.10 udp dport 2408 counter drop\n')
-        warp.command(*warp.netns(client), '/usr/sbin/nft', '-f', '-', data=rules)
+        fallback_entry = install_fallback_route(client)
     with ExitStack() as stack:
         stage = 'peer'
         warp.start_peer(stack, peer, helper, peer_private, public)
@@ -146,81 +243,16 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False, dns_fallback=
         with (policy.LAB / 'warp-application.log').open('w+', encoding='utf-8') as log:
             app = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
             stack.callback(warp.stop_process, app)
-            try:
-                gfvpn.wait_ready(control / 'ready', app)
-            except Exception:
-                log.flush()
-                log.seek(0)
-                prefix = 'OZERO_WARP_POLICY_FIXTURE_APP_STAGE='
-                allowed = {'profile', 'egress_start', 'egress_failed', 'egress_active', 'policy_start',
-                           'policy_failed', 'policy_started', 'route_check', 'await_https'}
-                observed = [line.strip()[len(prefix):] for line in log if line.strip().startswith(prefix)]
-                safe_stage = observed[-1] if observed and observed[-1] in allowed else 'not_entered'
-                print(prefix + safe_stage, flush=True)
-                raise
+            wait_application_ready(control, app, log)
             stage = 'owner'
             identity = owned_warp(uid, client, peer_public)
             if dns_fallback:
-                endpoint = warp.command(*warp.netns(client), helper.AWG_PATH, 'show', identity[3], 'endpoints').split()
-                require(endpoint == [peer_public, warp.BRIDGE_ENDPOINT + ':2408'], 'WARP did not select the second fixture IP')
-                document = json.loads(warp.command(*warp.netns(client), '/usr/sbin/nft', '-j', 'list', 'chain',
-                                                   'inet', 'ozero_warp_fallback_fixture', 'output'))
-                counters = [expr['counter']['packets'] for item in document['nftables'] if 'rule' in item
-                            for expr in item['rule']['expr'] if isinstance(expr.get('counter'), dict)]
-                require(len(counters) == 1 and counters[0] > 0, 'First fixture endpoint was not attempted')
-            route = json.loads(warp.deb.run_ip(client, '-j', 'route', 'get', DESTINATION, 'uid', str(uid)))
-            require(len(route) == 1 and route[0]['dev'] == policy.TUN, 'HTTPS bypassed policy TUN')
-            classifier_before = proxy.tunnel_counters(warp, client, policy.TUN)
-            warp_before = json.loads(warp.deb.run_ip(client, '-j', '-s', 'link', 'show', 'dev', identity[3]))
-            gate.sendall(b'G')
-            gate.close()
-            stage = 'https'
-            subprocess.run(gfvpn.client_command(client, user.pw_name, 'client_https', DESTINATION),
-                           check=True, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            require(relay.wait(timeout=10) == 0 and relay.stdout.readline() == 'relayed\n',
-                    'HTTPS did not pass the AWG peer')
-            classifier_after = proxy.tunnel_counters(warp, client, policy.TUN)
-            require(all(end > start for start, end in zip(classifier_before, classifier_after)),
-                    'Policy TUN did not transfer HTTPS in both directions')
-            warp_after = json.loads(warp.deb.run_ip(client, '-j', '-s', 'link', 'show', 'dev', identity[3]))
-            for direction in ('rx', 'tx'):
-                before = warp_before[0].get('stats64', warp_before[0].get('stats', {}))[direction]['bytes']
-                after = warp_after[0].get('stats64', warp_after[0].get('stats', {}))[direction]['bytes']
-                require(after > before, 'WARP TUN did not transfer HTTPS in both directions')
-            require(owned_warp(uid, client, peer_public) == identity, 'WARP lease changed during HTTPS')
-            pending = control / 'result.pending'
-            pending.write_text('ok', encoding='ascii')
-            pending.replace(control / 'result')
-            stage = 'application_cleanup'
-            exit_code = app.wait(timeout=120)
-            log.flush()
-            log.seek(0)
-            lines = log.read().splitlines()
-            if exit_code != 0:
-                prefix = 'OZERO_INSTALLED_LINUX_VPN_STAGE='
-                allowed = {'network-mismatch-links', 'network-mismatch-ipv4-routes',
-                           'network-mismatch-ipv6-routes', 'network-mismatch-ipv4-rules',
-                           'network-mismatch-ipv6-rules'}
-                for line in lines:
-                    if line.startswith(prefix) and line[len(prefix):] in allowed:
-                        print(line, flush=True)
-            require(exit_code == 0, 'Installed WARP policy smoke failed')
-            stage = 'cleanup_markers'
-            if handover:
-                handover.verify('\n'.join(lines))
-            if dns_fallback:
-                require('OZERO_INSTALLED_WARP_DNS_FALLBACK_FIXTURE_OK' in lines, 'Missing fallback assertion')
-            require('OZERO_INSTALLED_WARP_POLICY_FIXTURE_CLEANUP_OK' in lines
-                    and 'OZERO_INSTALLED_LINUX_POLICY_TUN_OK' in lines, 'Missing installed WARP cleanup')
+                assert_fallback_peer(client, helper, identity[3], peer_public)
+            verify_policy_https(client, user, uid, identity, peer_public, relay, gate)
+            finish_policy_application(control, app, log, handover, dns_fallback)
         if dns_fallback:
             stage = 'fallback_route_cleanup'
-            after_route = json.loads(warp.deb.run_ip(client, '-j', 'route', 'show', 'exact', '192.0.2.10/32'))
-            require(after_route == fallback_entry, 'Fixture first peer route changed during cleanup')
-            warp.command(*warp.netns(client), '/usr/sbin/nft', 'delete', 'table', 'inet',
-                         'ozero_warp_fallback_fixture')
-            warp.deb.run_ip(client, 'route', 'del', '192.0.2.10/32', 'via', warp.BRIDGE_ENDPOINT, 'dev', 'lab0')
-            require(not json.loads(warp.deb.run_ip(client, '-j', 'route', 'show', 'exact', '192.0.2.10/32')),
-                    'Fixture first peer route survived cleanup')
+            remove_fallback_route(client, fallback_entry)
         stage = 'dns_and_policy_cleanup'
         policy.verify_cleanup(client, calls, state)
         stage = 'workspace_cleanup'

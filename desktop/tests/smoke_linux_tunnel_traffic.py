@@ -413,6 +413,89 @@ def report_github_actions_failure(failure):
     print(f"::error title=Linux HEV smoke failed::{message}", file=sys.stderr, flush=True)
 
 
+def start_tunnel(executable, directory, socks_port, process_log):
+    config_path = os.path.join(directory, "hev.yaml")
+    config_lines = [
+        "tunnel:",
+        f"  name: '{INTERFACE}'",
+        "  mtu: 1500",
+        "  ipv4: '198.18.0.1'",
+        "  ipv6: 'fc00::1'",
+        "  icmp: 'off'",
+        "socks5:",
+        "  address: '127.0.0.1'",
+        f"  port: {socks_port}",
+        "  udp: 'tcp'",
+    ]
+    if os.name != "nt":
+        config_lines.append("  mark: 438")
+    config_lines.append("misc:")
+    if os.name == "nt":
+        config_lines.extend([
+            "  task-stack-size: 81920",
+            "  wintun-ring-capacity: 4194304",
+            "  log-file: stdout",
+            "  log-level: debug",
+        ])
+    else:
+        config_lines.extend(["  log-file: null", "  log-level: error"])
+    config_lines.append("")
+    with open(config_path, "w", encoding="utf-8") as output:
+        output.write("\n".join(config_lines))
+    if os.name == "nt":
+        command = [os.path.abspath(executable), os.path.abspath(config_path)]
+    else:
+        command = [executable, config_path]
+    return subprocess.Popen(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=process_log,
+        stderr=subprocess.STDOUT,
+        cwd=os.path.dirname(os.path.abspath(executable)) if os.name == "nt" else None,
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+    )
+
+
+def verify_tunnel_traffic(http_port, socks, process_log):
+    for destination in (DESTINATION, DESTINATION_IPV6):
+        try:
+            request_through_tun(destination, http_port)
+        except Exception as failure:
+            output = tail_process_log(process_log)
+            details = f" HEV output: {output}" if output else " HEV produced no diagnostic output."
+            family = "IPv6" if ":" in destination else "IPv4"
+            raise RuntimeError(f"HEV {family} traffic to {destination} failed: {failure}.{details}") from failure
+    if not {4, 6}.issubset(socks.destination_families):
+        raise RuntimeError("HEV did not forward both IPv4 and IPv6 destinations to the SOCKS upstream")
+
+
+def cleanup_smoke_network(ip, process, owned_routes, socks, http_server, process_log):
+    cleanup_failures = []
+    if process is not None:
+        try:
+            stop_tunnel_process(process)
+        except Exception as failure:
+            cleanup_failures.append(failure)
+    for prefix in reversed(owned_routes):
+        try:
+            remove_test_route(ip, prefix)
+        except Exception as failure:
+            cleanup_failures.append(failure)
+    try:
+        remove_test_interface(ip)
+    except Exception as failure:
+        cleanup_failures.append(failure)
+    socks.shutdown()
+    socks.server_close()
+    http_server.shutdown()
+    http_server.server_close()
+    process_log.close()
+    if cleanup_failures:
+        raise RuntimeError(
+            "Smoke network cleanup failed: " + "; ".join(str(failure) for failure in cleanup_failures)
+        )
+
+
 def main():
     global INTERFACE
     parser = argparse.ArgumentParser()
@@ -439,92 +522,14 @@ def main():
     owned_routes = []
     try:
         with tempfile.TemporaryDirectory(prefix="ozero-hev-smoke-") as directory:
-            config_path = os.path.join(directory, "hev.yaml")
-            config_lines = [
-                    "tunnel:",
-                    f"  name: '{INTERFACE}'",
-                    "  mtu: 1500",
-                    "  ipv4: '198.18.0.1'",
-                    "  ipv6: 'fc00::1'",
-            ]
-            if os.name == "nt":
-                config_lines.append("  icmp: 'off'")
-            else:
-                config_lines.append("  icmp: 'off'")
-            config_lines.extend(
-                [
-                    "socks5:",
-                    "  address: '127.0.0.1'",
-                    f"  port: {socks.server_address[1]}",
-                    "  udp: 'tcp'",
-                ]
-            )
-            if os.name != "nt":
-                config_lines.append("  mark: 438")
-            config_lines.extend(["misc:"])
-            if os.name == "nt":
-                config_lines.append("  task-stack-size: 81920")
-                config_lines.append("  wintun-ring-capacity: 4194304")
-                config_lines.append("  log-file: stdout")
-                config_lines.append("  log-level: debug")
-            else:
-                config_lines.append("  log-file: null")
-                config_lines.append("  log-level: error")
-            config_lines.append("")
-            config = "\n".join(config_lines)
-            with open(config_path, "w", encoding="utf-8") as output:
-                output.write(config)
-            if os.name == "nt":
-                command = [os.path.abspath(args.hev), os.path.abspath(config_path)]
-            else:
-                command = [args.hev, config_path]
-            process = subprocess.Popen(
-                command,
-                stdin=subprocess.DEVNULL,
-                stdout=process_log,
-                stderr=subprocess.STDOUT,
-                cwd=os.path.dirname(os.path.abspath(args.hev)) if os.name == "nt" else None,
-                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
-            )
+            process = start_tunnel(args.hev, directory, socks.server_address[1], process_log)
             wait_for_interface(process, args.ip, process_log)
             if os.name != "nt":
                 run([args.ip, "link", "set", "dev", INTERFACE, "up"])
             add_test_routes(args.ip, owned_routes)
-            for destination in (DESTINATION, DESTINATION_IPV6):
-                try:
-                    request_through_tun(destination, http_server.server_address[1])
-                except Exception as failure:
-                    output = tail_process_log(process_log)
-                    details = f" HEV output: {output}" if output else " HEV produced no diagnostic output."
-                    family = "IPv6" if ":" in destination else "IPv4"
-                    raise RuntimeError(f"HEV {family} traffic to {destination} failed: {failure}.{details}") from failure
-            if not {4, 6}.issubset(socks.destination_families):
-                raise RuntimeError("HEV did not forward both IPv4 and IPv6 destinations to the SOCKS upstream")
+            verify_tunnel_traffic(http_server.server_address[1], socks, process_log)
     finally:
-        cleanup_failures = []
-        if process is not None:
-            try:
-                stop_tunnel_process(process)
-            except Exception as failure:
-                cleanup_failures.append(failure)
-        for prefix in reversed(owned_routes):
-            try:
-                remove_test_route(args.ip, prefix)
-            except Exception as failure:
-                cleanup_failures.append(failure)
-        try:
-            remove_test_interface(args.ip)
-        except Exception as failure:
-            cleanup_failures.append(failure)
-        socks.shutdown()
-        socks.server_close()
-        http_server.shutdown()
-        http_server.server_close()
-        process_log.close()
-        if cleanup_failures:
-            raise RuntimeError(
-                "Smoke network cleanup failed: " + "; ".join(str(failure) for failure in cleanup_failures)
-            )
+        cleanup_smoke_network(args.ip, process, owned_routes, socks, http_server, process_log)
     print("Real HEV IPv4 and IPv6 TUN traffic reached the local SOCKS upstream and HTTP endpoint.")
 
 

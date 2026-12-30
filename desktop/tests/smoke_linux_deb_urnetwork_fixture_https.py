@@ -140,6 +140,69 @@ def packet_matches(packet, source, destination):
             socket.inet_ntoa(packet[12:16]) == source and socket.inet_ntoa(packet[16:20]) == destination)
 
 
+def router_alert_option(options):
+    router_alert = False
+    position = 0
+    while position < len(options):
+        kind = options[position]
+        if kind == 0:  # Pad1
+            position += 1
+            continue
+        if position + 2 > len(options):
+            return None
+        length = options[position + 1]
+        end = position + 2 + length
+        if end > len(options) or kind not in (1, 5):  # PadN or Router Alert
+            return None
+        if kind == 5:
+            if length != 2 or options[position + 2:end] != b"\0\0" or router_alert:
+                return None
+            router_alert = True
+        if kind == 1 and any(options[position + 2:end]):
+            return None
+        position = end
+    return router_alert
+
+
+def multicast_listener_control(packet, offset, destination):
+    kind = packet[offset]
+    if kind == 143:
+        return destination == ipaddress.IPv6Address("ff02::16")
+    if len(packet) < offset + 24:
+        return False
+    group = ipaddress.IPv6Address(packet[offset + 8:offset + 24])
+    return destination == (group if kind == 131 else ipaddress.IPv6Address("ff02::2"))
+
+
+def neighbor_discovery_control(packet, offset, destination):
+    kind = packet[offset]
+    if kind == 133:  # router solicitation
+        return destination == ipaddress.IPv6Address("ff02::2")
+    if kind == 135:  # neighbour solicitation, including duplicate-address detection
+        if len(packet) < offset + 24 or destination not in ipaddress.IPv6Network("ff02::1:ff00:0/104"):
+            return False
+        return packet[37:40] == packet[offset + 21:offset + 24]
+    if kind == 136:  # unsolicited neighbour advertisement
+        return len(packet) >= offset + 24 and destination == ipaddress.IPv6Address("ff02::1")
+    return False
+
+
+def icmpv6_control_payload(packet):
+    protocol, offset, has_hop_options = packet[6], 40, packet[6] == 0
+    router_alert = False
+    if has_hop_options:
+        size = (packet[offset + 1] + 1) * 8
+        if offset + size > len(packet):
+            return None
+        router_alert = router_alert_option(packet[offset + 2:offset + size])
+        if router_alert is None:
+            return None
+        protocol, offset = packet[offset], offset + size
+    if protocol != 58 or len(packet) < offset + 8 or packet[offset + 1] != 0:
+        return None
+    return offset, has_hop_options, router_alert
+
+
 def local_ipv6_control(packet):
     """Drop only local host ICMPv6 maintenance; it is not fixture traffic evidence."""
     if len(packet) < 48 or packet[0] >> 4 != 6:
@@ -153,57 +216,15 @@ def local_ipv6_control(packet):
         return False
     if packet[24:26] != b"\xff\x02":
         return False
-    protocol, offset, has_hop_options, router_alert = packet[6], 40, False, False
-    if protocol == 0:
-        if len(packet) < 48:
-            return False
-        size = (packet[offset + 1] + 1) * 8
-        if offset + size > len(packet):
-            return False
-        options = packet[offset + 2:offset + size]
-        position = 0
-        while position < len(options):
-            kind = options[position]
-            if kind == 0:  # Pad1
-                position += 1
-                continue
-            if position + 2 > len(options):
-                return False
-            length = options[position + 1]
-            end = position + 2 + length
-            if end > len(options) or kind not in (1, 5):  # PadN or Router Alert
-                return False
-            if kind == 5:
-                if length != 2 or options[position + 2:end] != b"\0\0" or router_alert:
-                    return False
-                router_alert = True
-            if kind == 1 and any(options[position + 2:end]):
-                return False
-            position = end
-        protocol, offset, has_hop_options = packet[offset], offset + size, True
-    if protocol != 58 or len(packet) < offset + 8 or packet[offset + 1] != 0:
+    payload = icmpv6_control_payload(packet)
+    if payload is None:
         return False
-    kind, hop_limit = packet[offset], packet[7]
-    if kind in (131, 132, 143):  # multicast listener reports and done
-        if not has_hop_options or not router_alert or hop_limit != 1:
-            return False
-        if kind == 143:
-            return destination == ipaddress.IPv6Address("ff02::16")
-        if len(packet) < offset + 24:
-            return False
-        group = ipaddress.IPv6Address(packet[offset + 8:offset + 24])
-        return destination == (group if kind == 131 else ipaddress.IPv6Address("ff02::2"))
-    if has_hop_options or hop_limit != 255:
-        return False
-    if kind == 133:  # router solicitation
-        return destination == ipaddress.IPv6Address("ff02::2")
-    if kind == 135:  # neighbour solicitation, including duplicate-address detection
-        if len(packet) < offset + 24 or destination not in ipaddress.IPv6Network("ff02::1:ff00:0/104"):
-            return False
-        return packet[37:40] == packet[offset + 21:offset + 24]
-    if kind == 136:  # unsolicited neighbour advertisement
-        return len(packet) >= offset + 24 and destination == ipaddress.IPv6Address("ff02::1")
-    return False
+    offset, has_hop_options, router_alert = payload
+    if packet[offset] in (131, 132, 143):
+        return has_hop_options and router_alert and packet[7] == 1 and multicast_listener_control(
+            packet, offset, destination,
+        )
+    return not has_hop_options and packet[7] == 255 and neighbor_discovery_control(packet, offset, destination)
 
 
 class FixturePacketError(Exception):
@@ -619,9 +640,8 @@ def run_https_probe(client_probe, relay, gate, peer_events, client_log):
     report_peer_events(peer_events)
 
 
-def exercise(uid, launcher, channel, gate, handover_fixture=False):
-    global stage, restoration
-    user = pwd.getpwuid(uid)
+def prepare_fixture_lab(user, handover_fixture):
+    global stage
     client, peer = lab.create_bridge_pair()
     stage = "underlay_mtu"
     prepare_underlay_mtu(client, peer)
@@ -639,6 +659,47 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
     control = policy.LAB / "urnetwork-fixture-https-control"
     control.mkdir(mode=0o700)
     os.chown(control, user.pw_uid, user.pw_gid)
+    return client, peer, environment, calls, state, control
+
+
+def verify_fixture_https(stack, client, user_name, uid, relay, gate, peer_events):
+    global stage
+    stage = "owner_and_route"
+    require_link_mtu(lab.deb.run_ip(client, "-j", "link", "show", "dev", "ozero-urnet"),
+                     "ozero-urnet", TUN_MTU, exact=TUN_MTU)
+    identity = lease_identity(uid)
+    route = json.loads(lab.deb.run_ip(client, "-j", "route", "get", DESTINATION, "uid", str(uid)))
+    require(len(route) == 1 and route[0]["dev"] == policy.TUN, "HTTPS bypassed the Policy TUN")
+    classifier_before = tunnel_counters(client, policy.TUN)
+    urnet_before = tunnel_counters(client, "ozero-urnet")
+    direct_before = direct_count(client)
+    client_log = stack.enter_context(tempfile.TemporaryFile(mode="w+", encoding="ascii", errors="replace"))
+    client_probe = subprocess.Popen([*lab.netns(client), "/usr/sbin/runuser", "-u", user_name, "--",
+                                     *worker("client_https", DESTINATION)],
+                                    stdout=client_log, stderr=subprocess.DEVNULL)
+    stack.callback(lab.stop_process, client_probe)
+    run_https_probe(client_probe, relay, gate, peer_events, client_log)
+    stage = "https_tunnel_counters"
+    for name, before in ((policy.TUN, classifier_before), ("ozero-urnet", urnet_before)):
+        after = tunnel_counters(client, name)
+        require(all(end > start for start, end in zip(before, after)), "TUN did not transfer both ways")
+    stage = "https_physical_guard"
+    require(direct_count(client) == direct_before, "HTTPS attempted the physical route")
+    stage = "https_ownership"
+    require(lease_identity(uid) == identity, "Fixture TUN ownership changed during HTTPS")
+    # Once the synthetic peer has exited, the classifier must not turn
+    # its protected traffic into a successful direct HTTPS request.
+    stage = "peer_loss"
+    failed_probe = subprocess.run(probe.client_command(client, user_name, "client_https", DESTINATION),
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+    require(failed_probe.returncode != 0, "HTTPS succeeded after fixture peer loss")
+    require(direct_count(client) == direct_before, "Peer loss attempted the physical route")
+
+
+def exercise(uid, launcher, channel, gate, handover_fixture=False):
+    global stage, restoration
+    user = pwd.getpwuid(uid)
+    client, peer, environment, calls, state, control = prepare_fixture_lab(user, handover_fixture)
     with ExitStack() as stack:
         handover = None
         if handover_fixture:
@@ -677,36 +738,7 @@ def exercise(uid, launcher, channel, gate, handover_fixture=False):
             except Exception:
                 report_startup_failure(log)
                 raise
-            stage = "owner_and_route"
-            require_link_mtu(lab.deb.run_ip(client, "-j", "link", "show", "dev", "ozero-urnet"),
-                             "ozero-urnet", TUN_MTU, exact=TUN_MTU)
-            identity = lease_identity(uid)
-            route = json.loads(lab.deb.run_ip(client, "-j", "route", "get", DESTINATION, "uid", str(uid)))
-            require(len(route) == 1 and route[0]["dev"] == policy.TUN, "HTTPS bypassed the Policy TUN")
-            classifier_before = tunnel_counters(client, policy.TUN)
-            urnet_before = tunnel_counters(client, "ozero-urnet")
-            direct_before = direct_count(client)
-            client_log = stack.enter_context(tempfile.TemporaryFile(mode="w+", encoding="ascii", errors="replace"))
-            client_probe = subprocess.Popen([*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--",
-                                             *worker("client_https", DESTINATION)],
-                                            stdout=client_log, stderr=subprocess.DEVNULL)
-            stack.callback(lab.stop_process, client_probe)
-            run_https_probe(client_probe, relay, gate, peer_events, client_log)
-            stage = "https_tunnel_counters"
-            for name, before in ((policy.TUN, classifier_before), ("ozero-urnet", urnet_before)):
-                after = tunnel_counters(client, name)
-                require(all(end > start for start, end in zip(before, after)), "TUN did not transfer both ways")
-            stage = "https_physical_guard"
-            require(direct_count(client) == direct_before, "HTTPS attempted the physical route")
-            stage = "https_ownership"
-            require(lease_identity(uid) == identity, "Fixture TUN ownership changed during HTTPS")
-            # Once the synthetic peer has exited, the classifier must not turn
-            # its protected traffic into a successful direct HTTPS request.
-            stage = "peer_loss"
-            failed_probe = subprocess.run(probe.client_command(client, user.pw_name, "client_https", DESTINATION),
-                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
-            require(failed_probe.returncode != 0, "HTTPS succeeded after fixture peer loss")
-            require(direct_count(client) == direct_before, "Peer loss attempted the physical route")
+            verify_fixture_https(stack, client, user.pw_name, uid, relay, gate, peer_events)
             pending = control / "result.pending"
             pending.write_text("ok", encoding="ascii")
             pending.replace(control / "result")

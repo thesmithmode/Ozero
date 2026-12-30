@@ -57,7 +57,7 @@ def assert_preflight_accepts_inert_rules():
         run_ip(["-4", "rule", "del", "priority", "9001", "lookup", "2022", "suppress_prefixlength", "0"])
 
 
-def assert_lan_and_cgnat_routes_are_captured():
+def configure_foreign_lan_and_cgnat_routes():
     # A route lookup with iif set exercises forwarding, which Debian disables
     # by default. Only enable it inside the disposable smoke network namespace.
     Path("/proc/sys/net/ipv4/ip_forward").write_text("1\n", encoding="ascii")
@@ -82,8 +82,8 @@ def assert_lan_and_cgnat_routes_are_captured():
     if not helper.validate_route_network_state(INTERFACE, early_capture=True):
         raise RuntimeError("The routed foreign lookup did not request the early capture")
 
-    plan = {"bridgeRouteTables": [], "tunnelRoutes": ["0.0.0.0/1", "128.0.0.0/1", "2000::/3"],
-            "bypassRoutes": ["100.64.0.5/32"], "bypassLan": False, "dnsServers": []}
+
+def install_early_capture_routes(plan):
     operations = helper.planned_route_operations(plan, early_capture=True)
     early = [op for op in operations if op["kind"].startswith("early_")]
     run_ip(["route", "add", "default", "dev", INTERFACE, "table", str(helper.ROUTE_TABLE)])
@@ -103,7 +103,10 @@ def assert_lan_and_cgnat_routes_are_captured():
             matches = [rule for rule in rules if helper.retained_early_local_rule_matches(rule, operation, family)]
             if len(matches) != 1:
                 raise RuntimeError(f"An early local routing rule did not round-trip: {operation}")
+    return early
 
+
+def assert_bridge_probe_remains_local():
     probe = {"slot": 0, "interfaceName": "tailscale0", "early": True}
     for kind in ("guard", "local"):
         run_ip(helper.bridge_probe_route_command(probe, kind, "add"))
@@ -118,12 +121,15 @@ def assert_lan_and_cgnat_routes_are_captured():
     for kind in ("local", "guard"):
         run_ip(helper.bridge_probe_route_command(probe, kind, "del"))
 
-    def device(address, *selectors):
-        result = json.loads(run_ip(["-j", "-4", "route", "get", address, *selectors]))
-        if len(result) != 1 or not isinstance(result[0].get("dev"), str):
-            raise RuntimeError("Route lookup did not report one device")
-        return result[0]["dev"]
 
+def ipv4_route_device(address, *selectors):
+    result = json.loads(run_ip(["-j", "-4", "route", "get", address, *selectors]))
+    if len(result) != 1 or not isinstance(result[0].get("dev"), str):
+        raise RuntimeError("Route lookup did not report one device")
+    return result[0]["dev"]
+
+
+def assert_ipv4_capture_and_exemptions():
     # Unmarked LAN and CGNAT traffic must reach the policy classifier,
     # so even a BLOCK rule can evaluate it. Exemptions retain old routing.
     expected = [
@@ -138,24 +144,28 @@ def assert_lan_and_cgnat_routes_are_captured():
         ("100.64.0.6", ("from", "192.168.1.9", "iif", "lan0"), "tailscale0"),
     ]
     for destination, selectors, expected_device in expected:
-        actual = device(destination, *selectors)
+        actual = ipv4_route_device(destination, *selectors)
         if actual != expected_device:
             raise RuntimeError(f"Route {destination} {selectors}: expected {expected_device}, got {actual}")
+
+
+def send_bound(address, interface, mark=0):
     # IPv4 can synthesize an on-link route for a bound socket even after
     # an unreachable RPDB action. Route queries cannot test the OUTPUT hook.
     # Verify actual packet delivery to the kernel, including exemptions and rollback.
-    def send_bound(address, interface, mark=0):
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, interface.encode() + bytes(1))
-            if mark:
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_MARK, mark)
-            try:
-                return sock.sendto(b"probe", (address, 51423)) == 5
-            except OSError as exc:
-                if exc.errno not in (errno.EPERM, errno.EACCES, errno.ENETUNREACH, errno.EHOSTUNREACH):
-                    raise
-                return False
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, interface.encode() + bytes(1))
+        if mark:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_MARK, mark)
+        try:
+            return sock.sendto(b"probe", (address, 51423)) == 5
+        except OSError as exc:
+            if exc.errno not in (errno.EPERM, errno.EACCES, errno.ENETUNREACH, errno.EHOSTUNREACH):
+                raise
+            return False
 
+
+def assert_bound_egress_guard(plan):
     owner = str(uuid.uuid4())
     guarded_plan = dict(plan, interfaceName=INTERFACE)
     digest = helper.apply_bound_egress(guarded_plan, owner)
@@ -168,11 +178,21 @@ def assert_lan_and_cgnat_routes_are_captured():
             raise RuntimeError("The packet guard rejected an explicit Direct or endpoint exception")
     finally:
         helper.remove_owned_nft_table(helper.bound_egress_handle, owner, digest)
+
+
+def assert_lan_and_cgnat_routes_are_captured():
+    configure_foreign_lan_and_cgnat_routes()
+    plan = {"bridgeRouteTables": [], "tunnelRoutes": ["0.0.0.0/1", "128.0.0.0/1", "2000::/3"],
+            "bypassRoutes": ["100.64.0.5/32"], "bypassLan": False, "dnsServers": []}
+    early = install_early_capture_routes(plan)
+    assert_bridge_probe_remains_local()
+    assert_ipv4_capture_and_exemptions()
+    assert_bound_egress_guard(plan)
     for operation in reversed(early):
         run_ip(helper.early_local_rule_command(operation, "del"))
     if not send_bound("192.168.1.9", "lan0") or not send_bound("100.64.0.6", "tailscale0"):
         raise RuntimeError("Removing the guard did not restore bound UDP output")
-    if device("100.64.0.6") != "tailscale0" or device("192.168.1.9") != "lan0":
+    if ipv4_route_device("100.64.0.6") != "tailscale0" or ipv4_route_device("192.168.1.9") != "lan0":
         raise RuntimeError("Removing the early rules did not restore the original route precedence")
 
 

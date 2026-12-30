@@ -656,6 +656,115 @@ def error_lines(log_paths):
     ]
 
 
+def prepare_managed_overlay(fixture_dir, overlay_root):
+    overlay_upper = overlay_root / "upper"
+    fixture_dir.mkdir(mode=0o755, parents=True, exist_ok=True)
+    os.chmod(fixture_dir, 0o755)
+    overlay_root.mkdir(mode=0o755, parents=True, exist_ok=True)
+    os.chmod(overlay_root, 0o755)
+    nmcli_calls, nmcli_shim = write_nmcli_shim(fixture_dir)
+    resolver_files = helper_smoke.write_resolvectl_shim(fixture_dir)
+    resolver_calls, _, _, _, fail_domain, dns_state, resolvectl_shim = resolver_files
+    overlay_upper.mkdir(mode=0o755)
+    run_privileged("chown", "-R", "0:0", overlay_root)
+    run_privileged("install", "-o", "root", "-g", "root", "-m", "0755", nmcli_shim, overlay_upper / "nmcli")
+    run_privileged("chown", "root:root", overlay_root, overlay_upper)
+    run_privileged("chmod", "0755", overlay_root, overlay_upper)
+    return nmcli_calls, resolver_calls, fail_domain, dns_state, resolvectl_shim
+
+
+def install_generic_handover_routes(namespace):
+    managed_ip(namespace, "link", "set", "dev", "ozero-fptn", "mtu", "1500", "up")
+    managed_ip(namespace, "tuntap", "add", "dev", MANAGED_INTERFACE, "mode", "tun")
+    managed_ip(namespace, "link", "set", "dev", MANAGED_INTERFACE, "up")
+    managed_ip(namespace, "-4", "rule", "add", "priority", POLICY_PRIORITY, "table", POLICY_TABLE)
+    managed_ip(
+        namespace, "-4", "route", "add", POLICY_PREFIX, "dev", MANAGED_INTERFACE,
+        "table", POLICY_TABLE,
+    )
+
+
+def assert_generic_handover_unchanged(namespace, generic_id, dns_state, nmcli_calls):
+    assert_managed_state_absent(generic_id)
+    if managed_foreign_state(namespace) != (True, True) or dns_state.exists():
+        raise RuntimeError("Unverified generic VPN was changed during handover")
+    generic_calls = helper_smoke.read_dns_calls(nmcli_calls)
+    address_query = [
+        "--escape", "no", "--get-values", "IP4.ADDRESS,IP6.ADDRESS",
+        "connection", "show", "--active", "uuid", MANAGED_UUID,
+    ]
+    if address_query not in generic_calls:
+        raise RuntimeError("Unverified generic VPN identity was not inspected")
+    if ["connection", "down", "uuid", MANAGED_UUID] in generic_calls:
+        raise RuntimeError("Unverified generic VPN was disconnected")
+
+
+def activate_managed_wireguard_fixture(namespace):
+    managed_ip(namespace, "link", "set", "dev", MANAGED_INTERFACE, "up")
+    managed_ip(
+        namespace, "-4", "route", "add", POLICY_PREFIX, "dev", MANAGED_INTERFACE,
+        "table", POLICY_TABLE,
+    )
+    if managed_foreign_state(namespace) != (True, True):
+        raise RuntimeError("The managed VPN fixture was not fully installed")
+
+
+def assert_declined_handover_unchanged(namespace, route_id, dns_state, nmcli_calls):
+    if managed_foreign_state(namespace) != (True, True):
+        raise RuntimeError("Declined managed VPN handover changed its interface, route, or policy rule")
+    assert_managed_network_state(namespace, clean=True)
+    assert_managed_state_absent(route_id)
+    if dns_state.exists():
+        raise RuntimeError("Declined managed VPN handover changed DNS state")
+    nm_calls = helper_smoke.read_dns_calls(nmcli_calls)
+    if ["connection", "down", "uuid", MANAGED_UUID] in nm_calls:
+        raise RuntimeError("Declined managed VPN handover disconnected the active connection")
+
+
+def assert_failed_handover_rolled_back(namespace, route_id, dns_state, nmcli_calls, resolver_calls):
+    assert_managed_network_state(namespace, clean=True)
+    assert_managed_state_absent(route_id)
+    if managed_foreign_state(namespace) != (True, True):
+        raise RuntimeError("DNS failure did not restore the managed VPN interface, route, and rule")
+    if dns_state.exists():
+        raise RuntimeError("DNS failure left the Ozero resolver state applied")
+    failed_calls = helper_smoke.read_dns_calls(nmcli_calls)
+    if ["connection", "down", "uuid", MANAGED_UUID] not in failed_calls:
+        raise RuntimeError("DNS failure was injected before managed handover")
+    if ["connection", "up", "uuid", MANAGED_UUID] not in failed_calls:
+        raise RuntimeError("DNS failure did not restore the managed VPN connection")
+    assert_dns_rollback_calls(helper_smoke.read_dns_calls(resolver_calls))
+
+
+def assert_handover_connected(namespace, nmcli_calls):
+    assert_managed_network_state(namespace, clean=False)
+    if managed_foreign_state(namespace) != (False, False):
+        raise RuntimeError("Managed VPN routes remained after successful handover")
+    if managed_route_table(namespace, "-4", helper_smoke.ROUTE_TABLE) == []:
+        raise RuntimeError("Ozero tunnel routes were not activated after managed handover")
+    nm_down = helper_smoke.read_dns_calls(nmcli_calls)
+    if ["connection", "down", "uuid", MANAGED_UUID] not in nm_down:
+        raise RuntimeError("The installed helper did not disconnect the managed VPN fixture")
+
+
+def assert_managed_wireguard_restored(namespace, nmcli_calls):
+    nm_calls = helper_smoke.read_dns_calls(nmcli_calls)
+    if ["connection", "up", "uuid", MANAGED_UUID] not in nm_calls:
+        raise RuntimeError("The installed helper did not restore the managed VPN fixture")
+    restored = managed_route_table(namespace, "-4", helper_smoke.FOREIGN_ROUTE_TABLE)
+    if not any(route.get("dev") == MANAGED_INTERFACE for route in restored):
+        raise RuntimeError("The managed VPN WireGuard route was not restored")
+
+
+def assert_handover_tunnel_clean(namespace, tunnel_id, route_id, dns_state):
+    assert_managed_state_absent(tunnel_id, route_id)
+    assert_managed_interface_absent(namespace, "ozero-fptn")
+    if not managed_route_table(namespace, "-4", helper_smoke.FOREIGN_ROUTE_TABLE):
+        raise RuntimeError("The helper EOF cleanup removed the restored managed VPN fixture")
+    if dns_state.exists():
+        raise RuntimeError("Clean retry DNS state remained after route stop")
+
+
 class Replay:
     def __init__(self, launcher, output_dir):
         self.launcher = launcher.resolve(strict=True)
@@ -721,24 +830,12 @@ class Replay:
         active_ids = []
         overlay_root = self.stage_home_root / "managed-overlay"
         fixture_dir = self.stage_home_root / "managed-fixture"
-        overlay_upper = overlay_root / "upper"
         stderr_path = self.stage_home_root / "managed-helper-stderr.log"
         release = self.stage_home_root / "managed-release"
-        cleanup_errors = []
-        failure_before_cleanup = None
         try:
-            fixture_dir.mkdir(mode=0o755, parents=True, exist_ok=True)
-            os.chmod(fixture_dir, 0o755)
-            overlay_root.mkdir(mode=0o755, parents=True, exist_ok=True)
-            os.chmod(overlay_root, 0o755)
-            nmcli_calls, nmcli_shim = write_nmcli_shim(fixture_dir)
-            resolver_files = helper_smoke.write_resolvectl_shim(fixture_dir)
-            resolver_calls, _, _, _, fail_domain, dns_state, resolvectl_shim = resolver_files
-            overlay_upper.mkdir(mode=0o755)
-            run_privileged("chown", "-R", "0:0", overlay_root)
-            run_privileged("install", "-o", "root", "-g", "root", "-m", "0755", nmcli_shim, overlay_upper / "nmcli")
-            run_privileged("chown", "root:root", overlay_root, overlay_upper)
-            run_privileged("chmod", "0755", overlay_root, overlay_upper)
+            nmcli_calls, resolver_calls, fail_domain, dns_state, resolvectl_shim = prepare_managed_overlay(
+                fixture_dir, overlay_root,
+            )
             namespace = create_namespace()
             setup_loopback_namespace(namespace)
             broker = start_managed_broker(namespace, self.uid, resolvectl_shim, overlay_root, stderr_path)
@@ -751,85 +848,35 @@ class Replay:
             if tunnel.get("ok") is not True:
                 raise RuntimeError("Installed helper could not create the handover target TUN")
             active_ids.append(tunnel_id)
-            managed_ip(namespace, "link", "set", "dev", "ozero-fptn", "mtu", "1500", "up")
-            managed_ip(namespace, "tuntap", "add", "dev", MANAGED_INTERFACE, "mode", "tun")
-            managed_ip(namespace, "link", "set", "dev", MANAGED_INTERFACE, "up")
-            managed_ip(namespace, "-4", "rule", "add", "priority", POLICY_PRIORITY, "table", POLICY_TABLE)
-            managed_ip(
-                namespace, "-4", "route", "add", POLICY_PREFIX, "dev", MANAGED_INTERFACE,
-                "table", POLICY_TABLE,
-            )
+            install_generic_handover_routes(namespace)
             # A generic VPN row cannot establish ownership of this persistent TUN.
             generic_vpn = fixture_dir / "generic-vpn"
             generic_vpn.touch()
             generic_id = str(uuid.uuid4())
             generic = broker.request("start", generic_id, managed_route_plan(consent=True, namespace=namespace))
             assert_handover_declined(generic)
-            assert_managed_state_absent(generic_id)
-            if managed_foreign_state(namespace) != (True, True) or dns_state.exists():
-                raise RuntimeError("Unverified generic VPN was changed during handover")
-            generic_calls = helper_smoke.read_dns_calls(nmcli_calls)
-            address_query = [
-                "--escape", "no", "--get-values", "IP4.ADDRESS,IP6.ADDRESS",
-                "connection", "show", "--active", "uuid", MANAGED_UUID,
-            ]
-            if address_query not in generic_calls:
-                raise RuntimeError("Unverified generic VPN identity was not inspected")
-            if ["connection", "down", "uuid", MANAGED_UUID] in generic_calls:
-                raise RuntimeError("Unverified generic VPN was disconnected")
+            assert_generic_handover_unchanged(namespace, generic_id, dns_state, nmcli_calls)
             generic_vpn.unlink()
             managed_ip(namespace, "link", "del", "dev", MANAGED_INTERFACE)
             managed_ip(namespace, "link", "add", "dev", MANAGED_INTERFACE, "type", "wireguard")
-            managed_ip(namespace, "link", "set", "dev", MANAGED_INTERFACE, "up")
-            managed_ip(
-                namespace, "-4", "route", "add", POLICY_PREFIX, "dev", MANAGED_INTERFACE,
-                "table", POLICY_TABLE,
-            )
-            if managed_foreign_state(namespace) != (True, True):
-                raise RuntimeError("The managed VPN fixture was not fully installed")
+            activate_managed_wireguard_fixture(namespace)
 
             route_id = str(uuid.uuid4())
             declined = broker.request("start", route_id, managed_route_plan(consent=False, namespace=namespace))
             assert_handover_declined(declined)
-            if managed_foreign_state(namespace) != (True, True):
-                raise RuntimeError("Declined managed VPN handover changed its interface, route, or policy rule")
-            assert_managed_network_state(namespace, clean=True)
-            assert_managed_state_absent(route_id)
-            if dns_state.exists():
-                raise RuntimeError("Declined managed VPN handover changed DNS state")
-            nm_calls = helper_smoke.read_dns_calls(nmcli_calls)
-            if ["connection", "down", "uuid", MANAGED_UUID] in nm_calls:
-                raise RuntimeError("Declined managed VPN handover disconnected the active connection")
+            assert_declined_handover_unchanged(namespace, route_id, dns_state, nmcli_calls)
 
             fail_domain.touch()
             failed = broker.request("start", route_id, managed_route_plan(consent=True, namespace=namespace))
             assert_dns_handover_failure(failed)
-            assert_managed_network_state(namespace, clean=True)
-            assert_managed_state_absent(route_id)
-            if managed_foreign_state(namespace) != (True, True):
-                raise RuntimeError("DNS failure did not restore the managed VPN interface, route, and rule")
-            if dns_state.exists():
-                raise RuntimeError("DNS failure left the Ozero resolver state applied")
-            failed_calls = helper_smoke.read_dns_calls(nmcli_calls)
-            if ["connection", "down", "uuid", MANAGED_UUID] not in failed_calls:
-                raise RuntimeError("DNS failure was injected before managed handover")
-            if ["connection", "up", "uuid", MANAGED_UUID] not in failed_calls:
-                raise RuntimeError("DNS failure did not restore the managed VPN connection")
-            assert_dns_rollback_calls(helper_smoke.read_dns_calls(resolver_calls))
+            assert_failed_handover_rolled_back(namespace, route_id, dns_state, nmcli_calls, resolver_calls)
 
             fail_domain.unlink()
             started = broker.request("start", route_id, managed_route_plan(consent=True, namespace=namespace))
             if started.get("ok") is not True:
                 raise RuntimeError("Clean retry did not connect after managed handover DNS rollback")
             active_ids.append(route_id)
-            assert_managed_network_state(namespace, clean=False)
-            if managed_foreign_state(namespace) != (False, False):
-                raise RuntimeError("Managed VPN routes remained after successful handover")
-            if managed_route_table(namespace, "-4", helper_smoke.ROUTE_TABLE) == []:
-                raise RuntimeError("Ozero tunnel routes were not activated after managed handover")
-            nm_down = helper_smoke.read_dns_calls(nmcli_calls)
-            if ["connection", "down", "uuid", MANAGED_UUID] not in nm_down:
-                raise RuntimeError("The installed helper did not disconnect the managed VPN fixture")
+            assert_handover_connected(namespace, nmcli_calls)
 
             stopped = broker.request("stop", route_id, None)
             if stopped.get("ok") is not True:
@@ -838,12 +885,7 @@ class Replay:
             assert_managed_network_state(namespace, clean=True)
             if managed_foreign_state(namespace) != (True, True):
                 raise RuntimeError("The managed VPN fixture was not restored after Ozero stopped")
-            nm_calls = helper_smoke.read_dns_calls(nmcli_calls)
-            if ["connection", "up", "uuid", MANAGED_UUID] not in nm_calls:
-                raise RuntimeError("The installed helper did not restore the managed VPN fixture")
-            restored = managed_route_table(namespace, "-4", helper_smoke.FOREIGN_ROUTE_TABLE)
-            if not any(route.get("dev") == MANAGED_INTERFACE for route in restored):
-                raise RuntimeError("The managed VPN WireGuard route was not restored")
+            assert_managed_wireguard_restored(namespace, nmcli_calls)
 
             stopped_tunnel = broker.request("stop", tunnel_id, None)
             if stopped_tunnel.get("ok") is not True:
@@ -852,51 +894,53 @@ class Replay:
             release.touch()
             helper_smoke.close_broker(broker, release)
             broker = None
-            assert_managed_state_absent(tunnel_id, route_id)
-            assert_managed_interface_absent(namespace, "ozero-fptn")
-            if not managed_route_table(namespace, "-4", helper_smoke.FOREIGN_ROUTE_TABLE):
-                raise RuntimeError("The helper EOF cleanup removed the restored managed VPN fixture")
-            if dns_state.exists():
-                raise RuntimeError("Clean retry DNS state remained after route stop")
+            assert_handover_tunnel_clean(namespace, tunnel_id, route_id, dns_state)
             return (
                 "installed helper refused without consent, rolled back failed DNS handover, "
                 "retried cleanly, and restored NetworkManager"
             )
         finally:
-            failure_before_cleanup = sys.exc_info()[1]
-            if broker is not None:
-                for lease_id in reversed(active_ids):
-                    try:
-                        broker.request("stop", lease_id, None, timeout=15)
-                    except Exception as failure:
-                        cleanup_errors.append("lease stop: " + type(failure).__name__)
+            self._cleanup_managed_handover(
+                log, broker, active_ids, release, namespace, overlay_root, stderr_path, sys.exc_info()[1],
+            )
+
+    def _cleanup_managed_handover(
+        self, log, broker, active_ids, release, namespace, overlay_root, stderr_path, failure_before_cleanup,
+    ):
+        cleanup_errors = []
+        if broker is not None:
+            for lease_id in reversed(active_ids):
                 try:
-                    release.touch()
-                    helper_smoke.close_broker(broker, release)
+                    broker.request("stop", lease_id, None, timeout=15)
                 except Exception as failure:
-                    cleanup_errors.append("broker stop: " + type(failure).__name__)
-                    kill_process_group(broker.process)
-            if namespace is not None:
-                try:
-                    cleanup_namespace(namespace)
-                except Exception as failure:
-                    cleanup_errors.append("namespace cleanup: " + type(failure).__name__)
-            remove_status, _, remove_timeout = run_capture(sudo("rm", "-rf", overlay_root), timeout=15)
-            if remove_timeout or remove_status != 0:
-                cleanup_errors.append("overlay cleanup failed")
-            if stderr_path.is_file():
-                with log.open("a", encoding="utf-8") as stream:
-                    stream.write("\nBROKER_STDERR_BEGIN\n")
-                    stream.write(self.safe(stderr_path.read_text(encoding="utf-8", errors="replace")))
-                    stream.write("\nBROKER_STDERR_END\n")
-            if cleanup_errors:
-                with log.open("a", encoding="utf-8") as stream:
-                    stream.write("\nCLEANUP_ERRORS=" + ", ".join(cleanup_errors) + "\n")
-                original = (
-                    " after " + type(failure_before_cleanup).__name__ + ": " + str(failure_before_cleanup)
-                    if failure_before_cleanup is not None else ""
-                )
-                raise RuntimeError("Managed handover cleanup was incomplete" + original)
+                    cleanup_errors.append("lease stop: " + type(failure).__name__)
+            try:
+                release.touch()
+                helper_smoke.close_broker(broker, release)
+            except Exception as failure:
+                cleanup_errors.append("broker stop: " + type(failure).__name__)
+                kill_process_group(broker.process)
+        if namespace is not None:
+            try:
+                cleanup_namespace(namespace)
+            except Exception as failure:
+                cleanup_errors.append("namespace cleanup: " + type(failure).__name__)
+        remove_status, _, remove_timeout = run_capture(sudo("rm", "-rf", overlay_root), timeout=15)
+        if remove_timeout or remove_status != 0:
+            cleanup_errors.append("overlay cleanup failed")
+        if stderr_path.is_file():
+            with log.open("a", encoding="utf-8") as stream:
+                stream.write("\nBROKER_STDERR_BEGIN\n")
+                stream.write(self.safe(stderr_path.read_text(encoding="utf-8", errors="replace")))
+                stream.write("\nBROKER_STDERR_END\n")
+        if cleanup_errors:
+            with log.open("a", encoding="utf-8") as stream:
+                stream.write("\nCLEANUP_ERRORS=" + ", ".join(cleanup_errors) + "\n")
+            original = (
+                " after " + type(failure_before_cleanup).__name__ + ": " + str(failure_before_cleanup)
+                if failure_before_cleanup is not None else ""
+            )
+            raise RuntimeError("Managed handover cleanup was incomplete" + original)
 
     def launcher_stage(self, log, *, policy_fixture=None):
         namespace = None

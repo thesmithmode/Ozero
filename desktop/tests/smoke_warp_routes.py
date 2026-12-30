@@ -100,9 +100,7 @@ def connect_marked(mark, destination):
         raise
 
 
-def inside_namespace():
-    if os.geteuid() != 0:
-        raise RuntimeError("This route smoke must run as root in its temporary namespace")
+def configure_tun_routes():
     run(["link", "set", "lo", "up"])
     run(["tuntap", "add", "dev", WARP_INTERFACE, "mode", "tun"])
     disable_interface_ipv6(WARP_INTERFACE)
@@ -114,6 +112,62 @@ def inside_namespace():
     run(["address", "add", "198.19.0.1/32", "dev", POLICY_INTERFACE])
     run(["route", "add", "default", "dev", POLICY_INTERFACE, "table", str(helper.ROUTE_TABLE)])
     run(["rule", "add", "fwmark", "77/0xffffffff", "lookup", str(helper.ROUTE_TABLE), "priority", str(helper.TUNNEL_PRIORITY)])
+
+
+def assert_marked_route(mark, destination, expected_tun, other_tun, failures):
+    connection, result = connect_marked(mark, destination)
+    try:
+        if result not in (0, errno.EINPROGRESS):
+            raise RuntimeError(failures[0])
+        if not receive_ipv4_packet(expected_tun, destination):
+            raise RuntimeError(failures[1])
+        if receive_ipv4_packet(other_tun, destination, timeout=0.1):
+            raise RuntimeError(failures[2])
+    finally:
+        connection.close()
+
+
+def assert_warp_relay_traffic(warp_tun, policy_tun):
+    assert_marked_route(helper.TGWSS_FWMARK, "8.8.8.8", warp_tun, policy_tun, (
+        "A mark-439 connection failed before reaching WARP TUN",
+        "A mark-439 packet did not use the WARP TUN",
+        "A mark-439 packet leaked into the policy TUN",
+    ))
+    assert_marked_route(helper.TGWSS_FWMARK, "1.1.1.1", warp_tun, policy_tun, (
+        "The pinned DNS mark-439 connection failed",
+        "The pinned DNS packet did not use the WARP TUN",
+        "The pinned DNS packet leaked into the policy TUN",
+    ))
+    assert_marked_route(helper.WARP_RELAY_FWMARK, "9.9.9.9", warp_tun, policy_tun, (
+        "The second WARP destination did not enter the tunnel",
+        "The second WARP destination missed the tunnel",
+        "The second WARP destination leaked into policy TUN",
+    ))
+    assert_marked_route(77, "1.1.1.1", policy_tun, warp_tun, (
+        "The control flow did not enter the policy TUN",
+        "The control flow did not use the policy TUN",
+        "The control flow leaked into the WARP target TUN",
+    ))
+
+
+def assert_warp_relay_shutdown(state, lease_id):
+    helper.rollback_tgwss_underlay_routes(state)
+    if helper.query_ip_json(
+        ["-4", "route", "show", "table", str(helper.TGWSS_ROUTE_TABLE)],
+        allow_missing=True,
+    ):
+        raise RuntimeError("The WARP relay route table was not empty after lease shutdown")
+    if os.path.exists(helper.state_path(lease_id)):
+        raise RuntimeError("The WARP relay route lease state remained after shutdown")
+    rules = helper.query_ip_json(["-4", "rule", "show"])
+    if any(rule.get("fwmark") in {"0x1b7", "439"} or rule.get("priority") == helper.TGWSS_MARK_PRIORITY for rule in rules):
+        raise RuntimeError("The WARP relay mark rule remained after lease shutdown")
+
+
+def inside_namespace():
+    if os.geteuid() != 0:
+        raise RuntimeError("This route smoke must run as root in its temporary namespace")
+    configure_tun_routes()
     warp_tun = attach_tun(WARP_INTERFACE)
     policy_tun = attach_tun(POLICY_INTERFACE)
     parent_id = str(uuid.uuid4())
@@ -137,61 +191,8 @@ def inside_namespace():
                       "linkIndex": socket.if_nametoindex(WARP_INTERFACE)}
             with mock.patch.object(helper, "find_active_warp_egress_lease", return_value=parent):
                 state = helper.start_warp_relay_routes(lease_id, 1000, parent_id, WARP_INTERFACE)
-            warp_socket, warp_result = connect_marked(helper.TGWSS_FWMARK, "8.8.8.8")
-            try:
-                if warp_result not in (0, errno.EINPROGRESS):
-                    raise RuntimeError("A mark-439 connection failed before reaching WARP TUN")
-                if not receive_ipv4_packet(warp_tun, "8.8.8.8"):
-                    raise RuntimeError("A mark-439 packet did not use the WARP TUN")
-                if receive_ipv4_packet(policy_tun, "8.8.8.8", timeout=0.1):
-                    raise RuntimeError("A mark-439 packet leaked into the policy TUN")
-            finally:
-                warp_socket.close()
-
-            dns_socket, dns_result = connect_marked(helper.TGWSS_FWMARK, "1.1.1.1")
-            try:
-                if dns_result not in (0, errno.EINPROGRESS):
-                    raise RuntimeError("The pinned DNS mark-439 connection failed")
-                if not receive_ipv4_packet(warp_tun, "1.1.1.1"):
-                    raise RuntimeError("The pinned DNS packet did not use the WARP TUN")
-                if receive_ipv4_packet(policy_tun, "1.1.1.1", timeout=0.1):
-                    raise RuntimeError("The pinned DNS packet leaked into the policy TUN")
-            finally:
-                dns_socket.close()
-
-            other_socket, other_result = connect_marked(helper.WARP_RELAY_FWMARK, "9.9.9.9")
-            try:
-                if other_result not in (0, errno.EINPROGRESS):
-                    raise RuntimeError("The second WARP destination did not enter the tunnel")
-                if not receive_ipv4_packet(warp_tun, "9.9.9.9"):
-                    raise RuntimeError("The second WARP destination missed the tunnel")
-                if receive_ipv4_packet(policy_tun, "9.9.9.9", timeout=0.1):
-                    raise RuntimeError("The second WARP destination leaked into policy TUN")
-            finally:
-                other_socket.close()
-
-            policy_socket, policy_result = connect_marked(77, "1.1.1.1")
-            try:
-                if policy_result not in (0, errno.EINPROGRESS):
-                    raise RuntimeError("The control flow did not enter the policy TUN")
-                if not receive_ipv4_packet(policy_tun, "1.1.1.1"):
-                    raise RuntimeError("The control flow did not use the policy TUN")
-                if receive_ipv4_packet(warp_tun, "1.1.1.1", timeout=0.1):
-                    raise RuntimeError("The control flow leaked into the WARP target TUN")
-            finally:
-                policy_socket.close()
-
-            helper.rollback_tgwss_underlay_routes(state)
-            if helper.query_ip_json(
-                ["-4", "route", "show", "table", str(helper.TGWSS_ROUTE_TABLE)],
-                allow_missing=True,
-            ):
-                raise RuntimeError("The WARP relay route table was not empty after lease shutdown")
-            if os.path.exists(helper.state_path(lease_id)):
-                raise RuntimeError("The WARP relay route lease state remained after shutdown")
-            rules = helper.query_ip_json(["-4", "rule", "show"])
-            if any(rule.get("fwmark") in {"0x1b7", "439"} or rule.get("priority") == helper.TGWSS_MARK_PRIORITY for rule in rules):
-                raise RuntimeError("The WARP relay mark rule remained after lease shutdown")
+            assert_warp_relay_traffic(warp_tun, policy_tun)
+            assert_warp_relay_shutdown(state, lease_id)
     finally:
         helper.run_ip = original_run_ip
         helper.STATE_DIRECTORY = original_state_directory

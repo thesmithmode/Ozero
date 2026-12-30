@@ -256,6 +256,38 @@ def require_reaped(helper, identity):
     require(helper.proc_start_ticks(pid) != ticks, "The installed WARP helper left an unreaped child")
 
 
+def verify_wrong_peer_timeout(client, peer, helper, broker, private, public, wrong_public, calls, dns_state):
+    lease = str(uuid.uuid4())
+    started = time.monotonic()
+    pending = broker.send_request("start", lease, request(helper, private, wrong_public))
+    try:
+        deb.wait_for_file(dns_state, timeout=40)
+    except RuntimeError as failure:
+        response = broker.response_for(pending, timeout=15)
+        raise RuntimeError(f"WARP failed before DNS setup: {response.get('error_code')}") from failure
+    require(handshake(client, helper.AWG_PATH, CLIENT, wrong_public) == 0,
+            "Unexpected handshake with the wrong peer key")
+    wrong_child = warp_child_identity(helper, lease)
+    failed = broker.response_for(pending, timeout=75)
+    require_handshake_timeout(failed, time.monotonic() - started, helper.AWG_HANDSHAKE_TIMEOUT_SECONDS)
+    require_reaped(helper, wrong_child)
+    require(["default-route", CLIENT, "yes"] in deb.read_dns_calls(calls), "Timeout preceded DNS setup")
+    require(handshake(peer, helper.AWG_PATH, PEER, public) == 0, "Wrong peer key established a session")
+    return lease
+
+
+def verify_pending_stop(helper, broker, private, wrong_public, dns_state):
+    cancelled_lease = str(uuid.uuid4())
+    pending = broker.send_request("start", cancelled_lease, request(helper, private, wrong_public))
+    deb.wait_for_file(dns_state, timeout=40)
+    cancelled_child = warp_child_identity(helper, cancelled_lease)
+    stop = broker.send_request("stop", cancelled_lease, None)
+    require(broker.response_for(pending, timeout=15).get("ok") is False, "Cancelled WARP reported READY")
+    require(broker.response_for(stop, timeout=5).get("ok") is True, "Pending WARP stop failed")
+    require_reaped(helper, cancelled_child)
+    return cancelled_lease
+
+
 def exercise(uid, helper):
     client, peer = create_pair()
     baseline = deb.network_policy_state(client)
@@ -270,33 +302,15 @@ def exercise(uid, helper):
         with ExitStack() as session:
             broker = deb.start_broker(client, uid, shim)
             deb.register_broker_cleanup(session, broker, release)
-            lease = str(uuid.uuid4())
-            started = time.monotonic()
-            pending = broker.send_request("start", lease, request(helper, private, wrong_public))
-            try:
-                deb.wait_for_file(dns_state, timeout=40)
-            except RuntimeError as failure:
-                response = broker.response_for(pending, timeout=15)
-                raise RuntimeError(f"WARP failed before DNS setup: {response.get('error_code')}") from failure
-            require(handshake(client, helper.AWG_PATH, CLIENT, wrong_public) == 0,
-                    "Unexpected handshake with the wrong peer key")
-            wrong_child = warp_child_identity(helper, lease)
-            failed = broker.response_for(pending, timeout=75)
-            require_handshake_timeout(failed, time.monotonic() - started, helper.AWG_HANDSHAKE_TIMEOUT_SECONDS)
-            require_reaped(helper, wrong_child)
-            require(["default-route", CLIENT, "yes"] in deb.read_dns_calls(calls), "Timeout preceded DNS setup")
-            require(handshake(peer, helper.AWG_PATH, PEER, public) == 0, "Wrong peer key established a session")
+            lease = verify_wrong_peer_timeout(
+                client, peer, helper, broker, private, public, wrong_public, calls, dns_state,
+            )
             assert_clean(client, lease, helper, baseline, shim, dns_state)
             print("WARP wrong-key timeout and rollback passed", flush=True)
 
-            cancelled_lease = str(uuid.uuid4())
-            pending = broker.send_request("start", cancelled_lease, request(helper, private, wrong_public))
-            deb.wait_for_file(dns_state, timeout=40)
-            cancelled_child = warp_child_identity(helper, cancelled_lease)
-            stop = broker.send_request("stop", cancelled_lease, None)
-            require(broker.response_for(pending, timeout=15).get("ok") is False, "Cancelled WARP reported READY")
-            require(broker.response_for(stop, timeout=5).get("ok") is True, "Pending WARP stop failed")
-            require_reaped(helper, cancelled_child)
+            cancelled_lease = verify_pending_stop(
+                helper, broker, private, wrong_public, dns_state,
+            )
             assert_clean(client, cancelled_lease, helper, baseline, shim, dns_state)
 
             # Before any correct peer or application traffic exists, verify the full-tunnel
