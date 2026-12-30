@@ -8,16 +8,18 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-@Suppress("LargeClass")
-class EvolutionEngineTest {
+abstract class EvolutionEngineFixture {
 
-    private val seeds = listOf(
+    protected val seeds = listOf(
         "-K -An -s2 -d1",
         "-Ku -a1 -An",
         "-K -r1+s -An",
         "-K -s1 -q1",
     )
 
+}
+
+class EvolutionEngineTest : EvolutionEngineFixture() {
     @Test
     fun `evolve reaches 100% fitness in first generation when winner exists`() = runTest {
         val engine = AlwaysSucceedEngine()
@@ -400,6 +402,9 @@ class EvolutionEngineTest {
         assertTrue(fastFitness > slowFitness, "fast probe fitness=$fastFitness should exceed slow=$slowFitness")
     }
 
+}
+
+class EvolutionFitnessScoringTest : EvolutionEngineFixture() {
     @Test
     fun `computeProbeScore returns 1_0 for full success`() {
         val engine = EvolutionEngine(
@@ -545,6 +550,9 @@ class EvolutionEngineTest {
         assertEquals(0.0, engine.computeFitness(0.0, 0.0))
     }
 
+}
+
+class EvolutionPopulationTest : EvolutionEngineFixture() {
     @Test
     fun `initial population mixes seed memory random per v2 ratios`() = runTest {
         val abundantSeeds = List(100) { "-seed$it" }

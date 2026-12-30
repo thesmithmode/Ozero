@@ -35,10 +35,10 @@ import kotlin.test.assertIs
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-class ByeDpiEngineTest {
-    private lateinit var proxy: ByeDpiProxy
-    private lateinit var engine: ByeDpiEngine
-    private lateinit var proxyRunning: CountDownLatch
+abstract class ByeDpiEngineFixture {
+    protected lateinit var proxy: ByeDpiProxy
+    protected lateinit var engine: ByeDpiEngine
+    protected lateinit var proxyRunning: CountDownLatch
 
     @BeforeEach
     fun setUp() {
@@ -57,6 +57,9 @@ class ByeDpiEngineTest {
         unmockkObject(ByeDpiProxy.Companion)
     }
 
+}
+
+class ByeDpiEngineTest : ByeDpiEngineFixture() {
     @Test
     fun engineIdIsByeDpi() {
         assertEquals(EngineId.BYEDPI, engine.id)
@@ -162,6 +165,9 @@ class ByeDpiEngineTest {
         assertIs<StartResult.Failure>(result)
     }
 
+}
+
+class ByeDpiProbeTest : ByeDpiEngineFixture() {
     @Test
     fun startArgsIncludePortFlag() {
         val args = engine.buildArgs(EngineConfig.ByeDpi(socksPort = 1080))
@@ -224,6 +230,9 @@ class ByeDpiEngineTest {
         assertEquals("движок не запущен", result.reason)
     }
 
+}
+
+class ByeDpiHostArgumentsTest : ByeDpiEngineFixture() {
     @Test
     fun buildArgs_noUpstreamFlag_terminalProxy() {
         val args = engine.buildArgs(EngineConfig.ByeDpi(socksPort = 1080)).toList()
@@ -329,6 +338,9 @@ class ByeDpiEngineTest {
         }
     }
 
+}
+
+class ByeDpiLifecycleTest : ByeDpiEngineFixture() {
     @Test
     fun startRejectsOversizedArgsBeforeNativeLaunch() = runTest {
         val result = engine.start(

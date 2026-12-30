@@ -6,10 +6,10 @@ import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-class StrategyEvolverTest {
+abstract class StrategyEvolverFixture {
 
-    private lateinit var pool: GenePool
-    private lateinit var evolver: StrategyEvolver
+    protected lateinit var pool: GenePool
+    protected lateinit var evolver: StrategyEvolver
 
     @BeforeEach
     fun setUp() {
@@ -17,6 +17,9 @@ class StrategyEvolverTest {
         evolver = StrategyEvolver(pool)
     }
 
+}
+
+class StrategyEvolverTest : StrategyEvolverFixture() {
     @Test
     fun `crossover produces chromosome from both parents`() {
         val p1 = parseChromosome("-a -b -c")
@@ -181,6 +184,9 @@ class StrategyEvolverTest {
         assertTrue(hasInterleaved, "crossover should use uniform or two-point operator at least once in 100 runs")
     }
 
+}
+
+class StrategyMutationTest : StrategyEvolverFixture() {
     @Test
     fun `swap returns same length chromosome`() {
         val chromosome = parseChromosome("-a -b -c -d")
@@ -317,6 +323,9 @@ class StrategyEvolverTest {
         assertTrue(results.all { it.isNotEmpty() })
     }
 
+}
+
+class StrategySelectionTest : StrategyEvolverFixture() {
     @Test
     fun `select returns top-k by fitness descending`() {
         val scored = listOf(
@@ -407,6 +416,9 @@ class StrategyEvolverTest {
         assertTrue(picked.first().isNotEmpty())
     }
 
+}
+
+class StrategyGeneOperationsTest : StrategyEvolverFixture() {
     @Test
     fun `insert adds one gene to chromosome`() {
         val chromosome = parseChromosome("-a -b -c")

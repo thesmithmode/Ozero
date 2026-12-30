@@ -9,27 +9,42 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class GeneMemoryTest {
+private const val SEED_DEFAULT = 42L
+private const val SAMPLE_COUNT = 200
+private const val REPEAT_TIMES_HIGH = 10
+private const val REPEAT_TIMES_CONCENTRATION = 100
+private const val MEAN_TOLERANCE = 0.1
+private const val CONCENTRATION_MEAN_FLOOR = 0.9
+private const val CONCENTRATION_VARIANCE_CEILING = 0.01
+private const val CONCURRENT_THREADS = 8
+private const val CONCURRENT_RECORDS = 200
+private const val RICH_BELOW_THRESHOLD = 30
+private const val RICH_ABOVE_THRESHOLD = 60
+
+abstract class GeneMemoryFixture {
 
     @TempDir
     lateinit var tempDir: File
 
-    private fun memory() = GeneMemory(File(tempDir, "test_memory.json"))
+    protected fun memory() = GeneMemory(File(tempDir, "test_memory.json"))
 
-    private fun meanSamples(mem: GeneMemory, token: String, seed: Long, samples: Int = SAMPLE_COUNT): Double {
+    protected fun meanSamples(mem: GeneMemory, token: String, seed: Long, samples: Int = SAMPLE_COUNT): Double {
         val random = Random(seed)
         var sum = 0.0
         repeat(samples) { sum += mem.sampleScore(token, random) }
         return sum / samples
     }
 
-    private fun varianceSamples(mem: GeneMemory, token: String, seed: Long, samples: Int = SAMPLE_COUNT): Double {
+    protected fun varianceSamples(mem: GeneMemory, token: String, seed: Long, samples: Int = SAMPLE_COUNT): Double {
         val random = Random(seed)
         val values = DoubleArray(samples) { mem.sampleScore(token, random) }
         val mean = values.average()
         return values.sumOf { (it - mean) * (it - mean) } / samples
     }
 
+}
+
+class GeneMemoryTest : GeneMemoryFixture() {
     @Test
     fun `sampleScore returns values in unit interval for unknown token`() {
         val mem = memory()
@@ -76,26 +91,6 @@ class GeneMemoryTest {
     }
 
     @Test
-    fun `save and load round-trips scores`() {
-        val file = File(tempDir, "mem.json")
-        val mem1 = GeneMemory(file)
-        repeat(REPEAT_TIMES_HIGH) { mem1.record(listOf("-x"), fitness = 0.8) }
-        mem1.save()
-
-        val mem2 = GeneMemory(file)
-        mem2.load()
-        val mean = meanSamples(mem2, "-x", SEED_DEFAULT)
-        assertTrue(mean > 0.5, "loaded high-fitness token must still sample high: $mean")
-    }
-
-    @Test
-    fun `load on missing file does not throw`() {
-        val mem = GeneMemory(File(tempDir, "nonexistent.json"))
-        mem.load()
-        assertFalse(mem.hasData())
-    }
-
-    @Test
     fun `hasData false before any record`() {
         val mem = memory()
         assertFalse(mem.hasData())
@@ -119,14 +114,6 @@ class GeneMemoryTest {
     }
 
     @Test
-    fun `save skips tokens with negligible trials`() {
-        val file = File(tempDir, "skip.json")
-        val mem = GeneMemory(file)
-        mem.save()
-        assertFalse(file.exists() && file.readText().contains("\"wins\""))
-    }
-
-    @Test
     fun `record with empty token list leaves memory empty`() {
         val mem = memory()
 
@@ -134,6 +121,79 @@ class GeneMemoryTest {
 
         assertFalse(mem.hasData())
         assertNull(mem.rawJson())
+    }
+
+    @Test
+    fun `under-tried tokens have higher sampling variance than popular tokens`() {
+        val mem = memory()
+        repeat(REPEAT_TIMES_HIGH) { mem.record(listOf("-popular"), fitness = 0.5) }
+        mem.record(listOf("-rare"), fitness = 0.5)
+        val popularVariance = varianceSamples(mem, "-popular", SEED_DEFAULT)
+        val rareVariance = varianceSamples(mem, "-rare", SEED_DEFAULT)
+        assertTrue(
+            rareVariance > popularVariance,
+            "rare token must have wider posterior: rare=$rareVariance popular=$popularVariance",
+        )
+    }
+
+    @Test
+    fun `all samples are finite for equal fitness tokens`() {
+        val mem = memory()
+        listOf("-a", "-b", "-c").forEach { mem.record(listOf(it), fitness = 0.7) }
+        val random = Random(SEED_DEFAULT)
+        listOf("-a", "-b", "-c").forEach { token ->
+            repeat(SAMPLE_COUNT) {
+                val s = mem.sampleScore(token, random)
+                assertTrue(s.isFinite(), "Thompson sample for $token must be finite, got $s")
+            }
+        }
+    }
+
+    @Test
+    fun `concurrent record does not corrupt sampling`() {
+        val mem = memory()
+        val threads = (1..CONCURRENT_THREADS).map { idx ->
+            Thread {
+                repeat(CONCURRENT_RECORDS) { mem.record(listOf("-t$idx"), fitness = 1.0) }
+            }.also { it.start() }
+        }
+        threads.forEach { it.join() }
+        val random = Random(SEED_DEFAULT)
+        (1..CONCURRENT_THREADS).forEach { idx ->
+            val s = mem.sampleScore("-t$idx", random)
+            assertTrue(s.isFinite() && s > 0.0, "sample for -t$idx must be finite positive after concurrent record: $s")
+        }
+    }
+
+}
+
+class GeneMemoryPersistenceTest : GeneMemoryFixture() {
+    @Test
+    fun `save and load round-trips scores`() {
+        val file = File(tempDir, "mem.json")
+        val mem1 = GeneMemory(file)
+        repeat(REPEAT_TIMES_HIGH) { mem1.record(listOf("-x"), fitness = 0.8) }
+        mem1.save()
+
+        val mem2 = GeneMemory(file)
+        mem2.load()
+        val mean = meanSamples(mem2, "-x", SEED_DEFAULT)
+        assertTrue(mean > 0.5, "loaded high-fitness token must still sample high: $mean")
+    }
+
+    @Test
+    fun `load on missing file does not throw`() {
+        val mem = GeneMemory(File(tempDir, "nonexistent.json"))
+        mem.load()
+        assertFalse(mem.hasData())
+    }
+
+    @Test
+    fun `save skips tokens with negligible trials`() {
+        val file = File(tempDir, "skip.json")
+        val mem = GeneMemory(file)
+        mem.save()
+        assertFalse(file.exists() && file.readText().contains("\"wins\""))
     }
 
     @Test
@@ -182,48 +242,6 @@ class GeneMemoryTest {
 
         assertTrue(mem.hasData())
         assertTrue(meanSamples(mem, "-old", SEED_DEFAULT) > 0.5)
-    }
-
-    @Test
-    fun `under-tried tokens have higher sampling variance than popular tokens`() {
-        val mem = memory()
-        repeat(REPEAT_TIMES_HIGH) { mem.record(listOf("-popular"), fitness = 0.5) }
-        mem.record(listOf("-rare"), fitness = 0.5)
-        val popularVariance = varianceSamples(mem, "-popular", SEED_DEFAULT)
-        val rareVariance = varianceSamples(mem, "-rare", SEED_DEFAULT)
-        assertTrue(
-            rareVariance > popularVariance,
-            "rare token must have wider posterior: rare=$rareVariance popular=$popularVariance",
-        )
-    }
-
-    @Test
-    fun `all samples are finite for equal fitness tokens`() {
-        val mem = memory()
-        listOf("-a", "-b", "-c").forEach { mem.record(listOf(it), fitness = 0.7) }
-        val random = Random(SEED_DEFAULT)
-        listOf("-a", "-b", "-c").forEach { token ->
-            repeat(SAMPLE_COUNT) {
-                val s = mem.sampleScore(token, random)
-                assertTrue(s.isFinite(), "Thompson sample for $token must be finite, got $s")
-            }
-        }
-    }
-
-    @Test
-    fun `concurrent record does not corrupt sampling`() {
-        val mem = memory()
-        val threads = (1..CONCURRENT_THREADS).map { idx ->
-            Thread {
-                repeat(CONCURRENT_RECORDS) { mem.record(listOf("-t$idx"), fitness = 1.0) }
-            }.also { it.start() }
-        }
-        threads.forEach { it.join() }
-        val random = Random(SEED_DEFAULT)
-        (1..CONCURRENT_THREADS).forEach { idx ->
-            val s = mem.sampleScore("-t$idx", random)
-            assertTrue(s.isFinite() && s > 0.0, "sample for -t$idx must be finite positive after concurrent record: $s")
-        }
     }
 
     @Test
@@ -278,6 +296,9 @@ class GeneMemoryTest {
         assertFalse(mem.hasData())
     }
 
+}
+
+class GeneMemoryPosteriorTest : GeneMemoryFixture() {
     @Test
     fun `sampleScore supports fractional fitness posterior`() {
         val mem = memory()
@@ -310,6 +331,9 @@ class GeneMemoryTest {
         )
     }
 
+}
+
+class GeneMemoryThresholdTest : GeneMemoryFixture() {
     @Test
     fun `isRich false when total trials below threshold`() {
         val mem = memory()
@@ -336,17 +360,4 @@ class GeneMemoryTest {
         assertFalse(source.contains("SCORE_UNEXPLORED"), "UCB unexplored-score constant must be removed")
     }
 
-    private companion object {
-        const val SEED_DEFAULT = 42L
-        const val SAMPLE_COUNT = 200
-        const val REPEAT_TIMES_HIGH = 10
-        const val REPEAT_TIMES_CONCENTRATION = 100
-        const val MEAN_TOLERANCE = 0.1
-        const val CONCENTRATION_MEAN_FLOOR = 0.9
-        const val CONCENTRATION_VARIANCE_CEILING = 0.01
-        const val CONCURRENT_THREADS = 8
-        const val CONCURRENT_RECORDS = 200
-        const val RICH_BELOW_THRESHOLD = 30
-        const val RICH_ABOVE_THRESHOLD = 60
-    }
 }
