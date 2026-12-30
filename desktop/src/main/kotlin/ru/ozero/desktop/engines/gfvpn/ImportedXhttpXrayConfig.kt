@@ -67,8 +67,9 @@ internal object ImportedXhttpXrayConfig {
         require(validKey) { "Invalid REALITY public key" }
         val shortId = bean.realityShortId
         require(
-            shortId.length <= 16 && shortId.length % 2 == 0
-                && shortId.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' },
+            shortId.length <= 16 &&
+                shortId.length % 2 == 0 &&
+                shortId.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' },
         ) {
             "Invalid REALITY short ID"
         }
@@ -76,14 +77,19 @@ internal object ImportedXhttpXrayConfig {
 
     private fun validateTlsSettings(bean: VLESSBean) {
         require(
-            !bean.allowInsecure && bean.certificates.isEmpty()
-                && bean.pinnedPeerCertificateChainSha256.isEmpty() && bean.pinnedPeerCertificatePublicKeySha256.isEmpty()
-                && bean.pinnedPeerCertificateSha256.isEmpty() && !bean.echEnabled && bean.echConfig.isEmpty()
-                && bean.mtlsCertificate.isEmpty() && bean.mtlsCertificatePrivateKey.isEmpty(),
+            !bean.allowInsecure &&
+                bean.certificates.isEmpty() &&
+                bean.pinnedPeerCertificateChainSha256.isEmpty() &&
+                bean.pinnedPeerCertificatePublicKeySha256.isEmpty() &&
+                bean.pinnedPeerCertificateSha256.isEmpty() &&
+                !bean.echEnabled &&
+                bean.echConfig.isEmpty() &&
+                bean.mtlsCertificate.isEmpty() &&
+                bean.mtlsCertificatePrivateKey.isEmpty(),
         ) { "Unsupported TLS settings" }
         require(
-            !bean.realityDisableX25519Mlkem768
-                && (bean.security == "reality" || (bean.realityPublicKey.isEmpty() && bean.realityShortId.isEmpty())),
+            !bean.realityDisableX25519Mlkem768 &&
+                (bean.security == "reality" || (bean.realityPublicKey.isEmpty() && bean.realityShortId.isEmpty())),
         ) {
             "Unsupported REALITY settings"
         }
@@ -91,9 +97,13 @@ internal object ImportedXhttpXrayConfig {
 
     private fun validateOutboundSettings(bean: VLESSBean) {
         require(
-            !bean.mux && !bean.singMux && bean.packetEncoding in setOf("", "none")
-                && !bean.wsUseBrowserForwarder && !bean.shUseBrowserForwarder && bean.maxEarlyData == 0
-                && bean.earlyDataHeaderName.isEmpty(),
+            !bean.mux &&
+                !bean.singMux &&
+                bean.packetEncoding in setOf("", "none") &&
+                !bean.wsUseBrowserForwarder &&
+                !bean.shUseBrowserForwarder &&
+                bean.maxEarlyData == 0 &&
+                bean.earlyDataHeaderName.isEmpty(),
         ) { "Unsupported outbound settings" }
     }
 }

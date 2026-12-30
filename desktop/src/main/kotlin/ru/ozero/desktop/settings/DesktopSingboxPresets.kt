@@ -80,12 +80,11 @@ internal object DesktopSingboxPresets {
             val preset = identities.singleOrNull { it.key == group.builtinPresetKey }
             if (preset == null || preset.previousUrls.none { it.trim() == group.url.trim() }) {
                 group
-            } else if (subscriptions.count { it.builtinPresetKey == preset.key } != 1
-                || subscriptions.any { other ->
-                    other !== group && (
-                        other.url.trim() == preset.url.trim()
-                            || preset.previousUrls.any { it.trim() == other.url.trim() }
-                    )
+            } else if (subscriptions.count { it.builtinPresetKey == preset.key } != 1 ||
+                subscriptions.any { other ->
+                    val matchingUrl = other.url.trim() == preset.url.trim() ||
+                        preset.previousUrls.any { it.trim() == other.url.trim() }
+                    other !== group && matchingUrl
                 }
             ) {
                 group
@@ -114,8 +113,9 @@ internal object DesktopSingboxPresets {
         ).toSet()
         val occupiedUrls = subscriptions.mapTo(mutableSetOf()) { it.url.trim() }
         return presets.distinctBy { it.url.trim() }.filter {
-            it.url.trim() in urls && it.previousUrls.none { old -> old.trim() in occupiedUrls }
-                && (!automatic || BuiltinSubscriptionIdentity.find(it.url, identities)?.key !in migratedKeys)
+            it.url.trim() in urls &&
+                it.previousUrls.none { old -> old.trim() in occupiedUrls } &&
+                (!automatic || BuiltinSubscriptionIdentity.find(it.url, identities)?.key !in migratedKeys)
         }
     }
 
