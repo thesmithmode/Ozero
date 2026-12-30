@@ -156,12 +156,12 @@ class DesktopSettingsWriteRecoveryTest {
                 }
             }
         }
-        fun open() = onNodeWithContentDescription("Редактировать конфиг")
+        fun openProfileEditor() = onNodeWithContentDescription("Редактировать конфиг")
             .performScrollTo().assertIsDisplayed().performClick()
         fun replace(tag: String, value: String) {
             onNodeWithTag("warp_edit_$tag").performScrollTo().performTextReplacement(value)
         }
-        open()
+        openProfileEditor()
         replace("name", "Дорожный профиль")
         replace("mtu", "oops")
         replace("dns", "192.0.2.1, 192.0.2.2")
@@ -178,7 +178,7 @@ class DesktopSettingsWriteRecoveryTest {
         assertEquals(1360, saved.profile.config.mtu)
         assertEquals(41, saved.profile.config.keepaliveSeconds)
         assertEquals(listOf("192.0.2.1", "192.0.2.2"), saved.profile.config.dnsServers)
-        open()
+        openProfileEditor()
         onNode(hasTestTag("warp_edit_mtu") and hasText("1360")).performScrollTo().assertIsDisplayed()
         onNode(hasTestTag("warp_edit_keepalive") and hasText("41")).performScrollTo().assertIsDisplayed()
     }

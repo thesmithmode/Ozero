@@ -1421,8 +1421,8 @@ class LinuxHelperSessionBrokerTest {
             processedRequests.release()
             requestSeen.countDown()
             val request = JSONObject(line)
-            responseOverride?.let { override ->
-                send(override(request))
+            responseOverride?.let { responseFactory ->
+                send(responseFactory(request))
                 return
             }
             if (request.optString("operation") == "start" && startError != null) {

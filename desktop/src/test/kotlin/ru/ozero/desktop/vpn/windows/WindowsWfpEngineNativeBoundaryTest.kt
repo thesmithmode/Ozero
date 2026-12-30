@@ -323,12 +323,12 @@ class WindowsWfpEngineNativeBoundaryTest {
     @ParameterizedTest(name = "dynamic={0}, scoped provider={1}, failure={2}")
     @MethodSource("transactionCases")
     fun `filter batch publication and teardown isolate failed native transactions`(
-        dynamic: Boolean,
+        dynamicSession: Boolean,
         scoped: Boolean,
         failure: String,
     ) {
         val api = FakeApi()
-        val engine = WindowsEgressGuard.WfpEngine(dynamicSession = dynamic, api = api)
+        val engine = WindowsEgressGuard.WfpEngine(dynamicSession = dynamicSession, api = api)
         val spec = filterSpec()
         val layer = WindowsEgressGuard.Guid.from(markerFilterKey)
         val owner = WindowsEgressGuard.TestFlowFilterLease(engine, spec.key.toString())
@@ -355,7 +355,7 @@ class WindowsWfpEngineNativeBoundaryTest {
             assertEquals(scoped, filter.providerKey == null)
             assertEquals(scoped, filter.subLayerKey.toString() == layer.toString())
             assertEquals("FwpmTransactionCommit0", api.calls.last())
-            assertEquals(dynamic, api.dynamicSession)
+            assertEquals(dynamicSession, api.dynamicSession)
         } finally {
             owner.close()
         }
@@ -430,10 +430,10 @@ class WindowsWfpEngineNativeBoundaryTest {
         }
 
         @JvmStatic
-        fun transactionCases() = listOf(false, true).flatMap { dynamic ->
+        fun transactionCases() = listOf(false, true).flatMap { dynamicSession ->
             listOf(false, true).flatMap { scoped ->
                 listOf("none", "FwpmTransactionBegin0", "FwpmFilterAdd0", "FwpmTransactionCommit0").map {
-                    Arguments.of(dynamic, scoped, it)
+                    Arguments.of(dynamicSession, scoped, it)
                 }
             }
         }
