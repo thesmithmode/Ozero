@@ -11,6 +11,7 @@ import android.os.Looper;
 import android.os.Message;
 import android.os.Messenger;
 import android.os.ParcelFileDescriptor;
+import java.io.IOException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -26,6 +27,7 @@ import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -135,6 +137,29 @@ public class GfVpnRuntimeEvidenceTest {
             assertEquals(1, aborts);
             assertEquals(1, unbinds);
         }
+    }
+
+    @Test public void descriptorDuplicationFailureKeepsSessionUsable() throws Exception {
+        ready();
+        int previousSequence = sequence;
+        IOException expected = new IOException("descriptor duplication failed");
+        try (ParcelFileDescriptor original = ParcelFileDescriptor.open(folder.newFile(), ParcelFileDescriptor.MODE_READ_WRITE);
+             ParcelFileDescriptor descriptor = new ParcelFileDescriptor(original) {
+                 @Override public ParcelFileDescriptor dup() throws IOException { throw expected; }
+             }) {
+            CompletableFuture<Void> attach = runtime.attachTun(descriptor);
+            ExecutionException failure = assertThrows(ExecutionException.class, () -> attach.get(1, TimeUnit.SECONDS));
+            assertSame(expected, failure.getCause());
+        }
+        idle();
+        assertEquals(previousSequence, sequence);
+        assertEquals(0, aborts);
+        assertEquals(0, unbinds);
+
+        CompletableFuture<Void> refresh = runtime.networkChanged();
+        idle();
+        result(new Bundle(), true);
+        refresh.get(1, TimeUnit.SECONDS);
     }
 
     private CompletableFuture<GfVpnRuntime.Session> start() {
