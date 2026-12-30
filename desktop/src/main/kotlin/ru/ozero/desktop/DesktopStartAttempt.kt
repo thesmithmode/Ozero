@@ -56,7 +56,7 @@ internal fun DesktopAppState.startRegisteredDesktopAttempt(
     }
 }
 
-private fun DesktopAppState.preflightDesktopAttempt(
+internal fun DesktopAppState.preflightDesktopAttempt(
     engineId: String,
     consentHandover: Boolean,
     confirmedOriginalRoute: DesktopVpnRouteOwner?,

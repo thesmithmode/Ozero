@@ -15,6 +15,7 @@ internal class ImportedXhttpDesktopEngine(
     bean: VLESSBean,
     upstreamHosts: List<String>,
     private val staged: StagedGfVpnV2Engine,
+    private val verifyRunningSession: Boolean = false,
 ) : DesktopLoopbackOnlyProxyEngine, AutoCloseable {
     private val bean = snapshot(bean)
     val upstreamHosts = admittedHosts(upstreamHosts)
@@ -22,7 +23,8 @@ internal class ImportedXhttpDesktopEngine(
 
     override fun start(configJson: String): ProxyEngineSession {
         require(configJson.isEmpty()) { "An imported XHTTP target cannot use another profile" }
-        return staged.engine.startImported(bean)
+        val session = staged.engine.startImported(bean)
+        return if (verifyRunningSession) verifyAutomaticXhttpSession(session) { probeRunningXhttpSession(it) } else session
     }
 
     fun policyUpstreamHosts(): List<String> = staged.engine.policyUpstreamHosts(upstreamHosts)
@@ -35,6 +37,7 @@ internal class ImportedXhttpDesktopEngine(
             bean: VLESSBean,
             upstreamHosts: List<String>,
             ipv6Enabled: Boolean,
+            verifyRunningSession: Boolean = false,
         ): ImportedXhttpDesktopEngine {
             val selected = snapshot(bean)
             val hosts = admittedHosts(upstreamHosts)
@@ -43,7 +46,7 @@ internal class ImportedXhttpDesktopEngine(
             }
             val staged = runtime.createEngine(mapOf(selected.serverAddress to hosts), ipv6Enabled)
             return cleanupGfVpnOnFailure(staged::close) {
-                ImportedXhttpDesktopEngine(selected, hosts, staged)
+                ImportedXhttpDesktopEngine(selected, hosts, staged, verifyRunningSession)
             }
         }
 
@@ -55,9 +58,10 @@ internal class ImportedXhttpDesktopEngine(
             val copiedSettings = checkNotNull(copiedNode.xhttpSettings)
             require(
                 node.copy(xhttpSettings = null) == copiedNode.copy(xhttpSettings = null) &&
-                    settings.mode == copiedSettings.mode && settings.noGRPCHeader == copiedSettings.noGRPCHeader &&
+                    settings.mode == copiedSettings.mode &&
+                    settings.noGRPCHeader == copiedSettings.noGRPCHeader &&
                     settings.noSSEHeader == copiedSettings.noSSEHeader &&
-                    settings.xPaddingObfsMode == copiedSettings.xPaddingObfsMode
+                    settings.xPaddingObfsMode == copiedSettings.xPaddingObfsMode,
             ) { "Imported XHTTP profile cannot be preserved" }
             return copy
         }
@@ -68,4 +72,14 @@ internal class ImportedXhttpDesktopEngine(
             return hosts.toList()
         }
     }
+}
+
+internal fun verifyAutomaticXhttpSession(
+    session: ProxyEngineSession,
+    probe: (ProxyEngineSession) -> Boolean,
+): ProxyEngineSession = try {
+    check(probe(session)) { "XHTTP server probe failed" }
+    session
+} catch (failure: Throwable) {
+    failPolicyTargetStartup(failure, listOf(session))
 }

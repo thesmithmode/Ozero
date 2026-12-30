@@ -14,6 +14,12 @@ import ru.ozero.desktop.settings.DesktopSubscriptionStore.Companion.MAX_URL_LENG
 import ru.ozero.desktop.settings.DesktopSubscriptionStore.Companion.MIN_UPDATE_MINUTES
 import ru.ozero.desktop.settings.DesktopSubscriptionStore.Companion.profileId
 
+internal fun DesktopSubscriptionProfile.parseSingboxOrValidateXhttp(): SingboxDesktopProfile? {
+    if (importedXhttpJson == null) return SingboxDesktopProfile.parse(profileJson)
+    require(profileJson.isEmpty() && importedXhttpBean() != null)
+    return null
+}
+
 internal fun validateGroups(groups: List<DesktopSubscriptionGroup>) {
     require(groups.size <= MAX_GROUPS) { "Too many desktop subscriptions" }
     groups.forEach(::validateGroup)
@@ -58,15 +64,18 @@ private fun validateGroup(group: DesktopSubscriptionGroup) {
 
 private fun validateProfile(group: DesktopSubscriptionGroup, profile: DesktopSubscriptionProfile) {
     require(HEX_256.matches(profile.id)) { "Subscription profile ID is invalid" }
-    require(profile.id == profileId(group.id, profile.profileJson)) {
+    val xhttp = profile.importedXhttpJson
+    val content = xhttp ?: profile.profileJson
+    val expectedId = if (xhttp == null) profileId(group.id, content) else DesktopSubscriptionStore.xhttpProfileId(group.id, content)
+    require(profile.id == expectedId) {
         "Subscription profile ID does not match its data"
     }
     require(profile.name.isNotBlank() && profile.name.length <= MAX_PROFILE_NAME_LENGTH) {
         "Subscription profile name is invalid"
     }
-    require(profile.profileJson.toByteArray(Charsets.UTF_8).size <= MAX_PROFILE_BYTES) {
+    require(content.toByteArray(Charsets.UTF_8).size <= MAX_PROFILE_BYTES) {
         "Subscription profile exceeds the size limit"
     }
-    val parsed = SingboxDesktopProfile.parse(profile.profileJson)
-    require(group.local || !parsed.manualOnly) { "Remote subscriptions cannot contain manual profiles" }
+    val parsed = profile.parseSingboxOrValidateXhttp()
+    require(parsed == null || group.local || !parsed.manualOnly) { "Remote subscriptions cannot contain manual profiles" }
 }

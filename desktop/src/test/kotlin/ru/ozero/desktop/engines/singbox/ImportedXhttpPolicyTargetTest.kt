@@ -15,6 +15,7 @@ import ru.ozero.desktop.engines.gfvpn.GfVpnV2Engine
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.engines.gfvpn.StagedGfVpnV2Engine
 import ru.ozero.singboxfmt.V2RayFmt
+import ru.ozero.desktop.vpn.core.ProxyEngineSession
 
 class ImportedXhttpPolicyTargetTest {
     private val hosts = listOf("192.0.2.10", "192.0.2.11")
@@ -22,12 +23,33 @@ class ImportedXhttpPolicyTargetTest {
         "?type=xhttp&security=tls&sni=front.example"
 
     @Test
-    fun `ipv6 and mixed endpoints are rejected before creating a workspace when ipv6 is disabled`(@TempDir temp: Path) {
+    fun `automatic target is accepted only after its running session passes the probe`() {
+        var closed = 0
+        val session = ProxyEngineSession("127.0.0.1", 1234) { closed++ }
+        var seen: ProxyEngineSession? = null
+        assertThrows(IllegalStateException::class.java) {
+            verifyAutomaticXhttpSession(session) { seen = it; false }
+        }
+        assertTrue(seen === session)
+        assertEquals(1, closed)
+        val next = ProxyEngineSession("127.0.0.1", 1235) { closed++ }
+        assertTrue(verifyAutomaticXhttpSession(next) { true } === next)
+        assertEquals(1, closed)
+    }
+
+    @Test
+    fun `ipv6 and mixed endpoints are rejected before creating a workspace when ipv6 is disabled`(
+        @TempDir temp: Path,
+    ) {
         var workspaces = 0
         val runtime = GfVpnV2Runtime(
             { ByteArrayInputStream(byteArrayOf(1)) },
-            { workspaces++; Files.createTempDirectory(temp, "staged-") },
-            "Linux", "amd64",
+            {
+                workspaces++
+                Files.createTempDirectory(temp, "staged-")
+            },
+            "Linux",
+            "amd64",
         )
         for (addresses in listOf(listOf("2001:4860:4860::8888"), listOf(hosts[0], "2001:4860:4860::8888"))) {
             assertThrows(IllegalArgumentException::class.java) {
@@ -44,10 +66,14 @@ class ImportedXhttpPolicyTargetTest {
         var probes = 0
         val workspace = Files.createDirectory(temp.resolve("staged"))
         val runtime = GfVpnV2Engine(
-            binaries = { binary }, workingRoot = workspace.resolve("sessions"),
-            ipv4Hosts = mapOf("node.example" to hosts), trafficProbe = { _, _ -> ++probes > 1 },
+            binaries = { binary },
+            workingRoot = workspace.resolve("sessions"),
+            ipv4Hosts = mapOf("node.example" to hosts),
+            trafficProbe = { _, _ -> ++probes > 1 },
         )
-        val engine = ImportedXhttpDesktopEngine(V2RayFmt.parseVLESS(link), hosts, StagedGfVpnV2Engine(runtime, workspace))
+        val engine = ImportedXhttpDesktopEngine(
+            V2RayFmt.parseVLESS(link), hosts, StagedGfVpnV2Engine(runtime, workspace),
+        )
         val target = PolicyTunTargetProxy.startOwned(engine, "", hosts)
         try {
             assertEquals("singbox", target.engineId)
@@ -65,14 +91,22 @@ class ImportedXhttpPolicyTargetTest {
 
     @Test
     fun `mismatched bypass or routing identity fails before startup and closes owner`(@TempDir temp: Path) {
-        for ((index, parameters) in listOf(
-            Triple(listOf(hosts[0]), "singbox", ""),
-            Triple(hosts, "gfvpn", ""),
-            Triple(hosts, "singbox", "{}"),
-        ).withIndex()) {
+        for ((index, parameters) in
+            listOf(
+                Triple(listOf(hosts[0]), "singbox", ""),
+                Triple(hosts, "gfvpn", ""),
+                Triple(hosts, "singbox", "{}"),
+            ).withIndex()
+        ) {
             val workspace = Files.createDirectory(temp.resolve("staged-$index"))
             var staging = 0
-            val runtime = GfVpnV2Engine(binaries = { staging++; null }, workingRoot = workspace.resolve("sessions"))
+            val runtime = GfVpnV2Engine(
+                binaries = {
+                    staging++
+                    null
+                },
+                workingRoot = workspace.resolve("sessions"),
+            )
             val engine = ImportedXhttpDesktopEngine(
                 V2RayFmt.parseVLESS(link), hosts, StagedGfVpnV2Engine(runtime, workspace),
             )
@@ -89,11 +123,19 @@ class ImportedXhttpPolicyTargetTest {
         val workspace = Files.createDirectory(temp.resolve("staged"))
         var staging = 0
         val runtime = GfVpnV2Engine(
-            binaries = { staging++; null }, workingRoot = workspace.resolve("sessions"),
+            binaries = {
+                staging++
+                null
+            },
+            workingRoot = workspace.resolve("sessions"),
             ipv4Hosts = mapOf("node.example" to hosts),
         )
-        val engine = ImportedXhttpDesktopEngine(V2RayFmt.parseVLESS(link), hosts, StagedGfVpnV2Engine(runtime, workspace))
-        assertThrows(IllegalStateException::class.java) { PolicyTunTargetProxy.startOwned(engine, "", hosts) }
+        val engine = ImportedXhttpDesktopEngine(
+            V2RayFmt.parseVLESS(link), hosts, StagedGfVpnV2Engine(runtime, workspace),
+        )
+        assertThrows(IllegalStateException::class.java) {
+            PolicyTunTargetProxy.startOwned(engine, "", hosts)
+        }
         assertTrue(staging > 0)
         assertFalse(Files.exists(workspace))
     }
@@ -104,11 +146,17 @@ class ImportedXhttpPolicyTargetTest {
         assumeTrue(binary != null, "Xray runtime is not staged")
         val workspace = Files.createDirectory(temp.resolve("staged"))
         val runtime = GfVpnV2Engine(
-            binaries = { binary }, workingRoot = workspace.resolve("sessions"),
-            ipv4Hosts = mapOf("node.example" to listOf("192.0.2.12")), trafficProbe = { _, _ -> true },
+            binaries = { binary },
+            workingRoot = workspace.resolve("sessions"),
+            ipv4Hosts = mapOf("node.example" to listOf("192.0.2.12")),
+            trafficProbe = { _, _ -> true },
         )
-        val engine = ImportedXhttpDesktopEngine(V2RayFmt.parseVLESS(link), hosts, StagedGfVpnV2Engine(runtime, workspace))
-        assertThrows(IllegalArgumentException::class.java) { PolicyTunTargetProxy.startOwned(engine, "", hosts) }
+        val engine = ImportedXhttpDesktopEngine(
+            V2RayFmt.parseVLESS(link), hosts, StagedGfVpnV2Engine(runtime, workspace),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            PolicyTunTargetProxy.startOwned(engine, "", hosts)
+        }
         assertFalse(Files.exists(workspace))
     }
 }

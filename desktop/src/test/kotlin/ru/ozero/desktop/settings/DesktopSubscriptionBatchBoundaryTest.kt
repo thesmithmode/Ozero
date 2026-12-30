@@ -1,12 +1,99 @@
 package ru.ozero.desktop.settings
 
 import java.io.IOException
+import java.nio.file.Path
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 
 class DesktopSubscriptionBatchBoundaryTest {
+    @TempDir
+    lateinit var temp: Path
+
+    @Test
+    fun `oversized expired refresh removes cached profiles without discarding existing group data`() {
+        val now = 2_000_000L
+        val cached = subscription("expired", 0).copy(
+            lastUpdated = 100L,
+            lastAttemptAt = 100L,
+            lastRefreshErrorCode = "timeout",
+            serverCount = 1,
+            profiles = listOf(DesktopSubscriptionProfile("old", "Cached", "{}")),
+        )
+        val other = subscription("other", 1)
+        val expired = cached.copy(
+            lastUpdated = now,
+            lastAttemptAt = now,
+            lastRefreshErrorCode = null,
+            expiryDate = 1L,
+            bytesUsed = 70L,
+            bytesRemaining = 30L,
+            serverCount = 0,
+            profiles = emptyList(),
+            unavailableChainNames = mapOf("old" to "Cached"),
+        )
+        val result = fitDesktopSubscriptionRefreshes(listOf(cached, other), listOf(expired, other)) { groups ->
+            groups.first().unavailableChainNames.isEmpty()
+        }
+
+        assertEquals(
+            expired.copy(unavailableChainNames = emptyMap()),
+            result.first(),
+        )
+        assertEquals(now, result.first().lastAttemptAt)
+        assertNull(result.first().lastRefreshErrorCode)
+        assertEquals(emptyList<DesktopSubscriptionGroup>(), dueDesktopSubscriptions(listOf(result.first()), now + 60_000L))
+        assertEquals(other, result.last())
+    }
+
+    @Test
+    fun `expired candidate retains fresh quota within real store size limit`() {
+        val store = DesktopSubscriptionStore(temp.resolve("subscriptions.json"), DesktopProtectedStoreCodec(null))
+        val groupId = DesktopSubscriptionStore.newGroupId()
+        val base = """{"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],"outbounds":[{"type":"socks","server":"node.example","server_port":443}]}"""
+        val profiles = (0 until 6).map { index ->
+            val json = base + " ".repeat(2_096_750 - base.length + index)
+            DesktopSubscriptionProfile(DesktopSubscriptionStore.profileId(groupId, json), "Node $index", json)
+        }
+        val filler = subscription(groupId, 1).copy(profiles = profiles)
+        val oldJson = base
+        val oldId = DesktopSubscriptionStore.newGroupId()
+        val oldProfile = DesktopSubscriptionProfile(DesktopSubscriptionStore.profileId(oldId, oldJson), "Old", oldJson)
+        val old = subscription(oldId, 0).copy(profiles = listOf(oldProfile), serverCount = 1)
+        val labels = (0 until 8).associate { index -> index.toString(16).repeat(64) to "N".repeat(128) }
+        val expired = old.copy(
+            lastUpdated = 2_000L, lastAttemptAt = 2_000L, expiryDate = 1L,
+            bytesUsed = 70L, bytesRemaining = 30L, profiles = emptyList(), serverCount = 0,
+            unavailableChainNames = labels,
+        )
+        val fits = store.sizeChecker()
+        assertTrue(fits(listOf(old, filler)))
+        assertEquals(false, fits(listOf(expired, filler)))
+        val result = fitDesktopSubscriptionRefreshes(listOf(old, filler), listOf(expired, filler), fits)
+        assertTrue(fits(result))
+        assertEquals(expired.copy(unavailableChainNames = result.first().unavailableChainNames), result.first())
+        assertTrue(result.first().unavailableChainNames.size < labels.size)
+    }
+
+    @Test
+    fun `expired refresh fails explicitly when compact result cannot fit`() {
+        val cached = subscription("expired", 0).copy(
+            serverCount = 1,
+            profiles = listOf(DesktopSubscriptionProfile("old", "Cached", "{}")),
+        )
+        val expired = cached.copy(
+            lastUpdated = 2_000L, lastAttemptAt = 2_000L, expiryDate = 1L, serverCount = 0, profiles = emptyList(),
+        )
+
+        assertThrows(IllegalStateException::class.java) {
+            fitDesktopSubscriptionRefreshes(listOf(cached), listOf(expired)) { it == listOf(cached) }
+        }
+    }
+
     @Test
     fun `full store keeps its old entry when even failure metadata cannot fit`() {
         val original = listOf(subscription("large", 0), subscription("other", 1))

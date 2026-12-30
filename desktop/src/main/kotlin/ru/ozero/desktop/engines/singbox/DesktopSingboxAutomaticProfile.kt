@@ -16,10 +16,18 @@ internal typealias DesktopSingboxCandidate = Pair<String, DesktopSubscriptionPro
 internal typealias DesktopSingboxCandidateOrder =
     (List<DesktopSingboxCandidate>, Boolean) -> List<DesktopSingboxCandidate>
 
+internal sealed interface DesktopSingboxAutomaticTarget {
+    data class Native(val profile: SingboxDesktopProfile) : DesktopSingboxAutomaticTarget
+    data class Xhttp(val profile: DesktopSubscriptionProfile) : DesktopSingboxAutomaticTarget
+}
+
 internal data class DesktopSingboxAutomaticPlan(
-    val profile: SingboxDesktopProfile,
+    val targets: List<DesktopSingboxAutomaticTarget>,
     val candidateCount: Int,
-)
+) {
+    val profile: SingboxDesktopProfile
+        get() = requireNotNull(targets.firstOrNull() as? DesktopSingboxAutomaticTarget.Native).profile
+}
 
 /** Pure, bounded configuration from the committed subscription cache; never fetches or probes servers. */
 internal class DesktopSingboxAutomaticCatalog {
@@ -43,11 +51,13 @@ internal class DesktopSingboxAutomaticCatalog {
         excludedCountries: Set<String> = emptySet(),
         excludedCountriesByGroup: Map<String, Set<String>> = emptyMap(),
         order: DesktopSingboxCandidateOrder? = null,
+        profileFilter: ((DesktopSubscriptionProfile) -> Boolean)? = null,
     ): Result<DesktopSingboxAutomaticPlan> {
-        if (order != null) {
+        if (order != null || profileFilter != null) {
             return runCatching {
                 createDesktopSingboxAutomaticPlan(
                     groups, wrapperIds, ipv6Enabled, groupId, excludedCountries, excludedCountriesByGroup, order,
+                    profileFilter,
                 )
             }
         }
@@ -79,12 +89,14 @@ internal fun createDesktopSingboxAutomaticPlan(
     excludedCountries: Set<String> = emptySet(),
     excludedCountriesByGroup: Map<String, Set<String>> = emptyMap(),
     order: DesktopSingboxCandidateOrder? = null,
+    profileFilter: ((DesktopSubscriptionProfile) -> Boolean)? = null,
 ): DesktopSingboxAutomaticPlan {
     val profiles = groups.sortedBy(DesktopSubscriptionGroup::userOrder)
         .flatMap(DesktopSubscriptionGroup::profiles)
     val byId = profiles.associateBy(DesktopSubscriptionProfile::id)
     val wrapperOutbounds = wrapperIds.map { id ->
         val profile = requireNotNull(byId[id]) { "Один из узлов цепочки sing-box недоступен." }
+        require(profile.importedXhttpJson == null)
         cachedAutomaticOutbound(profile, ipv6Enabled)
     }
     val wrapperKeys = wrapperOutbounds.map(JSONObject::toString).toSet()
@@ -104,25 +116,17 @@ internal fun createDesktopSingboxAutomaticPlan(
     }
     val filtered = filterSingboxAutomaticProfilesByGroup(
         eligible, groupId, exclusions, Int.MAX_VALUE, { it.first }, { it.second.name },
-    )
-    fun bounded(nodes: List<DesktopSingboxCandidate>) = boundedAutomaticCandidates(
-        nodes.map { it.second }, wrapperIds, wrapperKeys, wrappers.size, budgets, ipv6Enabled,
-    )
+    ).filter { profileFilter?.invoke(it.second) != false }
     val ordered = order?.invoke(filtered, ipv6Enabled) ?: filtered
-    val candidates = bounded(ordered).ifEmpty {
-        if (ordered.size < filtered.size) bounded(filtered) else emptyList()
+    val builder = DesktopSingboxAutomaticTargetBuilder(wrapperIds, wrapperKeys, wrappers, budgets, ipv6Enabled)
+    val (targets, count) = builder.build(ordered).let {
+        if (it.first.isEmpty() && ordered.size < filtered.size) builder.build(filtered) else it
     }
-    require(candidates.isNotEmpty()) { "Нет доступных серверов подписок для авто-выбора sing-box." }
-    val config = ConfigBuilder.buildCachedAutoProxyConfig(
-        candidates,
-        wrappers,
-        DESKTOP_SUBSCRIPTION_SOCKS_PORT,
-        ipv6Enabled,
-    )
-    return DesktopSingboxAutomaticPlan(SingboxDesktopProfile.parse(config), candidates.size)
+    require(targets.isNotEmpty()) { "Нет доступных серверов подписок для авто-выбора sing-box." }
+    return DesktopSingboxAutomaticPlan(targets, count)
 }
 
-private fun boundedAutomaticCandidates(
+internal fun boundedAutomaticCandidates(
     profiles: List<DesktopSubscriptionProfile>,
     wrapperIds: List<String>,
     wrapperKeys: Set<String>,

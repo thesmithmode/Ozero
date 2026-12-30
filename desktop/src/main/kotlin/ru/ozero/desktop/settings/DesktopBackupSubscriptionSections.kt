@@ -11,7 +11,7 @@ import ru.ozero.desktop.settings.DesktopBackupSubscriptionFields.requiredString
 internal object DesktopBackupSubscriptionSections {
     fun encode(groups: List<DesktopSubscriptionGroup>): JSONArray {
         val profileBytes = groups.sumOf { group ->
-            group.profiles.sumOf { it.profileJson.toByteArray(Charsets.UTF_8).size.toLong() }
+            group.profiles.sumOf { (it.importedXhttpJson ?: it.profileJson).toByteArray(Charsets.UTF_8).size.toLong() }
         }
         require(profileBytes <= MAX_BACKUP_SUBSCRIPTION_BYTES) {
             "Subscription profiles exceed the backup size limit"
@@ -24,7 +24,8 @@ internal object DesktopBackupSubscriptionSections {
                     JSONObject()
                         .put("id", profile.id)
                         .put("name", profile.name)
-                        .put("profileJson", profile.profileJson),
+                        .put("profileJson", profile.profileJson)
+                        .also { json -> profile.importedXhttpJson?.let { json.put("importedXhttpJson", it) } },
                 )
             }
             result.put(
@@ -121,6 +122,7 @@ internal object DesktopBackupSubscriptionSections {
                         id = profile.getString("id"),
                         name = profile.getString("name"),
                         profileJson = profile.getString("profileJson"),
+                        importedXhttpJson = profile.opt("importedXhttpJson") as? String,
                     ),
                 )
             }
@@ -128,12 +130,14 @@ internal object DesktopBackupSubscriptionSections {
     }
 
     private fun validateProfile(profile: JSONObject) {
-        if (profile.keys().asSequence().toSet() != SUBSCRIPTION_PROFILE_FIELDS) {
+        val fields = profile.keys().asSequence().toSet()
+        if (fields != SUBSCRIPTION_PROFILE_FIELDS && fields != SUBSCRIPTION_PROFILE_FIELDS + "importedXhttpJson") {
             throw IOException("Backup subscription profile format is not supported")
         }
         if (profile.opt("id") !is String ||
             profile.opt("name") !is String ||
-            profile.opt("profileJson") !is String
+            profile.opt("profileJson") !is String ||
+            profile.has("importedXhttpJson") && profile.opt("importedXhttpJson") !is String
         ) {
             throw IOException("Backup subscription profile format is not supported")
         }

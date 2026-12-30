@@ -21,6 +21,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.singboxfmt.AbstractBean
 import ru.ozero.singboxfmt.ManualProfileBean
+import ru.ozero.singboxfmt.VLESSBean
 import ru.ozero.singboxfmt.collectSubscriptionCandidates
 import ru.ozero.singboxfmt.isSubscriptionConfirmationAccepted
 import ru.ozero.singboxfmt.isSubscriptionExpired
@@ -292,8 +293,16 @@ class DesktopSubscriptionClient(
     ): CandidatePool {
         val cached = if (retainCached) group.profiles.mapTo(mutableSetOf()) { it.id } else emptySet()
         val pool = collectSubscriptionCandidates(beans, MAX_PROFILES_PER_GROUP, cached) { bean ->
-            val canonical = ConfigBuilder.supportedCanonicalBean(bean) ?: return@collectSubscriptionCandidates null
-            val profile = toProfileOrNull(group, bean, canonical) ?: return@collectSubscriptionCandidates null
+            val profile = if (bean is VLESSBean && bean.type in setOf("xhttp", "splithttp")) {
+                try {
+                    DesktopSubscriptionProfile.importedXhttp(group.id, profileName(bean), bean)
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+            } else {
+                val canonical = ConfigBuilder.supportedCanonicalBean(bean) ?: return@collectSubscriptionCandidates null
+                toProfileOrNull(group, bean, canonical)
+            } ?: return@collectSubscriptionCandidates null
             profile.id to profile
         }
         return CandidatePool(pool.candidates, pool.truncated)
@@ -316,16 +325,17 @@ class DesktopSubscriptionClient(
             // A source can contain a mix of usable and invalid desktop endpoints.
             return null
         }
-        val name = bean.displayName()
-            .filter { it >= ' ' && it.code != 0x7f }
-            .take(MAX_PROFILE_NAME_LENGTH)
-            .ifBlank { "${bean.serverAddress}:${bean.serverPort}" }
         return DesktopSubscriptionProfile(
             id = DesktopSubscriptionStore.profileId(group.id, config),
-            name = name,
+            name = profileName(bean),
             profileJson = profile.sourceJson,
         )
     }
+
+    private fun profileName(bean: AbstractBean): String = bean.displayName()
+        .filter { it >= ' ' && it.code != 0x7f }
+        .take(MAX_PROFILE_NAME_LENGTH)
+        .ifBlank { "${bean.serverAddress}:${bean.serverPort}" }
 
     private fun requireSupportedUrl(value: String) {
         val parsed = runCatching { value.trim().toHttpUrl() }.getOrNull()

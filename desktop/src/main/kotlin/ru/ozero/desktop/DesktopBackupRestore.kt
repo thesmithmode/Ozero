@@ -19,6 +19,7 @@ import ru.ozero.desktop.settings.canJournalXdgRegistration
 import ru.ozero.desktop.settings.checkPlatform
 import ru.ozero.desktop.settings.enableVerified
 import ru.ozero.desktop.settings.prepareWindowsBackupRegistration
+import ru.ozero.desktop.settings.parseSingboxOrValidateXhttp
 import ru.ozero.desktop.settings.restoreWindowsBackupRegistration
 import ru.ozero.desktop.settings.restoreXdgBackupSnapshot
 import ru.ozero.desktop.settings.snapshotXdgRegistration
@@ -73,7 +74,11 @@ internal fun desktopRestoreErrorKey(failure: Throwable): String = when (failure)
     else -> "desktop_backup_restore_failed"
 }
 
-private class RestoredSingbox(val local: SingboxDesktopProfile?, val active: SingboxDesktopProfile?)
+private class RestoredSingbox(
+    val local: SingboxDesktopProfile?,
+    val active: SingboxDesktopProfile?,
+    val importedSelected: Boolean = false,
+)
 
 private fun DesktopBackupData.singboxSelection(): RestoredSingbox {
     if (preferences.singboxAutoSelect) return RestoredSingbox(null, null)
@@ -82,15 +87,17 @@ private fun DesktopBackupData.singboxSelection(): RestoredSingbox {
     val selectedLocal = candidate?.takeIf {
         preferences.isLocalSingboxSelection() && preferences.singboxSelectionId == it.desktopSelectionId()
     }
-    val local = if (preferences.lastEngineId != SINGBOX_ENGINE_ID) explicit ?: selectedLocal else selectedLocal
     val subscriptionId = preferences.selectedSingboxSubscriptionId()
     val selectedSubscription = if (subscriptionId != null) {
         subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }
-            .firstOrNull { it.id == subscriptionId }?.let { SingboxDesktopProfile.parse(it.profileJson) }
+            .firstOrNull { it.id == subscriptionId }
     } else {
         null
     }
-    return RestoredSingbox(local, selectedLocal ?: selectedSubscription)
+    val importedSelected = selectedSubscription?.importedXhttpJson != null
+    val local = if (preferences.lastEngineId != SINGBOX_ENGINE_ID || importedSelected) explicit ?: selectedLocal else selectedLocal
+    val active = selectedSubscription?.parseSingboxOrValidateXhttp()
+    return RestoredSingbox(local, selectedLocal ?: active, importedSelected)
 }
 
 private fun DesktopUserPreferences.warpSlotId(): String? =
@@ -100,6 +107,7 @@ private fun DesktopUserPreferences.warpSlotId(): String? =
 private fun DesktopAppState.restoredPreferences(
     backup: DesktopBackupData,
     selectedSingbox: SingboxDesktopProfile?,
+    importedSelected: Boolean,
     token: FptnDesktopToken?,
     onboardingImport: Boolean,
 ): DesktopUserPreferences {
@@ -107,7 +115,7 @@ private fun DesktopAppState.restoredPreferences(
     val selected = when (source.lastEngineId) {
         WARP_ENGINE_ID -> backup.warpProfiles.any { it.id == source.warpSlotId() }
         GFVPN_ENGINE_ID -> desktopGfVpnServers.any { it.id == source.selectedServerId }
-        SINGBOX_ENGINE_ID -> source.singboxAutoSelect || selectedSingbox != null
+        SINGBOX_ENGINE_ID -> source.singboxAutoSelect || selectedSingbox != null || importedSelected
         else -> true
     }
     val fptnSettings = if (backup.containsFptnTokenSection) source else userPreferences
@@ -118,6 +126,7 @@ private fun DesktopAppState.restoredPreferences(
         singboxSelectionId = source.singboxSelectionId.takeIf {
             source.singboxAutoSelect ||
                 selectedSingbox != null ||
+                importedSelected ||
                 (
                     source.singboxPinnedProfileId != null &&
                         source.singboxPinnedProfileId == source.selectedSingboxSubscriptionId()
@@ -165,7 +174,7 @@ internal fun DesktopAppState.restoreDesktopBackup(
     )
     val prepared = PreparedDesktopRestore(
         backup,
-        restoredPreferences(backup, singbox.active, token, onboardingImport),
+        restoredPreferences(backup, singbox.active, singbox.importedSelected, token, onboardingImport),
         singbox.local,
         singbox.active,
         masque,

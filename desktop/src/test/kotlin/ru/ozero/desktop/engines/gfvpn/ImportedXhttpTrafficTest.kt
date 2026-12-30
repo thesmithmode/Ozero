@@ -1,0 +1,212 @@
+package ru.ozero.desktop.engines.gfvpn
+
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.KeyStore
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestReporter
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.settings.DesktopProtectedStoreCodec
+import ru.ozero.desktop.settings.DesktopSubscriptionClient
+import ru.ozero.desktop.settings.DesktopSubscriptionGroup
+import ru.ozero.desktop.settings.DesktopSubscriptionStore
+import ru.ozero.desktop.vpn.core.SocksCredentials
+import ru.ozero.singboxfmt.VLESSBean
+
+class ImportedXhttpTrafficTest {
+    private val support = GfVpnE2eSupport()
+
+    @AfterEach
+    fun cleanup() = support.close()
+
+    @Test
+    fun importedProfilesTransferThroughPackagedXray(@TempDir temp: Path, reporter: TestReporter) {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        assumeTrue(System.getenv("GITHUB_ACTIONS") == "true", "Functional XHTTP tests run in GitHub Actions")
+        val xray = GfVpnRuntimeConfigsTest.binary("ozero.gfvpn.xray", "xray")
+        assertNotNull(xray, "Packaged Xray must be staged in Linux CI")
+        val binary = requireNotNull(xray)
+        val certificate = createCertificate(temp)
+        val uuid = UUID.randomUUID().toString()
+        val serverPort = support.freePort()
+        val echoPort = support.startEcho()
+        val serverConfig = JSONObject()
+            .put("log", JSONObject().put("loglevel", "warning"))
+            .put("inbounds", JSONArray().put(JSONObject()
+                .put("listen", "127.0.0.1").put("port", serverPort).put("protocol", "vless")
+                .put("settings", JSONObject().put("clients", JSONArray().put(JSONObject().put("id", uuid)))
+                    .put("decryption", "none"))
+                .put("streamSettings", JSONObject().put("network", "xhttp").put("security", "tls")
+                    .put("xhttpSettings", JSONObject().put("path", "/fixture"))
+                    .put("tlsSettings", JSONObject().put("certificates", JSONArray().put(JSONObject()
+                        .put("certificateFile", certificate.toString())
+                        .put("keyFile", temp.resolve("peer.key").toString())))))))
+            .put("outbounds", JSONArray().put(JSONObject().put("protocol", "freedom")
+                .put("settings", JSONObject().put("finalRules", JSONArray().put(JSONObject()
+                    .put("action", "allow").put("ip", JSONArray().put("127.0.0.0/8")))))))
+        Files.writeString(temp.resolve("server.json"), serverConfig.toString())
+        val peer = support.startProcess(
+            listOf(binary.toString(), "run", "-c", "server.json"), temp.resolve("server.log"), temp,
+        ) { support.tcpOpen(serverPort) }
+        val groups = mapOf("auto" to "auto", "stream-one" to "stream-one")
+        groups.forEach { (group, mode) ->
+            val source = listOf(
+                "vless://$uuid@127.0.0.1:$serverPort?type=xhttp&security=tls&sni=localhost" +
+                    "&path=%2Ffixture&mode=$mode#$group",
+            )
+            val profiles = importProfiles(temp, group, source)
+            var accepted = 0
+            var transferred = 0
+            profiles.forEach { bean ->
+                assertEquals(mode, bean.splithttpMode)
+                val config = temp.resolve("validate-$group.json")
+                Files.writeString(config, ImportedXhttpXrayConfig.build(bean, support.freePort(), SocksCredentials("u", "p")))
+                val validation = ProcessBuilder(binary.toString(), "run", "-test", "-c", config.toString())
+                    .redirectErrorStream(true).redirectOutput(temp.resolve("validate-$group.log").toFile()).start()
+                if (!validation.waitFor(15, TimeUnit.SECONDS)) {
+                    validation.destroyForcibly().waitFor(3, TimeUnit.SECONDS)
+                    error("Xray validation timed out")
+                }
+                assertEquals(0, validation.exitValue(), Files.readString(temp.resolve("validate-$group.log")))
+                accepted++
+                var client: Process? = null
+                val work = temp.resolve("client-$group")
+                val engine = GfVpnV2Engine(
+                    binaries = { binary }, workingRoot = work,
+                    processStarter = { builder ->
+                        builder.environment()["SSL_CERT_FILE"] = certificate.toString()
+                        builder.start().also { client = it }
+                    },
+                    trafficProbe = support.localTrafficProbe(echoPort),
+                )
+                val session = engine.startImported(bean)
+                try {
+                    val payload = "xhttp-$group-${UUID.randomUUID()}".toByteArray()
+                    assertArrayEquals(payload, support.socksRoundTrip(session.port, session.socksCredentials!!, echoPort, payload))
+                    transferred++
+                    assertTrue(peer.isAlive)
+                } finally {
+                    session.close()
+                }
+                assertFalse(requireNotNull(client).isAlive)
+                assertNull(engine.activeNode)
+                assertFalse(Files.list(work).use { it.findAny().isPresent })
+                assertPortReleased(session.port)
+                if (group == "auto") {
+                    bean.sni = "wrong.fixture.test"
+                    assertRejectedTls(binary, certificate, temp, bean, echoPort)
+                    assertTrue(peer.isAlive)
+                }
+            }
+            val result = "lines=${source.size} profiles=${profiles.size} endpoints=1 " +
+                "parsed=${profiles.size}/${source.size} accepted=$accepted/${source.size} " +
+                "transferred=$transferred/${source.size}"
+            reporter.publishEntry(group, result)
+            assertEquals(source.size, accepted, result)
+            assertEquals(source.size, transferred, result)
+        }
+        peer.destroy()
+        assertTrue(peer.waitFor(5, TimeUnit.SECONDS), "Xray peer did not exit")
+        assertPortReleased(serverPort)
+    }
+
+    private fun importProfiles(temp: Path, group: String, source: List<String>): List<VLESSBean> =
+        MockWebServer().use { server ->
+            server.start(InetAddress.getByName("127.0.0.1"), 0)
+            server.enqueue(MockResponse().setBody(source.joinToString("\n")))
+            val subscription = DesktopSubscriptionGroup(id = group, name = group, url = server.url("/sub").toString())
+            val refreshed = DesktopSubscriptionClient().refresh(subscription, now = 100L)
+            val store = DesktopSubscriptionStore(temp.resolve("subscription-$group.json"), DesktopProtectedStoreCodec(null))
+            store.save(listOf(refreshed))
+            val restored = store.load().single()
+            assertEquals(group, restored.id)
+            assertEquals(source.size, restored.profiles.size)
+            restored.profiles.map { requireNotNull(it.importedXhttpBean()) }
+        }
+
+    private fun assertRejectedTls(binary: Path, certificate: Path, temp: Path, bean: VLESSBean, echoPort: Int) {
+        var client: Process? = null
+        var proxyPort = 0
+        var probeResult: Boolean? = null
+        val work = temp.resolve("client-wrong-sni")
+        val localProbe = support.localTrafficProbe(echoPort, timeoutMs = 3_000)
+        val engine = GfVpnV2Engine(
+            binaries = { binary }, workingRoot = work, maxAttempts = 1,
+            processStarter = { builder ->
+                builder.environment()["SSL_CERT_FILE"] = certificate.toString()
+                builder.start().also { client = it }
+            },
+            trafficProbe = { port, credentials ->
+                proxyPort = port
+                localProbe(port, credentials).also { probeResult = it }
+            },
+        )
+        try {
+            val failure = assertThrows(IllegalStateException::class.java) {
+                engine.startImported(bean).close()
+            }
+            assertTrue(failure.message.orEmpty().contains("Не удалось подтвердить HTTPS"))
+            assertEquals(false, probeResult)
+            assertFalse(requireNotNull(client).isAlive)
+            assertNull(engine.activeNode)
+            assertFalse(Files.list(work).use { it.findAny().isPresent })
+            assertTrue(proxyPort > 0)
+            assertPortReleased(proxyPort)
+        } finally {
+            client?.takeIf { it.isAlive }?.destroyForcibly()?.waitFor(3, TimeUnit.SECONDS)
+        }
+    }
+
+    private fun assertPortReleased(port: Int) {
+        ServerSocket().use {
+            it.reuseAddress = true
+            it.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port))
+            assertTrue(it.isBound)
+        }
+    }
+
+    private fun createCertificate(temp: Path): Path {
+        val store = temp.resolve("peer.p12")
+        val password = "fixture-password"
+        val keytool = Path.of(System.getProperty("java.home"), "bin", "keytool")
+        val process = ProcessBuilder(
+            keytool.toString(), "-genkeypair", "-alias", "peer", "-keyalg", "RSA", "-keysize", "2048",
+            "-storetype", "PKCS12", "-keystore", store.toString(), "-storepass", password,
+            "-keypass", password, "-dname", "CN=localhost", "-ext", "SAN=dns:localhost",
+            "-ext", "bc=ca:true", "-validity", "2", "-noprompt",
+        ).redirectErrorStream(true).redirectOutput(temp.resolve("keytool.log").toFile()).start()
+        if (!process.waitFor(30, TimeUnit.SECONDS)) {
+            process.destroyForcibly().waitFor(3, TimeUnit.SECONDS)
+            error("keytool timed out")
+        }
+        assertEquals(0, process.exitValue(), Files.readString(temp.resolve("keytool.log")))
+        val keys = KeyStore.getInstance("PKCS12")
+        Files.newInputStream(store).use { keys.load(it, password.toCharArray()) }
+        fun pem(label: String, data: ByteArray): String =
+            "-----BEGIN $label-----\n" + Base64.getMimeEncoder(64, byteArrayOf(10)).encodeToString(data) +
+                "\n-----END $label-----\n"
+        val cert = temp.resolve("peer.crt")
+        Files.writeString(cert, pem("CERTIFICATE", keys.getCertificate("peer").encoded))
+        Files.writeString(temp.resolve("peer.key"), pem("PRIVATE KEY", keys.getKey("peer", password.toCharArray()).encoded))
+        return cert
+    }
+}

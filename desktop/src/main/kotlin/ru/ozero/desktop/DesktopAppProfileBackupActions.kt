@@ -353,6 +353,7 @@ private fun DesktopAppState.readCoreBackupSources(): DesktopBackupData {
         localProfile?.takeIf { it.desktopSelectionId() == preferences.singboxSelectionId }?.sourceJson
     } else {
         selected?.let { id -> groups.asSequence().flatMap { it.profiles.asSequence() }.firstOrNull { it.id == id } }
+            ?.takeIf { it.importedXhttpJson == null }
             ?.profileJson
     }
     return DesktopBackupData(

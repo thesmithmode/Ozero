@@ -9,6 +9,7 @@ import ru.ozero.desktop.engines.byedpi.BundledByeDpiRuntime
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.desktop.engines.singbox.DesktopEnterpriseVpnEngine
+import ru.ozero.desktop.engines.singbox.ImportedXhttpDesktopEngine
 import ru.ozero.desktop.engines.singbox.DesktopPolicyEnginePlan
 import ru.ozero.desktop.engines.singbox.PolicyTunTarget
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
@@ -243,7 +244,9 @@ internal fun DesktopAppState.connectPolicyProxyEngine(
     val resources = listOfNotNull(engine as? AutoCloseable)
     if (!routingEditor.valid) return rejectInvalidRouting(resources)
     val runtimeConfig = try {
-        if (routingEngineId == "singbox" && !ipv6Enabled && engine !is DesktopEnterpriseVpnEngine) {
+        if (routingEngineId == "singbox" && !ipv6Enabled && engine !is DesktopEnterpriseVpnEngine &&
+            engine !is ImportedXhttpDesktopEngine
+        ) {
             SingboxDesktopProfile.parse(config).runtimeJson(false)
         } else {
             config

@@ -5,9 +5,11 @@ import javax.swing.SwingUtilities
 import ru.ozero.desktop.engines.byedpi.BundledByeDpiRuntime
 import ru.ozero.desktop.engines.byedpi.startStandaloneByeDpi
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.desktop.engines.singbox.DesktopEnterpriseVpnEngine
 import ru.ozero.desktop.engines.singbox.DesktopSingboxChainConfig
+import ru.ozero.desktop.engines.singbox.DesktopSingboxAutomaticTarget
 import ru.ozero.desktop.engines.singbox.PolicyTunTarget
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetBridge
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
@@ -47,7 +49,10 @@ internal fun requiresDesktopSystemVpn(
             byeDpiFullTunnelAvailable
         )
 
-internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String? = when (engineId) {
+internal fun DesktopAppState.karingStartupSetupFailure(
+    engineId: String,
+    xhttpRuntime: () -> GfVpnV2Runtime = { GfVpnV2Runtime.bundled() },
+): String? = when (engineId) {
     DesktopEngineOption.WARP.name -> windowsWarpRoutingFailure(engineId, selectedWarpProfile)
     DesktopEngineOption.FPTN.name -> FPTN_SETUP.takeIf { fptnToken == null || selectedFptnServer == null }
     DesktopEngineOption.MASQUE.name -> MASQUE_SETUP.takeIf { masqueSettings.profile == null }
@@ -55,9 +60,20 @@ internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String
         .exceptionOrNull()?.let {
             it.message ?: DesktopGfVpnController.MISSING_NODES_MESSAGE
         }
-    DesktopEngineOption.SINGBOX.name -> resolveConfiguredSingbox().exceptionOrNull()?.let {
-        it.publicStartupReason(SINGBOX_SETUP)
-    } ?: if (userPreferences.desktopProxyChainEnabled) byeDpiSetupFailure() else null
+    DesktopEngineOption.SINGBOX.name -> if (singboxAutomaticSelected &&
+        automaticXhttpPreflightPlan().getOrNull()?.targets?.any { it is DesktopSingboxAutomaticTarget.Xhttp } == true
+    ) {
+        automaticXhttpSetupFailure(xhttpRuntime)
+            ?: if (userPreferences.desktopProxyChainEnabled) byeDpiSetupFailure() else null
+    } else if (selectedImportedXhttpRecord != null) {
+        runCatching {
+            validateImportedXhttpPreflight(checkNotNull(selectedImportedXhttp()), xhttpRuntime())
+        }.exceptionOrNull()?.publicStartupReason(importedXhttpStartupFailure())
+    } else {
+        resolveConfiguredSingbox().exceptionOrNull()?.let {
+            it.publicStartupReason(SINGBOX_SETUP)
+        } ?: if (userPreferences.desktopProxyChainEnabled) byeDpiSetupFailure() else null
+    }
     DesktopEngineOption.BYEDPI.name -> byeDpiSetupFailure()
     else -> null
 }
@@ -573,10 +589,14 @@ internal fun DesktopAppState.resolveConfiguredSingbox(
     attempt: DesktopEngineSwitch.Cancellation? = null,
 ): Result<SingboxDesktopProfile> = runCatching {
     if (singboxAutomaticSelected) {
-        val automatic = singboxAutomaticPlan(attempt?.singboxCandidateOrder).getOrThrow().profile
+        val automatic = automaticCompatibleSingboxPlan(
+            attempt?.singboxCandidateOrder, { GfVpnV2Runtime.bundled() }, nativeOnly = true,
+        ).getOrThrow().profile
         // The protected handover was admitted against the numeric-only preview.
         if (attempt?.protectedAutoStart != null && !automatic.upstreamHosts.all(RoutingHostname::isNumericCandidate)) {
-            return@runCatching singboxAutomaticPlan.getOrThrow().profile
+            return@runCatching automaticCompatibleSingboxPlan(
+                null, { GfVpnV2Runtime.bundled() }, nativeOnly = true,
+            ).getOrThrow().profile
         }
         return@runCatching automatic
     }
@@ -626,9 +646,36 @@ private fun DesktopAppState.startConfiguredSingbox(
     handoverRoute: DesktopVpnRouteOwner?,
     cancellation: DesktopEngineSwitch.Cancellation?,
 ): CompletableFuture<DesktopEngineStartOutcome> {
+    if (selectedImportedXhttpRecord != null) {
+        return startSelectedImportedXhttp(consentHandover, handoverRoute, cancellation)
+    }
+    if (singboxAutomaticSelected) {
+        val groups = subscriptionGroups
+        val preferences = userPreferences
+        val plan = automaticCompatibleSingboxPlan(
+            cancellation?.singboxCandidateOrder, { GfVpnV2Runtime.bundled() },
+            nativeOnly = cancellation?.protectedAutoStart != null,
+        ).getOrElse {
+            return failedBeforeStart(it.publicStartupReason(SINGBOX_SETUP))
+        }
+        if (plan.targets.any { it is DesktopSingboxAutomaticTarget.Xhttp }) {
+            return startAutomaticSingboxTargets(plan.targets, consentHandover, handoverRoute, cancellation) {
+                subscriptionGroups == groups && userPreferences == preferences && !desktopBackupRestoring
+            }
+        }
+    }
     val composed = resolveConfiguredSingbox(attempt = cancellation).getOrElse {
         return failedBeforeStart(it.publicStartupReason(SINGBOX_SETUP))
     }
+    return startSingboxProfile(composed, consentHandover, handoverRoute, cancellation)
+}
+
+internal fun DesktopAppState.startSingboxProfile(
+    composed: SingboxDesktopProfile,
+    consentHandover: Boolean,
+    handoverRoute: DesktopVpnRouteOwner?,
+    cancellation: DesktopEngineSwitch.Cancellation?,
+): CompletableFuture<DesktopEngineStartOutcome> {
     if (composed.isEnterpriseVpn) {
         runCatching { DesktopEnterpriseVpnEngine.requireSupported(composed) }.getOrElse {
             return failedBeforeStart(it.publicStartupReason(SINGBOX_SETUP))

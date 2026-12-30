@@ -8,6 +8,7 @@ import ru.ozero.singboxfmt.EnterpriseVpnBean
 import ru.ozero.singboxfmt.LocalProxyBean
 import ru.ozero.singboxfmt.ManualProfileBean
 import ru.ozero.singboxfmt.StandardV2RayBean
+import ru.ozero.singboxfmt.VLESSBean
 import ru.ozero.singboxsubscription.parser.Base64BundleParser
 import ru.ozero.singboxsubscription.parser.RawShareLinksParser
 
@@ -28,6 +29,30 @@ internal class DesktopSingboxShareImportException(
 
 internal object DesktopSingboxShareLinkImporter {
     fun parse(text: String): DesktopSingboxShareImportResult {
+        val result = parseInternal(text, null)
+        return DesktopSingboxShareImportResult(result.profiles.map { (it as Imported.Native).value }, result.skipped)
+    }
+
+    fun parseManual(text: String, groupId: String): List<DesktopSubscriptionProfile> =
+        parseInternal(text, groupId).profiles.map { imported ->
+            when (imported) {
+                is Imported.Native -> DesktopSubscriptionProfile(
+                    id = DesktopSubscriptionStore.profileId(groupId, imported.value.profile.sourceJson),
+                    name = imported.value.name,
+                    profileJson = imported.value.profile.sourceJson,
+                )
+                is Imported.Xhttp -> imported.value
+            }
+        }
+
+    private sealed interface Imported {
+        data class Native(val value: DesktopImportedSingboxProfile) : Imported
+        data class Xhttp(val value: DesktopSubscriptionProfile) : Imported
+    }
+
+    private data class Parsed(val profiles: List<Imported>, val skipped: Int)
+
+    private fun parseInternal(text: String, groupId: String?): Parsed {
         validateInput(text)
 
         var rejectedModern = 0
@@ -58,7 +83,7 @@ internal object DesktopSingboxShareLinkImporter {
             } catch (_: Exception) {
                 throw DesktopSingboxShareImportException(ERROR_INVALID, "Проверьте параметры ручного профиля.")
             }
-            return DesktopSingboxShareImportResult(listOf(imported), 0)
+            return Parsed(listOf(Imported.Native(imported)), 0)
         }
 
         if (beans.any { (it as? StandardV2RayBean)?.allowInsecure == true }) {
@@ -68,13 +93,27 @@ internal object DesktopSingboxShareLinkImporter {
             )
         }
 
-        val supportedBeans = beans.mapNotNull { bean ->
-            ConfigBuilder.supportedCanonicalBean(bean)?.let { bean to it }
-        }
-        val skippedUnsupportedCount = rejectedModern + beans.size - supportedBeans.size
+        var skippedUnsupportedCount = rejectedModern
         val profiles = try {
-            supportedBeans.asSequence()
-                .map { (bean, canonical) ->
+            beans.asSequence()
+                .mapNotNull { bean ->
+                    val name = bean.displayName()
+                        .filter { it >= ' ' && it.code != 0x7f }
+                        .take(MAX_PROFILE_NAME_LENGTH)
+                        .ifBlank { "${bean.serverAddress}:${bean.serverPort}" }
+                    if (groupId != null && bean is VLESSBean && bean.type in setOf("xhttp", "splithttp")) {
+                        val profile = try {
+                            DesktopSubscriptionProfile.importedXhttp(groupId, name, bean)
+                        } catch (_: IllegalArgumentException) {
+                            skippedUnsupportedCount++
+                            return@mapNotNull null
+                        }
+                        return@mapNotNull Imported.Xhttp(profile)
+                    }
+                    val canonical = ConfigBuilder.supportedCanonicalBean(bean) ?: run {
+                        skippedUnsupportedCount++
+                        return@mapNotNull null
+                    }
                     val config = ConfigBuilder.buildProfileChainProxyConfigFromCanonical(
                         selected = canonical,
                         wrappers = emptyList(),
@@ -82,13 +121,14 @@ internal object DesktopSingboxShareLinkImporter {
                         ipv6Enabled = false,
                     )
                     val profile = parseDesktopProfile(config)
-                    val name = bean.displayName()
-                        .filter { it >= ' ' && it.code != 0x7f }
-                        .take(MAX_PROFILE_NAME_LENGTH)
-                        .ifBlank { "${bean.serverAddress}:${bean.serverPort}" }
-                    DesktopImportedSingboxProfile(name, profile)
+                    Imported.Native(DesktopImportedSingboxProfile(name, profile))
                 }
-                .distinctBy { it.profile.sourceJson }
+                .distinctBy {
+                    when (it) {
+                        is Imported.Native -> it.value.profile.sourceJson
+                        is Imported.Xhttp -> it.value.id
+                    }
+                }
                 .toList()
         } catch (failure: DesktopSingboxShareImportException) {
             throw failure
@@ -105,7 +145,7 @@ internal object DesktopSingboxShareLinkImporter {
                 "Не найдены серверы, поддерживаемые desktop-версией sing-box.",
             )
         }
-        return DesktopSingboxShareImportResult(profiles, skippedUnsupportedCount)
+        return Parsed(profiles, skippedUnsupportedCount)
     }
 
     private fun validateInput(text: String) {
@@ -153,8 +193,8 @@ internal fun importDesktopManualSingboxGroup(
     name: String,
     links: String,
 ): List<DesktopSubscriptionGroup> {
-    val profiles = DesktopSingboxShareLinkImporter.parse(links).profiles
     val id = DesktopSubscriptionStore.newGroupId()
+    val profiles = DesktopSingboxShareLinkImporter.parseManual(links, id)
     val group = DesktopSubscriptionGroup(
         id = id,
         name = name.trim().ifEmpty { "Ozero-${groups.size + 1}" },
@@ -162,13 +202,7 @@ internal fun importDesktopManualSingboxGroup(
         autoUpdate = false,
         userOrder = groups.size,
         serverCount = profiles.size,
-        profiles = profiles.map { profile ->
-            DesktopSubscriptionProfile(
-                id = DesktopSubscriptionStore.profileId(id, profile.profile.sourceJson),
-                name = profile.name,
-                profileJson = profile.profile.sourceJson,
-            )
-        },
+        profiles = profiles,
     )
     return (groups + group).also(store::save)
 }

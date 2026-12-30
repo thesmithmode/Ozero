@@ -27,6 +27,7 @@ import ru.ozero.desktop.settings.dueDesktopSubscriptions
 import ru.ozero.desktop.settings.fitDesktopSubscriptionRefreshes
 import ru.ozero.desktop.settings.importDesktopManualSingboxGroup
 import ru.ozero.desktop.settings.isSupportedSubscriptionUrl
+import ru.ozero.desktop.settings.parseSingboxOrValidateXhttp
 import ru.ozero.desktop.settings.refreshDesktopSubscriptionBatch
 import ru.ozero.desktop.settings.removeDesktopSubscriptionGroup
 import ru.ozero.desktop.settings.updateDesktopSubscriptionSource
@@ -634,14 +635,14 @@ internal fun DesktopAppState.selectSubscriptionProfile(selected: DesktopSubscrip
     if (!singboxChoicesBlocked(includeLive = true)) {
         if (!subscriptionStoreAvailable || singboxProfileChangeBlocked(cachedSelection = true)) return
         val source = subscriptionGroups.firstOrNull { group ->
-            group.profiles.any { it.id == selected.id && it.profileJson == selected.profileJson }
+            group.profiles.any { it == selected }
         }
         if (source == null) {
             subscriptionErrorMessage.setResource("desktop_action_subscription_server_changed")
             return
         }
         if (refreshingSubscriptionId == source.id) return
-        runCatching { SingboxDesktopProfile.parse(selected.profileJson) }
+        runCatching { selected.parseSingboxOrValidateXhttp() }
             .onSuccess { selectedProfile ->
                 val updatedPreferences = userPreferences.copy(
                     singboxSelectionId = SINGBOX_PROFILE_ID_PREFIX + selected.id,

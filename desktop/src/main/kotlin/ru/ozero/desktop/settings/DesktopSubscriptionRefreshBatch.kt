@@ -9,6 +9,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import ru.ozero.singboxfmt.isSubscriptionExpired
 
 private const val MAX_PARALLEL_SUBSCRIPTION_HOSTS = 3
 
@@ -76,28 +77,54 @@ internal fun fitDesktopSubscriptionRefreshes(
     val byId = candidates.associateBy(DesktopSubscriptionGroup::id)
     val result = original.toMutableList()
     val changes = original.indices.filter { index -> byId[original[index].id]?.let { it != original[index] } == true }
-        .sortedBy { index ->
-            profileBytes(byId.getValue(original[index].id)) - profileBytes(original[index])
-        }
+        .sortedWith(compareBy<Int> { index ->
+            !isExpiredRefresh(original[index], byId.getValue(original[index].id))
+        }.thenBy { index -> profileBytes(byId.getValue(original[index].id)) - profileBytes(original[index]) })
     changes.forEach { index ->
         val old = original[index]
         val candidate = byId.getValue(old.id)
         result[index] = candidate
-        if (!fits(result)) {
-            result[index] = old.copy(
-                lastAttemptAt = candidate.lastAttemptAt,
-                lastRefreshErrorCode = SUBSCRIPTION_ERROR_BODY_TOO_LARGE,
-            )
-            // An existing catalogue can already occupy every byte. Keep it intact if even
-            // the failure marker cannot be stored; the caller retains a session retry guard.
-            if (!fits(result)) result[index] = old
+        if (fits(result)) return@forEach
+        if (isExpiredRefresh(old, candidate)) {
+            fitExpiredRefresh(result, index, candidate, fits)
+            return@forEach
         }
+        result[index] = old.copy(
+            lastAttemptAt = candidate.lastAttemptAt,
+            lastRefreshErrorCode = SUBSCRIPTION_ERROR_BODY_TOO_LARGE,
+        )
+        // The caller retains a session retry guard if even the failure marker cannot fit.
+        if (!fits(result)) result[index] = old
     }
     return result
 }
 
+private fun isExpiredRefresh(old: DesktopSubscriptionGroup, candidate: DesktopSubscriptionGroup): Boolean =
+    old.profiles.isNotEmpty() && candidate.profiles.isEmpty() &&
+        candidate.lastRefreshErrorCode == null && candidate.lastUpdated == candidate.lastAttemptAt &&
+        isSubscriptionExpired(candidate.expiryDate, candidate.lastUpdated)
+
+private fun fitExpiredRefresh(
+    result: MutableList<DesktopSubscriptionGroup>,
+    index: Int,
+    candidate: DesktopSubscriptionGroup,
+    fits: (List<DesktopSubscriptionGroup>) -> Boolean,
+) {
+    val names = candidate.unavailableChainNames.entries.toList()
+    result[index] = candidate.copy(unavailableChainNames = emptyMap())
+    check(fits(result))
+    var low = 0
+    var high = names.size
+    while (low < high) {
+        val count = (low + high + 1) / 2
+        result[index] = candidate.copy(unavailableChainNames = names.take(count).associate { it.toPair() })
+        if (fits(result)) low = count else high = count - 1
+    }
+    result[index] = candidate.copy(unavailableChainNames = names.take(low).associate { it.toPair() })
+}
+
 private fun profileBytes(group: DesktopSubscriptionGroup): Long =
-    group.profiles.sumOf { it.profileJson.toByteArray(Charsets.UTF_8).size.toLong() }
+    group.profiles.sumOf { (it.importedXhttpJson ?: it.profileJson).toByteArray(Charsets.UTF_8).size.toLong() }
 
 /** Select in provider order, reserving the existing cap for the current manual choice and its chain. */
 internal fun DesktopSubscriptionGroup.capSubscriptionProfiles(protectedIds: Set<String>): DesktopSubscriptionGroup {

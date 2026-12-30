@@ -24,8 +24,53 @@ import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.desktop.engines.singbox.DesktopServerProbeResult
 import ru.ozero.desktop.engines.singbox.DesktopSingboxProcess
 import ru.ozero.desktop.engines.singbox.DesktopSingboxServerProbe
+import ru.ozero.desktop.engines.singbox.DesktopXhttpProbeOwner
+import ru.ozero.desktop.settings.DesktopSubscriptionProfile
+import ru.ozero.desktop.vpn.core.ProxyEngineSession
+import ru.ozero.desktop.vpn.core.SocksCredentials
+import ru.ozero.singboxfmt.V2RayFmt
 
 internal class MainSingboxProbeActionsTest : MainDesktopActionFixture() {
+    @Test
+    fun `late xhttp cleanup releases the scan reservation automatically`() {
+        val bean = V2RayFmt.parseVLESS("vless://b831381d-6324-4d53-ad4f-8cda48b30811@node.example:443?type=xhttp&security=tls")
+        val group = autoSubscription("node.example")
+        val profile = DesktopSubscriptionProfile.importedXhttp(group.id, "node", bean)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val controller = DesktopSingboxServerProbe(createXhttp = { _, _ ->
+            DesktopXhttpProbeOwner({
+                entered.countDown()
+                while (release.count != 0L) try { release.await() } catch (_: InterruptedException) { }
+                ProxyEngineSession("127.0.0.1", 12345, socksCredentials = SocksCredentials("u", "p")) { }
+            }, { closed.countDown() })
+        })
+        try {
+            with(desktop) {
+                SwingUtilities.invokeAndWait {
+                    ui = DesktopAppUiOverrides(singboxServerProbe = controller)
+                    subscriptionGroups = listOf(group.copy(profiles = listOf(profile)))
+                    userPreferences = userPreferences.copy(singboxProbeTimeoutSeconds = 1)
+                    startSingboxServerProbe()
+                }
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                awaitUi { !singboxProbeRunning && singboxProbeCleanupPending }
+                SwingUtilities.invokeAndWait {
+                    assertNotNull(singboxProbeReservation)
+                    assertNull(engineSwitch.reserveIdleProbe())
+                }
+                release.countDown()
+                assertTrue(closed.await(5, TimeUnit.SECONDS))
+                awaitUi { !singboxProbeCleanupPending && singboxProbeReservation == null }
+                SwingUtilities.invokeAndWait { checkNotNull(engineSwitch.reserveIdleProbe()).close() }
+            }
+        } finally {
+            release.countDown()
+            controller.stopAndClose()
+        }
+    }
+
     @Test
     fun `unavailable or busy catalog never reserves a scan or extracts a runtime`() {
         val group = autoSubscription("valid.example")

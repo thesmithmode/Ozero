@@ -33,6 +33,29 @@ import ru.ozero.enginefptn.FptnBypassMethod
 @OptIn(ExperimentalTestApi::class)
 internal class MainBackupTransactionTest : MainAppContentFixture() {
     @Test
+    fun `restore preserves an imported xhttp selection without parsing it as singbox`() {
+        val bean = ru.ozero.singboxfmt.V2RayFmt.parseVLESS(
+            "vless://b831381d-6324-4d53-ad4f-8cda48b30811@node.example:443?type=xhttp&security=tls",
+        )
+        val profile = ru.ozero.desktop.settings.DesktopSubscriptionProfile.importedXhttp("group", "Node", bean)
+        val group = ru.ozero.desktop.settings.DesktopSubscriptionGroup(
+            id = "group", name = "Group", url = "https://example.test/sub", profiles = listOf(profile),
+        )
+        val selection = "sb-${profile.id}"
+        val target = home.resolve("xhttp-selection.ozbk")
+        val dialogs = MainBackupTestDialogs(target)
+        val preferences = DesktopUserPreferences(lastEngineId = "singbox", selectedServerId = selection, singboxSelectionId = selection)
+        DesktopBackupArchive.write(target, DesktopBackupData(preferences = preferences, subscriptionGroups = listOf(group)), MAIN_BACKUP_PASSWORD.toCharArray())
+        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
+            confirmBackupImport()
+            awaitState { onAllNodesWithText(MAIN_BACKUP_RESTORED).fetchSemanticsNodes().isNotEmpty() }
+            val restored = DesktopPreferencesStore().load()
+            assertEquals(selection, restored.singboxSelectionId)
+            assertEquals(selection, restored.selectedServerId)
+        }
+    }
+
+    @Test
     fun `export cancellation and write failure release the UI before encrypted retry with cached settings`() {
         val target = home.resolve("export.ozbk")
         val dialogs = MainBackupTestDialogs(null)

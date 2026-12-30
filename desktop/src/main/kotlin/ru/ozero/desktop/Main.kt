@@ -46,7 +46,6 @@ import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.PolicyTime
 import ru.ozero.desktop.engines.singbox.PolicyWakeDetector
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
-import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopRelay
@@ -56,6 +55,7 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkNetworkCost
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopLogStore
+import ru.ozero.desktop.settings.parseSingboxOrValidateXhttp
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
@@ -865,7 +865,7 @@ private fun DesktopAppState.MonitorDesktopBackgroundTasks() {
             }
             if (saved != null) {
                 val unsupported = "Сохранённый сервер подписки больше не поддерживается desktop."
-                runCatching { SingboxDesktopProfile.parse(saved.profileJson) }
+                runCatching { saved.parseSingboxOrValidateXhttp() }
                     .onSuccess {
                         profile = it
                         if (subscriptionError == unsupported) subscriptionError = null

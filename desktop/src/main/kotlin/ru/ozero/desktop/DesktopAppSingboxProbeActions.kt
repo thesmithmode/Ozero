@@ -92,6 +92,10 @@ private fun DesktopAppState.finishSingboxProbe(generation: Long, reservation: Au
     if (!singboxProbeCleanupPending) {
         reservation.close()
         singboxProbeReservation = null
+    } else {
+        singboxServerProbe.whenIdle {
+            SwingUtilities.invokeLater { finishSingboxProbe(generation, reservation) }
+        }
     }
     singboxProbeRunning = false
     singboxProbePendingIds = emptySet()

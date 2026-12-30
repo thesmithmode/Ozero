@@ -19,12 +19,25 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import ru.ozero.singboxfmt.VLESSBean
 
 data class DesktopSubscriptionProfile(
     val id: String,
     val name: String,
     val profileJson: String,
-)
+    val importedXhttpJson: String? = null,
+) {
+    internal fun importedXhttpBean(): VLESSBean? = importedXhttpJson?.let(ImportedXhttpProfileCodec::decode)
+
+    override fun toString(): String = "DesktopSubscriptionProfile(id=$id, name=$name)"
+
+    companion object {
+        internal fun importedXhttp(groupId: String, name: String, bean: VLESSBean): DesktopSubscriptionProfile {
+            val encoded = ImportedXhttpProfileCodec.encode(bean)
+            return DesktopSubscriptionProfile(DesktopSubscriptionStore.xhttpProfileId(groupId, encoded), name, "", encoded)
+        }
+    }
+}
 
 data class DesktopSubscriptionGroup(
     val id: String,
@@ -98,22 +111,33 @@ class DesktopSubscriptionStore internal constructor(
     private fun loadCatalog(migrate: Boolean = true): Pair<List<DesktopSubscriptionGroup>, Set<String>> {
         val stored = readStored() ?: return emptyList<DesktopSubscriptionGroup>() to emptySet()
         val wasProtected = codec.isProtected(stored)
-        val bytes = try {
-            codec.decode(stored)
-        } finally {
-            stored.fill(0)
-        }
+        val bytes =
+            try {
+                codec.decode(stored)
+            } finally {
+                stored.fill(0)
+            }
         if (bytes.size > MAX_STORE_BYTES) {
             bytes.fill(0)
             throw IOException("Desktop subscription store exceeds the size limit")
         }
         try {
             val catalog = decodeCatalog(bytes)
-            val keys = if (migrate) DesktopSingboxPresets.migrateKeys(catalog.second) else catalog.second
+            val keys = if (migrate) {
+                DesktopSingboxPresets.migrateKeys(catalog.second)
+            } else {
+                catalog.second
+            }
             if (migrate && keys != catalog.second) {
                 val migrated = encode(catalog.first, keys)
-                try { restore(migrated) } finally { migrated.fill(0) }
-            } else if (migrate && codec.enabled && !wasProtected) restore(bytes)
+                try {
+                    restore(migrated)
+                } finally {
+                    migrated.fill(0)
+                }
+            } else if (migrate && codec.enabled && !wasProtected) {
+                restore(bytes)
+            }
             return catalog.first to keys
         } finally {
             bytes.fill(0)
@@ -212,7 +236,8 @@ class DesktopSubscriptionStore internal constructor(
                     JSONObject()
                         .put("id", profile.id)
                         .put("name", profile.name)
-                        .put("profileJson", profile.profileJson),
+                        .put("profileJson", profile.profileJson)
+                        .also { json -> profile.importedXhttpJson?.let { json.put("importedXhttpJson", it) } },
                 )
             }
             groupArray.put(
@@ -297,7 +322,11 @@ class DesktopSubscriptionStore internal constructor(
         val profiles = buildList {
             for (index in 0 until profilesJson.length()) {
                 val item = profilesJson.optJSONObject(index) ?: throw IOException("Subscription profile is invalid")
-                if (item.keys().asSequence().toSet() != PROFILE_FIELDS) {
+                val fields = item.keys().asSequence().toSet()
+                if (fields != PROFILE_FIELDS && fields != PROFILE_FIELDS + "importedXhttpJson" ||
+                    PROFILE_FIELDS.any { item.opt(it) !is String } ||
+                    item.has("importedXhttpJson") && item.opt("importedXhttpJson") !is String
+                ) {
                     throw IOException("Subscription profile has unsupported fields")
                 }
                 add(
@@ -305,38 +334,44 @@ class DesktopSubscriptionStore internal constructor(
                         id = item.optString("id"),
                         name = item.optString("name"),
                         profileJson = item.optString("profileJson"),
+                        importedXhttpJson = item.opt("importedXhttpJson") as? String,
                     ),
                 )
             }
         }
-        val group = try {
-            DesktopSubscriptionGroup(
-                id = value.optString("id"),
-                name = value.optString("name"),
-                url = value.optString("url"),
-                allowInsecureTls = requiredBoolean(value, "allowInsecureTls"),
-                autoUpdate = requiredBoolean(value, "autoUpdate"),
-                autoUpdateDelayMinutes = requiredInt(value, "autoUpdateDelayMinutes"),
-                lastUpdated = requiredLong(value, "lastUpdated"),
-                lastAttemptAt = requiredLong(value, "lastAttemptAt"),
-                lastRefreshErrorCode = value.optString("lastRefreshErrorCode")
-                    .takeIf { value.opt("lastRefreshErrorCode") is String },
-                serverCount = requiredInt(value, "serverCount"),
-                bytesUsed = requiredLong(value, "bytesUsed"),
-                bytesRemaining = requiredLong(value, "bytesRemaining"),
-                expiryDate = requiredLong(value, "expiryDate"),
-                userOrder = requiredInt(value, "userOrder"),
-                profiles = profiles,
-                unavailableChainNames = decodeChainNames(value),
-                builtinPresetKey = if (value.has("builtinPresetKey")) {
-                    decodePresetKey(value.opt("builtinPresetKey")).also {
-                        if (!it.startsWith("builtin:")) throw IOException("Invalid built-in preset identity")
-                    }
-                } else null,
-            )
-        } catch (_: IllegalArgumentException) {
-            throw IOException("Desktop subscription entry is invalid")
-        }
+        val group =
+            try {
+                DesktopSubscriptionGroup(
+                    id = value.optString("id"),
+                    name = value.optString("name"),
+                    url = value.optString("url"),
+                    allowInsecureTls = requiredBoolean(value, "allowInsecureTls"),
+                    autoUpdate = requiredBoolean(value, "autoUpdate"),
+                    autoUpdateDelayMinutes = requiredInt(value, "autoUpdateDelayMinutes"),
+                    lastUpdated = requiredLong(value, "lastUpdated"),
+                    lastAttemptAt = requiredLong(value, "lastAttemptAt"),
+                    lastRefreshErrorCode = value.optString("lastRefreshErrorCode")
+                        .takeIf { value.opt("lastRefreshErrorCode") is String },
+                    serverCount = requiredInt(value, "serverCount"),
+                    bytesUsed = requiredLong(value, "bytesUsed"),
+                    bytesRemaining = requiredLong(value, "bytesRemaining"),
+                    expiryDate = requiredLong(value, "expiryDate"),
+                    userOrder = requiredInt(value, "userOrder"),
+                    profiles = profiles,
+                    unavailableChainNames = decodeChainNames(value),
+                    builtinPresetKey = if (value.has("builtinPresetKey")) {
+                        decodePresetKey(value.opt("builtinPresetKey")).also {
+                            if (!it.startsWith("builtin:")) {
+                                throw IOException("Invalid built-in preset identity")
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                )
+            } catch (_: IllegalArgumentException) {
+                throw IOException("Desktop subscription entry is invalid")
+            }
         return group
     }
 
@@ -377,6 +412,9 @@ class DesktopSubscriptionStore internal constructor(
         fun profileId(groupId: String, profileJson: String): String = HexFormat.of().formatHex(
             MessageDigest.getInstance("SHA-256").digest("$groupId\n$profileJson".toByteArray(Charsets.UTF_8))
         )
+
+        internal fun xhttpProfileId(groupId: String, encoded: String): String =
+            profileId(groupId, "xhttp\n${ImportedXhttpProfileCodec.identity(encoded)}")
 
         fun newGroupId(): String = UUID.randomUUID().toString().replace("-", "")
     }
