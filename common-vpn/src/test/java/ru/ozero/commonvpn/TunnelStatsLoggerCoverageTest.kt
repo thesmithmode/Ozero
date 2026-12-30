@@ -5,6 +5,7 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -329,6 +330,26 @@ class TunnelStatsLoggerCoverageTest {
             assertNull(controller.stats.value)
             assertFalse(ref.get()?.isActive == true)
             verify(exactly = 0) { notification.notifyStats(any()) }
+        } finally {
+            stopLogger(logger)
+        }
+    }
+
+    @Test
+    fun `cancellation from the UID fallback cancels the sampling job`() = runTest {
+        val ref = AtomicReference<Job?>()
+        val logger = logger(backgroundScope, iface = "tun0", statsJobRef = ref)
+        mockkObject(TunInterfaceStats)
+        mockkObject(UidTrafficStats)
+        every { TunInterfaceStats.readTunStats("tun0") } returns null
+        every { UidTrafficStats.read() } throws CancellationException("UID sample cancelled")
+
+        try {
+            logger.start()
+            advanceTimeBy(TunnelStatsLogger.STATS_SAMPLE_INTERVAL_MS)
+            runCurrent()
+
+            assertTrue(ref.get()?.isCancelled == true)
         } finally {
             stopLogger(logger)
         }

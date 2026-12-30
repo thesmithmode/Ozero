@@ -101,6 +101,20 @@ class OzeroVpnServiceActionDispatcherTest {
     }
 
     @Test
+    fun `failed foreground promotion leaves proxy mode selected for a platform request`() {
+        val saved = SettingsModel(trafficMode = TrafficMode.PROXY)
+        val calls = Calls(foreground = false)
+        calls.platform.select(saved)
+
+        val result = calls.dispatcher().dispatch(VpnService.SERVICE_INTERFACE, 19)
+
+        assertEquals(OzeroVpnServiceStartResult.NOT_STICKY, result)
+        assertEquals(listOf(19), calls.stopSelfIds)
+        assertEquals(0, calls.restartCalls)
+        assertEquals(TrafficMode.PROXY, calls.platform.select(saved).trafficMode)
+    }
+
+    @Test
     fun `platform replaces one active or pending proxy session and manual mode survives STOP`() {
         val saved = SettingsModel(trafficMode = TrafficMode.PROXY)
         for (pending in listOf(false, true)) {

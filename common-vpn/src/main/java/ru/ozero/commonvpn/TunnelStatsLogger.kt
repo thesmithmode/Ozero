@@ -46,16 +46,7 @@ class TunnelStatsLogger(
                 while (true) {
                     delay(STATS_SAMPLE_INTERVAL_MS)
                     if (stopSignal.get()) return@launch
-                    val iface = tunIfaceNameRef.get()
-                    val read = if (iface != null) {
-                        TunInterfaceStats.readTunStats(iface)?.let {
-                            TunnelStatsReadResult(it.rxBytes, it.txBytes, "iface=$iface")
-                        }
-                    } else {
-                        null
-                    } ?: UidTrafficStats.read()?.let {
-                        TunnelStatsReadResult(it.rxBytes, it.txBytes, "uid")
-                    }
+                    val read = readStats()
                     if (read == null) {
                         if (tickCount % STATS_LOG_EVERY == 0) {
                             PersistentLoggers.debug(TAG, "TunnelStats: ни iface, ни uid stats недоступны")
@@ -115,6 +106,19 @@ class TunnelStatsLogger(
             }
         }
         statsJobRef.set(job)
+    }
+
+    private fun readStats(): TunnelStatsReadResult? {
+        val iface = tunIfaceNameRef.get()
+        if (iface != null) {
+            val stats = TunInterfaceStats.readTunStats(iface)
+            if (stats != null) {
+                return TunnelStatsReadResult(stats.rxBytes, stats.txBytes, "iface=$iface")
+            }
+        }
+        return UidTrafficStats.read()?.let {
+            TunnelStatsReadResult(it.rxBytes, it.txBytes, "uid")
+        }
     }
 
     fun cancel() {

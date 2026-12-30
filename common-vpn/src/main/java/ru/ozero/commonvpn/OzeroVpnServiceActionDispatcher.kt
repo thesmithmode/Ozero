@@ -70,15 +70,7 @@ internal class OzeroVpnServiceActionDispatcher(
                         restartVpn()
                     }
                 }
-                VpnService.SERVICE_INTERFACE -> {
-                    // Android can redeliver its always-on request before establish() returns.
-                    val replaceProxy = requirePlatformTunnel()
-                    if (!isStartPending() && isTunnelIdle()) {
-                        startVpn(false)
-                    } else if (replaceProxy) {
-                        restartVpn()
-                    }
-                }
+                VpnService.SERVICE_INTERFACE -> startForPlatformRequest()
                 OzeroVpnService.ACTION_START -> {
                     clearStopping()
                     startVpn(true)
@@ -91,6 +83,16 @@ internal class OzeroVpnServiceActionDispatcher(
             runCatching { stopVpn() }
             runCatching { stopSelf(startId) }
             OzeroVpnServiceStartResult.NOT_STICKY
+        }
+    }
+
+    private fun startForPlatformRequest() {
+        // Android can redeliver its always-on request before establish() returns.
+        val replaceProxy = requirePlatformTunnel()
+        if (!isStartPending() && isTunnelIdle()) {
+            startVpn(false)
+        } else if (replaceProxy) {
+            restartVpn()
         }
     }
 
