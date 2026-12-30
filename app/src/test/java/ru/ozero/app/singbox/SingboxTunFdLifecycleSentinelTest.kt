@@ -39,21 +39,34 @@ class SingboxTunFdLifecycleSentinelTest {
         assertTrue(engine.isFile, "SingboxEngine.kt must exist")
         val content = engine.readText()
 
-        val attachTunBlock = content.substringAfter("override suspend fun attachTun")
-            .substringBefore("private fun stopRuntimeAfterFailedReadiness")
+        val attach = content.singboxBlock("override suspend fun attachTun(")
+        assertTrue(attach.contains("attachTunLocked(tunFd)"), "attachTun must pass the caller's fd to attachTunLocked")
+        val attachTunBlock = content.singboxBlock("private suspend fun attachTunLocked(")
 
         assertTrue(
             attachTunBlock.contains("val transportPfd = ParcelFileDescriptor.fromFd(tunFd)"),
             "SingboxEngine must duplicate the caller-owned raw fd for AIDL transport",
         )
+        val start = attachTunBlock.indexOf("p.startWithConfig(attemptedOwnerId, transportPfd,")
+        assertTrue(start >= 0, "SingboxEngine must pass the duplicated fd to startWithConfig over AIDL")
         assertTrue(
-            attachTunBlock.contains("if (result == TunAttachResult.Success)") &&
-                attachTunBlock.contains("ParcelFileDescriptor.adoptFd(tunFd).close()"),
+            attachTunBlock.singboxBlock("finally").contains("transportPfd.close()"),
+            "The transport descriptor must be released even when AIDL fails",
+        )
+        val guardedClose = "if (result == TunAttachResult.Success) closeAttachedTun(tunFd)"
+        assertTrue(
+            attachTunBlock.indexOf(guardedClose) > start,
             "SingboxEngine must close the caller-owned raw fd only after the remote runtime accepts it",
         )
+        assertFalse(
+            (attach + attachTunBlock.replaceFirst(guardedClose, "")).contains("closeAttachedTun("),
+            "No other attach path may close the caller's fd",
+        )
+        assertFalse((attach + attachTunBlock).contains("adoptFd(tunFd)"), "Only closeAttachedTun may adopt the fd")
+        val close = content.singboxBlock("private fun closeAttachedTun(")
         assertTrue(
-            attachTunBlock.contains("startWithConfig"),
-            "SingboxEngine.attachTun must call proxy.startWithConfig over AIDL",
+            close.contains("ParcelFileDescriptor.adoptFd(tunFd).close()"),
+            "closeAttachedTun must adopt and close the caller's raw fd",
         )
     }
 

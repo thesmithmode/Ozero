@@ -18,13 +18,13 @@ import io.mockk.verify
 class AtRestFailureMatrixTest {
     @BeforeEach
     fun clearCipherState() {
-        setCipherField("override", null)
+        setCipherField("installedCipher", null)
         setCipherField("cached", null)
     }
 
     @AfterEach
     fun restoreCipherState() {
-        setCipherField("override", null)
+        setCipherField("installedCipher", null)
         setCipherField("cached", null)
         runCatching { unmockkObject(AndroidKeystoreAtRest) }
     }

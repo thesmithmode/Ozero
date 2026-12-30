@@ -124,28 +124,30 @@ class SingboxBindServiceTimeoutSentinelTest {
         ).readText()
 
         assertTrue(
-            content.contains("onProcessDied"),
+            content.contains("private val onProcessDied: () -> Unit"),
             "SingboxEngine must have onProcessDied callback parameter — " +
                 "missing callback means binder death never clears tunnel state (stuck Amber button)",
         )
-        val deathBlock = content.substringAfter("IBinder.DeathRecipient {")
-            .substringBefore("deathRecipient = recipient")
+        val connected = content.singboxBlock("override fun onServiceConnected(")
+        val deathBlock = connected.singboxBlock("val recipient = IBinder.DeathRecipient")
         assertTrue(
-            deathBlock.contains("onProcessDied"),
+            connected.contains("binder.linkToDeath(recipient, 0)") && deathBlock.contains("onProcessDied()"),
             "DeathRecipient lambda must call onProcessDied() — " +
                 "otherwise :engine_singbox crash leaves TunnelController in Connecting/Switching state forever",
         )
         assertTrue(
-            content.substringAfter("onServiceDisconnected").substringBefore("onBindingDied")
-                .contains("onProcessDied"),
-            "onServiceDisconnected must call onProcessDied() — " +
+            content.singboxBlock("override fun onServiceDisconnected(").contains("handleDisconnect("),
+            "onServiceDisconnected must delegate to handleDisconnect — " +
                 "system unbind must also clear tunnel state",
         )
         assertTrue(
-            content.substringAfter("onBindingDied").substringBefore("private fun bindOrFail")
-                .contains("onProcessDied"),
-            "onBindingDied must call onProcessDied() — " +
+            content.singboxBlock("override fun onBindingDied(").contains("handleDisconnect("),
+            "onBindingDied must delegate to handleDisconnect — " +
                 "binding death must also clear tunnel state",
+        )
+        assertTrue(
+            content.singboxBlock("private fun handleDisconnect(").contains("onProcessDied()"),
+            "Both service callbacks must notify the controller through handleDisconnect",
         )
     }
 
@@ -157,4 +159,22 @@ class SingboxBindServiceTimeoutSentinelTest {
         }
         error("repo root not found")
     }
+}
+
+private val nonCode = Regex("""//[^\n]*|/\*[\s\S]*?\*/|"{3}[\s\S]*?"{3}|"(?:\\.|[^"\\])*+"|'(?:\\.|[^'\\])'""")
+
+internal fun String.singboxBlock(marker: String): String {
+    val code = replace(nonCode, " ")
+    val start = Regex("""${Regex.escape(marker)}[^\n{]*\{""").find(code)
+        ?: error("Missing block for $marker")
+    val open = start.range.last
+    var depth = 1
+    for (index in open + 1 until code.length) {
+        when (code[index]) {
+            '{' -> depth++
+            '}' -> depth--
+        }
+        if (depth == 0) return code.substring(open + 1, index)
+    }
+    error("Unclosed block for $marker")
 }

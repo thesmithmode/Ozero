@@ -221,15 +221,11 @@ class EngineWatchdogCoordinator(
     private suspend fun CoroutineScope.watchStagnation(plugin: EnginePlugin) {
         var consecutivePolls = 0
         while (isActive) {
-            if (tunnelController.stagnant.value) {
-                consecutivePolls++
-                if (consecutivePolls * STAGNATION_POLL_MS >= STAGNATION_RECOVER_THRESHOLD_MS) {
-                    if (!recoverStagnation(plugin)) return
-                    consecutivePolls = 0
-                    delay(STAGNATION_RECOVER_GRACE_MS)
-                }
-            } else {
+            consecutivePolls = if (tunnelController.stagnant.value) consecutivePolls + 1 else 0
+            if (consecutivePolls * STAGNATION_POLL_MS >= STAGNATION_RECOVER_THRESHOLD_MS) {
+                if (!recoverStagnation(plugin)) return
                 consecutivePolls = 0
+                delay(STAGNATION_RECOVER_GRACE_MS)
             }
             delay(STAGNATION_POLL_MS)
         }
