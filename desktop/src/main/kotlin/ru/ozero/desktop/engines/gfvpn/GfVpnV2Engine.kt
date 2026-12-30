@@ -22,6 +22,7 @@ import ru.ozero.desktop.vpn.core.SocksCredentials
 import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.settings.DesktopPrivateFiles
 import ru.ozero.desktop.settings.DesktopLogStore
+import ru.ozero.singboxfmt.VLESSBean
 
 /**
  * gfVPN v2: runs the official Xray-core, hysteria2 or sing-box binary as a child process for one node
@@ -84,6 +85,20 @@ class GfVpnV2Engine(
     private fun isAllowedEndpoint(address: String): Boolean =
         runCatching { RouteInputs.ip(address).family.let { it == 4 || (ipv6Enabled && it == 6) } }
             .getOrDefault(false)
+
+    /** Starts exactly the imported profile, without ranking or falling back to another node. */
+    @Synchronized
+    internal fun startImported(bean: VLESSBean): ProxyEngineSession {
+        check(ownedProcess == null && ownedDirectory == null) { "Предыдущий runtime gfVPN ещё не остановлен" }
+        checkStartupNotInterrupted()
+        val node = ImportedXhttpXrayConfig.node(bean)
+        require(node.supportsAddressFamily(ipv6Enabled)) { "Unsupported address family" }
+        require(ipv4Hosts == null || !ipv4Hosts[node.host].isNullOrEmpty()) { "No admitted upstream address" }
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(overallStartupTimeoutMs)
+        val round = attemptHistory.begin(listOf(node), node.key, ipv6Enabled, ipv4Hosts)
+        val attempts = candidateAttempts(listOf(node), emptyMap())
+        return startCandidates(round.prioritizeAttempts(attempts).take(maxAttempts), round, deadline)
+    }
 
     @Synchronized
     override fun start(configJson: String): ProxyEngineSession {

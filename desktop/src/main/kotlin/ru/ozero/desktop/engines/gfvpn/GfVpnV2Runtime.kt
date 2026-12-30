@@ -66,16 +66,25 @@ class GfVpnV2Runtime internal constructor(
         if (!platformSupported) throw UnsupportedOperationException(UNSUPPORTED_MESSAGE)
         check(supported) { MISSING_RUNTIME_MESSAGE }
         val workspace = createWorkspace()
-        val staged = mutableMapOf<GfVpnRuntimeKind, Path?>()
-        val binaries: (GfVpnRuntimeKind) -> Path? = { kind ->
-            synchronized(staged) { staged.getOrPut(kind) { stage(kind, workspace) } }
+        try {
+            val staged = mutableMapOf<GfVpnRuntimeKind, Path?>()
+            val binaries: (GfVpnRuntimeKind) -> Path? = { kind ->
+                synchronized(staged) { staged.getOrPut(kind) { stage(kind, workspace) } }
+            }
+            val engine = GfVpnV2Engine(
+                binaries, workspace.resolve("sessions"), ipv4Hosts = ipv4Hosts, ipv6Enabled = ipv6Enabled,
+                processStarter = processStarter,
+                trafficProbe = trafficProbe,
+            )
+            return StagedGfVpnV2Engine(engine, workspace)
+        } catch (failure: Throwable) {
+            try {
+                removeWorkspace(workspace)
+            } catch (cleanup: Throwable) {
+                if (failure !== cleanup) failure.addSuppressed(cleanup)
+            }
+            throw failure
         }
-        val engine = GfVpnV2Engine(
-            binaries, workspace.resolve("sessions"), ipv4Hosts = ipv4Hosts, ipv6Enabled = ipv6Enabled,
-            processStarter = processStarter,
-            trafficProbe = trafficProbe,
-        )
-        return StagedGfVpnV2Engine(engine, workspace)
     }
 
     private fun stage(kind: GfVpnRuntimeKind, workspace: Path): Path? {
@@ -206,9 +215,13 @@ class StagedGfVpnV2Engine internal constructor(
 
     override fun close() {
         engine.closeOwnedProcess()
-        if (!Files.exists(workspace)) return
-        Files.walk(workspace).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+        removeWorkspace(workspace)
     }
+}
+
+private fun removeWorkspace(workspace: Path) {
+    if (!Files.exists(workspace)) return
+    Files.walk(workspace).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
 }
 
 /** Keep runtime directories private before creating configs or executables inside them. */

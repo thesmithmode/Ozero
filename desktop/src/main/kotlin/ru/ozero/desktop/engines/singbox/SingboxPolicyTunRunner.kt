@@ -935,6 +935,11 @@ internal class PolicyTunTargetProxy private constructor(
                     "A manual VPN target must use its own endpoint."
                 }
             }
+            if (engine is ImportedXhttpDesktopEngine) {
+                require(routingEngineId == "singbox" && upstreamHosts == engine.upstreamHosts && configJson.isEmpty()) {
+                    "An imported XHTTP target must use its selected profile and admitted endpoints."
+                }
+            }
             val automaticOpera = engine.id == ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory.OPERA_ID &&
                 routingEngineId == "opera" &&
                 ru.ozero.desktop.engines.opera.OperaDesktopConfig.parse(configJson).serverAddress == null
@@ -978,6 +983,7 @@ internal class PolicyTunTargetProxy private constructor(
             val (routingTarget, protectedHosts) = try {
                 val selectedHosts = when {
                     engine is DesktopEnterpriseVpnEngine -> engine.upstreamHosts
+                    engine is ImportedXhttpDesktopEngine -> engine.policyUpstreamHosts()
                     engine is ru.ozero.desktop.engines.gfvpn.StagedGfVpnV2Engine ->
                         engine.engine.policyUpstreamHosts(upstreamHosts)
                     engine.id == ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory.OPERA_ID ->

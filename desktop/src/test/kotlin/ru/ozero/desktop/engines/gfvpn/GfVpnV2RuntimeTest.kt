@@ -33,6 +33,21 @@ class GfVpnV2RuntimeTest {
     ) = GfVpnV2Runtime(opener, { Files.createTempDirectory(tempDir, "ws-") }, os, arch, maxBytes)
 
     @Test
+    fun failedEngineConstructionRemovesWorkspace() {
+        var workspace: Path? = null
+        val runtime = GfVpnV2Runtime(
+            { ByteArrayInputStream(byteArrayOf(1)) },
+            { Files.createTempDirectory(tempDir, "failed-").also { workspace = it } },
+            "Linux", "amd64",
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            runtime.createEngine(mapOf("node.example" to listOf("not-an-ip")), ipv6Enabled = false)
+        }
+        assertTrue(workspace != null)
+        assertFalse(Files.exists(workspace!!))
+    }
+
+    @Test
     fun linuxAndWindowsX64AreSupportedWhenBundledRuntimesExist() {
         val present = { _: String -> ByteArrayInputStream(byteArrayOf(1)) }
         assertTrue(runtime(present).supported)
