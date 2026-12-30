@@ -152,6 +152,8 @@ class PolkitFixtureTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "^Invalid synthetic credential pipe$"):
                 lab.read_fixture_password(io.BytesIO(invalid))
 
+
+class PolkitRetainedProcessDiagnosticTest(unittest.TestCase):
     def test_retained_process_diagnostics_never_emit_names_or_pids(self):
         with patch.object(lab.Path, "read_bytes", side_effect=[b"Xvfb\n", b"java\n", b"private-data\n", FileNotFoundError]), \
              patch.object(lab, "report_retained_process_state") as state, \
@@ -175,7 +177,7 @@ class PolkitFixtureTest(unittest.TestCase):
     def test_retained_resource_location_reports_only_fixed_categories(self):
         for path, group, expected in (
             ("/usr/bin/private", "0::/system.slice/private.service\n", ("SYSTEM_BIN", "SYSTEM_SERVICE")),
-            ("/home/private/file", "0::/user.slice/private.scope\n", ("OTHER", "USER_SCOPE")),
+            ("/home/private-user/file", "0::/user.slice/private.scope\n", ("OTHER", "USER_SCOPE")),
             ("/usr/bin/private", "0::/user.slice/user-1000.slice/user@1000.service/app.slice/private.scope\n",
              ("SYSTEM_BIN", "USER_SCOPE")),
             (FileNotFoundError(), FileNotFoundError(), ("UNKNOWN", "UNKNOWN")),
@@ -248,6 +250,8 @@ class PolkitFixtureTest(unittest.TestCase):
         self.assertEqual(stage.call_args_list, [call("OZERO_POLKIT_ACCOUNT_PROCESS_PYTHON"),
                                                 call("OZERO_POLKIT_ACCOUNT_PROCESS_OTHER")])
 
+
+class PolkitFixtureLifecycleTest(unittest.TestCase):
     def test_session_env_alone_never_proves_actual_local_seat(self):
         actual = {"Active": "yes", "Remote": "no", "User": str(os.getuid()), "Seat": "seat0", "VTNr": "0"}
         seat = {"ActiveSession": "fixture", "CanTTY": "no"}

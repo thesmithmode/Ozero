@@ -981,6 +981,18 @@ def report_retained_user_context(pid):
     stage("OZERO_POLKIT_RETAINED_USER_EXE_" + executable)
 
 
+def retained_resource_unit(groups):
+    if not groups:
+        return "UNKNOWN"
+    for parts in groups:
+        scope = "USER" if "user.slice" in parts else "SYSTEM" if "system.slice" in parts else None
+        kind = next(("SERVICE" if part.endswith(".service") else "SCOPE"
+                     for part in reversed(parts) if part.endswith((".service", ".scope"))), None)
+        if scope and kind:
+            return scope + "_" + kind
+    return "OTHER"
+
+
 def report_retained_resource_location(pid):
     location, unit = "UNKNOWN", "UNKNOWN"
     try:
@@ -996,15 +1008,7 @@ def report_retained_resource_location(pid):
     try:
         groups = [line.partition(":")[2].partition(":")[2].split("/")
                   for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines() if line.count(":") >= 2]
-        if groups:
-            unit = "OTHER"
-            for parts in groups:
-                scope = "USER" if "user.slice" in parts else "SYSTEM" if "system.slice" in parts else None
-                kind = next(("SERVICE" if part.endswith(".service") else "SCOPE"
-                             for part in reversed(parts) if part.endswith((".service", ".scope"))), None)
-                if scope and kind:
-                    unit = scope + "_" + kind
-                    break
+        unit = retained_resource_unit(groups)
     except OSError:
         pass
     stage("OZERO_POLKIT_RETAINED_LOCATION_" + location)
