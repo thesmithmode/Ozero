@@ -540,18 +540,6 @@ private fun ResponseBody.readUtf8Limited(maxBytes: Long): String {
 fun isSupportedSubscriptionUrl(value: String): Boolean =
     value.trim().toHttpUrlOrNull()?.host?.isNotBlank() == true
 
-object SubscriptionRefreshErrorCode {
-    const val TLS_CERTIFICATE = "tls_certificate"
-    const val TIMEOUT = "timeout"
-    const val DNS = "dns"
-    const val HTTP = "http"
-    const val NO_PROFILES = "no_profiles"
-    const val BODY_TOO_LARGE = "body_too_large"
-    const val INVALID_URL = "invalid_url"
-    const val NETWORK = "network"
-    const val UNKNOWN = "unknown"
-}
-
 private class SubscriptionHttpException(val statusCode: Int) : IOException("Subscription HTTP $statusCode")
 
 private class SubscriptionRefreshStaleException : IOException("Subscription refresh superseded")

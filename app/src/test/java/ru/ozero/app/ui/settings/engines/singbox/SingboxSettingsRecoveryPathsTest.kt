@@ -45,6 +45,7 @@ import ru.ozero.singboxroom.entity.SubscriptionGroup
 import ru.ozero.singboxsubscription.GroupSeeder
 import ru.ozero.singboxsubscription.PresetSeedHistory
 import ru.ozero.singboxsubscription.RawUpdater
+import ru.ozero.singboxsubscription.SubscriptionRefreshErrorCode
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -295,7 +296,7 @@ class SingboxSettingsRecoveryPathsTest {
         coEvery { updater.refresh(group, false) } throws IllegalStateException()
         vm.onRefresh(group.id)
         advanceUntilIdle()
-        assertEquals("refresh failed", vm.state.value.groupRefreshErrors[group.id])
+        assertEquals(SubscriptionRefreshErrorCode.UNKNOWN, vm.state.value.groupRefreshErrors[group.id])
         coEvery { updater.refresh(group, false) } returns Result.success(2)
         vm.onRefresh(group.id)
         advanceUntilIdle()

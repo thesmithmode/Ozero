@@ -115,7 +115,7 @@ class SingboxRefreshOverlapTest {
         advanceUntilIdle()
 
         assertNull(state.pendingInsecureRefreshGroupId)
-        assertEquals("retry failed", state.groupRefreshErrors[second.id])
+        assertEquals(SubscriptionRefreshErrorCode.UNKNOWN, state.groupRefreshErrors[second.id])
         coVerify(exactly = 0) { updater.refresh(builtin, true) }
     }
 
@@ -176,7 +176,7 @@ class SingboxRefreshOverlapTest {
         advanceUntilIdle()
         coVerify(exactly = 0) { updater.refresh(second, true) }
         assertNull(state.pendingInsecureRefreshGroupId)
-        assertEquals(mapOf(first.id to "refresh failed"), state.groupRefreshErrors)
+        assertEquals(mapOf(first.id to SubscriptionRefreshErrorCode.UNKNOWN), state.groupRefreshErrors)
         assertTrue(state.isRefreshing.isEmpty())
     }
 
@@ -231,7 +231,10 @@ class SingboxRefreshOverlapTest {
         advanceUntilIdle()
 
         assertEquals(second.id, state.pendingInsecureRefreshGroupId)
-        assertEquals(mapOf(first.id to "refresh failed", second.id to certificate), state.groupRefreshErrors)
+        assertEquals(
+            mapOf(first.id to SubscriptionRefreshErrorCode.UNKNOWN, second.id to certificate),
+            state.groupRefreshErrors,
+        )
         model.onConfirmInsecureRefresh(false)
         advanceUntilIdle()
         assertNull(state.pendingInsecureRefreshGroupId)
@@ -273,7 +276,7 @@ class SingboxRefreshOverlapTest {
         model.onRefresh(first.id)
         advanceUntilIdle()
         assertNull(state.pendingInsecureRefreshGroupId)
-        assertEquals(failure, state.groupRefreshErrors[first.id])
+        assertEquals(SubscriptionRefreshErrorCode.UNKNOWN, state.groupRefreshErrors[first.id])
         model.onConfirmInsecureRefresh(true)
         advanceUntilIdle()
         coVerify(exactly = 0) { updater.refresh(first, true) }

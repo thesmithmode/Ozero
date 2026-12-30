@@ -9,6 +9,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
+import ru.ozero.singboxsubscription.SubscriptionRefreshErrorCode
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -162,7 +163,7 @@ class SingboxEngineSettingsViewModelRefreshTest : SingboxSettingsViewModelTestFi
         advanceUntilIdle()
 
         assertEquals(1L, harness.viewModel.state.value.expandedGroupId)
-        assertEquals("network down", harness.viewModel.state.value.groupRefreshErrors[1L])
+        assertEquals(SubscriptionRefreshErrorCode.UNKNOWN, harness.viewModel.state.value.groupRefreshErrors[1L])
         assertTrue(harness.viewModel.state.value.isRefreshing.isEmpty())
         coVerify(exactly = 1) { harness.rawUpdater.refresh(match { it.id == 1L }) }
     }
@@ -233,7 +234,7 @@ class SingboxEngineSettingsViewModelRefreshTest : SingboxSettingsViewModelTestFi
         harness.viewModel.onRefresh(1L)
         advanceUntilIdle()
 
-        assertEquals("bad payload", harness.viewModel.state.value.groupRefreshErrors[1L])
+        assertEquals(SubscriptionRefreshErrorCode.UNKNOWN, harness.viewModel.state.value.groupRefreshErrors[1L])
         assertEquals(listOf(91L), harness.viewModel.state.value.groupProfiles.getValue(1L).map { it.id })
         assertTrue(harness.viewModel.state.value.isRefreshing.isEmpty())
     }
@@ -247,12 +248,18 @@ class SingboxEngineSettingsViewModelRefreshTest : SingboxSettingsViewModelTestFi
 
         harness.viewModel.onRefresh()
         advanceUntilIdle()
-        assertEquals(mapOf(1L to "offline", 2L to "offline"), harness.viewModel.state.value.groupRefreshErrors)
+        assertEquals(
+            mapOf(1L to SubscriptionRefreshErrorCode.UNKNOWN, 2L to SubscriptionRefreshErrorCode.UNKNOWN),
+            harness.viewModel.state.value.groupRefreshErrors,
+        )
 
         coEvery { harness.rawUpdater.refresh(match { it.id == 1L }) } returns Result.success(1)
         harness.viewModel.onRefresh(1L)
         advanceUntilIdle()
-        assertEquals(mapOf(2L to "offline"), harness.viewModel.state.value.groupRefreshErrors)
+        assertEquals(
+            mapOf(2L to SubscriptionRefreshErrorCode.UNKNOWN),
+            harness.viewModel.state.value.groupRefreshErrors,
+        )
         assertTrue(harness.viewModel.state.value.isRefreshing.isEmpty())
     }
 
@@ -260,7 +267,7 @@ class SingboxEngineSettingsViewModelRefreshTest : SingboxSettingsViewModelTestFi
     fun `refresh prefers stored error code and falls back when failure has no message`() = runTest {
         val harness = Harness(
             initialGroups = listOf(
-                group(id = 1L, userOrder = 0).copy(lastRefreshErrorCode = "stored error"),
+                group(id = 1L, userOrder = 0).copy(lastRefreshErrorCode = SubscriptionRefreshErrorCode.NETWORK),
                 group(id = 2L, userOrder = 1),
             ),
         )
@@ -272,7 +279,7 @@ class SingboxEngineSettingsViewModelRefreshTest : SingboxSettingsViewModelTestFi
         advanceUntilIdle()
 
         assertEquals(
-            mapOf(1L to "stored error", 2L to "refresh failed"),
+            mapOf(1L to SubscriptionRefreshErrorCode.NETWORK, 2L to SubscriptionRefreshErrorCode.UNKNOWN),
             harness.viewModel.state.value.groupRefreshErrors,
         )
         assertTrue(harness.viewModel.state.value.isRefreshing.isEmpty())

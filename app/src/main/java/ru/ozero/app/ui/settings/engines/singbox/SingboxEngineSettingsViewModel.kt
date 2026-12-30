@@ -50,6 +50,7 @@ import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 import ru.ozero.singboxsubscription.GroupSeeder
 import ru.ozero.singboxsubscription.RawUpdater
+import ru.ozero.singboxsubscription.SubscriptionRefreshErrorCode
 import ru.ozero.singboxsubscription.isSupportedSubscriptionUrl
 
 enum class SortOrder {
@@ -189,7 +190,11 @@ class SingboxEngineSettingsViewModel @Inject constructor(
             }
         }
         ui.copy(
-            groups = groups.sortedBy { it.userOrder },
+            groups = groups.sortedBy { it.userOrder }.map { group ->
+                group.copy(
+                    lastRefreshErrorCode = group.lastRefreshErrorCode?.let(SubscriptionRefreshErrorCode::safeCode),
+                )
+            },
             allProfiles = profiles,
             selectedProfileId = prefs[SingboxProbeService.SELECTED_PROFILE_KEY],
             autoGroupId = prefs[SINGBOX_AUTO_GROUP_KEY],
@@ -406,7 +411,9 @@ class SingboxEngineSettingsViewModel @Inject constructor(
         try {
             val result = rawUpdater.refresh(group, allowInsecureRetry)
             val code = result.exceptionOrNull()?.let { failure ->
-                groupDao.getById(groupId)?.lastRefreshErrorCode ?: failure.message ?: "refresh failed"
+                SubscriptionRefreshErrorCode.safeCode(
+                    groupDao.getById(groupId)?.lastRefreshErrorCode ?: failure.message,
+                )
             }
             if (secureRefreshGeneration != null) {
                 insecureRetry.updateInsecureRefreshEligibility(group, code, secureRefreshGeneration)
@@ -418,7 +425,7 @@ class SingboxEngineSettingsViewModel @Inject constructor(
             if (secureRefreshGeneration != null) {
                 insecureRetry.removeInsecureRefreshIfCurrent(groupId, secureRefreshGeneration)
             }
-            errorMsg = t.message ?: "refresh failed"
+            errorMsg = SubscriptionRefreshErrorCode.safeCode(t.message)
         } finally {
             val visibleProfiles = profileDao.getByGroupIdLimited(groupId, MAX_VISIBLE_PROFILES)
             _uiState.update {

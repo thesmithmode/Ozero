@@ -37,6 +37,7 @@ import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 import ru.ozero.singboxsubscription.GroupSeeder
 import ru.ozero.singboxsubscription.RawUpdater
+import ru.ozero.singboxsubscription.SubscriptionRefreshErrorCode
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SingboxProbeGenerationTest {
@@ -251,7 +252,7 @@ class SingboxProbeGenerationTest {
         coEvery { updater.refresh(group, false) } returns Result.failure(java.io.IOException())
         vm.onRefresh(group.id)
         advanceUntilIdle()
-        assertEquals("refresh failed", vm.state.value.groupRefreshErrors[group.id])
+        assertEquals(SubscriptionRefreshErrorCode.UNKNOWN, vm.state.value.groupRefreshErrors[group.id])
         coEvery { updater.refresh(group, false) } returns Result.success(1)
         vm.onRefresh(group.id)
         advanceUntilIdle()
