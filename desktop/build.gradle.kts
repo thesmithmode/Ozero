@@ -114,6 +114,39 @@ sourceSets.named("main") {
     resources.srcDir(files(androidStringsOutput).builtBy(syncAndroidStrings))
 }
 
+val robotoFonts by configurations.creating {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+dependencies.add(robotoFonts.name, "org.robolectric:nativeruntime-dist-compat:1.0.12")
+val robotoOutput = layout.buildDirectory.dir("generated/roboto")
+val stageRobotoFonts = tasks.register("stageRobotoFonts") {
+    inputs.files(robotoFonts)
+    outputs.dir(robotoOutput)
+    doLast {
+        val hashes = mapOf(
+            "Roboto-Regular.ttf" to "3ff65d702417183a54cbd292f91dda1f76049acad072deac9682f8343230b763",
+            "Roboto-Medium.ttf" to "9951888fb5ce32876be4cb471bff0265eb40b1e51538f72d76d9fc7718b1273a",
+            "Roboto-Bold.ttf" to "dfd9a3cf98ad22ed2ff8325dbab7e568a9b4b6380c43362706bcb59113d52467",
+        )
+        ZipFile(robotoFonts.singleFile).use { archive ->
+            val fonts = hashes.mapValues { (name, expected) ->
+                val entry = requireNotNull(archive.getEntry("fonts/$name")) { "Missing Roboto font: $name" }
+                val bytes = archive.getInputStream(entry).use { it.readBytes() }
+                val actual = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+                check(actual == expected) { "Roboto font SHA-256 mismatch: $name" }
+                bytes
+            }
+            val output = robotoOutput.get().asFile.resolve("fonts")
+            check(output.isDirectory || output.mkdirs())
+            fonts.forEach { (name, bytes) -> output.resolve(name).writeBytes(bytes) }
+        }
+    }
+}
+sourceSets.named("main") {
+    resources.srcDir(files(robotoOutput).builtBy(stageRobotoFonts))
+}
+
 // The shared sing-box config/format/parser sources are plain Kotlin. Pull in only their
 // small engine-core model dependencies; the Android services and Room implementation stay
 // outside the desktop source set.
