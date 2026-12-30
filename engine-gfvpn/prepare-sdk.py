@@ -19,6 +19,18 @@ def digest(stream):
         sha.update(block)
     return sha.hexdigest()
 
+def extract_entries(archive, stage):
+    for entry, (name, expected) in ENTRIES.items():
+        if archive.namelist().count(entry) != 1:
+            raise ValueError("Missing or duplicate SDK entry")
+        with archive.open(entry) as src, (stage / name).open("xb") as out:
+            for chunk in iter(lambda: src.read(65536), b""):
+                out.write(chunk)
+        with (stage / name).open("rb") as out:
+            if digest(out) != expected:
+                raise ValueError("SDK entry SHA-256 mismatch")
+        (stage / name).chmod(0o400)
+
 def prepare(apk, destination):
     apk, destination = pathlib.Path(apk), pathlib.Path(destination)
     if destination.exists():
@@ -32,16 +44,7 @@ def prepare(apk, destination):
             with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
                 stage = pathlib.Path(tmp) / "sdk"
                 stage.mkdir(mode=0o700)
-                for entry, (name, expected) in ENTRIES.items():
-                    if archive.namelist().count(entry) != 1:
-                        raise ValueError("Missing or duplicate SDK entry")
-                    with archive.open(entry) as src, (stage / name).open("xb") as out:
-                        for chunk in iter(lambda: src.read(65536), b""):
-                            out.write(chunk)
-                    with (stage / name).open("rb") as out:
-                        if digest(out) != expected:
-                            raise ValueError("SDK entry SHA-256 mismatch")
-                    (stage / name).chmod(0o400)
+                extract_entries(archive, stage)
                 os.rename(stage, destination)
 
 if __name__ == "__main__":

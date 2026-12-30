@@ -38,6 +38,72 @@ def read_list(path):
     return entries
 
 
+def vendor_manifest(archive, entries):
+    names = archive.namelist()
+    if len(names) > 512 or len(names) != len(set(names)):
+        raise SystemExit("vendor archive has duplicate or excessive entries")
+    if any(name.startswith("/") or ".." in pathlib.PurePosixPath(name).parts for name in names):
+        raise SystemExit("vendor archive contains an unsafe path")
+    source_manifest = json.loads(archive.read("manifest.json"))
+    notice = archive.read("NOTICE.txt")
+    if len(notice) > 16 * 1024:
+        raise SystemExit("vendor notice is too large")
+    required_ru = {f"ru/{name}" for name, _ in entries}
+    countries = {name for name in names if re.fullmatch(r"geoip/[a-z]{2}\.srs", name)}
+    geosites = {"geosite/cn.srs", "geosite/category-ir.srs"}
+    if len(countries) != 250 or set(source_manifest) != required_ru | countries | geosites:
+        raise SystemExit("vendor archive does not match its expected source files")
+    if set(names) != set(source_manifest) | {"manifest.json", "NOTICE.txt"}:
+        raise SystemExit("vendor archive has unexpected entries")
+    return source_manifest, countries
+
+
+def vendor_sources(entries, countries):
+    expected_sources = {
+        f"ru/{name}": ("runetfreedom/russia-v2ray-rules-dat", RUSSIA_SOURCE_COMMIT, url.split("/release/", 1)[-1])
+        for name, url in entries
+    }
+    if any(
+        not url.startswith("https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/")
+        or pathlib.PurePosixPath(expected_sources[f"ru/{name}"][2]).name != name
+        for name, url in entries
+    ):
+        raise SystemExit("bundled rule-set list contains a non-pinned Russian source")
+    expected_sources.update({
+        name: ("Loyalsoldier/geoip", GEOIP_SOURCE_COMMIT, f"srs/{pathlib.PurePosixPath(name).name}")
+        for name in countries
+    })
+    expected_sources.update({
+        "geosite/cn.srs": ("MetaCubeX/meta-rules-dat", GEOSITE_SOURCE_COMMIT, "geo/geosite/cn.srs"),
+        "geosite/category-ir.srs": (
+            "MetaCubeX/meta-rules-dat", GEOSITE_SOURCE_COMMIT, "geo/geosite/category-ir.srs",
+        ),
+    })
+    return expected_sources
+
+
+def vendor_files(archive, source_manifest, expected_sources):
+    if sum(info.file_size for info in archive.infolist()) > MAX_ARCHIVE_CONTENT_BYTES:
+        raise SystemExit("vendor archive uncompressed content exceeds the size limit")
+    data_by_name = {}
+    for name, metadata in source_manifest.items():
+        if (metadata.get("repository"), metadata.get("commit"), metadata.get("path")) != expected_sources[name]:
+            raise SystemExit("vendor rule-set source does not match its pinned upstream path: " + name)
+        if not re.fullmatch(r"[0-9a-f]{40}", metadata.get("gitBlob", "")):
+            raise SystemExit("vendor Git blob ID is invalid: " + name)
+        if not re.fullmatch(r"[0-9a-f]{64}", metadata.get("sha256", "")):
+            raise SystemExit("vendor digest is invalid: " + name)
+        if archive.getinfo(name).file_size > MAX_BYTES:
+            raise SystemExit("vendor rule-set exceeds the size limit: " + name)
+        data = archive.read(name)
+        if len(data) != metadata.get("size") or hashlib.sha256(data).hexdigest() != metadata["sha256"]:
+            raise SystemExit("vendor rule-set does not match its source manifest: " + name)
+        if not data.startswith(b"SRS"):
+            raise SystemExit("vendor file is not a sing-box rule-set: " + name)
+        data_by_name[name] = data
+    return data_by_name
+
+
 def load_vendor(archive_path, checksum_path, entries):
     fields = checksum_path.read_text(encoding="ascii").strip().split()
     if len(fields) != 2 or fields[1] != archive_path.name or not re.fullmatch(r"[0-9a-f]{64}", fields[0]):
@@ -45,68 +111,11 @@ def load_vendor(archive_path, checksum_path, entries):
     archive_bytes = archive_path.read_bytes()
     if hashlib.sha256(archive_bytes).hexdigest() != fields[0]:
         raise SystemExit("vendor rule-set archive SHA-256 mismatch")
-
     try:
         with zipfile.ZipFile(archive_path) as archive:
-            names = archive.namelist()
-            if len(names) > 512 or len(names) != len(set(names)):
-                raise SystemExit("vendor archive has duplicate or excessive entries")
-            if any(name.startswith("/") or ".." in pathlib.PurePosixPath(name).parts for name in names):
-                raise SystemExit("vendor archive contains an unsafe path")
-            source_manifest = json.loads(archive.read("manifest.json"))
-            notice = archive.read("NOTICE.txt")
-            if len(notice) > 16 * 1024:
-                raise SystemExit("vendor notice is too large")
-            required_ru = {f"ru/{name}" for name, _ in entries}
-            countries = {name for name in names if re.fullmatch(r"geoip/[a-z]{2}\.srs", name)}
-            geosites = {"geosite/cn.srs", "geosite/category-ir.srs"}
-            if len(countries) != 250 or set(source_manifest) != required_ru | countries | geosites:
-                raise SystemExit("vendor archive does not match its expected source files")
-            if set(names) != set(source_manifest) | {"manifest.json", "NOTICE.txt"}:
-                raise SystemExit("vendor archive has unexpected entries")
-            expected_sources = {
-                f"ru/{name}": (
-                    "runetfreedom/russia-v2ray-rules-dat",
-                    RUSSIA_SOURCE_COMMIT,
-                    url.split("/release/", 1)[-1],
-                )
-                for name, url in entries
-            }
-            if any(
-                not url.startswith(
-                    "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/"
-                ) or pathlib.PurePosixPath(expected_sources[f"ru/{name}"][2]).name != name
-                for name, url in entries
-            ):
-                raise SystemExit("bundled rule-set list contains a non-pinned Russian source")
-            expected_sources.update({
-                name: ("Loyalsoldier/geoip", GEOIP_SOURCE_COMMIT, f"srs/{pathlib.PurePosixPath(name).name}")
-                for name in countries
-            })
-            expected_sources.update({
-                "geosite/cn.srs": ("MetaCubeX/meta-rules-dat", GEOSITE_SOURCE_COMMIT, "geo/geosite/cn.srs"),
-                "geosite/category-ir.srs": (
-                    "MetaCubeX/meta-rules-dat", GEOSITE_SOURCE_COMMIT, "geo/geosite/category-ir.srs",
-                ),
-            })
-            if sum(info.file_size for info in archive.infolist()) > MAX_ARCHIVE_CONTENT_BYTES:
-                raise SystemExit("vendor archive uncompressed content exceeds the size limit")
-            data_by_name = {}
-            for name, metadata in source_manifest.items():
-                if (metadata.get("repository"), metadata.get("commit"), metadata.get("path")) != expected_sources[name]:
-                    raise SystemExit("vendor rule-set source does not match its pinned upstream path: " + name)
-                if not re.fullmatch(r"[0-9a-f]{40}", metadata.get("gitBlob", "")):
-                    raise SystemExit("vendor Git blob ID is invalid: " + name)
-                if not re.fullmatch(r"[0-9a-f]{64}", metadata.get("sha256", "")):
-                    raise SystemExit("vendor digest is invalid: " + name)
-                if archive.getinfo(name).file_size > MAX_BYTES:
-                    raise SystemExit("vendor rule-set exceeds the size limit: " + name)
-                data = archive.read(name)
-                if len(data) != metadata.get("size") or hashlib.sha256(data).hexdigest() != metadata["sha256"]:
-                    raise SystemExit("vendor rule-set does not match its source manifest: " + name)
-                if not data.startswith(b"SRS"):
-                    raise SystemExit("vendor file is not a sing-box rule-set: " + name)
-                data_by_name[name] = data
+            source_manifest, countries = vendor_manifest(archive, entries)
+            expected_sources = vendor_sources(entries, countries)
+            data_by_name = vendor_files(archive, source_manifest, expected_sources)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as failure:
         raise SystemExit("cannot read bundled rule-set vendor archive: " + str(failure)) from failure
     return data_by_name, source_manifest

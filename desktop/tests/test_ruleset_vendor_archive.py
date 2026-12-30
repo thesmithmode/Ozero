@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -50,6 +51,23 @@ class RuleSetVendorArchiveTest(unittest.TestCase):
 
             with self.assertRaises(SystemExit):
                 FETCH_RULESETS.load_vendor(corrupt, FETCH_RULESETS.VENDOR_SHA256, entries)
+
+    def test_vendor_archive_rejects_unpinned_source_even_with_valid_archive_checksum(self):
+        entries = FETCH_RULESETS.read_list(ROOT / "desktop/rulesets/bundled.txt")
+        with tempfile.TemporaryDirectory() as temporary:
+            archive_path = Path(temporary) / "vendor.zip"
+            checksum_path = Path(temporary) / "vendor.sha256"
+            with zipfile.ZipFile(FETCH_RULESETS.VENDOR_ARCHIVE) as original, zipfile.ZipFile(archive_path, "w") as modified:
+                for name in original.namelist():
+                    data = original.read(name)
+                    if name == "manifest.json":
+                        manifest = json.loads(data)
+                        manifest[next(iter(manifest))]["commit"] = "0" * 40
+                        data = json.dumps(manifest).encode()
+                    modified.writestr(name, data)
+            checksum_path.write_text(f"{hashlib.sha256(archive_path.read_bytes()).hexdigest()}  {archive_path.name}\n")
+            with self.assertRaisesRegex(SystemExit, "vendor rule-set source does not match its pinned upstream path"):
+                FETCH_RULESETS.load_vendor(archive_path, checksum_path, entries)
 
     def test_main_stages_every_geoip_and_geosite_file_from_verified_archive(self):
         entries = FETCH_RULESETS.read_list(ROOT / "desktop/rulesets/bundled.txt")
