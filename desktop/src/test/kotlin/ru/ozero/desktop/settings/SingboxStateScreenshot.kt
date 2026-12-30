@@ -35,9 +35,13 @@ internal fun saveSingboxStateScreenshot(node: SemanticsNodeInteraction, name: St
     val content = node.onChild().assertIsDisplayed()
     val bounds = content.fetchSemanticsNode().boundsInWindow
     assertTrue(
-        bounds.width > 0 && bounds.height > 0 && bounds.height < rootBounds.height &&
-            bounds.left >= rootBounds.left && bounds.top >= rootBounds.top &&
-            bounds.right <= rootBounds.right && bounds.bottom <= rootBounds.bottom,
+        bounds.width > 0 &&
+            bounds.height > 0 &&
+            bounds.height < rootBounds.height &&
+            bounds.left >= rootBounds.left &&
+            bounds.top >= rootBounds.top &&
+            bounds.right <= rootBounds.right &&
+            bounds.bottom <= rootBounds.bottom,
     )
     if (isDialog().matches(semantics)) {
         assertEquals(360f, rootBounds.width, "Viewport width: $name")

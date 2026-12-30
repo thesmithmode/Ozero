@@ -72,7 +72,8 @@ class WindowsExternalVpnPowerShellTest {
 
     private fun fixture(mode: String): String = fixtureHeader(mode) + "\n" + fixtureRoutes(mode)
 
-    private fun fixtureHeader(mode: String): String = """
+    private fun fixtureHeader(mode: String): String =
+        """
             ${'$'}ProgressPreference = 'SilentlyContinue'
             function Get-Command { param(${'$'}Name, ${'$'}Module, ${'$'}ErrorAction) return 'fixture' }
             function Get-VpnConnection { param([switch]${'$'}AllUserConnection, ${'$'}ErrorAction)
@@ -102,9 +103,10 @@ class WindowsExternalVpnPowerShellTest {
                         InterfaceType=131; Status='Down'}
                 )
             }
-            """.trimIndent()
+        """.trimIndent()
 
-    private fun fixtureRoutes(mode: String): String = """
+    private fun fixtureRoutes(mode: String): String =
+        """
             function Get-NetRoute { param(${'$'}PolicyStore, ${'$'}ErrorAction)
                 if ('$mode' -eq 'failure') { throw 'route lookup failed' }
                 if ('$mode' -eq 'many') {
@@ -166,5 +168,5 @@ class WindowsExternalVpnPowerShellTest {
             try { & {
                 ${WindowsExternalVpnPreflight.script.prependIndent("            ").trimStart()}
             } } catch { [Console]::Out.Write('fixture-error:' + ${'$'}_.Exception.Message) }
-            """.trimIndent()
+        """.trimIndent()
 }
