@@ -270,6 +270,21 @@ jobs:
           path: desktop/src/main/resources/native
           github-token: ${{ github.token }}
           run-id: ${{ needs.native-artifact-reuse.outputs.source-run-id }}
+      - name: Install Linux screenshot fonts
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fontconfig fonts-noto-cjk fonts-noto-core
+      - name: Verify language glyphs for Linux screenshots
+        shell: bash
+        run: |
+          set -euo pipefail
+          for glyph in 4e2d 6587 7b80 4f53 0939 093f 0928 094d 0926 0940 65e5 672c 8a9e; do
+            if [[ -z "$(fc-list ":charset=$glyph" --format '%{family}')" ]]; then
+              echo "::error::No installed font covers language glyph U+$glyph" >&2
+              exit 1
+            fi
+          done
       - name: Run desktop tests
         id: desktop-coverage
         shell: bash
