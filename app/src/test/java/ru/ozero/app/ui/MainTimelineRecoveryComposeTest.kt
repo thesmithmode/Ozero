@@ -19,6 +19,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -31,6 +32,8 @@ import ru.ozero.app.R
 import ru.ozero.app.ui.components.OzeroBackground
 import ru.ozero.app.ui.components.OzeroBackgroundState
 import ru.ozero.app.ui.components.PowerDiscState
+import ru.ozero.app.ui.components.homeComparisonEngineOrder
+import ru.ozero.app.ui.components.visibleTransportOrder
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.commonnet.IpInfo
 import ru.ozero.commonvpn.BytesFormatter
@@ -39,6 +42,7 @@ import ru.ozero.commonvpn.SwitchingTransition
 import ru.ozero.commonvpn.TunnelState
 import ru.ozero.commonvpn.TunnelStats
 import ru.ozero.enginescore.EngineId
+import ru.ozero.enginescore.settings.SettingsModel
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w640dp-h1280dp-mdpi")
@@ -100,15 +104,13 @@ class MainTimelineRecoveryComposeTest {
     fun idleHomeAt360By720DpForDesktopComparison() = captureIdleHome(720)
 
     private fun captureIdleHome(height: Int) {
+        assertComparisonEngineOrder()
         lateinit var view: View
         val idle = connected.copy(
             tunnelState = TunnelState.Idle,
             powerState = PowerDiscState.Off,
             isConnected = false,
-            engineAutoPriority = listOf(
-                EngineId.WARP, EngineId.URNETWORK, EngineId.BYEDPI,
-                EngineId.SINGBOX, EngineId.FPTN, EngineId.MASQUE, EngineId.OPERA, EngineId.GFVPN,
-            ),
+            engineAutoPriority = homeComparisonEngineOrder,
         )
         val callbacks = ExpertMainCallbacks({}, {}, {}, {}, {}, {})
         rule.setContent {
@@ -125,11 +127,13 @@ class MainTimelineRecoveryComposeTest {
         val size = viewport.getUnclippedBoundsInRoot()
         assertEquals(360.dp, size.right - size.left)
         assertEquals(height.dp, size.bottom - size.top)
+        rule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIP_PREFIX + "AUTO").assertIsDisplayed().assertIsSelected()
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
         rule.runOnIdle {
             saveComparisonScreenshot(view, bounds, "home-idle-360x$height.png")
         }
         text(R.string.main_status_disconnected).assertIsDisplayed()
+        assertComparisonChips("AUTO")
     }
 
     @Test
@@ -141,6 +145,7 @@ class MainTimelineRecoveryComposeTest {
     fun failedHomeForDesktopComparison() = captureStateForDesktopComparison(connectedState = false)
 
     private fun captureStateForDesktopComparison(connectedState: Boolean) {
+        assertComparisonEngineOrder()
         lateinit var view: View
         var clicks = 0
         val state = if (connectedState) {
@@ -149,7 +154,7 @@ class MainTimelineRecoveryComposeTest {
                 manualEngine = EngineId.WARP,
                 stats = TunnelStats(0L, 0L, 0L, 0L, 0L),
                 ipInfo = IpInfoState.Loaded(IpInfo("192.0.2.7", "Example", "DE", "Town", 1)),
-                engineAutoPriority = listOf(EngineId.WARP, EngineId.SINGBOX),
+                engineAutoPriority = homeComparisonEngineOrder,
             )
         } else {
             connected.copy(
@@ -158,7 +163,7 @@ class MainTimelineRecoveryComposeTest {
                 stats = TunnelStats(0L, 0L, 0L, 0L, 0L),
                 isConnected = false,
                 powerState = PowerDiscState.Off,
-                engineAutoPriority = listOf(EngineId.WARP, EngineId.SINGBOX),
+                engineAutoPriority = homeComparisonEngineOrder,
             )
         }
         val callbacks = ExpertMainCallbacks({ clicks++ }, {}, { clicks++ }, {}, {}, {})
@@ -177,9 +182,9 @@ class MainTimelineRecoveryComposeTest {
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
         val name = if (connectedState) "connected" else "failed"
         val selected = if (connectedState) "WARP" else "SINGBOX"
-        rule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIP_PREFIX + selected).assertIsSelected()
         rule.onNodeWithTag(MainScreenTestTags.TRAFFIC_STATS).assertExists()
         rule.runOnIdle { saveComparisonScreenshot(view, bounds, "home-$name-360x720.png") }
+        assertComparisonChips(selected)
         if (connectedState) {
             text(R.string.main_status_connected).assertIsDisplayed()
             rule.onNodeWithText("192.0.2.7").assertIsDisplayed().performClick()
@@ -189,6 +194,20 @@ class MainTimelineRecoveryComposeTest {
             rule.onNodeWithTag("power_disc").performClick()
         }
         rule.runOnIdle { assertEquals(1, clicks) }
+    }
+
+    private fun assertComparisonEngineOrder() {
+        val productionEngines = (SettingsModel.DEFAULT_ENGINE_AUTO_PRIORITY + EngineId.OPERA).distinct()
+        assertEquals(productionEngines, homeComparisonEngineOrder)
+    }
+
+    private fun assertComparisonChips(selected: String) {
+        val row = rule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIPS_ROW)
+        (listOf("AUTO") + visibleTransportOrder(homeComparisonEngineOrder).map { it.name }).forEachIndexed { index, id ->
+            row.performScrollToIndex(index)
+            val chip = rule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIP_PREFIX + id).assertIsDisplayed()
+            if (id == selected) chip.assertIsSelected()
+        }
     }
 
     @Test

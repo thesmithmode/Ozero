@@ -28,6 +28,8 @@ import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.app.ui.components.homeComparisonEngineOrder
+import ru.ozero.app.ui.components.visibleTransportOrder
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -35,6 +37,7 @@ import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_SCROLLBAR_TEST_TAG
+import ru.ozero.desktop.settings.desktopManualEngineChipOrder
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
@@ -48,15 +51,14 @@ class DesktopHomeScreenStateMatrixTest {
     fun `idle home at 360 by 720 dp for Android comparison`() = captureIdleHome(720)
 
     private fun captureIdleHome(height: Int) = runComposeUiTest {
+        assertComparisonEngineOrder()
         setContent {
             OzeroDesktopTheme {
                 Box(Modifier.size(360.dp, height.dp).testTag("home_comparison_viewport")) {
                     OzeroDesktopBackground(OzeroDesktopBackdropState.Off) {
                         HomePage(
                             model = model(
-                                engineOrder = listOf(
-                                    "WARP", "URNETWORK", "BYEDPI", "SINGBOX", "FPTN", "MASQUE", "OPERA", "GFVPN",
-                                ),
+                                engineOrder = homeComparisonEngineOrder.map { it.name },
                             ),
                             actions = actions(),
                             dock = desktopHomeDock(DesktopTab.Home) {},
@@ -71,6 +73,7 @@ class DesktopHomeScreenStateMatrixTest {
         assertEquals(height.dp, bounds.bottom - bounds.top)
         onNodeWithText("Отключено").assertIsDisplayed()
         onNodeWithTag("bottom_dock").assertIsDisplayed()
+        onNodeWithTag(DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX + "AUTO").assertIsDisplayed().assertIsSelected()
         saveComparisonScreenshot(viewport, "home-idle-360x$height.png")
         val scrollbar = onNodeWithTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG)
         if (height < 720) scrollbar.performScrollTo()
@@ -92,6 +95,10 @@ class DesktopHomeScreenStateMatrixTest {
         }
         onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}GFVPN").assertIsDisplayed()
         onNodeWithTag("bottom_dock").assertIsDisplayed()
+        (listOf("AUTO") + visibleTransportOrder(homeComparisonEngineOrder).map { it.name }).forEach { id ->
+            val chip = onNodeWithTag(DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX + id).performScrollTo().assertIsDisplayed()
+            if (id == "AUTO") chip.assertIsSelected()
+        }
     }
 
     @Test
@@ -101,6 +108,7 @@ class DesktopHomeScreenStateMatrixTest {
     fun `failed home at 360 by 720 dp for Android comparison`() = captureStateForAndroidComparison(false)
 
     private fun captureStateForAndroidComparison(connected: Boolean) = runComposeUiTest {
+        assertComparisonEngineOrder()
         var clicks = 0
         val policySession = DesktopPolicyRuntime.PolicySession(
             DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()), "WARP", "1.1.1.1",
@@ -130,9 +138,12 @@ class DesktopHomeScreenStateMatrixTest {
         val viewport = onNodeWithTag("home_comparison_viewport").assertIsDisplayed()
         val name = if (connected) "connected" else "failed"
         val selected = if (connected) "WARP" else "SINGBOX"
-        onNodeWithTag(DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX + selected).assertIsSelected()
         onNodeWithTag("desktop_traffic_stats").assertExists()
         saveComparisonScreenshot(viewport, "home-$name-360x720.png")
+        (listOf("AUTO") + visibleTransportOrder(homeComparisonEngineOrder).map { it.name }).forEach { id ->
+            val chip = onNodeWithTag(DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX + id).performScrollTo().assertIsDisplayed()
+            if (id == selected) chip.assertIsSelected()
+        }
         if (connected) {
             onNodeWithText("Подключено").assertIsDisplayed()
             onNodeWithText("192.0.2.7").assertIsDisplayed().performClick()
@@ -153,11 +164,18 @@ class DesktopHomeScreenStateMatrixTest {
             manualEngineId = if (connected) "WARP" else "SINGBOX",
             cleanupComplete = true,
         ),
-        engineOrder = listOf("WARP", "SINGBOX"),
+        engineOrder = homeComparisonEngineOrder.map { it.name },
         ipMetadata = metadata,
         access = if (connected) DesktopHomeAccess.Confirmed else DesktopHomeAccess.Standard,
         liveTraffic = DesktopLiveTraffic(hasTrafficSample = true, hasSpeedSample = true),
     )
+
+    private fun assertComparisonEngineOrder() {
+        assertEquals(
+            visibleTransportOrder(homeComparisonEngineOrder),
+            desktopManualEngineChipOrder(homeComparisonEngineOrder.map { it.name }),
+        )
+    }
 
     @Test
     fun `connected regular home keeps dock visible at 460 by 763 dp`() = runComposeUiTest {
