@@ -23,6 +23,21 @@ class GroupSeederHistoryTest {
     private val seeder = GroupSeeder(dao, history)
 
     @Test
+    fun `automatic first startup creates every catalog group in order`() = runBlocking {
+        val presets = List(9) { index ->
+            GroupSeeder.PresetGroup("Preset $index", "https://source$index.example/sub")
+        }
+
+        seeder.seedPresetsAutomatically(presets)
+
+        assertEquals(presets.map { it.name }, dao.groups.map { it.name })
+        assertEquals(presets.map { it.url }, dao.groups.map { it.subscriptionUrl })
+        assertEquals(presets.indices.toList(), dao.groups.map { it.userOrder })
+        assertTrue(dao.groups.all { it.isBuiltin && it.autoUpdate && it.autoUpdateDelay == 360 })
+        assertEquals(9, history.writes)
+    }
+
+    @Test
     fun `automatic startup preserves deletion and adds a newly introduced preset`() = runBlocking {
         seeder.seedPresetsAutomatically(listOf(first))
         dao.delete(dao.groups.single())
