@@ -84,12 +84,14 @@ class TrafficStatsScreenInteractionTest {
     }
 
     @Test
-    fun clearConfirmationRemainsAvailableWhenPeriodChanges() {
+    fun clearConfirmationCanBeReopenedWhenPeriodChanges() {
         render(rows)
         expand(2)
         rule.onNodeWithTag("clear_sessions").performClick()
         rule.runOnUiThread { model.setTimeframe(TrafficTimeframe.DAY) }
         rule.waitForIdle()
+        rule.onNodeWithText(label(R.string.stats_history_clear_message)).assertDoesNotExist()
+        rule.onNodeWithTag("clear_sessions").performScrollTo().performClick()
         rule.onNodeWithText(label(R.string.stats_history_clear_message)).assertIsDisplayed()
         rule.onNodeWithText(label(R.string.stats_history_clear_confirm)).performClick()
         rule.waitForIdle()
