@@ -385,22 +385,28 @@ private fun DesktopAppState.readSelectedBackupSources(categories: Set<BackupCate
     } else {
         null
     }
-    return data.copy(
+    return readEngineBackupSources(data, categories).copy(
         categories = categories,
-        gfVpnSettings = if (BackupCategory.GFVPN in categories) {
-            readBackupSource("desktop_backup_source_gfvpn") { gfVpnSettingsStore.savedSettings(strictBackup = true) }
-        } else {
-            null
-        },
         masqueProfileJson = masque?.profile?.exportJson(),
         masqueTransport = (masque?.transport ?: MasqueTransport.AUTO).name,
-        byeDpiSettings = if (BackupCategory.BYEDPI in categories) {
-            readBackupSource("desktop_backup_source_byedpi", byeDpiSettingsStore::load)
-        } else {
-            data.byeDpiSettings
-        },
     )
 }
+
+private fun DesktopAppState.readEngineBackupSources(
+    data: DesktopBackupData,
+    categories: Set<BackupCategory>,
+): DesktopBackupData = data.copy(
+    gfVpnSettings = if (BackupCategory.GFVPN in categories) {
+        readBackupSource("desktop_backup_source_gfvpn") { gfVpnSettingsStore.savedSettings(strictBackup = true) }
+    } else {
+        null
+    },
+    byeDpiSettings = if (BackupCategory.BYEDPI in categories) {
+        readBackupSource("desktop_backup_source_byedpi", byeDpiSettingsStore::load)
+    } else {
+        data.byeDpiSettings
+    },
+)
 
 private fun DesktopAppState.canStartBackupExport(categories: Set<BackupCategory>): Boolean {
     if (desktopBackupBusy || desktopBackupRecoveryRequired) return false
@@ -612,11 +618,7 @@ private suspend fun DesktopAppState.prepareBackupImport(
         } else {
             DesktopBackupData(userPreferences, emptyList())
         }
-        val connectionSettings = if (BackupCategory.BYEDPI in requested) {
-            existing.copy(byeDpiSettings = readBackupSource("desktop_backup_source_byedpi", byeDpiSettingsStore::load))
-        } else {
-            existing
-        }
+        val connectionSettings = readEngineBackupSources(existing, requested)
         androidArchive { opened.document.restore(connectionSettings, requested) }
     } else {
         null

@@ -15,6 +15,8 @@ import ru.ozero.corebackup.BackupWarpSlot
 import ru.ozero.corebackup.toConnectionWarpConfig
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
 import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
+import ru.ozero.desktop.engines.gfvpn.GfVpnPublicSource
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.opera.OperaDesktopConfig
@@ -83,7 +85,10 @@ internal object AndroidConnectionBackup {
         fun restore(existing: DesktopBackupData, requested: Set<BackupCategory>) = transfer(root, existing, requested)
 
         fun availableCategories(): Set<BackupCategory> =
-            restore(DesktopBackupData(DesktopUserPreferences(), emptyList()), BackupCategory.standard).data.categories
+            restore(
+                DesktopBackupData(DesktopUserPreferences(), emptyList()),
+                BackupCategory.standard + BackupCategory.GFVPN,
+            ).data.categories
     }
 
     private fun transfer(
@@ -91,24 +96,19 @@ internal object AndroidConnectionBackup {
         existing: DesktopBackupData,
         requested: Set<BackupCategory>,
     ): AndroidConnectionTransfer {
-        var restored = existing.copy(categories = emptySet())
-        var pausedRefresh = false
-        var omittedProfiles = 0
-        var omittedRoutingGroups = 0
-        var routingGroupsNeedingConfirmation = 0
-        var warpProfilesWithDefaultRoutes = 0
-        var byeDpiSkipped = 0
-        if (BackupCategory.CORE in requested) {
-            val core = transferCore(root, restored)
-            if (core != null) {
-                restored = core.data.copy(categories = setOf(BackupCategory.CORE))
-                pausedRefresh = core.pausedConnectedOnlyRefresh
-                omittedProfiles = core.omittedProfiles
-                omittedRoutingGroups = core.omittedRoutingGroups
-                routingGroupsNeedingConfirmation = core.routingGroupsNeedingConfirmation
-                warpProfilesWithDefaultRoutes = core.warpProfilesWithDefaultRoutes
-            }
+        val needsGroups = BackupCategory.CORE in requested || BackupCategory.GFVPN in requested
+        val singbox = if (needsGroups && root.has("singbox")) {
+            AndroidSingboxBackup.parse(root.getJSONObject("singbox"))
+        } else {
+            null
         }
+        val core = if (BackupCategory.CORE in requested) transferCore(root, existing, singbox) else null
+        val base = core ?: AndroidConnectionTransfer(existing.copy(categories = emptySet()), false, 0)
+        var restored = base.data
+        if (BackupCategory.GFVPN in requested && singbox != null) {
+            restored = restorePackages(singbox, restored)
+        }
+        var byeDpiSkipped = 0
         if (BackupCategory.MASQUE in requested && root.has("masque")) {
             val masque = root.getJSONObject("masque")
             val transport = MasqueTransport.valueOf(masque.getString("transport").uppercase(java.util.Locale.ROOT))
@@ -131,16 +131,40 @@ internal object AndroidConnectionBackup {
         }
         if (restored.categories.isEmpty()) throw NoPortableAndroidConnectionsException()
         return AndroidConnectionTransfer(
-            restored, pausedRefresh, omittedProfiles, byeDpiSkipped,
-            omittedRoutingGroups = omittedRoutingGroups,
-            routingGroupsNeedingConfirmation = routingGroupsNeedingConfirmation,
-            warpProfilesWithDefaultRoutes = warpProfilesWithDefaultRoutes,
+            restored, base.pausedConnectedOnlyRefresh, base.omittedProfiles, byeDpiSkipped,
+            omittedRoutingGroups = base.omittedRoutingGroups,
+            routingGroupsNeedingConfirmation = base.routingGroupsNeedingConfirmation,
+            warpProfilesWithDefaultRoutes = base.warpProfilesWithDefaultRoutes,
         )
     }
 
-    private fun transferCore(root: JSONObject, existing: DesktopBackupData): AndroidConnectionTransfer? {
+    private fun restorePackages(singbox: AndroidSingboxBackup, existing: DesktopBackupData): DesktopBackupData {
+        // Android stores packs as ordinary subscriptions. Its row IDs and labels are local.
+        // gfVPN cannot enforce the paused or VPN-only refresh policy of a Sing-box group.
+        val packIds = singbox.groups.asSequence()
+            .filter { it.autoUpdate && GfVpnPublicSource.isCyberportalPackUrl(it.url) }
+            .map { it.url.substringAfterLast('/') }
+            .toSet()
+        if (packIds.isEmpty()) return existing
+        val current = existing.gfVpnSettings ?: GfVpnV2Settings()
+        val (local, other) = current.subscriptionUrls.partition(GfVpnPublicSource::isCyberportalPackUrl)
+        // The offline cache keys include the exact saved URL, including an explicit HTTPS port.
+        val saved = local.associateBy { it.substringAfterLast('/') }
+        val packs = packIds.map { saved[it] ?: "${GfVpnPublicSource.CYBERPORTAL_ORIGIN}/$it" }
+        return existing.copy(
+            categories = existing.categories + BackupCategory.GFVPN,
+            gfVpnSettings = current.withEditedSources(
+                current.manualLinks, other + packs, current.backendSpec, current.backendApiKey,
+            ),
+        )
+    }
+
+    private fun transferCore(
+        root: JSONObject,
+        existing: DesktopBackupData,
+        singbox: AndroidSingboxBackup?,
+    ): AndroidConnectionTransfer? {
         val settings = if (root.has("settings")) root.getJSONObject("settings") else JSONObject()
-        val singbox = if (root.has("singbox")) AndroidSingboxBackup.parse(root.getJSONObject("singbox")) else null
         val slots = if (root.has("warpSlots")) root.getJSONArray("warpSlots") else null
         val warp = slots?.takeIf { it.length() > 0 }?.let { slots ->
             require(slots.length() <= 50)
@@ -163,6 +187,7 @@ internal object AndroidConnectionBackup {
             preferences
         }
         val data = existing.copy(
+            categories = setOf(BackupCategory.CORE),
             preferences = selection,
             routingConfig = routing ?: existing.routingConfig,
             warpProfiles = warp ?: existing.warpProfiles,
