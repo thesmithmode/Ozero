@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
@@ -13,8 +14,11 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModel
@@ -34,12 +38,17 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.R
+import ru.ozero.app.ui.settings.SettingsTestTags
 import ru.ozero.app.ui.settings.engines.UrnetworkEngineSettingsViewModel
 import ru.ozero.app.ui.settings.engines.UrnetworkLocationItem
 import ru.ozero.app.ui.settings.engines.UrnetworkLocationsViewModel
 import ru.ozero.app.ui.settings.engines.UrnetworkSettingsUiState
+import ru.ozero.app.ui.settings.engines.UrnetworkSharedTrafficTestTags
+import ru.ozero.app.ui.settings.engines.UrnetworkSharedTrafficViewModel
 import ru.ozero.app.ui.settings.engines.singboxChainTestViewModel
 import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.app.ui.utils.formatBytes
+import ru.ozero.app.urnetwork.DayBytes
 import ru.ozero.app.urnetwork.UrnetworkBalanceState
 import ru.ozero.engineurnetwork.UrnetworkProvideNetworkMode
 import ru.ozero.engineurnetwork.UrnetworkSdkBridge.LocationToken
@@ -104,9 +113,9 @@ class RootNavigationLocationsFlowTest {
         isStrongPrivacy = featured,
     )
 
-    private fun registerSettings() {
+    private fun registerSettings(insufficient: MutableStateFlow<Boolean> = MutableStateFlow(false)) {
         val settings = mockk<UrnetworkEngineSettingsViewModel>(relaxed = true)
-        every { settings.insufficientBalance } returns MutableStateFlow(false)
+        every { settings.insufficientBalance } returns insufficient
         every { settings.windowType } returns MutableStateFlow(UrnetworkWindowType.AUTO)
         every { settings.fixedIpSize } returns MutableStateFlow(false)
         every { settings.allowDirect } returns MutableStateFlow(true)
@@ -114,6 +123,59 @@ class RootNavigationLocationsFlowTest {
         every { settings.balanceState } returns MutableStateFlow(UrnetworkBalanceState.INITIAL)
         every { settings.sharedTrafficBytes } returns MutableStateFlow(2048L)
         fixture.register(settings)
+    }
+
+    @Test
+    @Config(qualifiers = "ja-w360dp-h640dp-mdpi")
+    fun returningFromTrafficAfterDisconnectReplacesTheWarningAndOldLocations() {
+        val insufficient = MutableStateFlow(true)
+        registerSettings(insufficient)
+        val country = item("United States", Location("US"))
+        val city = item("Portland", Location("US", city = "Portland"))
+        val ready = UrnetworkSettingsUiState.Ready(
+            listOf(country), emptyList(), listOf(city), emptyList(), country.location, providePaused = false,
+        )
+        val state = MutableStateFlow<UrnetworkSettingsUiState>(ready)
+        val locations = mockk<UrnetworkLocationsViewModel>(relaxed = true)
+        every { locations.uiState } returns state
+        every { locations.searchQuery } returns MutableStateFlow("")
+        fixture.register(locations)
+        val unpaid = MutableStateFlow(0L)
+        val traffic = mockk<UrnetworkSharedTrafficViewModel>()
+        every { traffic.unpaidBytes } returns unpaid
+        every { traffic.isLoading } returns MutableStateFlow(true)
+        every { traffic.dailyBytes } returns MutableStateFlow(emptyList<DayBytes>())
+        fixture.register(traffic)
+        fixture.openExpertSettings()
+        fixture.openSettingsRow("settings_urnetwork_row")
+        assertEquals("ja", rule.activity.resources.configuration.locales[0].language)
+        val warning = rule.activity.getString(R.string.urnetwork_insufficient_balance_title)
+        rule.onNodeWithText(warning).assertIsDisplayed()
+        val shared = rule.activity.getString(R.string.urnetwork_shared_traffic_title)
+        fixture.scroll(hasText(shared))
+        rule.onNodeWithText(shared).performScrollTo().assertIsDisplayed().performClick()
+        rule.onNodeWithTag(UrnetworkSharedTrafficTestTags.LOADING).assertIsDisplayed()
+        rule.runOnIdle {
+            unpaid.value = 4096L
+            insufficient.value = false
+            state.value = UrnetworkSettingsUiState.NotConnected
+        }
+        rule.onNodeWithTag(UrnetworkSharedTrafficTestTags.LOADING).assertDoesNotExist()
+        rule.onNodeWithText(formatBytes(4096L)).performScrollTo().assertIsDisplayed()
+        fixture.back()
+        val connect = rule.activity.getString(R.string.urnetwork_location_connect_first)
+        rule.onNodeWithText(connect).assertIsDisplayed()
+        rule.onNodeWithText(warning).assertDoesNotExist()
+        rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).assertDoesNotExist()
+        rule.runOnIdle { state.value = ready.copy(selectedLocation = city.location) }
+        rule.onNodeWithText(connect).assertDoesNotExist()
+        fixture.scroll(hasText(country.name))
+        rule.onNodeWithText(country.name).performScrollTo().assertIsDisplayed().assertIsNotSelected()
+        fixture.scroll(hasText(city.name))
+        rule.onNodeWithText(city.name).performScrollTo().assertIsDisplayed().assertIsSelected()
+        rule.onNodeWithContentDescription(rule.activity.getString(R.string.settings_back))
+            .assertIsDisplayed().performClick()
+        rule.onNodeWithTag(SettingsTestTags.BACK).assertIsDisplayed()
     }
 
     @Test

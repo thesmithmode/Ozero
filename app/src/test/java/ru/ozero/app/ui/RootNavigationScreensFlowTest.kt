@@ -102,6 +102,35 @@ internal fun idleNavigationMain(): MainViewModel {
     return main
 }
 
+internal fun RootNavigationScreensFixture.registerExpertSettings() {
+    val settings = mockk<SettingsViewModel>(relaxed = true)
+    val expert = SettingsModel.DEFAULT.copy(appMode = AppMode.EXPERT)
+    every { settings.uiState } returns MutableStateFlow(SettingsUiState.Content(expert))
+    register(settings)
+}
+
+internal fun RootNavigationScreensFixture.openExpertSettings() {
+    registerExpertSettings()
+    register(singboxChainTestViewModel())
+    val main = idleNavigationMain()
+    rule.setContent {
+        CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
+            OzeroTheme { RootNavigation(main) { error("Unexpected connect") } }
+        }
+    }
+    rule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "settings").performClick()
+}
+
+internal fun RootNavigationScreensFixture.openSettingsRow(tag: String) {
+    scroll(hasTestTag(tag))
+    rule.onNodeWithTag(tag).performScrollTo().performClick()
+}
+
+internal fun RootNavigationScreensFixture.back() {
+    rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
+    rule.waitForIdle()
+}
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w480dp-h1100dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -109,18 +138,6 @@ class RootNavigationScreensFlowTest {
     private val fixture = RootNavigationScreensFixture()
 
     @get:Rule val rule = fixture.rule
-
-    private fun registerExpertSettings() {
-        val settings = mockk<SettingsViewModel>(relaxed = true)
-        val expert = SettingsModel.DEFAULT.copy(appMode = AppMode.EXPERT)
-        every { settings.uiState } returns MutableStateFlow(SettingsUiState.Content(expert))
-        fixture.register(settings)
-    }
-
-    private fun back() {
-        rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
-        rule.waitForIdle()
-    }
 
     @Test
     fun sharedTrafficAllowsReturningWhileUsageIsStillLoading() {
@@ -137,7 +154,6 @@ class RootNavigationScreensFlowTest {
 
     @Test
     fun nestedAdvancedRouteReturnsToItsParentBeforeOtherSettingsCanOpen() {
-        registerExpertSettings()
         val warp = mockk<WarpEngineSettingsViewModel>(relaxed = true)
         every { warp.uiState } returns MutableStateFlow(WarpSettingsUiState())
         every { warp.cooldownRemainingMs } returns MutableStateFlow(0L)
@@ -153,35 +169,24 @@ class RootNavigationScreensFlowTest {
         val singbox = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
         every { singbox.state } returns MutableStateFlow(SingboxSettingsUiState())
         fixture.register(singbox)
-        fixture.register(singboxChainTestViewModel())
-        val main = idleNavigationMain()
-        rule.setContent {
-            CompositionLocalProvider(LocalViewModelStoreOwner provides fixture.owner) {
-                OzeroTheme { RootNavigation(main) { error("Unexpected connect") } }
-            }
-        }
-        fun openSettingsRow(tag: String) {
-            fixture.scroll(hasTestTag(tag))
-            rule.onNodeWithTag(tag).performScrollTo().performClick()
-        }
-        rule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "settings").performClick()
-        openSettingsRow("settings_singbox_row")
+        fixture.openExpertSettings()
+        fixture.openSettingsRow("settings_singbox_row")
 
         rule.onNode(
             hasTestTag("singbox_advanced_settings_button") and
                 hasContentDescription(rule.activity.getString(R.string.settings_title)),
         ).assertExists().performClick()
         rule.onNodeWithText(rule.activity.getString(R.string.singbox_advanced_title)).assertExists()
-        back()
+        fixture.back()
         rule.onNodeWithTag("singbox_advanced_settings_button").assertExists()
-        back()
-        openSettingsRow("settings_warp_row")
+        fixture.back()
+        fixture.openSettingsRow("settings_warp_row")
         rule.onNodeWithTag("warp_settings").assertExists()
         rule.onNodeWithTag("settings_masque_row").assertDoesNotExist()
         rule.onNodeWithTag("warp_transport_awg").assertIsSelected()
         rule.onNodeWithTag("warp_transport_masque").performClick().assertIsSelected()
-        back()
-        openSettingsRow("settings_opera_row")
+        fixture.back()
+        fixture.openSettingsRow("settings_opera_row")
         rule.onNodeWithText(rule.activity.getString(R.string.settings_opera_summary)).assertExists()
         rule.onNodeWithContentDescription(rule.activity.getString(R.string.settings_back)).performClick()
         rule.onNodeWithTag(SettingsTestTags.BACK).performClick()
@@ -249,13 +254,13 @@ class RootNavigationScreensFlowTest {
         up.assertIsNotEnabled()
         rule.onNodeWithTag(SettingsTestTags.AUTO_PRIORITY_DOWN_PREFIX + EngineId.WARP.name).performClick()
         verify(exactly = 1) { settings.onMoveAutoPriority(updated, EngineId.WARP, 1) }
-        back()
+        fixture.back()
         assertEquals(1, fixture.backClicks)
     }
 
     @Test
     fun backupReturnsThroughSettingsAfterPickerCancelAndRetainsAnUnreadableDocumentReceipt() {
-        registerExpertSettings()
+        fixture.registerExpertSettings()
         val main = idleNavigationMain()
         val manager = mockk<AppBackupManager>(relaxed = true)
         val model = rule.runOnUiThread { BackupViewModel(manager, Dispatchers.Main.immediate) }
@@ -288,7 +293,7 @@ class RootNavigationScreensFlowTest {
             rule.waitForIdle()
             rule.runOnIdle { assertEquals(BackupUiState.Idle, model.uiState.value) }
             coVerify(exactly = 0) { manager.import(any(), any()) }
-            back()
+            fixture.back()
             openBackupFromSettings()
             rule.onNodeWithText(importLabel).performClick()
             rule.runOnIdle { picker.respond(Activity.RESULT_OK, denied) }
@@ -317,13 +322,12 @@ class RootNavigationScreensFlowTest {
 
     private fun openBackupFromSettings() {
         rule.onNodeWithTag(SettingsTestTags.BACK).assertExists()
-        fixture.scroll(hasTestTag("settings_backup_row"))
-        rule.onNodeWithTag("settings_backup_row").performScrollTo().performClick()
+        fixture.openSettingsRow("settings_backup_row")
     }
 
     @Test
     fun settingsShortcutsOpenTheirOwnTopLevelDestination() {
-        registerExpertSettings()
+        fixture.registerExpertSettings()
         fixture.render(TopScreen.Settings)
         val targets = linkedMapOf(
             SettingsTestTags.SERVERS_ROW to TopScreen.Servers,
@@ -342,10 +346,7 @@ class RootNavigationScreensFlowTest {
             SettingsTestTags.LOGS_ROW to TopScreen.Logs,
             "settings_about_row" to TopScreen.About,
         )
-        targets.keys.forEach { tag ->
-            fixture.scroll(hasTestTag(tag))
-            rule.onNodeWithTag(tag).performScrollTo().performClick()
-        }
+        targets.keys.forEach { tag -> fixture.openSettingsRow(tag) }
         rule.onNodeWithTag(SettingsTestTags.BACK).performClick()
         rule.runOnIdle {
             assertEquals(targets.values.toList(), fixture.events)
