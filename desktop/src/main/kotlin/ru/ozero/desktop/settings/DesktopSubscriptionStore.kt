@@ -68,6 +68,10 @@ data class DesktopSubscriptionGroup(
 class DesktopSubscriptionStore internal constructor(
     file: Path,
     private val codec: DesktopProtectedStoreCodec,
+    private val writeContents: (FileChannel, ByteArray) -> Unit = { channel, contents ->
+        val buffer = ByteBuffer.wrap(contents)
+        while (buffer.hasRemaining()) channel.write(buffer)
+    },
 ) {
     constructor(file: Path = defaultDesktopSubscriptionFile()) : this(file, DesktopProtectedStoreCodec.current())
     private val path = file.toAbsolutePath().normalize()
@@ -299,8 +303,7 @@ class DesktopSubscriptionStore internal constructor(
         try {
             DesktopPrivateFiles.secureOwnedFile(temp)
             FileChannel.open(temp, StandardOpenOption.WRITE).use { channel ->
-                val buffer = ByteBuffer.wrap(contents)
-                while (buffer.hasRemaining()) channel.write(buffer)
+                writeContents(channel, contents)
                 channel.force(true)
             }
             try {

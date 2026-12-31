@@ -122,6 +122,31 @@ class DesktopSubscriptionStoreTest {
     }
 
     @Test
+    fun `partial refresh write preserves metadata and profiles after reopening`() {
+        val path = temp.resolve("subscriptions.json")
+        val codec = DesktopProtectedStoreCodec(null)
+        val original = group()
+        DesktopSubscriptionStore(path, codec).save(listOf(original))
+        val before = Files.readAllBytes(path)
+        val updated = original.copy(
+            name = "Updated", lastUpdated = 42,
+            profiles = listOf(profile(groupProfileJson().replace("node.example", "new-node.example"))),
+        )
+        val interrupted = DesktopSubscriptionStore(path, codec) { channel, contents ->
+            val prefix = java.nio.ByteBuffer.wrap(contents, 0, contents.size / 2)
+            while (prefix.hasRemaining()) channel.write(prefix)
+            assertEquals(contents.size / 2, channel.position().toInt())
+            throw IOException("Interrupted write")
+        }
+
+        assertThrows(IOException::class.java) { interrupted.save(listOf(updated)) }
+
+        assertArrayEquals(before, Files.readAllBytes(path))
+        assertEquals(listOf(original), DesktopSubscriptionStore(path, codec).load())
+        Files.list(temp).use { assertEquals(listOf(path), it.toList()) }
+    }
+
+    @Test
     fun `store rejects profile JSON without a validated loopback SOCKS endpoint`() {
         val store = DesktopSubscriptionStore(temp.resolve("subscriptions.json"))
         val invalid = group().copy(profiles = listOf(profile(profileJson = "{}")))
