@@ -3,13 +3,16 @@ package ru.ozero.app.ui.settings.engines.singbox
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import ru.ozero.enginescore.PersistentLoggers
 import ru.ozero.enginesingbox.prioritizeSingboxAutoProfiles
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
@@ -19,6 +22,7 @@ private class GroupProbeCompletionTracker(
     profiles: List<ProxyProfile>,
     private val uiState: MutableStateFlow<SingboxSettingsUiState>,
     private val isCurrentGeneration: () -> Boolean,
+    private val progressLock: Any,
 ) {
     private val profileGroupIds = profiles.associate { it.id to it.groupId }
     private val pendingByGroup = profiles
@@ -29,9 +33,9 @@ private class GroupProbeCompletionTracker(
 
     val groupIds: Set<Long> = pendingByGroup.keys
 
-    fun complete(profileId: Long) {
-        if (!isCurrentGeneration() || !completedProfiles.add(profileId)) return
-        val groupId = profileGroupIds[profileId] ?: return
+    fun complete(profileId: Long) = synchronized(progressLock) {
+        if (!isCurrentGeneration() || !completedProfiles.add(profileId)) return@synchronized
+        val groupId = profileGroupIds[profileId] ?: return@synchronized
         val groupCompleted = pendingByGroup[groupId]?.decrementAndGet() == 0
         uiState.update { state ->
             state.copy(
@@ -51,24 +55,25 @@ internal class SingboxSettingsProbes(
 ) {
     private val testingProfileCounts = ConcurrentHashMap<Long, AtomicInteger>()
     private val probeGeneration = AtomicLong()
+
+    // IO callbacks and Main-thread cancellation must share one state-publication boundary.
+    private val progressLock = Any()
     private val probeMutex = Mutex()
     private var pingJob: Job? = null
+    private var probeRequestSequence = 0L
+    private var acceptedProbeRequest = 0L
 
     fun cancel() {
-        probeGeneration.incrementAndGet()
-        pingJob?.cancel()
-        testingProfileCounts.clear()
-        uiState.update {
-            it.copy(
-                isPinging = emptySet(),
-                testingProfileIds = emptySet(),
-                pendingProfileIds = emptySet(),
-                isAutoSelecting = false,
-            )
-        }
+        acceptedProbeRequest = ++probeRequestSequence
+        val previous = pingJob
+        resetProgress(autoSelecting = false)
+        previous?.cancel()
     }
 
-    private fun launchProbe(block: suspend () -> Unit) {
+    private fun launchProbe(request: Long = ++probeRequestSequence, block: suspend () -> Unit) {
+        if (request <= acceptedProbeRequest) return
+        acceptedProbeRequest = request
+        synchronized(progressLock) { probeGeneration.incrementAndGet() }
         pingJob?.cancel()
         pingJob = scope.launch {
             probeMutex.withLock { block() }
@@ -76,17 +81,30 @@ internal class SingboxSettingsProbes(
     }
 
     fun onPing(groupId: Long? = null) {
-        launchProbe {
-            val generation = probeGeneration.incrementAndGet()
-            testingProfileCounts.clear()
-            uiState.update {
-                it.copy(
-                    isPinging = emptySet(),
-                    testingProfileIds = emptySet(),
-                    pendingProfileIds = emptySet(),
-                    isAutoSelecting = false,
-                )
+        val request = ++probeRequestSequence
+        if (groupId == null) {
+            launchGroupProbe(groupId, request)
+            return
+        }
+        // Only an available group may supersede useful work; a late lookup must not replace a newer request.
+        scope.launch {
+            val count = try {
+                profileDao.countByGroupId(groupId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                PersistentLoggers.warn("SingboxSettingsProbes", "Group lookup failed: ${error.javaClass.simpleName}")
+                return@launch
             }
+            if (count == 0) return@launch
+            ensureActive()
+            launchGroupProbe(groupId, request)
+        }
+    }
+
+    private fun launchGroupProbe(groupId: Long?, request: Long) {
+        launchProbe(request) {
+            val generation = resetProgress(autoSelecting = false)
             val groupIds = if (groupId != null) {
                 listOf(groupId)
             } else {
@@ -99,8 +117,9 @@ internal class SingboxSettingsProbes(
                     profiles = probeProfiles,
                     uiState = uiState,
                     isCurrentGeneration = { generation == probeGeneration.get() },
+                    progressLock = progressLock,
                 )
-                uiState.update { state ->
+                updateCurrentProgress(generation) { state ->
                     state.copy(
                         isPinging = state.isPinging + completionTracker.groupIds,
                         pendingProfileIds = state.pendingProfileIds + probeProfiles.map { it.id },
@@ -119,7 +138,7 @@ internal class SingboxSettingsProbes(
                 val refreshed = groupIds.associateWith { id ->
                     profileDao.getByGroupIdLimited(id, MAX_VISIBLE_PROFILES)
                 }
-                uiState.update {
+                updateCurrentProgress(generation) {
                     it.copy(
                         isPinging = it.isPinging - groupIds.toSet(),
                         testingProfileIds = it.testingProfileIds -
@@ -135,16 +154,7 @@ internal class SingboxSettingsProbes(
 
     fun onAutoSelectBest() {
         launchProbe {
-            val generation = probeGeneration.incrementAndGet()
-            testingProfileCounts.clear()
-            uiState.update {
-                it.copy(
-                    isAutoSelecting = true,
-                    isPinging = emptySet(),
-                    testingProfileIds = emptySet(),
-                    pendingProfileIds = emptySet(),
-                )
-            }
+            val generation = resetProgress(autoSelecting = true)
             var probeProfiles = emptyList<ProxyProfile>()
             try {
                 probeProfiles = prioritizeSingboxAutoProfiles(
@@ -156,8 +166,9 @@ internal class SingboxSettingsProbes(
                         profiles = probeProfiles,
                         uiState = uiState,
                         isCurrentGeneration = { generation == probeGeneration.get() },
+                        progressLock = progressLock,
                     )
-                    uiState.update { state ->
+                    updateCurrentProgress(generation) { state ->
                         state.copy(
                             isPinging = state.isPinging + completionTracker.groupIds,
                             pendingProfileIds = state.pendingProfileIds + probeProfiles.map { it.id },
@@ -174,13 +185,13 @@ internal class SingboxSettingsProbes(
                     val refreshed = groupIds.associateWith { gid ->
                         profileDao.getByGroupIdLimited(gid, MAX_VISIBLE_PROFILES)
                     }
-                    uiState.update { it.copy(groupProfiles = it.groupProfiles + refreshed) }
+                    updateCurrentProgress(generation) { it.copy(groupProfiles = it.groupProfiles + refreshed) }
                 }
             } finally {
                 if (generation == probeGeneration.get()) {
                     val profileIds = probeProfiles.map { it.id }.toSet()
                     val groupIds = probeProfiles.map { it.groupId }.toSet()
-                    uiState.update { state ->
+                    updateCurrentProgress(generation) { state ->
                         state.copy(
                             isAutoSelecting = false,
                             isPinging = state.isPinging - groupIds,
@@ -193,25 +204,52 @@ internal class SingboxSettingsProbes(
         }
     }
 
-    private fun onProfileTestingChanged(generation: Long, profileId: Long, isTesting: Boolean) {
-        if (generation != probeGeneration.get()) return
+    private fun resetProgress(autoSelecting: Boolean): Long = synchronized(progressLock) {
+        val generation = probeGeneration.incrementAndGet()
+        testingProfileCounts.clear()
+        uiState.update {
+            it.copy(
+                isPinging = emptySet(),
+                testingProfileIds = emptySet(),
+                pendingProfileIds = emptySet(),
+                isAutoSelecting = autoSelecting,
+            )
+        }
+        generation
+    }
+
+    private fun updateCurrentProgress(
+        generation: Long,
+        update: (SingboxSettingsUiState) -> SingboxSettingsUiState,
+    ) {
+        synchronized(progressLock) {
+            if (generation == probeGeneration.get()) uiState.update(update)
+        }
+    }
+
+    private fun onProfileTestingChanged(
+        generation: Long,
+        profileId: Long,
+        isTesting: Boolean,
+    ) = synchronized(progressLock) {
+        if (generation != probeGeneration.get()) return@synchronized
         if (isTesting) {
             val count = testingProfileCounts.compute(profileId) { _, current ->
                 (current ?: AtomicInteger(0)).apply { incrementAndGet() }
             }?.get() ?: 0
-            if (count <= 0) return
+            if (count <= 0) return@synchronized
             uiState.update {
                 it.copy(
                     testingProfileIds = it.testingProfileIds + profileId,
                     pendingProfileIds = it.pendingProfileIds - profileId,
                 )
             }
-            return
+            return@synchronized
         }
         val remaining = testingProfileCounts.computeIfPresent(profileId) { _, current ->
             if (current.decrementAndGet() <= 0) null else current
         }
-        if (remaining != null) return
+        if (remaining != null) return@synchronized
         uiState.update {
             it.copy(
                 testingProfileIds = it.testingProfileIds - profileId,

@@ -28,12 +28,14 @@ class SingboxEngineSettingsViewModelTestingStateTest {
             List::class.java,
             MutableStateFlow::class.java,
             Function0::class.java,
+            Any::class.java,
         ).apply { isAccessible = true }
         val isCurrent: () -> Boolean = { current }
         val tracker = constructor.newInstance(
             listOf(ProxyProfile(1L, 7L, "one", byteArrayOf(1), 0), ProxyProfile(2L, 7L, "two", byteArrayOf(2), 0)),
             state,
             isCurrent,
+            Any(),
         )
         val complete = trackerClass.getDeclaredMethod("complete", Long::class.javaPrimitiveType)
             .apply { isAccessible = true }
@@ -62,6 +64,7 @@ class SingboxEngineSettingsViewModelTestingStateTest {
         val probe = mockk<SingboxProbeService>()
         val profile = ProxyProfile(42L, 7L, "one", byteArrayOf(1), 0)
         coEvery { profiles.getByGroupId(7L) } returns listOf(profile)
+        coEvery { profiles.countByGroupId(7L) } returns 1
         coEvery { profiles.getByGroupIdLimited(7L, any()) } returns listOf(profile)
         coEvery { probe.probeAndAutoSelect(any(), any(), any(), false) } coAnswers {
             val callback = secondArg<(Long, Boolean) -> Unit>()

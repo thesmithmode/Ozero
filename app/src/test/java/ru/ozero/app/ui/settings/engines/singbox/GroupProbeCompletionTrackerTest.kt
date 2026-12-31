@@ -21,7 +21,7 @@ class GroupProbeCompletionTrackerTest {
             "ru.ozero.app.ui.settings.engines.singbox.GroupProbeCompletionTracker",
         )
         val constructor = trackerClass.declaredConstructors.single().apply { isAccessible = true }
-        val tracker = constructor.newInstance(profiles, state, currentGeneration)
+        val tracker = constructor.newInstance(profiles, state, currentGeneration, Any())
         val complete = trackerClass.getDeclaredMethod(
             "complete",
             Long::class.javaPrimitiveType!!,
@@ -52,7 +52,7 @@ class GroupProbeCompletionTrackerTest {
                 pendingProfileIds = setOf(1L, 2L),
             ),
         )
-        val staleTracker = constructor.newInstance(profiles, staleState, currentGeneration)
+        val staleTracker = constructor.newInstance(profiles, staleState, currentGeneration, Any())
         complete.invoke(staleTracker, 1L)
         assertEquals(setOf(GROUP_ID), staleState.value.isPinging)
         assertEquals(setOf(1L, 2L), staleState.value.pendingProfileIds)

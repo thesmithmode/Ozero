@@ -381,6 +381,7 @@ class SingboxSettingsRecoveryPathsTest {
         val profile = ProxyProfile(4L, group.id, "server", byteArrayOf(1), 0)
         val release = CompletableDeferred<Unit>()
         coEvery { profiles.getByGroupId(group.id) } returns listOf(profile)
+        coEvery { profiles.countByGroupId(group.id) } returns 1
         coEvery { probe.probeAndAutoSelect(any(), any(), any(), false) } coAnswers {
             val testing = arg<(Long, Boolean) -> Unit>(1)
             val complete = arg<(Long) -> Unit>(2)

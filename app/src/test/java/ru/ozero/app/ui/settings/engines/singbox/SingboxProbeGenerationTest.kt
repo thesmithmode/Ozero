@@ -66,6 +66,7 @@ class SingboxProbeGenerationTest {
         coEvery { profiles.getByGroupIdLimited(group.id, any()) } returns emptyList()
         coEvery { groups.getAll() } returns listOf(group)
         coEvery { profiles.getByGroupId(group.id) } returns listOf(row)
+        coEvery { profiles.countByGroupId(group.id) } returns 1
         coEvery { profiles.getAutoCandidatesByGroupId(group.id, any()) } returns listOf(row)
         val seeder = GroupSeeder(groups)
         vm = SingboxEngineSettingsViewModel(mockk(), store, groups, profiles, chain, updater, seeder, probe)
@@ -130,6 +131,7 @@ class SingboxProbeGenerationTest {
     fun duplicateAndUnknownCompletionsCannotFinishAnotherPendingProfile() = runTest(dispatcher) {
         val second = row.copy(id = 22, name = "second")
         coEvery { profiles.getByGroupId(group.id) } returns listOf(row, second)
+        coEvery { profiles.countByGroupId(group.id) } returns 2
         lateinit var complete: (Long) -> Unit
         coEvery { probe.probeAndAutoSelect(any(), any(), any(), false) } coAnswers {
             complete = arg(2)
