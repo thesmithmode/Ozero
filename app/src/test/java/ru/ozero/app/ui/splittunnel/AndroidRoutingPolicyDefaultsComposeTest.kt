@@ -81,7 +81,7 @@ class AndroidRoutingPolicyDefaultsComposeTest {
             "work", "Работа", true, RoutingGroupAction.Block,
             RoutingGroupSources(domains = listOf("example.org")),
         )
-        val original = RoutingConfig(groups = listOf(group), privateDirect = false)
+        val original = RoutingConfig(groups = listOf(group), dnsProvider = DnsProvider.QUAD9, privateDirect = false)
         val config = mutableStateOf(original)
         compose.setContent {
             OzeroTheme {
@@ -93,7 +93,16 @@ class AndroidRoutingPolicyDefaultsComposeTest {
             }
         }
         compose.onNodeWithText("Напрямую").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(original.copy(finalAction = RoutingGroupAction.Direct), config.value)
+        }
         compose.onNodeWithTag("routing_dns_provider_google").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(
+                original.copy(finalAction = RoutingGroupAction.Direct, dnsProvider = DnsProvider.GOOGLE),
+                config.value,
+            )
+        }
         compose.onNode(isToggleable() and hasAnyAncestor(hasTestTag("android_routing_group_work")))
             .assertIsOn()
         compose.onNodeWithText("Прямой доступ к локальным сетям").performScrollTo()
