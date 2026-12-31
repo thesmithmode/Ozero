@@ -102,6 +102,23 @@ class AndroidRuleSetValidationTest {
     }
 
     @Test
+    fun `legacy domain matcher rejects unknown marker without caching it`() {
+        val cache = RuleSetValidationCache()
+        for ((marker, accepted) in listOf(0 to true, 1 to true, 2 to false)) {
+            val domain = matcher(listOf(2L), listOf(6L), octets(97)).also { it[0] = marker.toByte() }
+            file.writeBytes(testRuleSetBytes(1, itemPayload(2, domain)))
+            if (accepted) {
+                assertTrue(isValidRuleSet(file), "marker=$marker")
+                assertTrue(cache.isValid(file), "marker=$marker")
+            } else {
+                assertFalse(isValidRuleSet(file), "marker=$marker")
+                assertFalse(cache.isValid(file), "marker=$marker")
+                assertFalse(cache.isValid(file), "repeated marker=$marker")
+            }
+        }
+    }
+
+    @Test
     fun `validates nested rules and all records including truncated suffixes`() {
         val defaultRule = testDefaultRuleBytes()
         val payload = octets(2) + defaultRule + octets(1, 1, 2) + defaultRule +
