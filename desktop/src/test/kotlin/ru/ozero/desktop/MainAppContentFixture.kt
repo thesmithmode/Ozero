@@ -21,6 +21,7 @@ internal abstract class MainAppContentFixture : MainOrchestrationFixture() {
         width: Dp = 460.dp,
         configure: DesktopAppState.() -> Unit = {},
         surfaceSize: IntSize? = null,
+        autoAdvance: Boolean = false,
         scenario: ComposeUiTest.(DesktopAppState) -> Unit,
     ) {
         DesktopAppTestFixture(home).use { fixture ->
@@ -35,7 +36,7 @@ internal abstract class MainAppContentFixture : MainOrchestrationFixture() {
             try {
                 withLazyState(lazyState) {
                     val runScenario: ComposeUiTest.() -> Unit = {
-                        mainClock.autoAdvance = false
+                        mainClock.autoAdvance = autoAdvance
                         setContent {
                             state.coroutineScope = rememberCoroutineScope()
                             scopeReady = true
@@ -43,7 +44,7 @@ internal abstract class MainAppContentFixture : MainOrchestrationFixture() {
                                 state.DesktopAppContent()
                             }
                         }
-                        settle()
+                        if (autoAdvance) waitForIdle() else settle()
                         scenario(state)
                     }
                     if (surfaceSize == null) {
