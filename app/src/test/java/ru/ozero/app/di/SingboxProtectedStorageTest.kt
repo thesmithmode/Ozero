@@ -178,6 +178,82 @@ class SingboxProtectedStorageTest {
         assertNull(rawGroups.getById(id))
     }
 
+    @Test fun protectedBuiltinMigrationRejectsMissingStaleAndOccupiedDestinations() = runBlocking {
+        val rawGroups = db.subscriptionGroupDao()
+        val groups = ProtectedSubscriptionGroupDao(rawGroups, cipher)
+        val source = "https://source.example/sub"
+        val destination = "https://destination.example/sub"
+        val id = groups.insert(SubscriptionGroup(name = "Source", subscriptionUrl = source, isBuiltin = true))
+        val original = rawGroups.getById(id)!!
+        val occupiedId = groups.insert(SubscriptionGroup(name = "Occupied", subscriptionUrl = destination))
+
+        assertEquals(0, groups.migrateBuiltinUrl(-1, source, destination, 0))
+        assertEquals(0, groups.migrateBuiltinUrl(id, "https://stale.example/sub", "https://free.example/sub", 0))
+        assertEquals(0, groups.migrateBuiltinUrl(id, source, destination, 0))
+        assertEquals(0, groups.migrateBuiltinUrl(id, source, "https://free.example/sub", 1))
+        assertEquals(original, rawGroups.getById(id))
+        assertNull(
+            groups.insertBuiltinIfAbsent(
+                SubscriptionGroup(name = "Duplicate", subscriptionUrl = destination, isBuiltin = true),
+            ),
+        )
+        assertEquals(2, rawGroups.count())
+
+        rawGroups.delete(rawGroups.getById(occupiedId)!!)
+        assertEquals(1, groups.migrateBuiltinUrl(id, source, destination, 0))
+        assertEquals(destination, groups.getById(id)!!.subscriptionUrl)
+        assertEquals(1L, groups.getById(id)!!.refreshGeneration)
+        assertFalse(rawGroups.getById(id)!!.subscriptionUrl == destination)
+    }
+
+    @Test fun protectedBuiltinDeletionRequiresExistingBuiltinAndMatchingUrl() = runBlocking {
+        val rawGroups = db.subscriptionGroupDao()
+        val groups = ProtectedSubscriptionGroupDao(rawGroups, cipher)
+        val id = groups.insert(
+            SubscriptionGroup(name = "Source", subscriptionUrl = "https://source.example", isBuiltin = true),
+        )
+        val snapshot = groups.getById(id)!!
+        val profileId = dao.insert(ProxyProfile(groupId = id, name = "Profile", protocolType = 1, beanBlob = secret))
+
+        assertNull(groups.deleteBuiltinGroupWithProfiles(snapshot.copy(isBuiltin = false)))
+        assertNull(groups.deleteBuiltinGroupWithProfiles(snapshot.copy(id = -1)))
+        assertNull(groups.deleteBuiltinGroupWithProfiles(snapshot.copy(subscriptionUrl = "https://stale.example")))
+        assertEquals(snapshot, groups.getById(id))
+        assertEquals(1, raw.countByGroupId(id))
+        assertEquals(listOf(profileId), groups.deleteBuiltinGroupWithProfiles(snapshot))
+        assertNull(groups.getById(id))
+        assertNull(dao.getById(profileId))
+    }
+
+    @Test fun protectedUrlCodecPreservesLegacyAndRejectsInvalidEnvelope() {
+        val urls = SubscriptionUrlStorage(cipher)
+        assertEquals("", urls.seal(""))
+        assertEquals("https://legacy.example", urls.open("https://legacy.example"))
+        val url = "https://пример.example/путь"
+        val sealed = urls.seal(url)
+        assertTrue(urls.isSealed(sealed))
+        assertEquals(url, urls.open(sealed))
+        val invalid = "ozero-url-1:" +
+            android.util.Base64.encodeToString("legacy".toByteArray(), android.util.Base64.NO_WRAP)
+        val failure = runCatching { urls.open(invalid) }.exceptionOrNull()
+        assertTrue(failure is IllegalArgumentException)
+        assertEquals("Invalid protected subscription URL", failure?.message)
+    }
+
+    @Test fun probeResultRejectsMissingAndChangedProtocolWithoutMutatingRecord() = runBlocking {
+        val group = db.subscriptionGroupDao().insert(SubscriptionGroup(name = "Fixture"))
+        val id = dao.insert(ProxyProfile(groupId = group, name = "Fixture", protocolType = 1, beanBlob = secret))
+        val before = dao.getById(id)!!
+        assertEquals(0, dao.updateProbeResultIfCurrent(-1, 1, secret, 42, "error", 5))
+        assertEquals(0, dao.updateProbeResultIfCurrent(id, 2, secret, 42, "error", 5))
+        assertEquals(before, dao.getById(id))
+        assertEquals(1, dao.updateProbeResultIfCurrent(id, 1, secret, 42, null, 5))
+        val updated = dao.getById(id)!!
+        assertEquals(42, updated.latencyMs)
+        assertNull(updated.probeError)
+        assertEquals(5L, updated.lastProbeAt)
+    }
+
     @Test fun oldPreferenceAndEmptyBlobsRemainReadable() = runBlocking {
         val backing = MemoryPrefs()
         backing.edit { it[SingboxProbeService.BEAN_KEY] = secret }
