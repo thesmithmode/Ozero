@@ -11,6 +11,33 @@ import ru.ozero.singboxfmt.V2RayFmt
 
 class AndroidXhttpBackupTransferTest {
     @Test
+    fun `missing android pin remains an unavailable desktop selection and conflicting markers fail`() {
+        val root = androidXhttpBackupJson().apply {
+            remove("selected")
+            remove("pinnedProfile")
+            put("missingPinnedProfile", true)
+        }
+        val restored = AndroidSingboxBackup.parse(root)
+        val preferences = restored.preferences(DesktopUserPreferences())
+        assertEquals(false, preferences.singboxAutoSelect)
+        assertEquals("sb-${preferences.singboxPinnedProfileId}", preferences.singboxSelectionId)
+        assertEquals(false, restored.groups.flatMap { it.profiles }.any { it.id == preferences.singboxPinnedProfileId })
+        assertEquals(null, restored.selectedProfile)
+        for (change in listOf<(JSONObject) -> Unit>(
+            { it.put("missingPinnedProfile", false) },
+            { it.put("missingPinnedProfile", "true") },
+            { it.put("selected", -1) },
+            { it.put("selected", 7).put("pinnedProfile", 7) },
+            { it.put("pinnedProfile", 7) },
+            { it.put("standalone", JSONObject()) },
+        )) {
+            val invalid = JSONObject(root.toString())
+            change(invalid)
+            assertThrows(IllegalArgumentException::class.java) { AndroidSingboxBackup.parse(invalid) }
+        }
+    }
+
+    @Test
     fun `android backup clears device TLS exception before restoring xhttp`() {
         for (transport in listOf("xhttp", "splithttp")) {
             val root = androidXhttpBackupJson()

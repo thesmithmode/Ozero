@@ -109,8 +109,8 @@ class SingboxBackupStore @Inject constructor(
         result.put("chain", JSONArray(chain))
         val selected = current[SingboxProbeService.SELECTED_PROFILE_KEY]
         val pinned = current[SINGBOX_PINNED_PROFILE_KEY]
+        require(pinned == null || pinned == selected) { "Invalid sing-box pinned selection" }
         if (pinned != null && !current.matchesSingboxPin(profileDao.getById(pinned))) {
-            require(selected == pinned) { "Invalid sing-box missing pin" }
             result.put("missingPinnedProfile", true)
             return
         }

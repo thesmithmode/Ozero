@@ -42,6 +42,47 @@ import kotlin.test.assertTrue
 
 class SingboxBackupPolicyBoundaryTest {
     @Test
+    fun `export preserves valid pin and automatic states but rejects conflicting pin selection`() = runBlocking<Unit> {
+        val saved = row(11L, 1L, "saved")
+        for (selected in listOf<Long?>(null, -1L, 12L)) {
+            val prefs = mutablePreferencesOf(SINGBOX_PINNED_PROFILE_KEY to saved.id).apply {
+                selected?.let { this[SingboxProbeService.SELECTED_PROFILE_KEY] = it }
+            }
+            withExportStore(prefs, rows = listOf(saved, row(12L, 1L, "other"))) { backup ->
+                assertFailsWith<IllegalArgumentException> { backup.export() }
+            }
+        }
+        for (selected in listOf(-1L, saved.id)) {
+            val prefs = mutablePreferencesOf(SingboxProbeService.SELECTED_PROFILE_KEY to selected).apply {
+                if (selected == saved.id) this[SINGBOX_PINNED_PROFILE_KEY] = saved.id
+            }
+            withExportStore(prefs, rows = listOf(saved)) { backup ->
+                val json = JSONObject(requireNotNull(backup.export()).json)
+                assertEquals(selected, json.getLong("selected"))
+                assertEquals(selected == saved.id, json.has("pinnedProfile"))
+            }
+        }
+        val missing = mutablePreferencesOf(
+            SingboxProbeService.SELECTED_PROFILE_KEY to SINGBOX_UNAVAILABLE_PIN,
+            SINGBOX_PINNED_PROFILE_KEY to SINGBOX_UNAVAILABLE_PIN,
+        )
+        withExportStore(missing) { backup ->
+            assertTrue(JSONObject(requireNotNull(backup.export()).json).getBoolean("missingPinnedProfile"))
+        }
+        val stale = mutablePreferencesOf(
+            SingboxProbeService.SELECTED_PROFILE_KEY to saved.id,
+            SINGBOX_PINNED_PROFILE_KEY to saved.id,
+            SINGBOX_PIN_IDENTITY_KEY to requireNotNull(row(11L, 1L, "previous").singboxPinIdentity()),
+        )
+        withExportStore(stale, rows = listOf(saved)) { backup ->
+            val json = JSONObject(requireNotNull(backup.export()).json)
+            assertTrue(json.getBoolean("missingPinnedProfile"))
+            assertFalse(json.has("selected"))
+            assertFalse(json.has("pinnedProfile"))
+        }
+    }
+
+    @Test
     fun `export refuses an automatic group that has already been removed`() = runBlocking<Unit> {
         val prefs = mutablePreferencesOf().apply {
             RestoredAutoPolicy(2L, null, emptyMap()).write(this)
@@ -182,6 +223,7 @@ class SingboxBackupPolicyBoundaryTest {
         coEvery { profileDao.getByGroupId(any()) } coAnswers {
             rows.filter { it.groupId == firstArg<Long>() }
         }
+        coEvery { profileDao.getById(any()) } coAnswers { rows.firstOrNull { it.id == firstArg<Long>() } }
         coEvery { chainDao.getAll() } returns emptyList()
 
         mockkStatic("androidx.room.RoomDatabaseKt")

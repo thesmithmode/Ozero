@@ -55,6 +55,13 @@ internal class AndroidSingboxBackup private constructor(
                 null
             }
             require(pinned == null || pinned > 0 && pinned == selected)
+            val missingPin = root.has("missingPinnedProfile")
+            if (missingPin) {
+                require(
+                    root.get("missingPinnedProfile") == true && pinned == null && selected == null &&
+                        !root.has("standalone"),
+                ) { "Invalid Android Sing-box missing pin" }
+            }
             val chainIds = oldChainIds(root.getJSONArray("chain"))
             val protected = (chainIds + listOfNotNull(selected?.takeIf { it > 0 }, pinned)).toSet()
             val restored = restoreGroups(groupsJson, protected)
@@ -76,6 +83,8 @@ internal class AndroidSingboxBackup private constructor(
                 ?.let { SingboxDesktopProfile.parse(it.profileJson) }
             val selectionId = if (selected == -1L) {
                 SINGBOX_AUTOMATIC_SELECTION_ID
+            } else if (missingPin) {
+                SINGBOX_PROFILE_ID_PREFIX + MISSING_ANDROID_PIN
             } else {
                 standalone?.desktopSelectionId() ?: picked?.let { SINGBOX_PROFILE_ID_PREFIX + it.id }
             }
@@ -86,7 +95,9 @@ internal class AndroidSingboxBackup private constructor(
                 null
             }
             val excluded = excludedCountries(root, groupIds)
-            val pinnedProfile = pinned?.let { requireNotNull(idMap[it]) { "Missing Android pinned profile" }.id }
+            val pinnedProfile = if (missingPin) MISSING_ANDROID_PIN else pinned?.let {
+                requireNotNull(idMap[it]) { "Missing Android pinned profile" }.id
+            }
             val byeDpi = if (root.has("byeDpiUpstream")) root.getBoolean("byeDpiUpstream") else false
             return AndroidSingboxBackup(
                 groups, standalone, active, selectionId, selected == -1L, chain,
@@ -249,3 +260,5 @@ internal class AndroidSingboxBackup private constructor(
         }
     }
 }
+
+private const val MISSING_ANDROID_PIN = "missing-android-pin"
