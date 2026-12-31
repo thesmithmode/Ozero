@@ -40,9 +40,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import java.util.Calendar
+import ru.ozero.app.ui.theme.LocalOzeroMonospace
 import ru.ozero.app.ui.theme.OzeroPalette
 
 internal data class SharedLogsState<T>(
@@ -215,7 +215,7 @@ private fun <T> LogsPanel(
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     state.emptyLabel, style = MaterialTheme.typography.bodySmall,
-                    color = OzeroPalette.Text3, fontFamily = FontFamily.Monospace,
+                    color = OzeroPalette.Text3, fontFamily = LocalOzeroMonospace.current,
                 )
             }
         } else {
@@ -274,7 +274,7 @@ private fun LogExportMenu(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            level, color = levelColor(level), fontFamily = FontFamily.Monospace,
+                            level, color = levelColor(level), fontFamily = LocalOzeroMonospace.current,
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Text(levelHint(level), color = OzeroPalette.Text3, style = MaterialTheme.typography.labelSmall)

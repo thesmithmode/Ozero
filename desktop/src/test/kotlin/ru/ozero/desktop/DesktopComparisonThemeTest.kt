@@ -5,13 +5,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.FontHinting
+import androidx.compose.ui.text.FontSmoothing
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.app.ui.theme.OzeroDarkColors
 import ru.ozero.app.ui.theme.OzeroTheme
 
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, ExperimentalTextApi::class)
 class DesktopComparisonThemeTest {
     @Test
     fun `shared theme inherits desktop typography and uses the same dark palette`() = runComposeUiTest {
@@ -30,6 +33,11 @@ class DesktopComparisonThemeTest {
             }
         }
         runOnIdle {
+            val rasterization = requireNotNull(innerType.bodyLarge.platformStyle?.paragraphStyle)
+                .fontRasterizationSettings
+            assertEquals(FontHinting.Normal, rasterization.hinting)
+            assertEquals(FontSmoothing.AntiAlias, rasterization.smoothing)
+            assertEquals(false, rasterization.subpixelPositioning)
             assertEquals(desktopTypography.bodyMedium, outerType.bodyMedium)
             assertEquals(outerType.bodyMedium, innerType.bodyMedium)
             assertEquals(outerType.titleMedium, innerType.titleMedium)

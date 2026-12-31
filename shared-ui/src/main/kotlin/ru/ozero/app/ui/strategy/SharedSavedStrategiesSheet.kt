@@ -37,9 +37,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ru.ozero.app.ui.theme.LocalOzeroMonospace
 
 data class StrategySavedLabels(
     val savedTitle: String, val addButton: String, val empty: String,
@@ -265,7 +265,7 @@ private fun SavedStrategyCard(
             Text(
                 text = saved.command,
                 style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalOzeroMonospace.current,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -309,7 +309,7 @@ private fun HistoryEntryRow(labels: StrategySavedLabels, entry: UsageEntry, inde
             Text(
                 text = entry.command,
                 style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalOzeroMonospace.current,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

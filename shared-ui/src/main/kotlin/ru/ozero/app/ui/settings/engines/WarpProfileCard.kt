@@ -16,8 +16,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import ru.ozero.app.ui.theme.LocalOzeroMonospace
 import ru.ozero.app.ui.theme.OzeroPalette
 
 /** Shared presentation of an Android WARP profile row. */
@@ -50,7 +50,7 @@ internal fun WarpProfileCard(
                     text = endpoint,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LocalOzeroMonospace.current,
                 )
                 detail()
             }

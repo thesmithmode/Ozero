@@ -127,6 +127,7 @@ val stageRobotoFonts = tasks.register("stageRobotoFonts") {
     outputs.dir(robotoOutput)
     doLast {
         val hashes = mapOf(
+            "DroidSansMono.ttf" to "e82b1097b4eebacda57a1dd7815701851059dd45e2bfa72d98604225c8b924f9",
             "Roboto-Regular.ttf" to "3ff65d702417183a54cbd292f91dda1f76049acad072deac9682f8343230b763",
             "Roboto-Medium.ttf" to "9951888fb5ce32876be4cb471bff0265eb40b1e51538f72d76d9fc7718b1273a",
             "Roboto-Bold.ttf" to "dfd9a3cf98ad22ed2ff8325dbab7e568a9b4b6380c43362706bcb59113d52467",

@@ -6,6 +6,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -15,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,6 +72,9 @@ class LogComparisonScreenshotTest {
         val message = onNodeWithText(safe).assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue(message.left >= bounds.left && message.right <= bounds.right)
         assertTrue(message.bottom - message.top > 0.dp && message.bottom - message.top <= 40.dp)
+        val layouts = mutableListOf<TextLayoutResult>()
+        onNodeWithText(safe).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals(FontFamily(Font("fonts/DroidSansMono.ttf")), layouts.single().layoutInput.style.fontFamily)
         saveComparisonScreenshot(viewport, "logs-shared-360.png")
         routes.value = comparisonRouteEvents
         checkRouteFilter()

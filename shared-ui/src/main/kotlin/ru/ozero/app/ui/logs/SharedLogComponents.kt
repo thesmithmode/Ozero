@@ -28,9 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import ru.ozero.app.ui.theme.LocalOzeroMonospace
 
 internal data class LogVisualColors(
     val selectedBackground: Color,
@@ -99,7 +99,7 @@ private fun SharedLogFilterChip(
             text = item.label,
             style = MaterialTheme.typography.labelSmall,
             color = if (selected) colors.selectedText else colors.secondaryText,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalOzeroMonospace.current,
         )
     }
 }
@@ -190,7 +190,7 @@ private fun LogMetadata(
     Text(
         text,
         modifier = modifier,
-        fontFamily = FontFamily.Monospace,
+        fontFamily = LocalOzeroMonospace.current,
         style = MaterialTheme.typography.labelSmall,
         color = color,
         maxLines = maxLines,
@@ -202,7 +202,7 @@ private fun LogMessage(text: String, color: Color, modifier: Modifier, maxLines:
     Text(
         text,
         modifier = modifier,
-        fontFamily = FontFamily.Monospace,
+        fontFamily = LocalOzeroMonospace.current,
         style = MaterialTheme.typography.labelSmall,
         color = color,
         maxLines = maxLines,
@@ -236,7 +236,7 @@ internal fun SharedLogFooter(
             text = state.count,
             style = MaterialTheme.typography.labelSmall,
             color = colors.time,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = LocalOzeroMonospace.current,
             modifier = if (separateCount) {
                 Modifier.fillMaxWidth()
             } else {

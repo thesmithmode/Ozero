@@ -35,9 +35,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ru.ozero.app.ui.theme.LocalOzeroMonospace
 
 data class StrategyScaffoldLabels(
     val title: String, val back: String, val domainLists: String, val savedStrategies: String,
@@ -234,7 +234,7 @@ private fun EvolutionStateCard(
                     Text(
                         text = state.evaluatingCommand,
                         style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalOzeroMonospace.current,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -291,7 +291,7 @@ private fun EvolutionTopChromosomes(
             Text(
                 text = cmd,
                 style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalOzeroMonospace.current,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -343,7 +343,7 @@ private fun StrategyRow(
             Text(
                 text = item.command,
                 style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LocalOzeroMonospace.current,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )

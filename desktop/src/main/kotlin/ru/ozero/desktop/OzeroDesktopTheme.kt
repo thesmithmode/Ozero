@@ -30,6 +30,7 @@ import ru.ozero.app.ui.components.OzeroBackgroundState
 import ru.ozero.app.ui.icons.OzeroIcons
 import ru.ozero.app.ui.settings.engines.LocalSingboxDialogPresentation
 import ru.ozero.app.ui.settings.engines.SingboxDialogPresentation
+import ru.ozero.app.ui.theme.LocalOzeroMonospace
 import ru.ozero.app.ui.theme.OzeroDarkColors
 import ru.ozero.app.ui.theme.OzeroPalette
 import ru.ozero.app.ui.theme.OzeroTheme
@@ -83,6 +84,7 @@ internal fun OzeroDesktopTheme(
     }
     CompositionLocalProvider(
         LocalDesktopPalette provides palette,
+        LocalOzeroMonospace provides desktopMonospace,
         LocalDesktopLanguageTag provides languageTag,
         LocalLayoutDirection provides
             if (DesktopStrings.resolveTag(languageTag) == "ar") LayoutDirection.Rtl else LayoutDirection.Ltr,

@@ -1,6 +1,13 @@
 package ru.ozero.desktop
 
 import androidx.compose.material3.Typography
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.FontHinting
+import androidx.compose.ui.text.FontRasterizationSettings
+import androidx.compose.ui.text.FontSmoothing
+import androidx.compose.ui.text.PlatformParagraphStyle
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
@@ -11,22 +18,39 @@ private val roboto = FontFamily(
     Font("fonts/Roboto-Bold.ttf", FontWeight.Bold),
 )
 
+internal val desktopMonospace = FontFamily(Font("fonts/DroidSansMono.ttf"))
+
+@OptIn(ExperimentalTextApi::class)
+private val androidTextStyle = PlatformTextStyle(
+    spanStyle = null,
+    paragraphStyle = PlatformParagraphStyle(
+        FontRasterizationSettings(
+            smoothing = FontSmoothing.AntiAlias,
+            hinting = FontHinting.Normal,
+            subpixelPositioning = false,
+            autoHintingForced = false,
+        ),
+    ),
+)
+
+private fun TextStyle.withAndroidRendering() = copy(fontFamily = roboto, platformStyle = androidTextStyle)
+
 internal val desktopTypography = with(Typography()) {
     Typography(
-        displayLarge = displayLarge.copy(fontFamily = roboto),
-        displayMedium = displayMedium.copy(fontFamily = roboto),
-        displaySmall = displaySmall.copy(fontFamily = roboto),
-        headlineLarge = headlineLarge.copy(fontFamily = roboto),
-        headlineMedium = headlineMedium.copy(fontFamily = roboto),
-        headlineSmall = headlineSmall.copy(fontFamily = roboto),
-        titleLarge = titleLarge.copy(fontFamily = roboto),
-        titleMedium = titleMedium.copy(fontFamily = roboto),
-        titleSmall = titleSmall.copy(fontFamily = roboto),
-        bodyLarge = bodyLarge.copy(fontFamily = roboto),
-        bodyMedium = bodyMedium.copy(fontFamily = roboto),
-        bodySmall = bodySmall.copy(fontFamily = roboto),
-        labelLarge = labelLarge.copy(fontFamily = roboto),
-        labelMedium = labelMedium.copy(fontFamily = roboto),
-        labelSmall = labelSmall.copy(fontFamily = roboto),
+        displayLarge = displayLarge.withAndroidRendering(),
+        displayMedium = displayMedium.withAndroidRendering(),
+        displaySmall = displaySmall.withAndroidRendering(),
+        headlineLarge = headlineLarge.withAndroidRendering(),
+        headlineMedium = headlineMedium.withAndroidRendering(),
+        headlineSmall = headlineSmall.withAndroidRendering(),
+        titleLarge = titleLarge.withAndroidRendering(),
+        titleMedium = titleMedium.withAndroidRendering(),
+        titleSmall = titleSmall.withAndroidRendering(),
+        bodyLarge = bodyLarge.withAndroidRendering(),
+        bodyMedium = bodyMedium.withAndroidRendering(),
+        bodySmall = bodySmall.withAndroidRendering(),
+        labelLarge = labelLarge.withAndroidRendering(),
+        labelMedium = labelMedium.withAndroidRendering(),
+        labelSmall = labelSmall.withAndroidRendering(),
     )
 }
