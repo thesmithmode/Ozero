@@ -18,7 +18,8 @@ internal object SubscriptionLogRedaction {
             """(?:\\[^\r\n]|[^"\\\r\n])*+""",
     )
     private val hostArray = Regex(
-        JournalFields.HOST_ARRAY + """(?:${JournalFields.ARRAY_CONTENT}]|[^\r\n]*?(?=[ \t]++HTTP(?:/\S+)? \d{3}\b|\r|\n|$))""",
+        JournalFields.HOST_ARRAY +
+            """(?:${JournalFields.ARRAY_CONTENT}]|[^\r\n]*?(?=[ \t]++HTTP(?:/\S+)? \d{3}\b|\r|\n|$))""",
     )
 
     fun maskFields(text: String): String = text

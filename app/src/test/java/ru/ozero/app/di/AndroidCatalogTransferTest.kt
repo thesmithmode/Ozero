@@ -45,6 +45,7 @@ class AndroidCatalogTransferTest : SingboxBackupStoreTestFixture() {
     private val packs = listOf("CP-002", "CP-007").map { CyberportalPack(it, it, "${CyberportalCatalog.ORIGIN}/$it") }
 
     @Before fun setMain() = Dispatchers.setMain(Dispatchers.Default)
+
     @After fun resetMain() = Dispatchers.resetMain()
 
     @Test

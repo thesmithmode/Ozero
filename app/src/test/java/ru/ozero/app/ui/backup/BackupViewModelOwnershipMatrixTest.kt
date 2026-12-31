@@ -200,39 +200,40 @@ class BackupViewModelOwnershipMatrixTest {
     }
 
     @Test
-    fun `only the current picker failure may replace idle state and retry opens a new document`() = runTest(dispatcher) {
-        val vm = BackupViewModel(manager, dispatcher)
-        val stale = assertNotNull(vm.requestExportDocument())
-        vm.beginImport(context { encoded(backup("en")).inputStream() }, uri)
-        advanceUntilIdle()
-        val preview = assertNotNull(vm.preview.value)
-        vm.abandonDocumentRequest(stale, "obsolete picker error")
-        advanceUntilIdle()
-        assertEquals(preview, vm.preview.value)
-        assertEquals(BackupUiState.PendingImport(general), vm.uiState.value)
-        assertNull(vm.receipt.value)
+    fun `only the current picker failure may replace idle state and retry opens a new document`() =
+        runTest(dispatcher) {
+            val vm = BackupViewModel(manager, dispatcher)
+            val stale = assertNotNull(vm.requestExportDocument())
+            vm.beginImport(context { encoded(backup("en")).inputStream() }, uri)
+            advanceUntilIdle()
+            val preview = assertNotNull(vm.preview.value)
+            vm.abandonDocumentRequest(stale, "obsolete picker error")
+            advanceUntilIdle()
+            assertEquals(preview, vm.preview.value)
+            assertEquals(BackupUiState.PendingImport(general), vm.uiState.value)
+            assertNull(vm.receipt.value)
 
-        vm.cancelPreview(preview.id)
-        val current = assertNotNull(vm.requestImportDocument())
-        vm.abandonDocumentRequest(current, "document picker unavailable")
-        advanceUntilIdle()
-        val error = assertNotNull(vm.receipt.value)
-        assertEquals("document picker unavailable", assertIs<BackupUiState.Error>(error.state).message)
-        vm.dismissReceipt(error.id)
-        vm.abandonDocumentRequest(current, "duplicate error")
-        advanceUntilIdle()
-        assertIs<BackupUiState.Idle>(vm.uiState.value)
-        assertNull(vm.receipt.value)
+            vm.cancelPreview(preview.id)
+            val current = assertNotNull(vm.requestImportDocument())
+            vm.abandonDocumentRequest(current, "document picker unavailable")
+            advanceUntilIdle()
+            val error = assertNotNull(vm.receipt.value)
+            assertEquals("document picker unavailable", assertIs<BackupUiState.Error>(error.state).message)
+            vm.dismissReceipt(error.id)
+            vm.abandonDocumentRequest(current, "duplicate error")
+            advanceUntilIdle()
+            assertIs<BackupUiState.Idle>(vm.uiState.value)
+            assertNull(vm.receipt.value)
 
-        val retry = backup("ru")
-        assertNotNull(vm.requestImportDocument())
-        vm.completeImportDocument(context { encoded(retry).inputStream() }, uri)
-        advanceUntilIdle()
-        vm.confirmPreview(assertNotNull(vm.preview.value).id, general)
-        advanceUntilIdle()
-        coVerify(exactly = 1) { manager.import(retry, general) }
-        assertIs<BackupUiState.ImportSuccess>(vm.uiState.value)
-    }
+            val retry = backup("ru")
+            assertNotNull(vm.requestImportDocument())
+            vm.completeImportDocument(context { encoded(retry).inputStream() }, uri)
+            advanceUntilIdle()
+            vm.confirmPreview(assertNotNull(vm.preview.value).id, general)
+            advanceUntilIdle()
+            coVerify(exactly = 1) { manager.import(retry, general) }
+            assertIs<BackupUiState.ImportSuccess>(vm.uiState.value)
+        }
 
     @Test
     fun `cancelled picker consumes its request and cannot authorize a late selection`() = runTest(dispatcher) {

@@ -80,6 +80,7 @@ import ru.ozero.enginescore.settings.TrafficMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SettingsPersistenceComposeTest {
     private val navigation = RootNavigationScreensFixture()
+
     @get:Rule val rule = navigation.rule
 
     private var gate: CompletableDeferred<Unit>? = null

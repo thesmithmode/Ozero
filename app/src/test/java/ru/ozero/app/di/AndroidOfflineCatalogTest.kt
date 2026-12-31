@@ -79,7 +79,10 @@ class AndroidOfflineCatalogTest : SingboxBackupStoreTestFixture() {
     @Test
     fun `a substituted valid starter body leaves the builtin empty`() = runBlocking {
         val db = database()
-        val invalid = fixtureBundle(mapOf(source to links.first()), mapOf(source to links.first().replace("first", "other")))
+        val invalid = fixtureBundle(
+            mapOf(source to links.first()),
+            mapOf(source to links.first().replace("first", "other")),
+        )
         seed(db, Prefs(), SECOND, invalid)
         val group = checkNotNull(db.subscriptionGroupDao().getByUrl(source.url))
         assertEquals(0, group.lastServerCount)
@@ -159,45 +162,46 @@ class AndroidOfflineCatalogTest : SingboxBackupStoreTestFixture() {
     }
 
     @Test
-    fun `offline Freeport candidates enter Auto only for their approved source and need individual probes`() = runBlocking {
-        val db = database()
-        val prefs = Prefs()
-        seed(db, prefs, SECOND, approved)
-        val group = db.subscriptionGroupDao().getAll().single { it.subscriptionUrl == source.url }
-        val dao = ProtectedProxyProfileDao(db.proxyProfileDao(), cipher)
-        val raw = db.proxyProfileDao().getAllFlow().first()
-        assertTrue(raw.all { ProfileBlobStorage(cipher).isSealed(it.beanBlob) })
-        val candidates = dao.getAllFlow().first()
-        assertEquals(2, group.lastServerCount)
-        assertEquals(0L, group.lastUpdated)
-        assertEquals(setOf("alive-1", "alive-2"), candidates.map { it.name }.toSet())
-        assertTrue(candidates.all { it.groupId == group.id && it.lastProbeAt == 0L && it.latencyMs == -1 })
-        prefs.edit { it[SingboxProbeService.SELECTED_PROFILE_KEY] = SingboxEngine.SELECTED_AUTO }
-        val memory = SingboxCandidateMemory { SingboxNetworkSnapshot("fixture", 1) }
-        val engine = SingboxEngine(context, prefs, dao, db.proxyChainDao(), candidateMemory = memory)
-        val auto = engine.buildManualConfigAwaitingStorage(null) as EngineConfig.Singbox
-        assertEquals(candidates.map { it.id }.toSet(), auto.autoSelectProfileIds.toSet())
+    fun `offline Freeport candidates enter Auto only for their approved source and need individual probes`() =
+        runBlocking {
+            val db = database()
+            val prefs = Prefs()
+            seed(db, prefs, SECOND, approved)
+            val group = db.subscriptionGroupDao().getAll().single { it.subscriptionUrl == source.url }
+            val dao = ProtectedProxyProfileDao(db.proxyProfileDao(), cipher)
+            val raw = db.proxyProfileDao().getAllFlow().first()
+            assertTrue(raw.all { ProfileBlobStorage(cipher).isSealed(it.beanBlob) })
+            val candidates = dao.getAllFlow().first()
+            assertEquals(2, group.lastServerCount)
+            assertEquals(0L, group.lastUpdated)
+            assertEquals(setOf("alive-1", "alive-2"), candidates.map { it.name }.toSet())
+            assertTrue(candidates.all { it.groupId == group.id && it.lastProbeAt == 0L && it.latencyMs == -1 })
+            prefs.edit { it[SingboxProbeService.SELECTED_PROFILE_KEY] = SingboxEngine.SELECTED_AUTO }
+            val memory = SingboxCandidateMemory { SingboxNetworkSnapshot("fixture", 1) }
+            val engine = SingboxEngine(context, prefs, dao, db.proxyChainDao(), candidateMemory = memory)
+            val auto = engine.buildManualConfigAwaitingStorage(null) as EngineConfig.Singbox
+            assertEquals(candidates.map { it.id }.toSet(), auto.autoSelectProfileIds.toSet())
 
-        db.subscriptionGroupDao().update(group.copy(lastUpdated = 900L))
-        dao.updateProbeResultIfCurrent(expected = candidates.first(), latency = 12, error = null)
-        seed(db, prefs, SECOND, approved)
-        val saved = dao.getAllFlow().first().associateBy { it.id }
-        assertEquals(2, saved.size)
-        val checked = saved.getValue(candidates.first().id)
-        assertEquals(12, checked.latencyMs)
-        assertTrue(checked.lastProbeAt > 900L)
-        assertEquals(candidates.last(), saved.getValue(candidates.last().id))
-        assertEquals(900L, db.subscriptionGroupDao().getById(group.id)?.lastUpdated)
+            db.subscriptionGroupDao().update(group.copy(lastUpdated = 900L))
+            dao.updateProbeResultIfCurrent(expected = candidates.first(), latency = 12, error = null)
+            seed(db, prefs, SECOND, approved)
+            val saved = dao.getAllFlow().first().associateBy { it.id }
+            assertEquals(2, saved.size)
+            val checked = saved.getValue(candidates.first().id)
+            assertEquals(12, checked.latencyMs)
+            assertTrue(checked.lastProbeAt > 900L)
+            assertEquals(candidates.last(), saved.getValue(candidates.last().id))
+            assertEquals(900L, db.subscriptionGroupDao().getById(group.id)?.lastUpdated)
 
-        val session = memory.begin(false)
-        val failed = saved.getValue(candidates.last().id)
-        memory.failure(checkNotNull(memory.startProbe(session, failed)), false, failed)
-        memory.success(checkNotNull(memory.startProbe(session, checked)), false, checked)
-        memory.cancel(session)
-        val filtered = engine.buildManualConfigAwaitingStorage(null) as EngineConfig.Singbox
-        assertEquals(listOf(checked.id), filtered.autoSelectProfileIds.toList())
-        assertEquals(2, dao.getByGroupId(group.id).size)
-    }
+            val session = memory.begin(false)
+            val failed = saved.getValue(candidates.last().id)
+            memory.failure(checkNotNull(memory.startProbe(session, failed)), false, failed)
+            memory.success(checkNotNull(memory.startProbe(session, checked)), false, checked)
+            memory.cancel(session)
+            val filtered = engine.buildManualConfigAwaitingStorage(null) as EngineConfig.Singbox
+            assertEquals(listOf(checked.id), filtered.autoSelectProfileIds.toList())
+            assertEquals(2, dao.getByGroupId(group.id).size)
+        }
 
     @Test
     fun `new bundle migrates the mirror without replacing the accepted profile or manual settings`() = runBlocking {
@@ -232,7 +236,10 @@ class AndroidOfflineCatalogTest : SingboxBackupStoreTestFixture() {
                     assertEquals(false, migrated.autoUpdate)
                     assertEquals(720, migrated.autoUpdateDelay)
                     assertEquals("https://extra.example/list", groups.single { it.id != groupId }.subscriptionUrl)
-                    assertEquals(row(groupId, "Accepted").copy(id = profileId), db.proxyProfileDao().getAllFlow().first().single())
+                    assertEquals(
+                        row(groupId, "Accepted").copy(id = profileId),
+                        db.proxyProfileDao().getAllFlow().first().single(),
+                    )
                     val stored = prefs.data.first()
                     assertEquals(groupId, stored[SINGBOX_AUTO_GROUP_KEY])
                     assertEquals(profileId, stored[SINGBOX_PINNED_PROFILE_KEY])

@@ -26,7 +26,8 @@ class SubscriptionLogPrivacyTest : LogsViewModelFixture() {
         """{"private_key":"privA","endpoint_pub_key":"pubB","endpoint_v4":"edgeC","endpoint_v6":"edgeD",""" +
             """"endpoint_h2_v4":"edgeE","endpoint_h2_v6":"edgeF","ipv4":"ipG","ipv6":"ipH","id":"deviceI",""" +
             """"access_token":"accessJ","license":"licenseK"}""",
-        """{"transport":{"host":["first.invalid","second.invalid"],"path":"/demoPath","service_name":"serviceL"}} HTTP 502""",
+        """{"transport":{"host":["first.invalid","second.invalid"],""" +
+            """"path":"/demoPath","service_name":"serviceL"}} HTTP 502""",
         """{"transport":{"host":["brokenA","brokenB" HTTP 504""",
         "access_token=plainAccess endpoint_v4=plainEdge ipv6=plainIp",
         "Subscription-Userinfo: upload=12345; download=67890; expire=192837",

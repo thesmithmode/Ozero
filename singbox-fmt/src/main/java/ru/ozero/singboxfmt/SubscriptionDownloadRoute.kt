@@ -51,7 +51,10 @@ private fun IOException.isTransportFailure(responseFailure: (Throwable) -> Boole
     while (current != null) {
         if (!causes.add(current) || responseFailure(current)) return false
         when (current) {
-            is SSLException, is CertificateException, is CertPathValidatorException, is CancellationException -> return false
+            is SSLException,
+            is CertificateException,
+            is CertPathValidatorException,
+            is CancellationException -> return false
         }
         current = current.cause
     }

@@ -382,7 +382,9 @@ class EngineOptionInteractionsComposeTest {
         rule.onNodeWithText("Port PT").activateNextWithEnter(location)
         verify(exactly = 1) { locations.selectLocation(east.location) }
         verify(exactly = 0) { locations.selectLocation(west.location) }
-        rule.runOnIdle { state.value = results.copy(bestMatches = listOf(other, east), selectedLocation = east.location) }
+        rule.runOnIdle {
+            state.value = results.copy(bestMatches = listOf(other, east), selectedLocation = east.location)
+        }
         location.assertIsSelected()
         search.performTextClearance()
         rule.onNodeWithText("Port PT").assertDoesNotExist()

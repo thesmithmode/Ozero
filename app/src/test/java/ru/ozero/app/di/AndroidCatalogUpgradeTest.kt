@@ -49,7 +49,9 @@ class AndroidCatalogUpgradeTest {
             val groups = db.subscriptionGroupDao()
             val profiles = db.proxyProfileDao()
             val refreshed = requireNotNull(groups.getByUrl(presets.first().url))
-            groups.update(refreshed.copy(autoUpdate = false, lastUpdated = 123, lastAttemptAt = 124, lastServerCount = 1))
+            groups.update(
+                refreshed.copy(autoUpdate = false, lastUpdated = 123, lastAttemptAt = 124, lastServerCount = 1),
+            )
             profiles.insert(
                 ProxyProfile(groupId = refreshed.id, name = "Refreshed", beanBlob = byteArrayOf(3), protocolType = 1),
             )
