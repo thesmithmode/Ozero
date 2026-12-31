@@ -173,10 +173,12 @@ class AppBackupManager(
             val raw = if (json.has("byeDpiUpstream")) json.get("byeDpiUpstream") else false
             require(raw is Boolean) { "Invalid sing-box upstream flag" }
             val provider = requireNotNull(singboxProvider) { "Sing-box restore unavailable" }
+            val restore = provider.prepareRestore(it)
+            coroutineContext.ensureActive()
             withContext(NonCancellable) {
                 // Enable protection before restoring an upstream-dependent selection; disable only after success.
                 if (raw) ozeroSettings.edit { prefs -> prefs[SettingsKeys.SINGBOX_USE_BYEDPI_UPSTREAM] = true }
-                provider.restore(it)
+                restore()
                 if (!raw) ozeroSettings.edit { prefs -> prefs[SettingsKeys.SINGBOX_USE_BYEDPI_UPSTREAM] = false }
             }
         }

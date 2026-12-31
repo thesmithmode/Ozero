@@ -1,6 +1,11 @@
 package ru.ozero.commonvpn
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -102,6 +107,68 @@ class HealthMonitorTest {
         mon.stop()
         assertEquals(HealthMonitor.Status.UNKNOWN, mon.status.value)
         mon.shutdown()
+    }
+
+    @Test
+    fun `cancelling an in-flight probe must not publish a failure after stop`() = runTest {
+        val probeEntered = CompletableDeferred<Unit>()
+        val mon = HealthMonitor(
+            intervalMs = 100L,
+            failuresBeforeDegraded = 1,
+            dispatcher = StandardTestDispatcher(testScheduler),
+            probe = { _, _, _ ->
+                probeEntered.complete(Unit)
+                awaitCancellation()
+            },
+        )
+        try {
+            mon.start(socksPort = 1080)
+            probeEntered.await()
+            mon.stop()
+            runCurrent()
+
+            assertEquals(HealthMonitor.Status.UNKNOWN, mon.status.value)
+        } finally {
+            mon.shutdown()
+        }
+    }
+
+    @Test
+    fun `late completion and pending restart cannot outlive a later stop`() = runTest {
+        val probeEntered = CompletableDeferred<Unit>()
+        val finishProbe = CompletableDeferred<Unit>()
+        val calls = mutableListOf<Int>()
+        val mon = HealthMonitor(
+            intervalMs = 100L,
+            dispatcher = StandardTestDispatcher(testScheduler),
+            probe = { _, port, _ ->
+                calls.add(port)
+                if (port == 1080) {
+                    withContext(NonCancellable) {
+                        probeEntered.complete(Unit)
+                        finishProbe.await()
+                    }
+                }
+                10L
+            },
+        )
+        try {
+            mon.start(socksPort = 1080)
+            probeEntered.await()
+            val restart = launch { mon.start(socksPort = 1081) }
+            runCurrent()
+            mon.stop()
+            finishProbe.complete(Unit)
+            restart.join()
+            advanceTimeBy(250L)
+            runCurrent()
+
+            assertEquals(HealthMonitor.Status.UNKNOWN, mon.status.value)
+            assertEquals(listOf(1080), calls)
+        } finally {
+            finishProbe.complete(Unit)
+            mon.shutdown()
+        }
     }
 
     @Test

@@ -2,6 +2,7 @@ package ru.ozero.app.di
 
 import android.app.Application
 import androidx.datastore.preferences.core.edit
+import io.mockk.mockk
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -16,7 +17,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import ru.ozero.app.ui.settings.engines.singbox.SingboxProbeService
+import ru.ozero.corebackup.AppBackupManager
+import ru.ozero.corebackup.BackupCategory
 import ru.ozero.corebackup.BackupSingbox
+import ru.ozero.enginescore.settings.SettingsKeys
 import ru.ozero.enginesingbox.SINGBOX_AUTO_GROUP_KEY
 import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
 import ru.ozero.enginesingbox.SINGBOX_PIN_IDENTITY_KEY
@@ -76,6 +80,30 @@ class SingboxBackupStoreTest : SingboxBackupStoreTestFixture() {
         assertEquals("synthetic-fixture", KryoSerializer.deserialize<TrojanBean>(active).password)
         assertEquals("A", KryoSerializer.deserialize<TrojanBean>(active).name)
         assertEquals(listOf(newB.id, newA.id), destination.proxyChainDao().getAll().map { it.profileId })
+    }
+
+    @Test
+    fun invalidSingboxBackupDoesNotEnableItsRequestedUpstream() = runBlocking {
+        val destination = database()
+        val groups = destination.subscriptionGroupDao()
+        val original = groups.insert(SubscriptionGroup(name = "Keep"))
+        val generalPrefs = Prefs()
+        generalPrefs.edit { it[SettingsKeys.SINGBOX_USE_BYEDPI_UPSTREAM] = false }
+        val manager = AppBackupManager(
+            generalPrefs,
+            warpSlotStore = mockk(),
+            urnetworkStore = mockk(),
+            splitRuleDao = mockk(),
+            singboxProvider = SingboxBackupStore(destination, Prefs(), context),
+        )
+        val archive = manager.export(emptySet()).copy(
+            singbox = BackupSingbox("""{"groups":[],"chain":[42],"byeDpiUpstream":true}"""),
+        )
+
+        val failure = runCatching { manager.import(archive, setOf(BackupCategory.SINGBOX)) }.exceptionOrNull()
+        assertTrue(failure is IllegalArgumentException)
+        assertEquals(false, generalPrefs.data.first()[SettingsKeys.SINGBOX_USE_BYEDPI_UPSTREAM])
+        assertEquals(listOf(original), groups.getAll().map { it.id })
     }
 
     @Test

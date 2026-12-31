@@ -269,6 +269,15 @@ if ([Ozero.Ci.RestrictedTokenProcess]::DescribeDefaultDacl($null, $userSid) -cne
             "package:failed type=IllegalStateException; read secret",
         ):
             self.assertFalse(accepted(line), line)
+        for field in ("profile-readable", "cwd-readable", "java-available", "fallback-selected",
+                      "child-available", "attempted", "started", "stdin-closed", "output-present",
+                      "exited", "exit-ok", "cleanup-verified", "unavailable"):
+            for value in ("true", "false"):
+                self.assertTrue(accepted(f"package:direct-child-probe-{field}-{value}"))
+        for line in ("package:direct-child-probe-unknown-true",
+                     "package:direct-child-probe-exit-ok-true-private-secret",
+                     "package:direct-child-probe-profile-readable-private-secret"):
+            self.assertFalse(accepted(line), line)
         self.assertIn("$safeStages.Add($safeStage)", sanitizer)
         self.assertIn("if ($safeStages.Count -gt 40) { $safeStages.RemoveAt(0) }", sanitizer)
         self.assertLess(sanitizer.index("$safeStages.Add($safeStage)"), sanitizer.index("if ($safeStages.Count -gt 40)"))
@@ -306,6 +315,11 @@ if ([Ozero.Ci.RestrictedTokenProcess]::DescribeDefaultDacl($null, $userSid) -cne
                         )),
                         "package:direct-failed-validation-launch-io-private-secret",
                         "package:direct-failed-validation-launch-pipe-invalid-parameter-private-secret",
+                        "package:direct-child-probe-profile-readable-true",
+                        "package:direct-child-probe-started-false",
+                        "package:direct-child-probe-exit-ok-true",
+                        "package:direct-child-probe-exit-ok-true-private-secret",
+                        "package:direct-child-probe-unknown-true",
                         "package:failed type=IllegalStateException",
                         r"C:\\Users" r"\\runner\\secret.txt",
                         "https://private.example/profile?token=secret",
@@ -336,6 +350,10 @@ if ([Ozero.Ci.RestrictedTokenProcess]::DescribeDefaultDacl($null, $userSid) -cne
             )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_safe_stage_summary(result.stdout.strip())
+        self.assertIn("package:direct-child-probe-profile-readable-true", result.stdout)
+        self.assertIn("package:direct-child-probe-started-false", result.stdout)
+        self.assertIn("package:direct-child-probe-exit-ok-true", result.stdout)
+        self.assertNotIn("package:direct-child-probe-unknown-true", result.stdout)
 
     def test_safe_stage_filter_keeps_early_pipe_results_after_later_stages(self):
         powershell = shutil.which("pwsh")

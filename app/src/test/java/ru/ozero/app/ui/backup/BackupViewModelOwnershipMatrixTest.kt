@@ -89,6 +89,44 @@ class BackupViewModelOwnershipMatrixTest {
     }
 
     @Test
+    fun `cancelling an active document read does not restore its preview when the provider returns`() =
+        runTest(dispatcher) {
+            val vm = BackupViewModel(manager, dispatcher)
+            val old = backup("fr")
+            var cancelled = false
+            var closed = false
+            val stream = object : FilterInputStream(encoded(old).inputStream()) {
+                override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                    if (!cancelled) {
+                        cancelled = true
+                        vm.cancelImport()
+                    }
+                    return super.read(bytes, offset, length)
+                }
+
+                override fun close() {
+                    closed = true
+                    super.close()
+                }
+            }
+            vm.beginImport(context { stream }, uri)
+            advanceUntilIdle()
+            assertTrue(cancelled && closed)
+            assertIs<BackupUiState.Idle>(vm.uiState.value)
+            assertNull(vm.preview.value)
+            assertNull(vm.receipt.value)
+            vm.confirmImport(general)
+            coVerify(exactly = 0) { manager.import(any(), any()) }
+
+            val next = backup("ja")
+            vm.beginImport(context { encoded(next).inputStream() }, uri)
+            advanceUntilIdle()
+            vm.confirmPreview(assertNotNull(vm.preview.value).id, general)
+            advanceUntilIdle()
+            coVerify(exactly = 1) { manager.import(next, general) }
+        }
+
+    @Test
     fun `cancelled restore releases admission without consuming a newer preview`() = runTest(dispatcher) {
         val vm = BackupViewModel(manager, dispatcher)
         val first = backup("fr")

@@ -2,6 +2,7 @@ package ru.ozero.desktop.settings
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Properties
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
@@ -44,6 +45,63 @@ class DesktopPreferencesEngineRoundTripTest {
     }
 
     @Test
+    fun `an unreadable reconnect or probe setting recovers without resetting its neighbors`() {
+        val file = root.resolve("preferences.properties")
+        val store = DesktopPreferencesStore(file)
+        val expected = DesktopUserPreferences(
+            languageTag = "de",
+            fptnMaxReconnectAttempts = 7,
+            fptnReconnectPauseSeconds = 8,
+            singboxProbeTimeoutSeconds = 9,
+        )
+        val defaults = DesktopUserPreferences()
+        val recovered = mapOf(
+            "fptnMaxReconnectAttempts" to expected.copy(
+                fptnMaxReconnectAttempts = defaults.fptnMaxReconnectAttempts,
+            ),
+            "fptnReconnectPauseSeconds" to expected.copy(
+                fptnReconnectPauseSeconds = defaults.fptnReconnectPauseSeconds,
+            ),
+            "singboxProbeTimeoutSeconds" to expected.copy(
+                singboxProbeTimeoutSeconds = defaults.singboxProbeTimeoutSeconds,
+            ),
+        )
+        val canonical = mapOf(
+            "fptnMaxReconnectAttempts" to "5",
+            "fptnReconnectPauseSeconds" to "2",
+            "singboxProbeTimeoutSeconds" to "3",
+        )
+        for ((key, restored) in recovered) {
+            for (invalid in listOf("none", "0", "11")) {
+                store.save(expected)
+                val settings = readProperties(file)
+                settings.setProperty(key, invalid)
+                Files.newOutputStream(file).use { settings.store(it, null) }
+
+                val loaded = DesktopPreferencesStore(file).load()
+                assertEquals(restored, loaded, "$key=$invalid")
+                store.save(loaded)
+                assertEquals(canonical.getValue(key), readProperties(file).getProperty(key))
+                assertEquals(restored, DesktopPreferencesStore(file).load(), "$key after save")
+            }
+        }
+    }
+
+    @Test
+    fun `minimum and maximum reconnect and probe settings survive restart`() {
+        val file = root.resolve("preferences.properties")
+        for (limit in listOf(1, 10)) {
+            val selected = DesktopUserPreferences(
+                fptnMaxReconnectAttempts = limit,
+                fptnReconnectPauseSeconds = limit,
+                singboxProbeTimeoutSeconds = limit,
+            )
+            DesktopPreferencesStore(file).save(selected)
+            assertEquals(selected, DesktopPreferencesStore(file).load())
+        }
+    }
+
+    @Test
     fun `invalid engine cannot be persisted through the preference model`() {
         assertThrows(IllegalArgumentException::class.java) {
             DesktopUserPreferences(manualEngineId = "unknown")
@@ -51,5 +109,9 @@ class DesktopPreferencesEngineRoundTripTest {
         assertThrows(IllegalArgumentException::class.java) {
             DesktopUserPreferences(engineAutoPriority = listOf("WARP", "WARP"))
         }
+    }
+
+    private fun readProperties(file: Path): Properties = Properties().also { properties ->
+        Files.newInputStream(file).use(properties::load)
     }
 }

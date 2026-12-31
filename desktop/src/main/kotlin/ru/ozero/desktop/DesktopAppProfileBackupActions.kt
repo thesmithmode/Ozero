@@ -369,7 +369,14 @@ private fun DesktopAppState.readCoreBackupSources(): DesktopBackupData {
 
 private fun DesktopAppState.readSelectedBackupSources(categories: Set<BackupCategory>): DesktopBackupData {
     val data = if (BackupCategory.CORE in categories) {
-        readCoreBackupSources()
+        readCoreBackupSources().also { core ->
+            if (core.preferences.isLocalSingboxSelection() && core.singboxProfileJson == null) {
+                throw UnreadableBackupSource(
+                    "desktop_backup_source_singbox",
+                    IOException("Selected local sing-box profile is unavailable"),
+                )
+            }
+        }
     } else {
         DesktopBackupData(DesktopUserPreferences(), emptyList())
     }

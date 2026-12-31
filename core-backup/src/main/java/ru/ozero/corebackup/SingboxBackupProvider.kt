@@ -8,4 +8,7 @@ data class BackupSingbox(val json: String) {
 interface SingboxBackupProvider {
     suspend fun export(): BackupSingbox?
     suspend fun restore(data: BackupSingbox)
+
+    /** Prepare and validate the restore before the caller changes settings that support it. */
+    suspend fun prepareRestore(data: BackupSingbox): suspend () -> Unit = { restore(data) }
 }

@@ -1,7 +1,6 @@
 package ru.ozero.engineopera
 
 import java.io.File
-import java.util.concurrent.TimeUnit
 import ru.ozero.enginescore.PersistentLoggers
 import ru.ozero.enginescore.settings.OperaServerAddress
 
@@ -64,16 +63,20 @@ class SubprocessOperaProxyLauncher(
                 start()
             }
             object : OperaProxyProcess {
-                override val alive: Boolean get() = process.isAlive
+                override val alive: Boolean get() = OperaProcessCompat.isAlive(process)
                 override val exitCode: Int?
-                    get() = if (process.isAlive) null else runCatching { process.exitValue() }.getOrNull()
+                    get() = if (OperaProcessCompat.isAlive(process)) {
+                        null
+                    } else {
+                        runCatching { process.exitValue() }.getOrNull()
+                    }
 
                 override fun stop() {
                     try {
                         process.destroy()
-                        if (!process.waitFor(500, TimeUnit.MILLISECONDS)) {
-                            process.destroyForcibly()
-                            check(process.waitFor(500, TimeUnit.MILLISECONDS)) { "opera process did not stop" }
+                        if (!OperaProcessCompat.waitForExit(process, 500)) {
+                            OperaProcessCompat.forceStop(process)
+                            check(OperaProcessCompat.waitForExit(process, 500)) { "opera process did not stop" }
                         }
                     } finally {
                         serverFile?.delete()
@@ -81,7 +84,7 @@ class SubprocessOperaProxyLauncher(
                 }
             }
         } catch (e: Exception) {
-            process.destroyForcibly()
+            OperaProcessCompat.forceStop(process)
             serverFile?.delete()
             throw e
         }

@@ -9,6 +9,7 @@ android {
 dependencies {
     implementation(libs.bundles.coroutines)
     implementation(libs.okhttp.core)
+    implementation(libs.gson)
 
     testImplementation(libs.bundles.junit5)
     testRuntimeOnly(libs.junit.jupiter.engine)

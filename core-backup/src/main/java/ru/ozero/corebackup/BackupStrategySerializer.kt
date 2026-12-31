@@ -61,7 +61,7 @@ internal object BackupStrategySerializer {
                 id = obj.getString("id"),
                 command = obj.getString("command"),
                 isPinned = obj.optBoolean("isPinned", false),
-                name = obj.optString("name").takeIf { it.isNotEmpty() },
+                name = obj.nonEmptyStringOrNull("name"),
             )
         }
 
@@ -96,7 +96,7 @@ internal object BackupStrategySerializer {
             timeoutSeconds = ss.intOrNull("timeoutSeconds"),
             delayBetweenMs = if (ss.has("delayBetweenMs")) ss.getLong("delayBetweenMs") else null,
             useCustomStrategies = ss.booleanOrNull("useCustomStrategies"),
-            customStrategies = ss.optString("customStrategies").takeIf { it.isNotEmpty() },
+            customStrategies = ss.nonEmptyStringOrNull("customStrategies"),
             evolutionMode = ss.booleanOrNull("evolutionMode"),
             evolutionPopulationSize = ss.intOrNull("evolutionPopulationSize"),
             evolutionMaxGenerations = ss.intOrNull("evolutionMaxGenerations"),

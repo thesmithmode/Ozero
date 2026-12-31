@@ -68,11 +68,14 @@ class AndroidRoutingTransferComposeTest {
         }
         compose.onNodeWithText("Импорт").performScrollTo().performClick()
         val input = compose.onNodeWithText("Вставьте JSON правил")
-        input.performScrollTo().performTextReplacement("{}")
-        input.performTextReplacement(" ".repeat(RoutingConfigCodec.MAX_JSON_BYTES + 1))
-        compose.onNodeWithText("JSON превышает допустимый размер.").performScrollTo().assertExists()
-        compose.onNodeWithText("Проверить импорт").performScrollTo().assertIsNotEnabled()
-        compose.onNodeWithText("Заменить текущую политику?").assertDoesNotExist()
+        val limit = RoutingConfigCodec.MAX_JSON_BYTES
+        for (oversized in listOf(" ".repeat(limit + 1), "я".repeat(limit / 2 + 1))) {
+            input.performScrollTo().performTextReplacement("{}")
+            input.performTextReplacement(oversized)
+            compose.onNodeWithText("JSON превышает допустимый размер.").performScrollTo().assertExists()
+            compose.onNodeWithText("Проверить импорт").performScrollTo().assertIsNotEnabled()
+            compose.onNodeWithText("Заменить текущую политику?").assertDoesNotExist()
+        }
         compose.runOnIdle { assertEquals(emptyList<RoutingConfig>(), imports) }
         input.performScrollTo().performTextReplacement(RoutingConfigCodec.toJson(next))
         compose.onNodeWithText("JSON превышает допустимый размер.").assertDoesNotExist()

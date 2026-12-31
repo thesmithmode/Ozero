@@ -1,6 +1,7 @@
 package ru.ozero.app.ui.settings
 
 import android.app.Application
+import android.content.res.Resources
 import android.os.Looper
 import android.view.View
 import androidx.appcompat.app.AppCompatActivity
@@ -67,6 +68,62 @@ class LocaleApplierRuntimeTest {
             assertActivityLanguage("Language", View.LAYOUT_DIRECTION_LTR)
         } finally {
             controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "fa-rIR")
+    @LooperMode(LooperMode.Mode.PAUSED)
+    fun unsupportedRtlSystemLanguageKeepsItsDirectionAfterReturningToSystem() {
+        assertTrue("fa" !in LocaleApplier.SUPPORTED_TAGS)
+        // AppCompat reads the application resources as the system locale below API 33.
+        // Robolectric 4.13 shares its application and activity contexts by default.
+        val activityContextsProperty = "robolectric.createActivityContexts"
+        val previousValue = System.getProperty(activityContextsProperty)
+        System.setProperty(activityContextsProperty, "true")
+        try {
+            LocaleApplier.apply(null)
+            val controller = Robolectric.buildActivity(AppCompatActivity::class.java).setup()
+            try {
+                fun assertDirection(language: String, direction: Int) {
+                    val configuration = controller.get().resources.configuration
+                    assertEquals(language, configuration.locales[0].toLanguageTag())
+                    assertEquals(direction, configuration.layoutDirection)
+                }
+
+                fun assertSystemLocaleUnchanged() {
+                    val system = Resources.getSystem().configuration
+                    val application = controller.get().application.resources.configuration
+                    assertEquals("fa-IR", system.locales[0].toLanguageTag())
+                    assertEquals(View.LAYOUT_DIRECTION_RTL, system.layoutDirection)
+                    assertEquals("fa-IR", application.locales[0].toLanguageTag())
+                    assertEquals(View.LAYOUT_DIRECTION_RTL, application.layoutDirection)
+                }
+
+                assertTrue(AppCompatDelegate.getApplicationLocales().isEmpty)
+                assertSystemLocaleUnchanged()
+                assertDirection("fa-IR", View.LAYOUT_DIRECTION_RTL)
+
+                LocaleApplier.apply("en")
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals("en", AppCompatDelegate.getApplicationLocales().toLanguageTags())
+                assertSystemLocaleUnchanged()
+                assertDirection("en", View.LAYOUT_DIRECTION_LTR)
+
+                LocaleApplier.apply(null)
+                shadowOf(Looper.getMainLooper()).idle()
+                assertTrue(AppCompatDelegate.getApplicationLocales().isEmpty)
+                assertSystemLocaleUnchanged()
+                assertDirection("fa-IR", View.LAYOUT_DIRECTION_RTL)
+            } finally {
+                controller.pause().stop().destroy()
+            }
+        } finally {
+            if (previousValue == null) {
+                System.clearProperty(activityContextsProperty)
+            } else {
+                System.setProperty(activityContextsProperty, previousValue)
+            }
         }
     }
 }

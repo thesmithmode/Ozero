@@ -21,6 +21,7 @@ import ru.ozero.commonvpn.OzeroVpnService
 import ru.ozero.enginescore.settings.SettingsKeys
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.TrafficMode
+import java.io.IOException
 import javax.inject.Inject
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -55,7 +56,12 @@ class BootReceiver : BroadcastReceiver() {
     }
 
     private suspend fun currentTrafficMode(): TrafficMode? {
-        val settings = settingsDataStore.data.first()
+        val settings = try {
+            settingsDataStore.data.first()
+        } catch (failure: IOException) {
+            Log.w(TAG, "auto-start пропущен: не удалось прочитать настройки", failure)
+            return null
+        }
         if (settings.requiresEngineConfirmation()) return null
         if (settings[SettingsKeys.AUTO_START] != true) return null
         val raw = settings[SettingsKeys.TRAFFIC_MODE]

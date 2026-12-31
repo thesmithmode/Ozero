@@ -34,22 +34,21 @@ class MasqueRuntime internal constructor(
 
     private val mutex = Mutex()
     private var session: Session? = null
+    private var pendingRegistration: Registration? = null
 
     suspend fun register(acceptedTerms: Boolean): MasqueProfile = mutex.withLock {
         require(acceptedTerms) { "Cloudflare terms must be accepted" }
         withContext(Dispatchers.IO) {
             check(session == null) { "Stop MASQUE before registration" }
+            closeRegistrationLocked()
             val workspace = newWorkspace()
             val config = File(workspace, CONFIG_NAME)
             try {
                 val process = launcher.launch(MasqueCommand.register(binary, config))
-                try {
-                    readRegistration(process, config)
-                } finally {
-                    process.close()
-                }
+                pendingRegistration = Registration(process, workspace)
+                readRegistration(process, config)
             } finally {
-                workspace.deleteRecursively()
+                if (pendingRegistration == null) workspace.deleteRecursively() else closeRegistrationLocked()
             }
         }
     }
@@ -195,10 +194,21 @@ class MasqueRuntime internal constructor(
     }
 
     private fun stopLocked() {
+        closeRegistrationLocked()
         val active = session ?: return
         active.process.close()
         session = null
         active.workspace.deleteRecursively()
+    }
+
+    private fun closeRegistrationLocked() {
+        val registration = pendingRegistration ?: return
+        try {
+            registration.process.close()
+            pendingRegistration = null
+        } finally {
+            registration.workspace.deleteRecursively()
+        }
     }
 
     private fun newWorkspace(): File {
@@ -208,6 +218,8 @@ class MasqueRuntime internal constructor(
             check(mkdir()) { "Cannot create MASQUE workspace" }
         }
     }
+
+    private data class Registration(val process: MasqueProcess, val workspace: File)
 
     private data class Session(val process: MasqueProcess, val workspace: File, val port: Int)
 

@@ -38,7 +38,11 @@ def validate_windows(major, minor, build):
 
 
 def compute(repository, run_number=None):
-    described = git(repository, "describe", "--tags", "--match", TAG_PATTERN, "--long", "HEAD")
+    # Filter before selecting the nearest tag; a preview tag must not mask an older release.
+    described = git(
+        repository, "describe", "--tags", "--match", TAG_PATTERN,
+        "--exclude", "desktop-v*[!0-9.]*", "--exclude", "desktop-v*.*.*.*", "--long", "HEAD",
+    )
     match = DESCRIBE.fullmatch(described or "")
     if match is not None:
         major, minor, patch, distance = (int(value) for value in match.groups())

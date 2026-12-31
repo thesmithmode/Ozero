@@ -6,7 +6,6 @@ import ru.ozero.enginescore.settings.OperaServerAddress
 import java.io.File
 import java.io.IOException
 import java.util.Collections
-import java.util.concurrent.TimeUnit
 
 data class OperaProxyServer(
     val countryCode: String,
@@ -74,15 +73,15 @@ class SubprocessOperaProxyServerCatalog(
         }
 
         try {
-            if (!process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
-                process.destroyForcibly()
+            if (!OperaProcessCompat.waitForExit(process, timeoutMs)) {
+                OperaProcessCompat.forceStop(process)
                 throw IOException("Opera server check timed out")
             }
             reader.join(1_000L)
             if (reader.isAlive) throw IOException("Opera server check output did not close")
             if (process.exitValue() != 0) throw IOException("Opera server check exited with ${process.exitValue()}")
         } finally {
-            if (process.isAlive) process.destroyForcibly()
+            if (OperaProcessCompat.isAlive(process)) OperaProcessCompat.forceStop(process)
             reader.interrupt()
             invocationDir.deleteRecursively()
         }

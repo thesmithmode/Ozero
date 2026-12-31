@@ -75,6 +75,55 @@ class AppBackupManagerTest {
     }
 
     @Test
+    fun `failed singbox preparation does not change upstream settings or start a commit`() = runTest {
+        val provider = object : SingboxBackupProvider {
+            override suspend fun export(): BackupSingbox? = null
+            override suspend fun restore(data: BackupSingbox): Unit = error("Unprepared restore")
+            override suspend fun prepareRestore(data: BackupSingbox): suspend () -> Unit {
+                assertEquals(false, fixture.ozeroDs.data.first()[SettingsKeys.SINGBOX_USE_BYEDPI_UPSTREAM])
+                throw IllegalArgumentException("broken fixture")
+            }
+        }
+        val manager = AppBackupManager(
+            fixture.ozeroDs, fixture.warpStore, fixture.urnStore, fixture.splitDao, singboxProvider = provider,
+        )
+        fixture.ozeroDs.edit { it[SettingsKeys.SINGBOX_USE_BYEDPI_UPSTREAM] = false }
+        val archive = manager.export(emptySet()).copy(
+            singbox = BackupSingbox("""{"groups":[],"chain":[42],"byeDpiUpstream":true}"""),
+        )
+
+        val failure = runCatching { manager.import(archive, setOf(BackupCategory.SINGBOX)) }.exceptionOrNull()
+        assertTrue(failure is IllegalArgumentException)
+        assertEquals(false, fixture.ozeroDs.data.first()[SettingsKeys.SINGBOX_USE_BYEDPI_UPSTREAM])
+    }
+
+    @Test
+    fun `prepared singbox commit sees enabled upstream after validation`() = runTest {
+        val upstream = SettingsKeys.SINGBOX_USE_BYEDPI_UPSTREAM
+        val observed = mutableListOf<Boolean?>()
+        val provider = object : SingboxBackupProvider {
+            override suspend fun export(): BackupSingbox? = null
+            override suspend fun restore(data: BackupSingbox): Unit = error("Unprepared restore")
+            override suspend fun prepareRestore(data: BackupSingbox): suspend () -> Unit {
+                observed += fixture.ozeroDs.data.first()[upstream]
+                return { observed += fixture.ozeroDs.data.first()[upstream] }
+            }
+        }
+        val manager = AppBackupManager(
+            fixture.ozeroDs, fixture.warpStore, fixture.urnStore, fixture.splitDao, singboxProvider = provider,
+        )
+        fixture.ozeroDs.edit { it[upstream] = false }
+        val archive = manager.export(emptySet()).copy(
+            singbox = BackupSingbox("""{"groups":[],"chain":[],"byeDpiUpstream":true}"""),
+        )
+
+        manager.import(archive, setOf(BackupCategory.SINGBOX))
+
+        assertEquals(listOf<Boolean?>(false, true), observed)
+        assertEquals(true, fixture.ozeroDs.data.first()[upstream])
+    }
+
+    @Test
     fun `failed singbox restore keeps existing upstream enabled`() = runTest {
         val provider = object : SingboxBackupProvider {
             override suspend fun export() = BackupSingbox("""{"groups":[],"chain":[]}""")

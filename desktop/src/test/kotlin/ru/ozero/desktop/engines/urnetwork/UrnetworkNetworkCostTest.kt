@@ -86,4 +86,68 @@ class UrnetworkNetworkCostTest {
         devices = listOf(tunnel)
         assertFalse(probe.unmetered())
     }
+
+    @Test
+    fun linuxOnlyUsesTheActivePhysicalInterfaceEvenWhenItsNameStartsWithOzero() {
+        val namedWifi = NetworkCostInterface("ozero-wifi", 7, active = true, loopback = false)
+        val local = NetworkCostInterface("lo", 1, active = true, loopback = true)
+        val unplugged = eth.copy(active = false)
+        var devices = listOf(local, unplugged, tunnel)
+        val lookups = mutableListOf<String>()
+        var observedCost = "u 1"
+        val probe = LinuxNetworkCost(
+            interfaces = { devices },
+            physical = { it == namedWifi.name || it == eth.name },
+            command = { args ->
+                if ("GetDeviceByIpIface" in args) {
+                    lookups += args.last()
+                    "o \"/org/freedesktop/NetworkManager/Devices/7\""
+                } else {
+                    observedCost
+                }
+            },
+        )
+
+        assertFalse(probe.unmetered())
+        assertTrue(lookups.isEmpty())
+        devices = devices + namedWifi
+        assertFalse(probe.unmetered())
+        observedCost = "u 2"
+        assertTrue(probe.unmetered())
+        devices = devices - namedWifi
+        assertFalse(probe.unmetered())
+        assertEquals(listOf(namedWifi.name, namedWifi.name), lookups)
+    }
+
+    @Test
+    fun windowsHotplugRequiresTheAdapterToResolveBeforeUsingItsCost() {
+        val id = listOf(7.toByte())
+        val namedWifi = wifi.copy(name = "Ozero Wi-Fi")
+        val local = NetworkCostInterface("Loopback", 1, active = true, loopback = true)
+        var devices = listOf(local, eth.copy(active = false), namedWifi, tunnel)
+        var indexedAdapter: WindowsNetworkAdapter? = WindowsNetworkAdapter(namedWifi.name, id, physical = true)
+        var costReads = 0
+        val probe = WindowsNetworkCost(
+            interfaces = { devices },
+            adapter = { index ->
+                when (index) {
+                    namedWifi.index -> indexedAdapter
+                    tunnel.index -> WindowsNetworkAdapter("Ozero", listOf(3.toByte()), physical = false)
+                    else -> error("An inactive or loopback adapter should not be queried")
+                }
+            },
+            costs = { requested ->
+                assertEquals(setOf(id), requested)
+                costReads++
+                mapOf(id to listOf(1))
+            },
+        )
+
+        assertTrue(probe.unmetered())
+        indexedAdapter = null
+        assertFalse(probe.unmetered())
+        devices = devices - namedWifi
+        assertFalse(probe.unmetered())
+        assertEquals(1, costReads)
+    }
 }

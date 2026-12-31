@@ -44,6 +44,50 @@ class AndroidLocalDnsTransportTest {
     }
 
     @Test
+    fun `cancellation during registration does not start an Android DNS request`() = runBlocking {
+        var started = false
+
+        assertFailsWith<CancellationException> {
+            awaitDnsCallback<Int>(
+                start = { started = true },
+                onAnswer = { _, _ -> error("unexpected answer") },
+                onErrno = { error("unexpected errno") },
+                registerCancellation = { it() },
+            )
+        }
+
+        assertFalse(started)
+    }
+
+    @Test
+    fun `synchronous startup failure prevents late answers and cancellation effects`() = runBlocking {
+        val transportFailure = IllegalStateException("startup failed")
+        val signal = mockk<CancellationSignal>(relaxed = true)
+        var answers = 0
+        lateinit var callback: DnsResolver.Callback<Int>
+        lateinit var cancel: () -> Unit
+
+        val failure = assertFailsWith<IllegalStateException> {
+            awaitDnsCallback<Int>(
+                start = {
+                    callback = it
+                    throw transportFailure
+                },
+                onAnswer = { _, _ -> answers++ },
+                onErrno = { error("unexpected errno") },
+                cancellation = signal,
+                registerCancellation = { cancel = it },
+            )
+        }
+        callback.onAnswer(1, 0)
+        cancel()
+
+        assertTrue(failure === transportFailure)
+        assertEquals(0, answers)
+        io.mockk.verify(exactly = 0) { signal.cancel() }
+    }
+
+    @Test
     fun `DNS exchange waits for delayed callback and applies success before returning`() {
         val callbackReady = CountDownLatch(1)
         val releaseCallback = CountDownLatch(1)

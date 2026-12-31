@@ -172,6 +172,44 @@ class MasqueRuntimeTest {
     }
 
     @Test
+    fun `failed registration cleanup retains child and blocks another launch until it stops`() = runBlocking {
+        var launches = 0
+        var closeAttempts = 0
+        var childAlive = true
+        val child = object : MasqueProcess {
+            override val alive: Boolean get() = childAlive
+            override fun exitCode(): Int = 1
+            override fun close() {
+                if (++closeAttempts <= 2) throw IOException("child has not stopped")
+                childAlive = false
+            }
+        }
+        val runtime = MasqueRuntime(
+            binary(),
+            directory,
+            MasqueProcessLauncher {
+                launches += 1
+                child
+            },
+            MasqueReadinessProbe { error("Registration child must not be probed") },
+            registrationTimeoutMs = 10,
+            reportFailure = {},
+        )
+
+        assertThrows<IOException> { runtime.register(true) }
+        assertFalse(runtime.isReady())
+        assertThrows<IOException> { runtime.register(true) }
+        assertEquals(1, launches)
+        assertTrue(child.alive)
+
+        runtime.stop()
+
+        assertEquals(3, closeAttempts)
+        assertFalse(child.alive)
+        assertEquals(listOf("usque"), directory.list().orEmpty().toList())
+    }
+
+    @Test
     fun `registration rejects child failure and deletes temporary profile`() = runBlocking {
         val failures = mutableListOf<String>()
         val runtime = MasqueRuntime(

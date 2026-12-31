@@ -88,6 +88,7 @@ internal object InstalledWindowsDirectSmoke {
             ),
             privateDirect = false,
         )
+        var validationPipeDenied = false
         val result = runCatching {
             reportStage("package:direct-configuring")
             val config = SingboxPolicyTunConfig.build(
@@ -97,7 +98,9 @@ internal object InstalledWindowsDirectSmoke {
             val state = runner.start(config, listOf(target), ipv6Enabled = false)
             if (state != SingboxPolicyTunRunner.State.Active) {
                 val failure = state as? SingboxPolicyTunRunner.State.Failed
-                reportStage("package:direct-failed-" + failureCategory(failure))
+                val category = failureCategory(failure)
+                reportStage("package:direct-failed-$category")
+                validationPipeDenied = category == "validation-launch-pipe-access-denied"
                 throw IllegalStateException("Windows Direct policy did not become active")
             }
             reportStage("package:direct-policy-active")
@@ -133,6 +136,10 @@ internal object InstalledWindowsDirectSmoke {
         }
         result.exceptionOrNull()?.let { failure ->
             stopped.exceptionOrNull()?.let(failure::addSuppressed)
+            if (validationPipeDenied) {
+                runCatching { WindowsChildLaunchDiagnostic.currentMarkers().forEach(reportStage) }
+                    .onFailure { runCatching { reportStage("package:direct-child-probe-unavailable-true") } }
+            }
             throw failure
         }
         stopped.getOrThrow()

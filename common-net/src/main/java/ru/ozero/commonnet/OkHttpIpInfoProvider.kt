@@ -1,10 +1,17 @@
 package ru.ozero.commonnet
 
+import com.google.gson.JsonObject
+import com.google.gson.JsonParseException
+import com.google.gson.JsonParser
+import com.google.gson.Strictness
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
+import java.io.StringReader
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
@@ -94,18 +101,29 @@ class OkHttpIpInfoProvider(
 }
 
 internal fun parse(json: String, fetchedAtMs: Long): IpInfo {
-    val ip = extractString(json, "ip") ?: throw java.io.IOException("ip missing")
+    val value = try {
+        JsonReader(StringReader(json)).use { reader ->
+            reader.strictness = Strictness.STRICT
+            val parsed = JsonParser.parseReader(reader)
+            if (!parsed.isJsonObject || reader.peek() != JsonToken.END_DOCUMENT) {
+                throw IOException("invalid IP information JSON")
+            }
+            parsed.asJsonObject
+        }
+    } catch (e: JsonParseException) {
+        throw IOException("invalid IP information JSON", e)
+    }
+    val ip = value.nonBlankString("ip") ?: throw IOException("ip missing")
     return IpInfo(
         ip = ip,
-        country = extractString(json, "country_name") ?: extractString(json, "country"),
-        countryCode = extractString(json, "country_code") ?: extractString(json, "country_iso"),
-        city = extractString(json, "city"),
+        country = value.nonBlankString("country_name") ?: value.nonBlankString("country"),
+        countryCode = value.nonBlankString("country_code") ?: value.nonBlankString("country_iso"),
+        city = value.nonBlankString("city"),
         fetchedAtMs = fetchedAtMs,
     )
 }
 
-private fun extractString(json: String, key: String): String? {
-    val pattern = "\"$key\"\\s*:\\s*\"([^\"]*)\"".toRegex()
-    val match = pattern.find(json) ?: return null
-    return match.groupValues[1].takeIf { it.isNotBlank() }
-}
+private fun JsonObject.nonBlankString(key: String): String? =
+    get(key)?.takeIf { it.isJsonPrimitive }
+        ?.asJsonPrimitive?.takeIf { it.isString }
+        ?.asString?.takeIf { it.isNotBlank() }

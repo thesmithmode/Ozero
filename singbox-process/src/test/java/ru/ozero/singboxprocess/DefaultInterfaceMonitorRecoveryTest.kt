@@ -17,6 +17,9 @@ import io.nekohasekai.libbox.InterfaceUpdateListener
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
@@ -177,6 +180,86 @@ class DefaultInterfaceMonitorRecoveryTest {
         assertTrue(tasks.isEmpty())
         verify(exactly = 1) { listener.updateDefaultInterface("", -1, false, false) }
         monitor.close(listener)
+    }
+
+    @Test
+    fun `a newer interface event invalidates older retries in the same registration`() {
+        val monitor = DefaultInterfaceMonitor(connectivity)
+        val physical = java.net.NetworkInterface.getNetworkInterfaces().nextElement()
+        val newNetwork = mockk<Network>()
+        val newProps = mockk<LinkProperties>()
+        val newCaps = mockk<NetworkCapabilities>()
+        every { connectivity.activeNetwork } returns null
+        every { connectivity.allNetworks } returns arrayOf(network, newNetwork)
+        every { connectivity.getLinkProperties(newNetwork) } returns newProps
+        every { connectivity.getNetworkCapabilities(newNetwork) } returns newCaps
+        every { newCaps.hasTransport(any()) } returns false
+        every { newCaps.hasCapability(any()) } returns true
+        every { newProps.interfaceName } returns physical.name
+        val oldCaps = connectivity.getNetworkCapabilities(network)!!
+        every { oldCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) } returns false
+
+        monitor.start(listener)
+        val stale = tasks.removeAt(0)
+        callbacks.single().onAvailable(newNetwork)
+        verify(exactly = 1) { listener.updateDefaultInterface(physical.name, physical.index, false, false) }
+
+        every { props.interfaceName } returns physical.name
+        stale.run()
+
+        verify(exactly = 0) { listener.updateDefaultInterface(any(), any(), true, any()) }
+        verify(exactly = 1) { listener.updateDefaultInterface(any(), any(), any(), any()) }
+        assertTrue(tasks.isEmpty())
+        monitor.close(listener)
+    }
+
+    @Test
+    fun `a lookup that started earlier cannot publish after a newer callback completed`() {
+        val monitor = DefaultInterfaceMonitor(connectivity)
+        val physical = java.net.NetworkInterface.getNetworkInterfaces().nextElement()
+        val newNetwork = mockk<Network>()
+        val newProps = mockk<LinkProperties>()
+        val newCaps = mockk<NetworkCapabilities>()
+        every { connectivity.activeNetwork } returns null
+        every { connectivity.allNetworks } returns arrayOf(network, newNetwork)
+        every { connectivity.getLinkProperties(newNetwork) } returns newProps
+        every { connectivity.getNetworkCapabilities(newNetwork) } returns newCaps
+        every { newCaps.hasTransport(any()) } returns false
+        every { newCaps.hasCapability(any()) } returns true
+        every { newProps.interfaceName } returns physical.name
+        every { props.interfaceName } returns physical.name
+
+        monitor.start(listener)
+        val callback = callbacks.single()
+        val oldCaps = connectivity.getNetworkCapabilities(network)!!
+        val lookup = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        every { oldCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) } answers {
+            lookup.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            false
+        }
+        val failure = AtomicReference<Throwable?>()
+        val worker = Thread {
+            failure.set(runCatching { callback.onCapabilitiesChanged(network, oldCaps) }.exceptionOrNull())
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        try {
+            assertTrue(lookup.await(5, TimeUnit.SECONDS))
+            callback.onAvailable(newNetwork)
+        } finally {
+            release.countDown()
+            worker.join(5_000L)
+            monitor.close(listener)
+        }
+
+        assertTrue(!worker.isAlive)
+        assertNull(failure.get())
+        verify(exactly = 0) { listener.updateDefaultInterface(any(), any(), true, any()) }
+        verify(exactly = 2) { listener.updateDefaultInterface(physical.name, physical.index, false, false) }
     }
 
     @Test

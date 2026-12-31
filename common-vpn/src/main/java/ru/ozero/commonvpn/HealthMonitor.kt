@@ -33,27 +33,36 @@ class HealthMonitor(
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val _status = MutableStateFlow(Status.UNKNOWN)
     val status: StateFlow<Status> = _status.asStateFlow()
+    private val stateLock = Any()
     private var job: Job? = null
+    private var generation = 0L
     private var consecutiveFailures: Int = 0
 
     suspend fun start(socksPort: Int) {
-        job?.cancelAndJoin()
-        consecutiveFailures = 0
-        _status.value = Status.UNKNOWN
-        job = scope.launch {
-            while (isActive) {
-                delay(intervalMs)
-                if (!isActive) return@launch
-                runProbe(socksPort)
+        val (requestedGeneration, previous) = synchronized(stateLock) { ++generation to job }
+        previous?.cancelAndJoin()
+        synchronized(stateLock) {
+            if (generation != requestedGeneration) return
+            consecutiveFailures = 0
+            _status.value = Status.UNKNOWN
+            job = scope.launch {
+                while (isActive) {
+                    delay(intervalMs)
+                    if (!isActive) return@launch
+                    runProbe(socksPort, requestedGeneration)
+                }
             }
         }
     }
 
     fun stop() {
-        job?.cancel()
-        job = null
-        consecutiveFailures = 0
-        _status.value = Status.UNKNOWN
+        synchronized(stateLock) {
+            generation++
+            job?.cancel()
+            job = null
+            consecutiveFailures = 0
+            _status.value = Status.UNKNOWN
+        }
     }
 
     fun shutdown() {
@@ -61,8 +70,14 @@ class HealthMonitor(
         scope.cancel()
     }
 
-    private suspend fun runProbe(socksPort: Int) {
+    private suspend fun runProbe(socksPort: Int, requestedGeneration: Long) {
         val ok = runCatching { probe(proxyHost, socksPort, probeTimeoutMs) }.isSuccess
+        synchronized(stateLock) {
+            if (generation == requestedGeneration) recordProbeResult(socksPort, ok)
+        }
+    }
+
+    private fun recordProbeResult(socksPort: Int, ok: Boolean) {
         if (ok) {
             consecutiveFailures = 0
             if (_status.value != Status.HEALTHY) {

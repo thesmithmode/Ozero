@@ -37,12 +37,15 @@ internal sealed interface RoutingImportResult {
     data class Rejected(val reason: RoutingImportError) : RoutingImportResult
 }
 
+private fun exceedsRoutingImportSize(input: String): Boolean {
+    val limit = RoutingConfigCodec.MAX_JSON_BYTES
+    // A UTF-16 code unit occupies at most three UTF-8 bytes; ordinary edits need no encoding.
+    return input.length > limit || (input.length > limit / 3 && input.toByteArray(Charsets.UTF_8).size > limit)
+}
+
 /** Parse without retaining or exposing input in diagnostics. */
 internal fun parseAndroidRoutingImport(json: String, sdkInt: Int): RoutingImportResult {
-    if (
-        json.length > RoutingConfigCodec.MAX_JSON_BYTES ||
-        json.toByteArray(Charsets.UTF_8).size > RoutingConfigCodec.MAX_JSON_BYTES
-    ) {
+    if (exceedsRoutingImportSize(json)) {
         return RoutingImportResult.Rejected(RoutingImportError.TOO_LARGE)
     }
     val config = try {
@@ -229,7 +232,7 @@ private fun RoutingTransferImportFields(
     OutlinedTextField(
         value = input,
         onValueChange = { value ->
-            if (value.length > RoutingConfigCodec.MAX_JSON_BYTES) {
+            if (exceedsRoutingImportSize(value)) {
                 onError(RoutingImportError.TOO_LARGE)
             } else {
                 onInputChange(value)

@@ -239,6 +239,8 @@ def is_direct_dependency(expression, package):
 time64_alternatives = {
     "libasound2": "libasound2t64 | libasound2",
     "libasound2t64": "libasound2t64 | libasound2",
+    "libgtk-3-0": "libgtk-3-0t64 | libgtk-3-0",
+    "libgtk-3-0t64": "libgtk-3-0t64 | libgtk-3-0",
     "libpng16-16": "libpng16-16t64 | libpng16-16",
     "libpng16-16t64": "libpng16-16t64 | libpng16-16",
 }

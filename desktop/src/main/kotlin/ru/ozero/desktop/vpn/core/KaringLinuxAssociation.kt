@@ -39,7 +39,7 @@ internal object KaringLinuxAssociation {
         if (!KaringLinuxExecutable.verifiedKaringDeb(officialExecutable)) return false
         val owner = KaringLinuxExecutable.linuxPackageQuery(listOf("/usr/bin/dpkg-query", "-S", desktop.path)).trim()
         if (owner != "karing: ${desktop.path}") return false
-        val directories = xdgDirectories()
+        val directories = xdgDirectories(Path.of(System.getProperty("user.home")), System::getenv)
         if (directories.data.count { entryExists(it.resolve("applications/karing.desktop")) } != 1) return false
         if (directories.data.none { it.resolve("applications/karing.desktop") == officialDesktop }) return false
         directories.data.all { noOtherSchemeHandler(it.resolve("applications")) } &&
@@ -83,16 +83,15 @@ internal object KaringLinuxAssociation {
         return false
     }
 
-    private data class Directories(val data: List<Path>, val mime: List<Path>)
+    internal data class Directories(val data: List<Path>, val mime: List<Path>)
 
-    private fun xdgDirectories(): Directories {
-        val userHome = Path.of(System.getProperty("user.home"))
-        val dataHome = System.getenv("XDG_DATA_HOME")?.takeIf(String::isNotBlank)
+    internal fun xdgDirectories(userHome: Path, env: (String) -> String?): Directories {
+        val dataHome = env("XDG_DATA_HOME")?.takeIf(String::isNotBlank)
             ?: userHome.resolve(".local/share").toString()
-        val dataDirs = System.getenv("XDG_DATA_DIRS")?.takeIf(String::isNotBlank) ?: "/usr/local/share:/usr/share"
-        val configHome = System.getenv("XDG_CONFIG_HOME")?.takeIf(String::isNotBlank)
+        val dataDirs = env("XDG_DATA_DIRS")?.takeIf(String::isNotBlank) ?: "/usr/local/share:/usr/share"
+        val configHome = env("XDG_CONFIG_HOME")?.takeIf(String::isNotBlank)
             ?: userHome.resolve(".config").toString()
-        val configDirs = System.getenv("XDG_CONFIG_DIRS")?.takeIf(String::isNotBlank) ?: "/etc/xdg"
+        val configDirs = env("XDG_CONFIG_DIRS")?.takeIf(String::isNotBlank) ?: "/etc/xdg"
         val data = paths(dataHome, dataDirs)
         return Directories(data, (paths(configHome, configDirs) + data.map { it.resolve("applications") }).distinct())
     }

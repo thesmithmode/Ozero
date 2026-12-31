@@ -121,12 +121,16 @@ class SingboxBackupStore @Inject constructor(
         selected?.let { result.put("selected", it) }
     }
 
-    override suspend fun restore(data: BackupSingbox) {
+    override suspend fun restore(data: BackupSingbox) = prepareRestore(data).invoke()
+
+    override suspend fun prepareRestore(data: BackupSingbox): suspend () -> Unit {
         val snapshot = withContext(Dispatchers.Default) { SingboxBackupSnapshot.parse(data.json) }
         val trustedBuiltins = withContext(Dispatchers.IO) { bundledSingboxGroups(context).map { it.url }.toSet() }
         prefs.data.first()
-        withSingboxStorageCoordination {
-            restoreCommitted(snapshot, trustedBuiltins)
+        return {
+            withSingboxStorageCoordination {
+                restoreCommitted(snapshot, trustedBuiltins)
+            }
         }
     }
 

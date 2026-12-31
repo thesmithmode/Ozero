@@ -39,6 +39,7 @@ import ru.ozero.corebackup.AppBackupManager
 import ru.ozero.corebackup.AppBackupSerializer
 import ru.ozero.corebackup.BackupCategory
 import ru.ozero.enginescore.settings.SettingsKeys
+import java.io.IOException
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -276,6 +277,42 @@ class BootReceiverTrafficModeTest {
         advanceUntilIdle()
         assertEquals(error, reportedError)
         assertTrue(shadowApplication.getAllStartedServices().isEmpty())
+    }
+
+    @Test
+    fun `a temporary settings IO failure skips autostart and later readable boot can start`() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val shadowApplication = shadowOf(app)
+        var unavailable = true
+        var reportedError: Throwable? = null
+        val store = object : DataStore<Preferences> {
+            override val data: Flow<Preferences> = flow {
+                if (unavailable) throw IOException("fixture settings read failure")
+                emit(preferencesOf(SettingsKeys.AUTO_START to true, SettingsKeys.TRAFFIC_MODE to "PROXY"))
+            }
+
+            override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences =
+                error("BootReceiver must not write settings")
+        }
+        val receiver = BootReceiver().apply {
+            settingsDataStore = store
+            coroutineDispatcher = StandardTestDispatcher(testScheduler)
+            coroutineExceptionHandler = CoroutineExceptionHandler { _, throwable -> reportedError = throwable }
+        }
+        BootReceiver.setAutoStart(app, true)
+        ShadowVpnService.setPrepareResult(Intent("permission dialog"))
+
+        sendBroadcastTo(receiver, app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        advanceUntilIdle()
+        assertTrue(shadowOf(receiver).wentAsync())
+        assertEquals(null, reportedError)
+        assertTrue(shadowApplication.getAllStartedServices().isEmpty())
+
+        unavailable = false
+        sendBroadcastTo(receiver, app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        advanceUntilIdle()
+        assertEquals(null, reportedError)
+        assertEquals(OzeroVpnService.ACTION_START, shadowApplication.getAllStartedServices().single().action)
     }
 
     @Test

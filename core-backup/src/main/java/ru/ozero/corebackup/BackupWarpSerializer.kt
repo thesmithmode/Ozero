@@ -85,11 +85,11 @@ internal object BackupWarpSerializer {
             awgI3 = if (obj.has("awgI3")) obj.optInt("awgI3", 0) else null,
             awgI4 = if (obj.has("awgI4")) obj.optInt("awgI4", 0) else null,
             awgI5 = if (obj.has("awgI5")) obj.optInt("awgI5", 0) else null,
-            awgI1Hex = obj.optString("awgI1Hex", "").takeIf { it.isNotEmpty() },
-            awgI2Hex = obj.optString("awgI2Hex", "").takeIf { it.isNotEmpty() },
-            awgI3Hex = obj.optString("awgI3Hex", "").takeIf { it.isNotEmpty() },
-            awgI4Hex = obj.optString("awgI4Hex", "").takeIf { it.isNotEmpty() },
-            awgI5Hex = obj.optString("awgI5Hex", "").takeIf { it.isNotEmpty() },
+            awgI1Hex = obj.nonEmptyStringOrNull("awgI1Hex"),
+            awgI2Hex = obj.nonEmptyStringOrNull("awgI2Hex"),
+            awgI3Hex = obj.nonEmptyStringOrNull("awgI3Hex"),
+            awgI4Hex = obj.nonEmptyStringOrNull("awgI4Hex"),
+            awgI5Hex = obj.nonEmptyStringOrNull("awgI5Hex"),
         )
     }
 }

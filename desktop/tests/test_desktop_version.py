@@ -49,6 +49,15 @@ class DesktopVersionFromRealGitTest(unittest.TestCase):
         self.commit("three")
         self.assertEqual(("0.2.1", "0.2.1~dev.2"), version.compute(self.repo, "900"))
 
+    def test_non_release_desktop_tags_do_not_hide_the_last_release(self):
+        self.commit("release")
+        self.git("tag", "desktop-v1.2.3")
+        for distance, tag in enumerate(("desktop-v1.2.4-rc.1", "desktop-v1.2.4.1"), start=1):
+            with self.subTest(tag=tag):
+                self.commit(tag)
+                self.git("tag", tag)
+                self.assertEqual(("1.2.4", f"1.2.4~dev.{distance}"), version.compute(self.repo, "77"))
+
     def test_debian_ordering_puts_dev_builds_between_releases(self):
         if subprocess.run(["which", "dpkg"], capture_output=True).returncode != 0:
             self.skipTest("dpkg is unavailable")

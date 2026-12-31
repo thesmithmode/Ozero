@@ -182,7 +182,7 @@ private class SrsReader(private val input: InputStream, private val version: Int
         0, 7, 9 -> count().also { skip(it.toLong() * 2) } > 0
         1, 3, 4, 8, 10, 11, 12, 13, 14, 15, 17 -> readList(item)
         2 -> {
-            matcher()
+            matcher(legacyDomain = version == 1)
             true
         }
         5, 6 -> {
@@ -292,8 +292,10 @@ private class SrsReader(private val input: InputStream, private val version: Int
         return ByteArray(length) { byte().toByte() }
     }
 
-    private fun matcher() {
-        requireValid(byte() == 0)
+    private fun matcher(legacyDomain: Boolean = false) {
+        // sing v0.8.10 reads and discards this reserved byte. The catalog's v1 domain sets use 1.
+        val marker = byte()
+        requireValid(marker == 0 || (legacyDomain && marker == 1))
         val leavesWords = unsigned()
         requireValid(leavesWords <= (MAX_TRIE_NODES + 63) / 64)
         var lastLeaf = -1

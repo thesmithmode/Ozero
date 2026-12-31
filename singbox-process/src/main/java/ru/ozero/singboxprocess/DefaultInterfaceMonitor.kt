@@ -29,20 +29,25 @@ internal class DefaultInterfaceMonitor(private val connectivity: ConnectivityMan
 
     fun start(listener: InterfaceUpdateListener) {
         close(listener)
+        val updates = InterfaceUpdateOrder()
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = publish(network, listener, this)
+            override fun onAvailable(network: Network) =
+                publish(network, listener, this, updates, updates.advance())
             override fun onCapabilitiesChanged(
                 network: Network,
                 capabilities: NetworkCapabilities,
-            ) = publish(network, listener, this)
+            ) = publish(network, listener, this, updates, updates.advance())
             override fun onLinkPropertiesChanged(
                 network: Network,
                 linkProperties: LinkProperties,
-            ) = publish(network, listener, this)
+            ) = publish(network, listener, this, updates, updates.advance())
             override fun onLost(network: Network) {
                 if (!isCurrent(listener, this)) return
-                if (lastPhysicalNetwork == network) lastPhysicalNetwork = null
-                publish(callbackNetwork = null, listener, this, exclude = network)
+                val revision = updates.advance()
+                updates.publishIfCurrent(revision) {
+                    if (isCurrent(listener, this) && lastPhysicalNetwork == network) lastPhysicalNetwork = null
+                }
+                publish(callbackNetwork = null, listener, this, updates, revision, exclude = network)
             }
         }
         callbacks[listener] = callback
@@ -53,7 +58,7 @@ internal class DefaultInterfaceMonitor(private val connectivity: ConnectivityMan
             if (callbacks.isEmpty()) lastPhysicalNetwork = null
             throw IllegalStateException("Failed to register physical network callback", error)
         }
-        publish(callbackNetwork = null, listener, callback)
+        publish(callbackNetwork = null, listener, callback, updates, revision = 0L)
     }
 
     fun currentPhysicalNetwork(): Network? =
@@ -102,36 +107,45 @@ internal class DefaultInterfaceMonitor(private val connectivity: ConnectivityMan
         callbackNetwork: Network?,
         listener: InterfaceUpdateListener,
         callback: ConnectivityManager.NetworkCallback,
+        updates: InterfaceUpdateOrder,
+        revision: Long,
         exclude: Network? = null,
         attempt: Int = 0,
     ) {
-        if (!isCurrent(listener, callback)) return
+        if (!isCurrent(listener, callback) || updates.revision != revision) return
+        fun publishLatest(action: () -> Unit) = updates.publishIfCurrent(revision) {
+            if (isCurrent(listener, callback)) action()
+        }
+
         val physicalNetwork = selectPhysicalNetwork(callbackNetwork, exclude) ?: run {
-            lastPhysicalNetwork = null
-            listener.updateDefaultInterface("", -1, false, false)
+            publishLatest {
+                lastPhysicalNetwork = null
+                listener.updateDefaultInterface("", -1, false, false)
+            }
             return
         }
         val netIf = physicalNetwork.toJavaInterface(connectivity)
         if (netIf == null && attempt < INTERFACE_LOOKUP_ATTEMPTS - 1) {
             mainHandler.postDelayed(
-                { publish(physicalNetwork, listener, callback, exclude, attempt + 1) },
+                { publish(physicalNetwork, listener, callback, updates, revision, exclude, attempt + 1) },
                 INTERFACE_LOOKUP_RETRY_MS,
             )
             return
         }
         if (netIf == null) {
-            PersistentLoggers.warn(TAG, "default physical interface lookup exhausted")
-            listener.updateDefaultInterface("", -1, false, false)
+            publishLatest {
+                PersistentLoggers.warn(TAG, "default physical interface lookup exhausted")
+                listener.updateDefaultInterface("", -1, false, false)
+            }
             return
         }
-        lastPhysicalNetwork = physicalNetwork
         val capabilities = runCatching { connectivity.getNetworkCapabilities(physicalNetwork) }.getOrNull()
-        listener.updateDefaultInterface(
-            netIf.name,
-            netIf.index,
-            capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) != true,
-            capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_CONGESTED) != true,
-        )
+        val metered = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) != true
+        val congested = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_CONGESTED) != true
+        publishLatest {
+            lastPhysicalNetwork = physicalNetwork
+            listener.updateDefaultInterface(netIf.name, netIf.index, metered, congested)
+        }
     }
 
     private fun selectPhysicalNetwork(
@@ -169,6 +183,21 @@ internal class DefaultInterfaceMonitor(private val connectivity: ConnectivityMan
             validated = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true,
             source = source,
         )
+    }
+}
+
+// Lookups can overlap on the Binder and handler threads. Only the newest event may publish.
+private class InterfaceUpdateOrder {
+    @Volatile
+    var revision = 0L
+        private set
+
+    @Synchronized
+    fun advance(): Long = ++revision
+
+    @Synchronized
+    fun publishIfCurrent(expected: Long, action: () -> Unit) {
+        if (revision == expected) action()
     }
 }
 

@@ -1,12 +1,15 @@
 package ru.ozero.desktop.engines.urnetwork
 
 import java.net.UnknownHostException
+import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.io.IOException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -241,6 +244,55 @@ class UrnetworkDesktopEgressTargetTest {
         assertTrue(session.closed)
     }
 
+    @Test
+    fun `settings cannot display a late location result after switching egress targets`() {
+        val captured = CountDownLatch(1)
+        val deliver = CountDownLatch(1)
+        val first = UrnetworkDesktopServices(null, locationLoad = UrnetworkServiceLoad.READY)
+        val next = UrnetworkDesktopServices(null, locationLoad = UrnetworkServiceLoad.LOADING)
+        val oldSession = FakeRuntimeSession(ready = true) { query ->
+            if (query == "France") {
+                captured.countDown()
+                check(deliver.await(5, TimeUnit.SECONDS))
+            }
+            first
+        }
+        val newSession = FakeRuntimeSession(ready = true) { next }
+        val targets = ArrayDeque(listOf(createTarget(oldSession), createTarget(newSession)))
+        val connection = UrnetworkDesktopConnection(
+            UrnetworkDesktopHostAdapter(Path.of("."), "test"),
+            prepareTarget = { targets.removeFirst() },
+        )
+        val old = connection.prepareEgressTarget()
+        assertNull(connection.serviceSnapshot("US"))
+        old.start(old.metadata.bypassRoutes)
+        assertSame(first, connection.serviceSnapshot("US"))
+        val pending = CompletableFuture.supplyAsync { connection.serviceSnapshot("France") }
+        try {
+            assertTrue(captured.await(5, TimeUnit.SECONDS))
+            connection.disconnect()
+            val current = connection.prepareEgressTarget()
+            assertNull(connection.serviceSnapshot("Japan"))
+            current.start(current.metadata.bypassRoutes)
+            assertSame(next, connection.serviceSnapshot("Japan"))
+            deliver.countDown()
+            assertNull(pending.get(5, TimeUnit.SECONDS))
+            assertTrue(oldSession.closed)
+            assertSame(next, connection.serviceSnapshot("Japan"))
+            newSession.exit.complete(IllegalStateException("fixture disconnected"))
+            assertNull(connection.serviceSnapshot("Japan"))
+        } finally {
+            deliver.countDown()
+            try {
+                pending.get(5, TimeUnit.SECONDS)
+            } finally {
+                connection.disconnect()
+            }
+        }
+        assertTrue(newSession.closed)
+        assertNull(connection.serviceSnapshot("Japan"))
+    }
+
     private fun createTarget(session: FakeRuntimeSession) = UrnetworkDesktopEgressTarget(
         metadata = createMetadata(),
         tunnel = FakePacketTunnel(),
@@ -260,6 +312,7 @@ class UrnetworkDesktopEgressTargetTest {
 
     private class FakeRuntimeSession(
         private val ready: Boolean,
+        private val services: (String) -> UrnetworkDesktopServices? = { null },
     ) : UrnetworkDesktopRuntimeSession {
         val exit = CompletableFuture<Throwable>()
         var closed = false
@@ -268,6 +321,8 @@ class UrnetworkDesktopEgressTargetTest {
         override fun isReady(): Boolean = ready && !closed && !exit.isDone
 
         override fun exitSignal(): CompletableFuture<Throwable> = exit
+
+        override fun serviceSnapshot(query: String) = services(query)
 
         override fun close() {
             closed = true

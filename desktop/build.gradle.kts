@@ -161,6 +161,7 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
             "../core-backup/src/main/java/ru/ozero/corebackup/AppBackupData.kt",
             "../core-backup/src/main/java/ru/ozero/corebackup/SingboxBackupProvider.kt",
             "../core-backup/src/main/java/ru/ozero/corebackup/BackupWarpSerializer.kt",
+            "../core-backup/src/main/java/ru/ozero/corebackup/BackupJsonExtensions.kt",
             "../engine-singbox/src/main/java/ru/ozero/enginesingbox/SingboxRoutedProbe.kt",
             "../app/src/main/java/ru/ozero/app/ui/strategy/DomainListPolicy.kt",
             "../engine-byedpi/src/main/java/ru/ozero/enginebyedpi/strategy/ByeDpiStrategy.kt",
@@ -196,7 +197,6 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileTestKotlin"
         files(
             // Exercise the actual Android exporter against the desktop import boundary.
             "../core-backup/src/main/java/ru/ozero/corebackup/AppBackupSerializer.kt",
-            "../core-backup/src/main/java/ru/ozero/corebackup/BackupJsonExtensions.kt",
             "../core-backup/src/main/java/ru/ozero/corebackup/BackupSettingsSerializer.kt",
             "../core-backup/src/main/java/ru/ozero/corebackup/BackupStrategySerializer.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/settings/OperaServerAddress.kt",

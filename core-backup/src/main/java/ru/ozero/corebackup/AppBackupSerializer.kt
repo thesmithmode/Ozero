@@ -63,7 +63,7 @@ object AppBackupSerializer {
     }
 
     private fun deserializeMasque(data: JSONObject): BackupMasque = BackupMasque(
-        profileJson = data.optString("profileJson").takeIf { it.isNotEmpty() },
+        profileJson = data.nonEmptyStringOrNull("profileJson"),
         transport = data.getString("transport"),
         autoEnabled = data.getBoolean("autoEnabled"),
     )
@@ -102,22 +102,22 @@ object AppBackupSerializer {
 
         val u = root.optJSONObject("urnetwork") ?: JSONObject()
         val urnetwork = BackupUrnetwork(
-            byJwt = u.optString("byJwt").takeIf { it.isNotEmpty() },
-            byClientJwt = u.optString("byClientJwt").takeIf { it.isNotEmpty() },
-            devicePubkey = u.optString("devicePubkey").takeIf { it.isNotEmpty() },
-            deviceSeed = u.optString("deviceSeed").takeIf { it.isNotEmpty() },
-            deviceNetworkName = u.optString("deviceNetworkName").takeIf { it.isNotEmpty() },
-            windowType = u.optString("windowType").takeIf { it.isNotEmpty() },
+            byJwt = u.nonEmptyStringOrNull("byJwt"),
+            byClientJwt = u.nonEmptyStringOrNull("byClientJwt"),
+            devicePubkey = u.nonEmptyStringOrNull("devicePubkey"),
+            deviceSeed = u.nonEmptyStringOrNull("deviceSeed"),
+            deviceNetworkName = u.nonEmptyStringOrNull("deviceNetworkName"),
+            windowType = u.nonEmptyStringOrNull("windowType"),
             fixedIpSize = u.booleanOrNull("fixedIpSize"),
             allowDirect = u.booleanOrNull("allowDirect"),
             provideEnabled = u.booleanOrNull("provideEnabled"),
-            provideControlMode = u.optString("provideControlMode").takeIf { it.isNotEmpty() },
-            provideNetworkMode = u.optString("provideNetworkMode").takeIf { it.isNotEmpty() },
+            provideControlMode = u.nonEmptyStringOrNull("provideControlMode"),
+            provideNetworkMode = u.nonEmptyStringOrNull("provideNetworkMode"),
             selectedLocation = u.optJSONObject("selectedLocation")?.let { loc ->
                 BackupUrnetworkLocation(
-                    countryCode = loc.optString("countryCode").takeIf { it.isNotEmpty() },
-                    region = loc.optString("region").takeIf { it.isNotEmpty() },
-                    city = loc.optString("city").takeIf { it.isNotEmpty() },
+                    countryCode = loc.nonEmptyStringOrNull("countryCode"),
+                    region = loc.nonEmptyStringOrNull("region"),
+                    city = loc.nonEmptyStringOrNull("city"),
                 )
             },
         )

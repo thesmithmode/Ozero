@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
@@ -14,52 +15,62 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import ru.ozero.commoncrypto.PreferenceAtRest
+import java.util.concurrent.atomic.AtomicReference
 
 class DataStoreFptnConfigStore(
     private val dataStore: DataStore<Preferences>,
 ) : FptnConfigStore {
 
-    @Volatile
-    private var latest = FptnConfig()
+    private class CachedConfig(val value: FptnConfig?, val needsFence: Boolean = false)
 
-    @Volatile
-    private var loaded = false
+    private val cache = AtomicReference(CachedConfig(null))
+    private val writes = Mutex()
 
     override fun config(): Flow<FptnConfig> = flow {
         dataStore.edit { migrateToken(it) }
-        emitAll(
-            dataStore.data.map { prefs ->
-                readConfig(prefs).also {
-                    latest = it
-                    loaded = true
-                }
-            },
-        )
+        emitAll(dataStore.data.map { refreshCache() })
     }
 
-    override fun currentConfig(): FptnConfig {
-        if (!loaded) {
-            synchronized(this) {
-                if (!loaded) {
-                    latest = runBlocking(Dispatchers.IO) {
-                        dataStore.edit { migrateToken(it) }
-                        dataStore.data.first().let(::readConfig)
-                    }
-                    loaded = true
-                }
-            }
+    override fun currentConfig(): FptnConfig = cache.get().value ?: synchronized(this) {
+        cache.get().value ?: runBlocking(Dispatchers.IO) {
+            dataStore.edit { migrateToken(it) }
+            refreshCache()
         }
-        return latest
     }
 
     override suspend fun update(transform: (FptnConfig) -> FptnConfig) {
-        dataStore.edit { prefs ->
-            migrateToken(prefs)
-            val next = transform(readConfig(prefs))
-            writeConfig(prefs, next)
-            latest = next
-            loaded = true
+        writes.withLock {
+            var committed = false
+            try {
+                dataStore.edit { prefs ->
+                    migrateToken(prefs)
+                    val next = transform(readConfig(prefs))
+                    writeConfig(prefs, next)
+                }
+                committed = true
+                refreshCache()
+            } catch (cancelled: CancellationException) {
+                // The actor may still commit after the caller is cancelled.
+                cache.set(CachedConfig(null, needsFence = true))
+                throw cancelled
+            } catch (failure: Throwable) {
+                if (committed) cache.set(CachedConfig(null))
+                throw failure
+            }
+        }
+    }
+
+    private suspend fun refreshCache(): FptnConfig {
+        while (true) {
+            val observed = cache.get()
+            // Wait behind any unacknowledged write before allowing a fresh cache publication.
+            if (observed.needsFence) dataStore.edit {}
+            // A flow signal can be delayed. Read the current committed snapshot, not that older emission.
+            val current = readConfig(dataStore.data.first())
+            if (cache.compareAndSet(observed, CachedConfig(current))) return current
         }
     }
 

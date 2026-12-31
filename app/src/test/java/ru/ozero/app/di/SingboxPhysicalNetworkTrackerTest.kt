@@ -1,6 +1,7 @@
 package ru.ozero.app.di
 
 import android.app.Application
+import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -40,6 +41,39 @@ class SingboxPhysicalNetworkTrackerTest {
         every { manager.registerNetworkCallback(capture(requests), capture(callbacks)) } returns Unit
         every { manager.allNetworks } answers { networks.keys.toTypedArray() }
         every { manager.getNetworkCapabilities(any()) } answers { networks[firstArg<Network>()] }
+    }
+
+    @Test
+    fun providedCandidateMemoryUsesPhysicalNetworkChangesToInvalidateAnEarlierWinner() {
+        val context = mockk<Context>()
+        every { context.getSystemService(Context.CONNECTIVITY_SERVICE) } returns manager
+        val provided = SingboxModule.provideSingboxCandidateMemory(context)
+        val session = provided.begin(false)
+        val observation = requireNotNull(provided.startProbe(session, second))
+        provided.success(observation, false, second)
+        provided.cancel(session)
+        assertEquals(listOf(second), provided.prioritize(listOf(first, second), 1, false))
+        assertEquals(1, requests.size)
+
+        networks.remove(wifi)
+        callback.onLost(wifi)
+        networks[mobile] = capabilities()
+        callback.onAvailable(mobile)
+        callback.onCapabilitiesChanged(mobile, networks.getValue(mobile))
+        assertEquals(listOf(first), provided.prioritize(listOf(first, second), 1, false))
+    }
+
+    @Test
+    fun providedCandidateMemoryWithoutConnectivityServiceKeepsTheOrdinaryCandidateOrder() {
+        val context = mockk<Context>()
+        every { context.getSystemService(Context.CONNECTIVITY_SERVICE) } returns null
+        val provided = SingboxModule.provideSingboxCandidateMemory(context)
+        val session = provided.begin(false)
+
+        assertNull(provided.startProbe(session, second))
+        provided.cancel(session)
+        assertEquals(listOf(first), provided.prioritize(listOf(first, second), 1, false))
+        assertTrue(requests.isEmpty())
     }
 
     @Test
@@ -85,6 +119,31 @@ class SingboxPhysicalNetworkTrackerTest {
         }
 
         assertEquals(wifi, tracker.snapshot().network)
+        assertEquals(first, preferred())
+    }
+
+    @Test
+    fun aNetworkMarkedValidWithoutInternetDoesNotInvalidateThePhysicalWinner() {
+        finishProbeAfter {}
+        val firstNetwork = tracker.snapshot()
+        assertEquals(wifi, firstNetwork.network)
+        assertEquals(second, preferred())
+
+        // Android can mark a local network validated when Internet probing is not required.
+        val localOnly = capabilities()
+        shadowOf(localOnly).removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        assertTrue(localOnly.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+        networks[mobile] = localOnly
+        assertEquals(firstNetwork, tracker.snapshot())
+        assertEquals(second, preferred())
+
+        val eligible = capabilities()
+        networks[mobile] = eligible
+        callback.onAvailable(mobile)
+        callback.onCapabilitiesChanged(mobile, eligible)
+        val twoNetworks = tracker.snapshot()
+        assertNull(twoNetworks.network)
+        assertTrue(twoNetworks.generation > firstNetwork.generation)
         assertEquals(first, preferred())
     }
 

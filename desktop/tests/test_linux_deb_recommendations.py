@@ -129,10 +129,10 @@ def stage_rulesets(source_desktop, desktop):
 class LinuxDebRecommendationsTest(unittest.TestCase):
     def test_repack_retains_existing_metadata_and_recommends_vpn_integration_tools(self):
         for recommendations, host_depends in (
-            ("", "libc6"),
+            ("", "libc6, libgtk-3-0"),
             (
                 "recommends: xdg-utils,\n network-manager (>= 1.20),\n systemd-resolved | systemd\n",
-                "libasound2t64, libpng16-16 (>= 1.6.2), libbrotli1, libc6",
+                "libasound2t64, libpng16-16 (>= 1.6.2), libgtk-3-0t64 (>= 3.24), libbrotli1, libc6",
             ),
         ):
             with self.subTest(recommendations=recommendations), tempfile.TemporaryDirectory() as temp:
@@ -496,6 +496,7 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 "libgtk-3-0t64 | libgtk-3-0", "libpolkit-agent-1-0", "libpolkit-gobject-1-0",
             } | ({
                 "libbrotli1", "libpng16-16t64 (>= 1.6.2) | libpng16-16 (>= 1.6.2)",
+                "libgtk-3-0t64 (>= 3.24) | libgtk-3-0 (>= 3.24)",
             } if "libbrotli1" in host_depends else set()),
             set(depends),
         )

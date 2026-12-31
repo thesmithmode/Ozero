@@ -64,7 +64,7 @@ class FileSavedStrategyStore(
             SavedStrategy(
                 id = o.getString("id"),
                 command = o.getString("command"),
-                name = o.optString("name").takeIf { it.isNotBlank() && (!strict || !o.isNull("name")) },
+                name = if (o.isNull("name")) null else o.optString("name").takeIf { it.isNotBlank() },
                 isPinned = o.optBoolean("isPinned", false),
                 addedAt = o.optLong("addedAt", 0L),
                 lastVerifiedAtMs = o.optLong("lastVerifiedAtMs", 0L),

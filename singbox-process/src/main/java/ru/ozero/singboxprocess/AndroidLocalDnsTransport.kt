@@ -152,30 +152,33 @@ internal suspend fun <T : Any> awaitDnsCallback(
             continuation.resumeWithException(error)
         }
     }
-    registerCancellation?.invoke {
-        if (completed.compareAndSet(false, true)) {
-            try {
-                cancellation?.cancel()
-                continuation.resumeWithException(CancellationException("DNS query cancelled"))
-            } catch (error: Throwable) {
-                continuation.resumeWithException(error)
-            }
-        }
-    }
-    start(
-        object : DnsResolver.Callback<T> {
-            override fun onAnswer(answer: T, rcode: Int) {
-                complete { onAnswer(answer, rcode) }
-            }
-
-            override fun onError(error: DnsResolver.DnsException) {
-                val errno = errnoExtractor(error.cause)
-                if (errno != null) {
-                    complete { onErrno(errno) }
-                } else {
-                    complete { throw error }
+    try {
+        registerCancellation?.invoke {
+            if (completed.compareAndSet(false, true)) {
+                try {
+                    cancellation?.cancel()
+                    continuation.resumeWithException(CancellationException("DNS query cancelled"))
+                } catch (error: Throwable) {
+                    continuation.resumeWithException(error)
                 }
             }
-        },
-    )
+        }
+        if (completed.get()) return@suspendCoroutine
+        start(
+            object : DnsResolver.Callback<T> {
+                override fun onAnswer(answer: T, rcode: Int) {
+                    complete { onAnswer(answer, rcode) }
+                }
+
+                override fun onError(error: DnsResolver.DnsException) {
+                    complete {
+                        val errno = errnoExtractor(error.cause)
+                        if (errno != null) onErrno(errno) else throw error
+                    }
+                }
+            },
+        )
+    } catch (error: Throwable) {
+        complete { throw error }
+    }
 }
