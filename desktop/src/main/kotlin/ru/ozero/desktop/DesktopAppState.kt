@@ -80,7 +80,7 @@ internal typealias DesktopEngineAttemptStarter = (String, Boolean) -> Completabl
 
 internal class DesktopAppFactories(
     val gfVpnController: (DesktopGfVpnSettingsStore) -> DesktopGfVpnController = { DesktopGfVpnController(it) },
-    val subscriptionClient: () -> DesktopSubscriptionClient = { DesktopSubscriptionClient() },
+    val subscriptionClient: (() -> DesktopSubscriptionClient)? = null,
 )
 
 internal class DesktopAppSetup(
@@ -291,7 +291,8 @@ internal class DesktopAppState(
     var singboxManualFileImportErrorKey by mutableStateOf<String?>(null)
     var singboxManualImportSuccess by mutableStateOf<Pair<String, String>?>(null)
     var singboxManualImportInProgress by mutableStateOf(false)
-    val subscriptionClient = run { factories.subscriptionClient() }
+    val subscriptionClient = factories.subscriptionClient?.invoke()
+        ?: DesktopSubscriptionClient(proxySession = manualProxyOwner::subscriptionSession)
     var singboxProbeJob: Job? = null
     var singboxProbeReservation: AutoCloseable? = null
     var singboxProbeRunning by mutableStateOf(false)

@@ -160,7 +160,8 @@ object SingboxModule {
             systemCaOkHttpClient = SubscriptionTrustClientFactory.create(),
             insecureOkHttpClient = SubscriptionTrustClientFactory.createInsecure(),
             database = db,
-            fallbackClient = { SubscriptionTrustClientFactory.forActiveProxy(it, tunnelController) },
+            directAllowed = { !tunnelController.killswitchActive.value },
+            proxySession = { SubscriptionTrustClientFactory.proxySession(tunnelController) },
             reconcileCommittedSelections = { reconcileSubscriptionSelection(dataStore, profileDao) },
             pinnedProfileId = { dataStore.data.first()[SINGBOX_PINNED_PROFILE_KEY] },
             withPinnedProfile = { block ->

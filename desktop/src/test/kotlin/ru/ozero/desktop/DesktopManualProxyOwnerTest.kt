@@ -1,5 +1,12 @@
 package ru.ozero.desktop
 
+import java.net.SocketException
+import kotlin.test.assertFailsWith
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -7,18 +14,62 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okhttp3.OkHttpClient
 import org.junit.jupiter.api.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopSingboxShareLinkImporter
+import ru.ozero.desktop.settings.DesktopSubscriptionClient
+import ru.ozero.desktop.settings.DesktopSubscriptionGroup
+import ru.ozero.desktop.settings.DesktopSubscriptionRefreshException
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 class DesktopManualProxyOwnerTest {
     private val profile get() =
         DesktopSingboxShareLinkImporter.parse("""{"type":"tor","port":9050}""").profiles.single().profile
+
+    @Test fun `connected only refresh loses its active call and never switches to direct`() {
+        val owner = DesktopManualProxyOwner { FakeRuntime() }
+        assertTrue(owner.start(profile))
+        var attempts = 0
+        var cancelled = false
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            attempts++
+            owner.networkChanged()
+            cancelled = chain.call().isCanceled()
+            throw SocketException()
+        }.build()
+        val client = DesktopSubscriptionClient(secureClient = transport, proxySession = owner::subscriptionSession)
+        val group = DesktopSubscriptionGroup(
+            "sub", "Test", "https://fixture.invalid/list", updateWhenConnectedOnly = true,
+        )
+        assertFailsWith<DesktopSubscriptionRefreshException> { client.refresh(group) }
+        assertEquals(1, attempts)
+        assertTrue(cancelled)
+        assertFailsWith<DesktopSubscriptionRefreshException> { client.refresh(group) }
+        assertEquals(1, attempts)
+        assertTrue(owner.stop())
+    }
+
+    @Test fun `subscription calls are revoked with the endpoint even if the same port returns`() {
+        val owner = DesktopManualProxyOwner { FakeRuntime() }
+        assertNull(owner.subscriptionSession())
+        assertTrue(owner.start(profile))
+        var cancelled = 0
+        val first = assertNotNull(owner.subscriptionSession())
+        assertTrue(first.register { cancelled++ })
+        owner.networkChanged()
+        assertEquals(1, cancelled)
+        assertNull(owner.subscriptionSession())
+        assertTrue(owner.recheck())
+        assertFalse(first.register { cancelled++ })
+        val second = assertNotNull(owner.subscriptionSession())
+        assertEquals(first.port, second.port)
+        assertTrue(second.register { cancelled++ })
+        assertTrue(owner.stop())
+        assertEquals(2, cancelled)
+        assertFalse(second.register { cancelled++ })
+        assertNull(owner.subscriptionSession())
+    }
 
     @Test fun `endpoint is published only after verified start and withdrawn on failed recheck`() {
         val runtime = FakeRuntime()

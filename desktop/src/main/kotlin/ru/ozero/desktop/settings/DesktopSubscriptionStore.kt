@@ -60,6 +60,7 @@ data class DesktopSubscriptionGroup(
     val profiles: List<DesktopSubscriptionProfile> = emptyList(),
     val unavailableChainNames: Map<String, String> = emptyMap(),
     val builtinPresetKey: String? = null,
+    val updateWhenConnectedOnly: Boolean = false,
 ) {
     /** Android local catalogues have no subscription URL and never fetch remotely. */
     val local: Boolean get() = url.isEmpty()
@@ -257,6 +258,7 @@ class DesktopSubscriptionStore internal constructor(
                     .put("url", group.url)
                     .put("allowInsecureTls", group.allowInsecureTls)
                     .put("autoUpdate", group.autoUpdate)
+                    .putRefreshRestriction(group)
                     .put("autoUpdateDelayMinutes", group.autoUpdateDelayMinutes)
                     .put("lastUpdated", group.lastUpdated)
                     .put("lastAttemptAt", group.lastAttemptAt)
@@ -365,6 +367,7 @@ class DesktopSubscriptionStore internal constructor(
                     url = value.optString("url"),
                     allowInsecureTls = requiredBoolean(value, "allowInsecureTls"),
                     autoUpdate = requiredBoolean(value, "autoUpdate"),
+                    updateWhenConnectedOnly = value.connectedOnlyRefresh(),
                     autoUpdateDelayMinutes = requiredInt(value, "autoUpdateDelayMinutes"),
                     lastUpdated = requiredLong(value, "lastUpdated"),
                     lastAttemptAt = requiredLong(value, "lastAttemptAt"),
@@ -411,7 +414,7 @@ class DesktopSubscriptionStore internal constructor(
         val GROUP_FIELDS = setOf(
             "id", "name", "url", "allowInsecureTls", "autoUpdate", "autoUpdateDelayMinutes", "lastUpdated",
             "lastAttemptAt", "lastRefreshErrorCode", "serverCount", "bytesUsed", "bytesRemaining", "expiryDate",
-            "userOrder", "profiles", "unavailableChainNames", "builtinPresetKey",
+            "userOrder", "profiles", "unavailableChainNames", "builtinPresetKey", "updateWhenConnectedOnly",
         )
         val PROFILE_FIELDS = setOf("id", "name", "profileJson")
         val ERROR_CODES = setOf(
@@ -443,6 +446,13 @@ class DesktopSubscriptionStore internal constructor(
         fun newGroupId(): String = UUID.randomUUID().toString().replace("-", "")
     }
 }
+
+// Keep legacy files compatible while requiring an actual boolean whenever the restriction is present.
+internal fun JSONObject.connectedOnlyRefresh(): Boolean =
+    has("updateWhenConnectedOnly") && requiredBoolean(this, "updateWhenConnectedOnly")
+
+internal fun JSONObject.putRefreshRestriction(group: DesktopSubscriptionGroup): JSONObject =
+    if (group.updateWhenConnectedOnly) put("updateWhenConnectedOnly", true) else this
 
 private fun requiredBoolean(value: JSONObject, key: String): Boolean = value.opt(key) as? Boolean
     ?: throw IOException("Desktop subscription boolean is invalid")

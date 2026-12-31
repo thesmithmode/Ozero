@@ -21,6 +21,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.singboxfmt.AbstractBean
 import ru.ozero.singboxfmt.ManualProfileBean
+import ru.ozero.singboxfmt.SubscriptionDownloadRoute
+import ru.ozero.singboxfmt.SubscriptionRoutePolicy
 import ru.ozero.singboxfmt.VLESSBean
 import ru.ozero.singboxfmt.collectSubscriptionCandidates
 import ru.ozero.singboxfmt.isSubscriptionConfirmationAccepted
@@ -43,9 +45,19 @@ internal const val SUBSCRIPTION_ERROR_BODY_TOO_LARGE = "body_too_large"
 class DesktopSubscriptionClient(
     secureClient: OkHttpClient = buildSecureClient(),
     insecureClient: OkHttpClient = buildInsecureClient(),
+    private val routePolicy: (DesktopSubscriptionGroup) -> SubscriptionRoutePolicy = {
+        SubscriptionRoutePolicy.DIRECT_ONLY
+    },
+    private val proxySession: () -> DesktopSubscriptionSession? = { null },
 ) {
-    private val secureClient = secureClient.newBuilder().followRedirects(false).followSslRedirects(false).build()
-    private val insecureClient = insecureClient.newBuilder().followRedirects(false).followSslRedirects(false).build()
+    private val secureClient = secureClient.forSubscription()
+    private val insecureClient = insecureClient.forSubscription()
+
+    private fun OkHttpClient.forSubscription() = newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .retryOnConnectionFailure(false)
+        .build()
 
     fun refresh(group: DesktopSubscriptionGroup, now: Long = System.currentTimeMillis()): DesktopSubscriptionGroup =
         fetchCandidatePool(group, now, retainCached = false).capSubscriptionProfiles(emptySet())
@@ -73,7 +85,8 @@ class DesktopSubscriptionClient(
         onCall: (Call) -> Unit = {},
     ): DesktopSubscriptionGroup {
         requireSupportedUrl(group.url)
-        var (responseBody, userInfo) = fetch(group, now, onCall)
+        val route = downloadRoute(group)
+        var (responseBody, userInfo) = fetch(group, now, route, onCall)
         val expiry = SubscriptionInfoParser.parseQuota(userInfo)?.expiryTimestamp ?: 0L
         var pool = if (isSubscriptionExpired(expiry, now)) {
             CandidatePool(emptyList(), false)
@@ -88,7 +101,7 @@ class DesktopSubscriptionClient(
         )
         if (needsConfirmation) {
             val firstIds = pool.profiles.map { it.id }
-            val confirmation = fetch(group, now, onCall, noCache = true)
+            val confirmation = fetch(group, now, route, onCall, noCache = true)
             responseBody = confirmation.first
             userInfo = confirmation.second
             val confirmedExpiry = SubscriptionInfoParser.parseQuota(userInfo)?.expiryTimestamp ?: 0L
@@ -124,16 +137,46 @@ class DesktopSubscriptionClient(
         )
     }
 
+    private fun downloadRoute(group: DesktopSubscriptionGroup): SubscriptionDownloadRoute<OkHttpClient> {
+        fun policy() = if (group.updateWhenConnectedOnly) SubscriptionRoutePolicy.PROXY_ONLY else routePolicy(group)
+        val session = if (group.allowInsecureTls || policy() == SubscriptionRoutePolicy.DIRECT_ONLY) {
+            null
+        } else {
+            proxySession()
+        }
+        return SubscriptionDownloadRoute(
+            direct = secureClient,
+            policy = ::policy,
+            verifiedTls = !group.allowInsecureTls,
+            activeProxy = { client -> session?.bind(client) },
+            responseFailure = { it is DesktopSubscriptionRefreshException },
+        )
+    }
+
     /** Downloads the bounded subscription body and its Subscription-Userinfo header. */
     private fun fetch(
         group: DesktopSubscriptionGroup,
         now: Long,
+        route: SubscriptionDownloadRoute<OkHttpClient>,
         onCall: (Call) -> Unit,
         noCache: Boolean = false,
     ): Pair<String, String?> {
         var responseReceived = false
+        var active: Call? = null
+        fun download(client: OkHttpClient) = fetchFollowingRedirects(
+            group, now, client, {
+                active = it
+                onCall(it)
+            }, noCache,
+        ) { responseReceived = true }
         try {
-            return fetchFollowingRedirects(group, now, onCall, noCache) { responseReceived = true }
+            val client = route.initial()
+            return try {
+                download(client)
+            } catch (failure: IOException) {
+                if (active?.isCanceled() == true) throw failure
+                download(route.retry(failure))
+            }
         } catch (failure: DesktopSubscriptionRefreshException) {
             throw failure
         } catch (failure: Exception) {
@@ -152,6 +195,7 @@ class DesktopSubscriptionClient(
     private fun fetchFollowingRedirects(
         group: DesktopSubscriptionGroup,
         now: Long,
+        routeClient: OkHttpClient,
         onCall: (Call) -> Unit,
         noCache: Boolean,
         onResponse: () -> Unit,
@@ -166,7 +210,7 @@ class DesktopSubscriptionClient(
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(CALL_TIMEOUT_SECONDS)
         var redirects = 0
         while (true) {
-            val client = if (redirects == 0 && allowInitialInsecure) insecureClient else secureClient
+            val client = if (redirects == 0 && allowInitialInsecure) insecureClient else routeClient
             val call = client.newCall(request)
             onCall(call)
             call.timeout().deadlineNanoTime(deadline)

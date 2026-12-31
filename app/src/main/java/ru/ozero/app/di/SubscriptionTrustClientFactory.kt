@@ -47,8 +47,14 @@ object SubscriptionTrustClientFactory {
             .build()
     }
 
-    internal fun forActiveProxy(client: OkHttpClient, controller: TunnelController): OkHttpClient? {
-        val route = controller.activeSocksRoute() ?: return null
+    internal fun proxySession(controller: TunnelController): (OkHttpClient) -> OkHttpClient? {
+        val route = controller.activeSocksRoute()
+        return { client ->
+            if (route == null || route !== controller.activeSocksRoute()) null else forActiveProxy(client, route)
+        }
+    }
+
+    private fun forActiveProxy(client: OkHttpClient, route: TunnelSocksRoute): OkHttpClient {
         return client.newBuilder()
             .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", route.port)))
             .eventListenerFactory { RouteBoundCallListener(route, it) }
@@ -74,6 +80,7 @@ object SubscriptionTrustClientFactory {
     }
 
     private fun timeoutBuilder(): OkHttpClient.Builder = OkHttpClient.Builder()
+        .retryOnConnectionFailure(false)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .callTimeout(30, TimeUnit.SECONDS)

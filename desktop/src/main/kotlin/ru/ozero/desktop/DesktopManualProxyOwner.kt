@@ -5,6 +5,8 @@ import ru.ozero.enginescore.NetworkChangeBatch
 import ru.ozero.desktop.engines.singbox.DesktopManualProxyRuntime
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopEngineOption
+import ru.ozero.desktop.settings.DesktopSubscriptionSession
+import ru.ozero.desktop.settings.VerifiedSubscriptionSession
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 
@@ -23,10 +25,18 @@ internal class DesktopManualProxyOwner(
     private val lock = Any()
     private var service: DesktopManualProxyService? = null
     private var state = State.STOPPED
+    private var session: VerifiedSubscriptionSession? = null
     private var endpoint: SocksEndpoint? = null
+        set(value) {
+            session?.invalidate()
+            session = value?.let { VerifiedSubscriptionSession(it.port) }
+            field = value
+        }
     private var cancelled = false
     private var checking: Any? = null
     private var revision = 0L
+
+    fun subscriptionSession(): DesktopSubscriptionSession? = synchronized(lock) { session }
 
     fun snapshot(): Snapshot = synchronized(lock) { Snapshot(state, endpoint) }
 

@@ -22,6 +22,12 @@ import kotlin.test.assertSame
 
 class SubscriptionTrustClientFactoryTest {
     @Test
+    fun `direct subscription clients do not silently try another address`() {
+        assertFalse(SubscriptionTrustClientFactory.createSystem().retryOnConnectionFailure)
+        assertFalse(SubscriptionTrustClientFactory.createInsecure().retryOnConnectionFailure)
+    }
+
+    @Test
     fun `system trust store keeps system CAs and drops user CAs`() {
         val cert = CertificateFactory.getInstance("X.509").generateCertificate(
             Base64.getDecoder().decode(CERT_DER_B64).inputStream(),
@@ -42,7 +48,7 @@ class SubscriptionTrustClientFactoryTest {
         val controller = connectedController(1080)
         val original = OkHttpClient()
 
-        val retry = assertNotNull(SubscriptionTrustClientFactory.forActiveProxy(original, controller))
+        val retry = assertNotNull(SubscriptionTrustClientFactory.proxySession(controller)(original))
 
         assertEquals(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", 1080)), retry.proxy)
         assertSame(original.sslSocketFactory, retry.sslSocketFactory)
@@ -55,16 +61,16 @@ class SubscriptionTrustClientFactoryTest {
     @Test
     fun `fallback preserves explicitly disabled SSL redirects`() {
         val original = OkHttpClient.Builder().followSslRedirects(false).build()
-        val retry = assertNotNull(SubscriptionTrustClientFactory.forActiveProxy(original, connectedController(1080)))
+        val retry = assertNotNull(SubscriptionTrustClientFactory.proxySession(connectedController(1080))(original))
         assertFalse(retry.followSslRedirects)
     }
 
     @Test
     fun `no proxy during idle or direct TUN or invalid port`() {
         val client = OkHttpClient()
-        assertNull(SubscriptionTrustClientFactory.forActiveProxy(client, TunnelController()))
+        assertNull(SubscriptionTrustClientFactory.proxySession(TunnelController())(client))
         for (port in listOf(-1, 0, 65536)) {
-            assertNull(SubscriptionTrustClientFactory.forActiveProxy(client, connectedController(port)))
+            assertNull(SubscriptionTrustClientFactory.proxySession(connectedController(port))(client))
         }
     }
 
@@ -73,27 +79,41 @@ class SubscriptionTrustClientFactoryTest {
         val client = OkHttpClient()
         val switching = connectedController(1080)
         switching.onSwitchingStarted(EngineId.BYEDPI, EngineId.WARP)
-        assertNull(SubscriptionTrustClientFactory.forActiveProxy(client, switching))
+        assertNull(SubscriptionTrustClientFactory.proxySession(switching)(client))
         val killed = connectedController(1080)
         killed.onKillswitchEngaged(EngineId.BYEDPI, "test")
-        assertNull(SubscriptionTrustClientFactory.forActiveProxy(client, killed))
+        assertNull(SubscriptionTrustClientFactory.proxySession(killed)(client))
         killed.onProbing()
         killed.onConnecting(EngineId.BYEDPI)
         killed.onEngineStarted(EngineId.BYEDPI, 1080)
         assertEquals(TunnelState.Connected(EngineId.BYEDPI, 1080), killed.state.value)
         assertEquals(true, killed.killswitchActive.value)
-        assertNull(SubscriptionTrustClientFactory.forActiveProxy(client, killed))
+        assertNull(SubscriptionTrustClientFactory.proxySession(killed)(client))
         killed.onKillswitchReleased()
-        assertNotNull(SubscriptionTrustClientFactory.forActiveProxy(client, killed))
+        assertNotNull(SubscriptionTrustClientFactory.proxySession(killed)(client))
         val disconnecting = connectedController(1080)
         disconnecting.onDisconnecting()
-        assertNull(SubscriptionTrustClientFactory.forActiveProxy(client, disconnecting))
+        assertNull(SubscriptionTrustClientFactory.proxySession(disconnecting)(client))
+    }
+
+    @Test
+    fun `a failed direct download cannot switch to a different session on the same port`() {
+        val controller = connectedController(1080)
+        val session = SubscriptionTrustClientFactory.proxySession(controller)
+        controller.onDisconnecting()
+        controller.reset()
+        controller.onProbing()
+        controller.onConnecting(EngineId.BYEDPI)
+        controller.onEngineStarted(EngineId.BYEDPI, 1080)
+        val client = OkHttpClient()
+        assertNull(session(client))
+        assertNotNull(SubscriptionTrustClientFactory.proxySession(controller)(client))
     }
 
     @Test
     fun `stale fallback client is cancelled even when the same engine and port reconnect`() {
         val controller = connectedController(1080)
-        val retry = assertNotNull(SubscriptionTrustClientFactory.forActiveProxy(OkHttpClient(), controller))
+        val retry = assertNotNull(SubscriptionTrustClientFactory.proxySession(controller)(OkHttpClient()))
         controller.onDisconnecting()
         controller.reset()
         controller.onProbing()
@@ -103,13 +123,13 @@ class SubscriptionTrustClientFactoryTest {
         val call = retry.newCall(Request.Builder().url("https://example.invalid/sub").build())
         assertFailsWith<IOException> { call.execute().close() }
         assertTrue(call.isCanceled())
-        assertNotNull(SubscriptionTrustClientFactory.forActiveProxy(OkHttpClient(), controller))
+        assertNotNull(SubscriptionTrustClientFactory.proxySession(controller)(OkHttpClient()))
     }
 
     @Test
     fun `switching cancels registered call before connection and completed call is not cancelled`() {
         val controller = connectedController(1080)
-        val retry = assertNotNull(SubscriptionTrustClientFactory.forActiveProxy(OkHttpClient(), controller))
+        val retry = assertNotNull(SubscriptionTrustClientFactory.proxySession(controller)(OkHttpClient()))
         val request = Request.Builder().url("https://example.invalid/sub").build()
         val completed = retry.newCall(request)
         val completedListener = retry.eventListenerFactory.create(completed)
@@ -125,7 +145,7 @@ class SubscriptionTrustClientFactoryTest {
         assertTrue(active.isCanceled())
         assertFalse(completed.isCanceled())
         listener.callFailed(active, IOException("fixture"))
-        assertNull(SubscriptionTrustClientFactory.forActiveProxy(OkHttpClient(), controller))
+        assertNull(SubscriptionTrustClientFactory.proxySession(controller)(OkHttpClient()))
     }
 
     private fun connectedController(port: Int): TunnelController = TunnelController().apply {

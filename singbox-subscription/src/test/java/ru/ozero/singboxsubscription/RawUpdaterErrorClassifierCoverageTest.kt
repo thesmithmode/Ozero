@@ -199,7 +199,7 @@ class RawUpdaterErrorClassifierCoverageTest {
                 client,
                 groupDao,
                 profileDao,
-                fallbackClient = {
+                proxySession = fixedProxy {
                     attempts++
                     null
                 },
@@ -225,7 +225,7 @@ class RawUpdaterErrorClassifierCoverageTest {
         )
         profileDao.profiles.add(existing)
         var retries = 0
-        val updater = RawUpdater(OkHttpClient(), groupDao, profileDao, fallbackClient = {
+        val updater = RawUpdater(OkHttpClient(), groupDao, profileDao, proxySession = fixedProxy {
             retries++
             null
         })

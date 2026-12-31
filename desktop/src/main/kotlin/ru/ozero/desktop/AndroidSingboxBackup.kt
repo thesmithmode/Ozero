@@ -133,7 +133,7 @@ internal class AndroidSingboxBackup private constructor(
                     val oldId = source.get("id").toString()
                     require(oldId.isNotBlank() && groupIds.put(oldId, group.id) == null)
                 }
-                if (source.getBoolean("autoUpdate") && source.getBoolean("whenConnected") && !group.local) {
+                if (source.getBoolean("autoUpdate") && group.updateWhenConnectedOnly) {
                     paused = true
                 }
                 group
@@ -196,13 +196,15 @@ internal class AndroidSingboxBackup private constructor(
                 rows.putIfAbsent(restored.id, restored)
                 pendingIds.remove(restored.id)
             }
+            val connectedOnly = url.isNotEmpty() && source.getBoolean("whenConnected")
             return DesktopSubscriptionGroup(
                 id = groupId,
                 name = name,
                 url = url,
                 // Do not import Android device's TLS exceptions or turn its VPN-only
                 // automatic refresh into an unprotected automatic connection.
-                autoUpdate = url.isNotEmpty() && source.getBoolean("autoUpdate") && !source.getBoolean("whenConnected"),
+                autoUpdate = url.isNotEmpty() && source.getBoolean("autoUpdate") && !connectedOnly,
+                updateWhenConnectedOnly = connectedOnly,
                 autoUpdateDelayMinutes = source.getInt("delay").coerceIn(
                     DesktopSubscriptionStore.MIN_UPDATE_MINUTES,
                     DesktopSubscriptionStore.MAX_UPDATE_MINUTES,

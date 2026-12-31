@@ -43,7 +43,7 @@ class SubscriptionRefreshCoordinatorTest {
 
     @Test
     fun `changed source or explicit insecure retry cannot share an earlier result`() = runBlocking {
-        for (change in 0..2) {
+        for (change in 0..3) {
             val coordinator = SubscriptionRefreshCoordinator()
             val started = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
@@ -60,6 +60,7 @@ class SubscriptionRefreshCoordinatorTest {
             started.await()
             val requested = if (change == 0) group.copy(subscriptionUrl = "https://example.com/two") else group
             if (change == 0 || change == 1) current = group.copy(subscriptionUrl = "https://example.com/two")
+            if (change == 3) current = group.copy(updateWhenConnectedOnly = true)
             val second = async(start = CoroutineStart.UNDISPATCHED) {
                 coordinator.refresh(requested, false, change == 2, { current }) { actual, waited ->
                     assertEquals(requested, actual)

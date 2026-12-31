@@ -38,6 +38,7 @@ internal object DesktopBackupSubscriptionSections {
                     .put("url", group.url)
                     .put("allowInsecureTls", group.allowInsecureTls)
                     .put("autoUpdate", group.autoUpdate)
+                    .putRefreshRestriction(group)
                     .put("autoUpdateDelayMinutes", group.autoUpdateDelayMinutes)
                     .put("lastUpdated", group.lastUpdated)
                     .put("lastAttemptAt", group.lastAttemptAt)
@@ -82,7 +83,7 @@ internal object DesktopBackupSubscriptionSections {
     }
 
     private fun decodeGroup(item: JSONObject): DesktopSubscriptionGroup {
-        if (item.keys().asSequence().toSet() != SUBSCRIPTION_GROUP_FIELDS) {
+        if (item.keys().asSequence().toSet() - "updateWhenConnectedOnly" != SUBSCRIPTION_GROUP_FIELDS) {
             throw IOException("Backup subscription group format is not supported")
         }
         val profilesJson = item.optJSONArray("profiles")
@@ -95,6 +96,7 @@ internal object DesktopBackupSubscriptionSections {
             url = url,
             allowInsecureTls = requiredBoolean(item, "allowInsecureTls"),
             autoUpdate = requiredBoolean(item, "autoUpdate"),
+            updateWhenConnectedOnly = item.connectedOnlyRefresh(),
             autoUpdateDelayMinutes = requiredInt(item, "autoUpdateDelayMinutes"),
             lastUpdated = requiredLong(item, "lastUpdated"),
             lastAttemptAt = requiredLong(item, "lastAttemptAt"),

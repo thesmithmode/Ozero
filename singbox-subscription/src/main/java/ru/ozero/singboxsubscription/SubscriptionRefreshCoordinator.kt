@@ -7,7 +7,13 @@ import kotlinx.coroutines.isActive
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 
 internal class SubscriptionRefreshCoordinator {
-    private data class Source(val id: Long, val url: String, val builtin: Boolean, val insecureTls: Boolean)
+    private data class Source(
+        val id: Long,
+        val url: String,
+        val builtin: Boolean,
+        val insecureTls: Boolean,
+        val connectedOnly: Boolean,
+    )
     internal data class Outcome(val result: Result<Int>, val source: SubscriptionGroup?)
     private class Flight(val source: Source, val scheduled: Boolean, val insecureRetry: Boolean) {
         val done = CompletableDeferred<Outcome>()
@@ -68,5 +74,6 @@ internal class SubscriptionRefreshCoordinator {
         return current()?.source() == source
     }
 
-    private fun SubscriptionGroup.source() = Source(id, subscriptionUrl, isBuiltin, allowInsecureTls)
+    private fun SubscriptionGroup.source() =
+        Source(id, subscriptionUrl, isBuiltin, allowInsecureTls, updateWhenConnectedOnly)
 }

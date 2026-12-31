@@ -3,6 +3,7 @@ package ru.ozero.desktop
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
+import okhttp3.OkHttpClient
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -17,6 +18,9 @@ import ru.ozero.corebackup.AppBackupData
 import ru.ozero.corebackup.BackupCipher
 import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.DesktopBackupData
+import ru.ozero.desktop.settings.DesktopBackupSubscriptionSections
+import ru.ozero.desktop.settings.DesktopSubscriptionClient
+import ru.ozero.desktop.settings.DesktopSubscriptionRefreshException
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.MAX_SINGBOX_CHAIN_PROFILES
@@ -31,6 +35,34 @@ internal class AndroidPortableTransferBoundaryTest {
         DesktopUserPreferences(operaServerAddress = "node.example,192.0.2.10:443"),
         emptyList(),
     )
+
+    @Test
+    fun `connected only survives Android import restart and backup without direct manual requests`() {
+        var requests = 0
+        val direct = OkHttpClient.Builder().addInterceptor {
+            requests++
+            throw java.net.UnknownHostException()
+        }.build()
+        val client = DesktopSubscriptionClient(secureClient = direct)
+        for (auto in listOf(false, true)) {
+            val remote = group("Remote", "https://subscription.example", row(1))
+                .put("whenConnected", true).put("autoUpdate", auto)
+            val parsed = AndroidSingboxBackup.parse(catalogue(remote))
+            val path = directory.resolve("subscriptions-$auto")
+            DesktopSubscriptionStore(path).save(parsed.groups)
+            val stored = DesktopSubscriptionStore(path).load()
+            val backup = DesktopBackupSubscriptionSections.encode(stored)
+            val restored = DesktopBackupSubscriptionSections.decode(backup).single()
+            assertFalse(restored.autoUpdate)
+            assertTrue(restored.updateWhenConnectedOnly)
+            assertEquals(auto, parsed.pausedConnectedOnlyRefresh)
+            assertThrows(DesktopSubscriptionRefreshException::class.java) { client.refresh(restored) }
+            assertEquals(0, requests)
+            assertEquals(parsed.groups, DesktopSubscriptionStore(path).load())
+            backup.getJSONObject(0).put("updateWhenConnectedOnly", "false")
+            assertThrows(java.io.IOException::class.java) { DesktopBackupSubscriptionSections.decode(backup) }
+        }
+    }
 
     @Test
     fun `legacy archives without portable sections do not overwrite desktop state`() {

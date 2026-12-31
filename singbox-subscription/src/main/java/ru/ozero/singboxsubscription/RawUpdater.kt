@@ -8,7 +8,6 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.security.cert.CertPathValidatorException
 import java.security.cert.CertificateException
-import javax.net.ssl.SSLException
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
 import kotlinx.coroutines.CancellationException
@@ -25,6 +24,8 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody
 import ru.ozero.singboxfmt.ShadowsocksBean
+import ru.ozero.singboxfmt.SubscriptionDownloadRoute
+import ru.ozero.singboxfmt.SubscriptionRoutePolicy
 import ru.ozero.singboxfmt.TrojanBean
 import ru.ozero.singboxfmt.VMessBean
 import ru.ozero.singboxfmt.isSubscriptionConfirmationAccepted
@@ -37,6 +38,8 @@ import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 import ru.ozero.singboxsubscription.parser.SubscriptionInfoParser
 
+typealias SubscriptionProxySession = (OkHttpClient) -> OkHttpClient?
+
 class RawUpdater(
     private val okHttpClient: OkHttpClient,
     private val groupDao: SubscriptionGroupDao,
@@ -45,8 +48,9 @@ class RawUpdater(
     private val insecureOkHttpClient: OkHttpClient = okHttpClient,
     private val database: SingboxDatabase? = null,
     private val reconcileCommittedSelections: suspend () -> Unit = {},
-    private val fallbackClient: (OkHttpClient) -> OkHttpClient? = { null },
+    private val proxySession: () -> SubscriptionProxySession = { { null } },
     private val pinnedProfileId: suspend () -> Long? = { null },
+    private val directAllowed: () -> Boolean = { true },
     private val withPinnedProfile: suspend (suspend (Long?) -> Unit) -> Unit = { block ->
         block(pinnedProfileId())
     },
@@ -104,13 +108,14 @@ class RawUpdater(
                 .header("User-Agent", USER_AGENT)
                 .header("Accept", "text/plain, application/json, application/yaml, text/yaml, */*")
                 .build()
-            val first = executeRequest(group, request, allowInsecureRetry)
+            val route = downloadRoute(group, allowInsecureRetry)
+            val first = executeRequest(route, request)
             Log.i(
                 TAG,
                 "refresh response groupId=${group.id} generation=$refreshGeneration " +
                     "http=${first.code} bodyChars=${first.body.length}",
             )
-            val snapshot = confirmSnapshot(group, request, allowInsecureRetry, first)
+            val snapshot = confirmSnapshot(group, request, route, first)
             val updatedGroup = updatedGroup(group, snapshot.response)
             val count = commitSnapshot(group.id, refreshGeneration, snapshot, updatedGroup)
             if (count == null) {
@@ -192,7 +197,7 @@ class RawUpdater(
     private suspend fun confirmSnapshot(
         group: SubscriptionGroup,
         request: Request,
-        allowInsecureRetry: Boolean,
+        route: SubscriptionDownloadRoute<OkHttpClient>,
         first: SubscriptionResponse,
     ): ConfirmedSnapshot {
         val referenced = referencedProfiles(group.id, pinnedProfileId())
@@ -218,7 +223,7 @@ class RawUpdater(
         )
         if (!suspicious) return ConfirmedSnapshot(first, profiles, referenced)
         val requestAgain = request.newBuilder().header("Cache-Control", "no-cache").build()
-        val second = executeRequest(group, requestAgain, allowInsecureRetry)
+        val second = executeRequest(route, requestAgain)
         val confirmedExpiry = SubscriptionInfoParser.parse(second.userInfo)?.expiryTimestamp ?: 0L
         if (isSubscriptionExpired(confirmedExpiry, System.currentTimeMillis())) {
             return ConfirmedSnapshot(second, emptyList(), referenced)
@@ -325,7 +330,8 @@ class RawUpdater(
         id == other.id &&
             subscriptionUrl == other.subscriptionUrl &&
             isBuiltin == other.isBuiltin &&
-            allowInsecureTls == other.allowInsecureTls
+            allowInsecureTls == other.allowInsecureTls &&
+            updateWhenConnectedOnly == other.updateWhenConnectedOnly
 
     private suspend fun recordRefreshFailure(
         groupId: Long,
@@ -365,20 +371,28 @@ class RawUpdater(
         else -> systemCaOkHttpClient
     }
 
+    private fun downloadRoute(group: SubscriptionGroup, allowInsecureRetry: Boolean) = SubscriptionDownloadRoute(
+        direct = httpClientFor(group, allowInsecureRetry),
+        policy = {
+            if (group.updateWhenConnectedOnly || !directAllowed()) SubscriptionRoutePolicy.PROXY_ONLY
+            else SubscriptionRoutePolicy.DIRECT_THEN_PROXY
+        },
+        verifiedTls = !group.allowInsecureTls && !allowInsecureRetry,
+        activeProxy = proxySession(),
+        responseFailure = { it is SubscriptionHttpException || it is SubscriptionBodyTooLargeException },
+    )
+
     private suspend fun executeRequest(
-        group: SubscriptionGroup,
+        route: SubscriptionDownloadRoute<OkHttpClient>,
         request: Request,
-        allowInsecureRetry: Boolean,
     ): SubscriptionResponse {
-        val client = httpClientFor(group, allowInsecureRetry)
+        currentCoroutineContext().ensureActive()
+        val client = route.initial()
         return try {
             executeCall(client, request)
         } catch (failure: IOException) {
             currentCoroutineContext().ensureActive()
-            if ((!group.isBuiltin && allowInsecureRetry) || !failure.canRetryViaLocalProxy()) throw failure
-            val retryClient = fallbackClient(client) ?: throw failure
-            Log.i(TAG, "refresh retry via local proxy groupId=${group.id}")
-            executeCall(retryClient, request)
+            executeCall(route.retry(failure), request)
         }
     }
 
@@ -513,15 +527,6 @@ class RawUpdater(
             else -> PROTOCOL_VLESS
         }
     }
-}
-
-private fun IOException.canRetryViaLocalProxy(): Boolean = causeChain().none {
-    it is SubscriptionHttpException ||
-        it is SubscriptionBodyTooLargeException ||
-        it is SSLException ||
-        it is CertificateException ||
-        it is CertPathValidatorException ||
-        it is CancellationException
 }
 
 private fun Throwable.causeChain(): Sequence<Throwable> = generateSequence(this) { it.cause }

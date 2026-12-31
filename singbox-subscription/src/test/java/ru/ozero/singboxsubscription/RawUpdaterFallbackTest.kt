@@ -26,7 +26,87 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
+internal fun fixedProxy(bind: SubscriptionProxySession): () -> SubscriptionProxySession = { bind }
+
 class RawUpdaterFallbackTest : RawUpdaterTestFixture() {
+    @Test
+    fun `the session is captured before a direct failure and never replaced mid refresh`() = runBlocking {
+        var current = 1
+        val direct = OkHttpClient.Builder().addInterceptor {
+            current = 2
+            throw UnknownHostException()
+        }.build()
+        var captured = 0
+        rawUpdater = RawUpdater(direct, groupDao, profileDao, proxySession = {
+            val session = current
+            { _: OkHttpClient ->
+                captured = session
+                null
+            }
+        })
+        assertTrue(rawUpdater.refresh(group()).exceptionOrNull() is UnknownHostException)
+        assertEquals(1, captured)
+        assertTrue(profileDao.profiles.isEmpty())
+    }
+
+    @Test
+    fun `connected only never attempts direct even after a proxy failure`() = runBlocking {
+        val g = group()
+        server.enqueue(MockResponse().setBody(vless1))
+        assertEquals(1, rawUpdater.refresh(g).getOrThrow())
+        val cached = profileDao.profiles.toList()
+        val restricted = groupDao.groups.single().copy(updateWhenConnectedOnly = true)
+        groupDao.groups[0] = restricted
+        val direct = OkHttpClient.Builder().addInterceptor { error("direct access forbidden") }.build()
+        val attempts = AtomicInteger()
+        val proxy = OkHttpClient.Builder().addInterceptor {
+            attempts.incrementAndGet()
+            throw UnknownHostException()
+        }.build()
+        rawUpdater = RawUpdater(direct, groupDao, profileDao, proxySession = fixedProxy { proxy })
+        assertTrue(rawUpdater.refresh(g).isFailure)
+        assertEquals(1, attempts.get())
+        assertEquals(cached, profileDao.profiles)
+        assertEquals(restricted.lastUpdated, groupDao.groups.single().lastUpdated)
+    }
+
+    @Test
+    fun `blocked direct without a session opens no connection`() = runBlocking {
+        val direct = OkHttpClient.Builder().addInterceptor { error("direct access forbidden") }.build()
+        rawUpdater = RawUpdater(direct, groupDao, profileDao, directAllowed = { false })
+        assertTrue(rawUpdater.refresh(group()).exceptionOrNull() is IOException)
+        assertEquals(0, server.requestCount)
+        assertTrue(profileDao.profiles.isEmpty())
+    }
+
+    @Test
+    fun `confirmation stays on the same proxy and cannot repeat fallback`() = runBlocking {
+        val g = group()
+        server.enqueue(MockResponse().setBody("$vless1\n$vless2"))
+        assertEquals(2, rawUpdater.refresh(g).getOrThrow())
+        server.takeRequest()
+        val cached = profileDao.profiles.toList()
+        val attempts = AtomicInteger()
+        val direct = OkHttpClient.Builder().addInterceptor {
+            attempts.incrementAndGet()
+            throw UnknownHostException()
+        }.build()
+        var sessions = 0
+        rawUpdater = RawUpdater(direct, groupDao, profileDao, proxySession = fixedProxy {
+            sessions++
+            OkHttpClient()
+        })
+        server.enqueue(MockResponse().setBody(vless1))
+        server.enqueue(MockResponse().setResponseCode(403))
+        assertTrue(rawUpdater.refresh(g).isFailure)
+        assertEquals(1, attempts.get())
+        assertEquals(1, sessions)
+        assertEquals(3, server.requestCount)
+        assertEquals(null, server.takeRequest().getHeader("Cache-Control"))
+        assertEquals("no-cache", server.takeRequest().getHeader("Cache-Control"))
+        assertEquals(cached, profileDao.profiles)
+    }
+
     @Test
     fun `should retry network failure through available local proxy using selected trust client`() = runBlocking {
         val direct = OkHttpClient.Builder().addInterceptor { throw UnknownHostException("unreachable") }.build()
@@ -36,7 +116,7 @@ class RawUpdaterFallbackTest : RawUpdaterTestFixture() {
             okHttpClient = direct,
             groupDao = groupDao,
             profileDao = profileDao,
-            fallbackClient = { selected ->
+            proxySession = fixedProxy { selected ->
                 assertTrue(selected === direct)
                 retries.incrementAndGet()
                 OkHttpClient()
@@ -57,7 +137,7 @@ class RawUpdaterFallbackTest : RawUpdaterTestFixture() {
             OkHttpClient(),
             groupDao,
             profileDao,
-            fallbackClient = { error("unexpected retry") },
+            proxySession = fixedProxy { error("unexpected retry") },
         )
 
         assertEquals(1, rawUpdater.refresh(group()).getOrThrow())
@@ -71,7 +151,7 @@ class RawUpdaterFallbackTest : RawUpdaterTestFixture() {
             direct,
             groupDao,
             profileDao,
-            fallbackClient = {
+            proxySession = fixedProxy {
                 retries.incrementAndGet()
                 OkHttpClient()
             },
@@ -88,7 +168,7 @@ class RawUpdaterFallbackTest : RawUpdaterTestFixture() {
             OkHttpClient(),
             groupDao,
             profileDao,
-            fallbackClient = {
+            proxySession = fixedProxy {
                 retries.incrementAndGet()
                 OkHttpClient()
             },
@@ -111,7 +191,7 @@ class RawUpdaterFallbackTest : RawUpdaterTestFixture() {
             direct,
             groupDao,
             profileDao,
-            fallbackClient = {
+            proxySession = fixedProxy {
                 retries.incrementAndGet()
                 null
             },
@@ -139,7 +219,7 @@ class RawUpdaterFallbackTest : RawUpdaterTestFixture() {
                 proxyCalls.incrementAndGet()
                 chain.proceed(chain.request())
             }.build()
-            rawUpdater = RawUpdater(direct, groupDao, profileDao, fallbackClient = {
+            rawUpdater = RawUpdater(direct, groupDao, profileDao, proxySession = fixedProxy {
                 retries.incrementAndGet()
                 proxy
             })
@@ -162,7 +242,7 @@ class RawUpdaterFallbackTest : RawUpdaterTestFixture() {
             direct,
             groupDao,
             profileDao,
-            fallbackClient = {
+            proxySession = fixedProxy {
                 retries.incrementAndGet()
                 OkHttpClient.Builder().addInterceptor {
                     fallbackCalls.incrementAndGet()
@@ -186,7 +266,7 @@ class RawUpdaterFallbackTest : RawUpdaterTestFixture() {
             groupDao,
             profileDao,
             insecureOkHttpClient = insecure,
-            fallbackClient = {
+            proxySession = fixedProxy {
                 retries.incrementAndGet()
                 OkHttpClient()
             },
@@ -211,7 +291,7 @@ class RawUpdaterFallbackTest : RawUpdaterTestFixture() {
             direct,
             groupDao,
             profileDao,
-            fallbackClient = {
+            proxySession = fixedProxy {
                 retries.incrementAndGet()
                 OkHttpClient.Builder().addInterceptor { chain ->
                     fallbackCalls.incrementAndGet()
@@ -240,7 +320,7 @@ class RawUpdaterFallbackTest : RawUpdaterTestFixture() {
             client,
             groupDao,
             profileDao,
-            fallbackClient = { error("cancel must not retry") },
+            proxySession = fixedProxy { error("cancel must not retry") },
         )
         val g = group()
         val job = launch { rawUpdater.refresh(g) }
@@ -264,7 +344,7 @@ class RawUpdaterFallbackTest : RawUpdaterTestFixture() {
         val proxy = mockk<OkHttpClient>()
         every { proxy.newCall(any()) } returns pendingCall
         val direct = OkHttpClient.Builder().addInterceptor { throw UnknownHostException("unreachable") }.build()
-        rawUpdater = RawUpdater(direct, groupDao, profileDao, fallbackClient = { proxy })
+        rawUpdater = RawUpdater(direct, groupDao, profileDao, proxySession = fixedProxy { proxy })
         val g = group()
         val job = launch { rawUpdater.refresh(g) }
 
@@ -297,7 +377,7 @@ class RawUpdaterFallbackTest : RawUpdaterTestFixture() {
                 throw error
             }.build()
             var retries = 0
-            rawUpdater = RawUpdater(client, groupDao, profileDao, fallbackClient = {
+            rawUpdater = RawUpdater(client, groupDao, profileDao, proxySession = fixedProxy {
                 retries++
                 null
             })
