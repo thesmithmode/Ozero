@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -112,38 +113,45 @@ internal fun SingboxMainScreen(
                 SingboxMainChain(state, labels, actions, addChain) { addChain = it }
             },
             groups = {
-                state.groups.forEach { group ->
-                    item(key = "subscription:${group.id}") {
-                        Column(modifier = group.testTag?.let { Modifier.testTag(it) } ?: Modifier) {
-                            SingboxMainGroupItem(
-                                group, labels, actions, state.canCancelRefresh,
-                                renderProfiles = !state.virtualizeProfiles, onDelete = { deleting = group },
-                                onCountries = {
-                                    if (!countrySaving) {
-                                        countryGeneration++
-                                        countryDraft = group.excludedCountries
-                                        countryGroup = group.id
-                                    }
-                                },
-                            )
-                            if (!state.virtualizeProfiles || !group.expanded || group.profiles.isEmpty()) {
-                                Spacer(Modifier.height(4.dp))
-                            }
-                        }
-                    }
-                    if (state.virtualizeProfiles && group.expanded) {
-                        items(group.profiles, key = { "profile:${group.id}:${it.id}" }) { profile ->
-                            SingboxMainProfileItem(profile, labels, actions)
-                        }
-                        if (group.profiles.isNotEmpty()) {
-                            item(key = "subscription-spacing:${group.id}") {
-                                Spacer(Modifier.height(4.dp))
-                            }
-                        }
+                singboxMainGroups(state, labels, actions, onDelete = { deleting = it }) { group ->
+                    if (!countrySaving) {
+                        countryGeneration++
+                        countryDraft = group.excludedCountries
+                        countryGroup = group.id
                     }
                 }
             }, trailing = { Spacer(Modifier.height(24.dp)) },
         )
+    }
+}
+
+private fun LazyListScope.singboxMainGroups(
+    state: SingboxMainState, labels: SingboxMainLabels, actions: SingboxMainActions,
+    onDelete: (SingboxMainGroup) -> Unit, onCountries: (SingboxMainGroup) -> Unit,
+) {
+    state.groups.forEach { group ->
+        item(key = "subscription:${group.id}") {
+            Column(modifier = group.testTag?.let { Modifier.testTag(it) } ?: Modifier) {
+                SingboxMainGroupItem(
+                    group, labels, actions, state.canCancelRefresh,
+                    renderProfiles = !state.virtualizeProfiles, onDelete = { onDelete(group) },
+                    onCountries = { onCountries(group) },
+                )
+                if (!state.virtualizeProfiles || !group.expanded || group.profiles.isEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                }
+            }
+        }
+        if (state.virtualizeProfiles && group.expanded) {
+            items(group.profiles, key = { "profile:${group.id}:${it.id}" }) { profile ->
+                SingboxMainProfileItem(profile, labels, actions)
+            }
+            if (group.profiles.isNotEmpty()) {
+                item(key = "subscription-spacing:${group.id}") {
+                    Spacer(Modifier.height(4.dp))
+                }
+            }
+        }
     }
 }
 

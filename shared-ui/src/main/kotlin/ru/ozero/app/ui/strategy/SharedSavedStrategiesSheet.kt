@@ -80,12 +80,7 @@ fun SharedSavedStrategiesSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        modifier = Modifier.testTag("saved_strategies_sheet").semantics {
-            dismiss {
-                onDismiss()
-                true
-            }
-        },
+        modifier = savedStrategiesSheetModifier(onDismiss),
     ) {
         var editState by remember { mutableStateOf<EditDialogState?>(null) }
         var savedExpanded by rememberSaveable { mutableStateOf(true) }
@@ -142,6 +137,14 @@ fun SharedSavedStrategiesSheet(
         }
     }
 }
+
+private fun savedStrategiesSheetModifier(onDismiss: () -> Unit): Modifier =
+    Modifier.testTag("saved_strategies_sheet").semantics {
+        dismiss {
+            onDismiss()
+            true
+        }
+    }
 
 @Composable
 private fun SavedStrategyEditDialog(

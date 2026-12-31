@@ -231,22 +231,16 @@ fun DesktopByeDpiSettingsEditor(
     val savedDns = settings.dnsServers.joinToString(", ")
     var dnsText by remember(savedDns) { mutableStateOf(savedDns) }
     val usingDefault = settings.args == DesktopByeDpiSettings.DEFAULT_ARGS
-    val argsChanged = args != settings.args
-    val modeChanged = commandLineMode == settings.useUiMode
-    val uiChanged = uiSettings != settings.uiSettings
-    val dirty = argsChanged || modeChanged || uiChanged || dnsText != savedDns
+    val dirty = args != settings.args || commandLineMode == settings.useUiMode ||
+        uiSettings != settings.uiSettings || dnsText != savedDns
     var validationError by remember(settings) { mutableStateOf<String?>(null) }
     var pendingSave by remember { mutableStateOf<DesktopByeDpiSettings?>(null) }
-    SideEffect {
-        pendingSave?.let { candidate ->
-            if (error == null && settings == candidate) {
-                args = candidate.args
-                dnsText = candidate.dnsServers.joinToString(", ")
-                pendingSave = null
-            } else if (error != null) {
-                pendingSave = null
-            }
+    syncPendingSave(pendingSave, settings, error) { candidate ->
+        if (candidate != null) {
+            args = candidate.args
+            dnsText = candidate.dnsServers.joinToString(", ")
         }
+        pendingSave = null
     }
     SharedByeDpiSettingsScreen(
         labels = desktopByeDpiScreenLabels(),
@@ -286,12 +280,8 @@ fun DesktopByeDpiSettingsEditor(
         onBack = onBack, onStrategy = onStrategy, modifier = modifier,
         error = validationError ?: error,
         commandStatus = desktopByeDpiCommandStatus(usingDefault),
-        dns = ByeDpiDnsState(
+        dns = desktopByeDpiDnsState(
             text = dnsText,
-            title = desktopString("byedpi_dns_label"),
-            description = desktopString("byedpi_dns_description"),
-            automatic = desktopString("byedpi_dns_auto"),
-            fieldLabel = desktopString("byedpi_dns_field_label"),
             onPreset = {
                 pendingSave = null
                 dnsText = it.joinToString(", ")
@@ -304,6 +294,36 @@ fun DesktopByeDpiSettingsEditor(
             },
         ),
     )
+}
+
+@Composable
+private fun desktopByeDpiDnsState(
+    text: String,
+    onPreset: (List<String>) -> Unit,
+    onChange: (String) -> Unit,
+): ByeDpiDnsState = ByeDpiDnsState(
+    text = text,
+    title = desktopString("byedpi_dns_label"),
+    description = desktopString("byedpi_dns_description"),
+    automatic = desktopString("byedpi_dns_auto"),
+    fieldLabel = desktopString("byedpi_dns_field_label"),
+    onPreset = onPreset,
+    onChange = onChange,
+)
+
+@Composable
+private fun syncPendingSave(
+    pending: DesktopByeDpiSettings?,
+    settings: DesktopByeDpiSettings,
+    error: String?,
+    clear: (DesktopByeDpiSettings?) -> Unit,
+) {
+    SideEffect {
+        pending?.let { candidate ->
+            if (error == null && settings == candidate) clear(candidate)
+            else if (error != null) clear(null)
+        }
+    }
 }
 
 @Composable

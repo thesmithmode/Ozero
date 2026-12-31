@@ -31,13 +31,7 @@ fun StrategyTestScreen(
     val isRunning by viewModel.isRunning.collectAsStateWithLifecycle()
     val state = strategyScreenContent(viewModel)
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-
-    LaunchedEffect(viewModel, context) {
-        viewModel.applySuccess.collect {
-            Toast.makeText(context, R.string.strategy_test_applied_toast, Toast.LENGTH_SHORT).show()
-        }
-    }
+    StrategyApplyFeedback(viewModel)
 
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showDomainLists by rememberSaveable { mutableStateOf(false) }
@@ -107,6 +101,16 @@ fun StrategyTestScreen(
         onApply = viewModel::onApply,
         onToggleSave = viewModel::onToggleSave,
     )
+}
+
+@Composable
+private fun StrategyApplyFeedback(viewModel: StrategyTestViewModel) {
+    val context = LocalContext.current
+    LaunchedEffect(viewModel, context) {
+        viewModel.applySuccess.collect {
+            Toast.makeText(context, R.string.strategy_test_applied_toast, Toast.LENGTH_SHORT).show()
+        }
+    }
 }
 
 private data class StrategyScreenContent(

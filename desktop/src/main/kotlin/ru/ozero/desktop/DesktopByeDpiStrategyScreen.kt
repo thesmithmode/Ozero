@@ -96,14 +96,10 @@ internal fun DesktopByeDpiStrategyScreen(
             onDelete = { editor.actionFailed = !saved.delete(it) },
             onPin = { id, pin -> editor.actionFailed = !saved.pin(id, pin) },
             onEdit = { id, name, args, receipt ->
-                val success = saved.edit(id, name, args)
-                editor.edited(success, rows.clearError)
-                receipt(success)
+                editor.edit(saved, id, name, args, rows.clearError, receipt)
             },
             onAddManual = { name, args, receipt ->
-                val success = saved.edit(null, name, args)
-                editor.edited(success, rows.clearError)
-                receipt(if (success) SavedStrategyAddResult.SAVED else SavedStrategyAddResult.FAILED)
+                editor.add(saved, name, args, rows.clearError, receipt)
             },
             actionError = failure.takeIf { editor.actionFailed },
         )
@@ -115,6 +111,18 @@ private class StrategyEditorState {
 
     fun apply(saved: DesktopSavedByeDpiPanel, command: String) {
         saved.entries.singleOrNull { it.args == command }?.let { actionFailed = !saved.apply(it.id) }
+    }
+
+    fun edit(saved: DesktopSavedByeDpiPanel, id: String, name: String, args: String, clearError: () -> Unit, receipt: (Boolean) -> Unit) {
+        val success = saved.edit(id, name, args)
+        edited(success, clearError)
+        receipt(success)
+    }
+
+    fun add(saved: DesktopSavedByeDpiPanel, name: String, args: String, clearError: () -> Unit, receipt: (SavedStrategyAddResult) -> Unit) {
+        val success = saved.edit(null, name, args)
+        edited(success, clearError)
+        receipt(if (success) SavedStrategyAddResult.SAVED else SavedStrategyAddResult.FAILED)
     }
 
     fun edited(success: Boolean, clearError: () -> Unit) {
