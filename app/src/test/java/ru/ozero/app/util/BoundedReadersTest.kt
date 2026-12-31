@@ -44,4 +44,10 @@ class BoundedReadersTest {
 
         assertEquals(text, result)
     }
+
+    @Test
+    fun `readTextBounded rejects malformed UTF-8 rather than replacing bytes`() {
+        val input = "hy2://secret@host.example:443#".toByteArray() + byteArrayOf(0xc3.toByte(), 0x28)
+        assertFailsWith<IOException> { input.inputStream().readTextBounded(input.size) }
+    }
 }

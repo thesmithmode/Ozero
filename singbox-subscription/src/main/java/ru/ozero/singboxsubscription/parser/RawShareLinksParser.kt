@@ -20,18 +20,20 @@ object RawShareLinksParser {
     private const val MAX_PORT = 65_535
 
     fun parse(text: String, onRejectedModern: () -> Unit = {}): List<AbstractBean> {
-        if (EnterpriseVpnParser.matches(text)) return listOfNotNull(EnterpriseVpnParser.parse(text))
-        LocalProxyBean.fromJson(text)?.let { return listOf(it) }
-        return parseStandardProfiles(text, onRejectedModern)
+        val content = text.removePrefix("\uFEFF")
+        if (EnterpriseVpnParser.matches(content)) return listOfNotNull(EnterpriseVpnParser.parse(content))
+        LocalProxyBean.fromJson(content)?.let { return listOf(it) }
+        return parseStandardProfiles(content, onRejectedModern)
     }
 
     fun parseSubscription(text: String, onRejectedModern: () -> Unit = {}): List<AbstractBean> {
-        if (EnterpriseVpnParser.matches(text)) return emptyList()
+        val content = text.removePrefix("\uFEFF")
+        if (EnterpriseVpnParser.matches(content)) return emptyList()
         val isLocalProxyDocument = runCatching {
-            text.length <= 128 * 1024 && JSONObject(text).optString("type") in setOf("tor", "psiphon")
+            content.length <= 128 * 1024 && JSONObject(content).optString("type") in setOf("tor", "psiphon")
         }.getOrDefault(false)
         if (isLocalProxyDocument) return emptyList()
-        return parseStandardProfiles(text, onRejectedModern)
+        return parseStandardProfiles(content, onRejectedModern)
     }
 
     private fun parseStandardProfiles(text: String, onRejectedModern: () -> Unit): List<AbstractBean> {

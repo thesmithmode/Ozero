@@ -28,6 +28,17 @@ class Base64BundleParserTest {
     }
 
     @Test
+    fun `rejects bundles with malformed UTF-8 for both base64 alphabets`() {
+        val bytes = "hy2://secret@hy.example:443#".toByteArray(Charsets.UTF_8) + byteArrayOf(0xff.toByte())
+        listOf(Base64.getEncoder(), Base64.getUrlEncoder()).forEach { encoder ->
+            val encoded = encoder.encodeToString(bytes)
+            assertTrue(Base64BundleParser.parse(encoded).isEmpty())
+            assertTrue(RawShareLinksParser.parse(encoded).isEmpty())
+            assertTrue(RawShareLinksParser.parseSubscription(encoded).isEmpty())
+        }
+    }
+
+    @Test
     fun `should parse single vless link from base64 bundle`() {
         val encoded = encodeBase64(vless1)
         val result = Base64BundleParser.parse(encoded)

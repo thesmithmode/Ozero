@@ -12,6 +12,16 @@ class RawShareLinksParserTest {
             "?type=tcp&security=none#Test+Server"
 
     @Test
+    fun `subscription strips one leading BOM including inside base64`() {
+        val input = "\uFEFFhy2://secret@hy.example:443#A\nhy2://secret@hy.example:443#B\uFEFF"
+        val encoded = java.util.Base64.getEncoder().encodeToString(input.toByteArray(Charsets.UTF_8))
+        assertEquals(listOf("A", "B\uFEFF"), RawShareLinksParser.parse(input).map { it.name })
+        assertEquals(listOf("A", "B\uFEFF"), RawShareLinksParser.parseSubscription(input).map { it.name })
+        assertEquals(listOf("A", "B\uFEFF"), Base64BundleParser.parse(encoded).map { it.name })
+        assertEquals(listOf("B\uFEFF"), RawShareLinksParser.parseSubscription("\uFEFF$input").map { it.name })
+    }
+
+    @Test
     fun `should return empty list for empty input`() {
         val result = RawShareLinksParser.parse("")
         assertTrue(result.isEmpty())

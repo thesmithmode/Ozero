@@ -2,6 +2,7 @@ package ru.ozero.app.util
 
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.nio.ByteBuffer
 
 internal fun InputStream.readBytesBounded(maxBytes: Int): ByteArray {
     require(maxBytes > 0) { "maxBytes must be positive" }
@@ -19,6 +20,6 @@ internal fun InputStream.readBytesBounded(maxBytes: Int): ByteArray {
 }
 
 internal fun InputStream.readTextBounded(maxBytes: Int): String =
-    readBytesBounded(maxBytes).toString(Charsets.UTF_8)
+    Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(readBytesBounded(maxBytes))).toString()
 
 private const val DEFAULT_BUFFER_SIZE = 8 * 1024

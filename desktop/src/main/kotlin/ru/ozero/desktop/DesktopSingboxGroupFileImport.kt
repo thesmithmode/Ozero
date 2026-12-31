@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import java.io.File
+import java.nio.ByteBuffer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +16,7 @@ import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.prepareDesktopManualSingboxGroup
 
 private data class GroupFile(val text: String, val group: DesktopSubscriptionGroup)
+private class GroupFileReadException(cause: Exception) : Exception(cause)
 
 internal fun readDesktopSingboxGroupFile(file: File): ByteArray = file.inputStream().use {
     it.readNBytes(DesktopSingboxShareLinkImporter.MAX_MANUAL_INPUT_BYTES + 1)
@@ -41,14 +43,26 @@ internal fun DesktopAppState.startDesktopSingboxGroupFileImport(file: File, read
     var text = ""
     singboxManualFileImport = null
     startDesktopGroupImport(name, manual = false, load = { groups ->
-        val bytes = read(file)
+        val bytes = try {
+            read(file)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            throw GroupFileReadException(failure)
+        }
         val limit = DesktopSingboxShareLinkImporter.MAX_MANUAL_INPUT_BYTES
         if (bytes.size > limit) throw DesktopSingboxShareImportException("too_large", "")
-        text = bytes.toString(Charsets.UTF_8)
+        text = try {
+            Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
+        } catch (failure: java.nio.charset.CharacterCodingException) {
+            throw GroupFileReadException(failure)
+        }
         GroupFile(text, prepareDesktopManualSingboxGroup(groups, name, text))
     }, failed = { failure ->
         if ((failure as? DesktopSingboxShareImportException)?.errorCode == "too_large") {
             subscriptionErrorMessage.setResource("singbox_file_import_too_large")
+        } else if (failure is GroupFileReadException) {
+            subscriptionErrorMessage.setResource("singbox_file_import_failed")
         } else if (singboxManualDialogOpen || singboxManualDialogGeneration != dialogGeneration) {
             subscriptionErrorMessage.setResource(manualSingboxImportErrorKey(failure))
         } else {

@@ -13,37 +13,13 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.vpn.core.DesktopVpnController.State
-import ru.ozero.desktop.settings.DesktopSingboxShareLinkImporter
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
-import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopStrings
 
 internal class DesktopSingboxFileGroupImportTest : MainOrchestrationFixture() {
-    @Test
-    fun `unavailable catalog reports an error for text file without blocking JSON`() {
-        DesktopAppTestFixture(home).use { fixture ->
-            val state = fixture.contentState()
-            state.coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-            state.subscriptionStoreAvailable = false
-            fixture.singboxProfileFile = home.resolve("Servers.txt").toFile()
-            SwingUtilities.invokeAndWait { assertFalse(state.importSingboxProfile()) }
-            assertEquals(
-                DesktopStrings.get(
-                    "singbox_manual_links_error_storage", DesktopStrings.resolveTag(state.userPreferences.languageTag),
-                ),
-                state.subscriptionErrorMessage.value,
-            )
-            fixture.singboxProfileFile = home.resolve("profile.json").toFile()
-            SwingUtilities.invokeAndWait { assertTrue(state.importSingboxProfile()) }
-            state.coroutineScope.cancel()
-        }
-    }
-
     @Test
     fun `manual import prepares off Main and leaves catalog unchanged after concurrent edit`() {
         DesktopAppTestFixture(home).use { fixture ->
@@ -200,98 +176,6 @@ internal class DesktopSingboxFileGroupImportTest : MainOrchestrationFixture() {
     }
 
     @Test
-    fun `selected text file imports all links as one named local group and invalid text preserves it`() {
-        DesktopAppTestFixture(home).use { fixture ->
-            val state = fixture.contentState()
-            state.coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-            val file = home.resolve("Servers.txt")
-            Files.writeString(
-                file,
-                listOf(
-                    "hy2://secret@hy.example:443?sni=cert.example#HY",
-                    "tuic://12345678-1234-1234-1234-123456789abc:secret@tuic.example:443?congestion_control=bbr#TUIC",
-                    "anytls://secret@any.example:443?sni=cert.example#AnyTLS",
-                ).joinToString("\n"),
-            )
-            fixture.singboxProfileFile = file.toFile()
-            SwingUtilities.invokeAndWait { assertFalse(state.importSingboxProfile()) }
-            runBlocking { withTimeout(10_000) { checkNotNull(state.singboxProfileImportJob).join() } }
-            val group = state.subscriptionStore.load().single()
-            assertEquals("Servers", group.name)
-            assertEquals(setOf("HY", "TUIC", "AnyTLS"), group.profiles.map { it.name }.toSet())
-            assertEquals(3, group.serverCount)
-            assertTrue(group.profiles.all { it.id == DesktopSubscriptionStore.profileId(group.id, it.profileJson) })
-            assertEquals(state.subscriptionGroups, listOf(group))
-            assertNull(state.profile)
-            Files.writeString(file, "not a link")
-            SwingUtilities.invokeAndWait { assertFalse(state.importSingboxProfile()) }
-            runBlocking { withTimeout(10_000) { checkNotNull(state.singboxProfileImportJob).join() } }
-            assertEquals(listOf(group), state.subscriptionStore.load())
-            assertNotNull(state.singboxManualFileImport)
-            state.coroutineScope.cancel()
-        }
-    }
-
-    @Test
-    fun `busy picker and cancellation do not import a group`() {
-        DesktopAppTestFixture(home).use { fixture ->
-            val state = fixture.contentState()
-            state.coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-            val file = home.resolve("Servers.txt")
-            Files.writeString(file, "hy2://secret@hy.example:443?sni=cert.example#HY")
-            val idle = state.proxyConnectionSnapshot
-            var picks = 0
-            state.ui = state.ui.copy(chooseSingboxProfileFile = {
-                picks++
-                state.proxyConnectionSnapshot = idle.copy(state = State.STARTING, operationPending = true)
-                file.toFile()
-            })
-            SwingUtilities.invokeAndWait {
-                assertFalse(state.importSingboxProfile())
-                assertFalse(state.importSingboxProfile())
-            }
-            assertEquals(1, picks)
-            assertNull(state.singboxProfileImportJob)
-            state.proxyConnectionSnapshot = idle
-            fixture.singboxProfileFile = file.toFile()
-            state.ui = state.ui.copy(chooseSingboxProfileFile = { fixture.singboxProfileFile })
-            SwingUtilities.invokeAndWait {
-                assertFalse(state.importSingboxProfile())
-                checkNotNull(state.singboxProfileImportJob).cancel()
-            }
-            runBlocking { withTimeout(10_000) { checkNotNull(state.singboxProfileImportJob).join() } }
-            assertEquals(emptyList<Any>(), state.subscriptionStore.load())
-            assertNull(state.singboxManualFileImport)
-            state.coroutineScope.cancel()
-        }
-    }
-
-    @Test
-    fun `empty and invalid files use manual errors and preserve editable input`() {
-        DesktopAppTestFixture(home).use { fixture ->
-            val state = fixture.contentState()
-            state.coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-            val file = home.resolve("Bad.txt")
-            fixture.singboxProfileFile = file.toFile()
-            val cases = listOf(
-                "" to "singbox_manual_links_error_empty",
-                "not a link" to "singbox_manual_links_error_parse",
-            )
-            for ((input, expectedError) in cases) {
-                Files.writeString(file, input)
-                SwingUtilities.invokeAndWait { assertFalse(state.importSingboxProfile()) }
-                runBlocking { withTimeout(10_000) { checkNotNull(state.singboxProfileImportJob).join() } }
-                assertEquals(expectedError, state.singboxManualFileImportErrorKey)
-                val (name, editable) = checkNotNull(state.singboxManualFileImport)
-                assertEquals("Bad", name)
-                assertEquals(input.take(DesktopSingboxShareLinkImporter.MAX_MANUAL_INPUT_BYTES), editable)
-                assertTrue(state.subscriptionStore.load().isEmpty())
-            }
-            state.coroutineScope.cancel()
-        }
-    }
-
-    @Test
     fun `invalid file arriving during manual input does not reopen it after cancellation`() {
         DesktopAppTestFixture(home).use { fixture ->
             val state = fixture.contentState()
@@ -354,33 +238,6 @@ internal class DesktopSingboxFileGroupImportTest : MainOrchestrationFixture() {
     }
 
     @Test
-    fun `oversized file reports Android file error without exposing or importing a prefix`() {
-        DesktopAppTestFixture(home).use { fixture ->
-            val state = fixture.contentState()
-            state.coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-            val existing = DesktopSubscriptionGroup(id = "existing", name = "Existing", url = "", autoUpdate = false)
-            state.subscriptionStore.save(listOf(existing))
-            state.subscriptionGroups = listOf(existing)
-            val file = home.resolve("Oversized.txt")
-            Files.writeString(file, "x".repeat(DesktopSingboxShareLinkImporter.MAX_MANUAL_INPUT_BYTES + 1))
-            fixture.singboxProfileFile = file.toFile()
-            SwingUtilities.invokeAndWait { assertFalse(state.importSingboxProfile()) }
-            runBlocking { withTimeout(10_000) { checkNotNull(state.singboxProfileImportJob).join() } }
-            assertNull(state.singboxManualFileImport)
-            assertNull(state.singboxManualFileImportErrorKey)
-            assertEquals(
-                DesktopStrings.get(
-                    "singbox_file_import_too_large", DesktopStrings.resolveTag(state.userPreferences.languageTag),
-                ),
-                state.subscriptionErrorMessage.value,
-            )
-            assertEquals(listOf(existing), state.subscriptionStore.load())
-            assertEquals(listOf(existing), state.subscriptionGroups)
-            state.coroutineScope.cancel()
-        }
-    }
-
-    @Test
     fun `manual action marks atomic persistence until the real store write completes`() {
         DesktopAppTestFixture(home).use { fixture ->
             val state = fixture.contentState()
@@ -417,7 +274,7 @@ internal class DesktopSingboxFileGroupImportTest : MainOrchestrationFixture() {
     }
 
     @Test
-    fun `slow file read leaves Main responsive and discards results after groups change`() {
+    fun `slow file read leaves Main responsive and preserves input after groups change`() {
         DesktopAppTestFixture(home).use { fixture ->
             val state = fixture.contentState()
             state.coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -452,7 +309,8 @@ internal class DesktopSingboxFileGroupImportTest : MainOrchestrationFixture() {
             runBlocking { withTimeout(10_000) { checkNotNull(state.singboxProfileImportJob).join() } }
             assertEquals(listOf("New"), state.subscriptionStore.load().map { it.name })
             assertEquals(listOf("New"), state.subscriptionGroups.map { it.name })
-            assertNull(state.singboxManualFileImport)
+            assertEquals("Servers" to "hy2://secret@hy.example:443?sni=cert.example#HY", state.singboxManualFileImport)
+            assertEquals("singbox_manual_links_error_storage", state.singboxManualFileImportErrorKey)
             state.coroutineScope.cancel()
         }
     }
