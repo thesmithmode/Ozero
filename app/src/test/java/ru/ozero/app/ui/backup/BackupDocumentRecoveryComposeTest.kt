@@ -53,6 +53,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.R
 import ru.ozero.app.ui.saveComparisonScreenshot
+import ru.ozero.app.ui.settings.WithSettingsLocale
+import ru.ozero.app.ui.settings.activateNextWithEnter
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.corebackup.AppBackupManager
 import ru.ozero.corebackup.AppBackupSerializer
@@ -282,6 +284,39 @@ class BackupDocumentRecoveryComposeTest {
         coVerify(exactly = 0) { manager.import(any(), any()) }
         text(R.string.backup_export_button).assertIsEnabled().performClick()
         checkBox(split).assertIsOn()
+        cancel().performClick()
+    }
+
+    @Test
+    fun switchingToArabicKeepsExportExclusionsAndKeyboardCancelDiscardsTheDraft() {
+        val locale = mutableStateOf("en")
+        model = rule.runOnUiThread { BackupViewModel(manager, Dispatchers.Main.immediate) }
+        rule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
+                WithSettingsLocale(locale.value) {
+                    OzeroTheme { BackupScreen(onBack = {}, viewModel = model) }
+                }
+            }
+        }
+        rule.onNodeWithText("Export settings").performClick()
+        toggle(BackupCategory.WARP)
+        toggle(BackupCategory.SINGBOX)
+        rule.runOnIdle { locale.value = "ar" }
+        rule.onNodeWithText("ما الذي تريد نسخه احتياطيًا؟").assertIsDisplayed()
+        rule.onNodeWithText("What to back up?").assertDoesNotExist()
+        checkBox(BackupCategory.WARP).assertIsOff()
+        checkBox(BackupCategory.SINGBOX).assertIsOff()
+        checkBox(general).assertIsOn()
+        confirm().assertIsEnabled()
+        checkBox(BackupCategory.ALL.last()).performScrollTo().activateNextWithEnter(cancel())
+        confirm().assertDoesNotExist()
+        assertNull(request)
+        coVerify(exactly = 0) { manager.export(any()) }
+
+        rule.runOnIdle { locale.value = "en" }
+        rule.onNodeWithText("Export settings").performClick()
+        rule.onNodeWithText("What to back up?").assertIsDisplayed()
+        BackupCategory.ALL.forEach { checkBox(it).assertIsOn() }
         cancel().performClick()
     }
 

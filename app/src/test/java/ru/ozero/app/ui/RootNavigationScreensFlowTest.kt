@@ -82,6 +82,26 @@ import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.TrafficMode
 import ru.ozero.enginewarp.WarpSettingsUiState
 
+internal fun idleNavigationMain(): MainViewModel {
+    val main = mockk<MainViewModel>(relaxed = true)
+    every { main.state } returns MutableStateFlow(TunnelState.Idle)
+    every { main.switching } returns MutableStateFlow<SwitchingTransition?>(null)
+    every { main.isReconnecting } returns MutableStateFlow(false)
+    every { main.manualEngine } returns MutableStateFlow(EngineId.FPTN)
+    every { main.urnetworkPeerCount } returns MutableStateFlow(0)
+    every { main.urnetworkPeerSearchSeconds } returns MutableStateFlow(0)
+    every { main.stats } returns MutableStateFlow<TunnelStats?>(null)
+    every { main.stagnant } returns MutableStateFlow(false)
+    every { main.healthStatus } returns MutableStateFlow(HealthMonitor.Status.UNKNOWN)
+    every { main.trafficMode } returns MutableStateFlow(TrafficMode.TUN)
+    every { main.engineAutoPriority } returns MutableStateFlow(listOf(EngineId.FPTN))
+    every { main.speedHistory } returns MutableStateFlow(emptyList<SpeedSample>())
+    every { main.ipInfo } returns MutableStateFlow(IpInfoState.Idle)
+    every { main.killswitchActive } returns MutableStateFlow(false)
+    every { main.powerDiscState } returns MutableStateFlow(PowerDiscState.Off)
+    return main
+}
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w480dp-h1100dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -95,26 +115,6 @@ class RootNavigationScreensFlowTest {
         val expert = SettingsModel.DEFAULT.copy(appMode = AppMode.EXPERT)
         every { settings.uiState } returns MutableStateFlow(SettingsUiState.Content(expert))
         fixture.register(settings)
-    }
-
-    private fun idleMain(): MainViewModel {
-        val main = mockk<MainViewModel>(relaxed = true)
-        every { main.state } returns MutableStateFlow(TunnelState.Idle)
-        every { main.switching } returns MutableStateFlow<SwitchingTransition?>(null)
-        every { main.isReconnecting } returns MutableStateFlow(false)
-        every { main.manualEngine } returns MutableStateFlow(EngineId.FPTN)
-        every { main.urnetworkPeerCount } returns MutableStateFlow(0)
-        every { main.urnetworkPeerSearchSeconds } returns MutableStateFlow(0)
-        every { main.stats } returns MutableStateFlow<TunnelStats?>(null)
-        every { main.stagnant } returns MutableStateFlow(false)
-        every { main.healthStatus } returns MutableStateFlow(HealthMonitor.Status.UNKNOWN)
-        every { main.trafficMode } returns MutableStateFlow(TrafficMode.TUN)
-        every { main.engineAutoPriority } returns MutableStateFlow(listOf(EngineId.FPTN))
-        every { main.speedHistory } returns MutableStateFlow(emptyList<SpeedSample>())
-        every { main.ipInfo } returns MutableStateFlow(IpInfoState.Idle)
-        every { main.killswitchActive } returns MutableStateFlow(false)
-        every { main.powerDiscState } returns MutableStateFlow(PowerDiscState.Off)
-        return main
     }
 
     private fun back() {
@@ -154,7 +154,7 @@ class RootNavigationScreensFlowTest {
         every { singbox.state } returns MutableStateFlow(SingboxSettingsUiState())
         fixture.register(singbox)
         fixture.register(singboxChainTestViewModel())
-        val main = idleMain()
+        val main = idleNavigationMain()
         rule.setContent {
             CompositionLocalProvider(LocalViewModelStoreOwner provides fixture.owner) {
                 OzeroTheme { RootNavigation(main) { error("Unexpected connect") } }
@@ -191,7 +191,7 @@ class RootNavigationScreensFlowTest {
 
     @Test
     fun mainWithOnlyRequiredActionsUsesTheLatestConnectHandler() {
-        val main = idleMain()
+        val main = idleNavigationMain()
         val calls = mutableListOf<Int>()
         val generation = mutableStateOf(1)
         rule.setContent {
@@ -256,7 +256,7 @@ class RootNavigationScreensFlowTest {
     @Test
     fun backupReturnsThroughSettingsAfterPickerCancelAndRetainsAnUnreadableDocumentReceipt() {
         registerExpertSettings()
-        val main = idleMain()
+        val main = idleNavigationMain()
         val manager = mockk<AppBackupManager>(relaxed = true)
         val model = rule.runOnUiThread { BackupViewModel(manager, Dispatchers.Main.immediate) }
         fixture.register(model)

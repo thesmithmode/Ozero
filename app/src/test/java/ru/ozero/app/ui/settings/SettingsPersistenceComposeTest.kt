@@ -5,12 +5,13 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
-import androidx.activity.ComponentActivity
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -26,7 +27,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.StateRestorationTester
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -38,6 +38,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.preferencesOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import io.mockk.every
 import io.mockk.mockkObject
 import io.mockk.mockkStatic
@@ -63,6 +64,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.R
 import ru.ozero.app.settings.SettingsRepositoryImpl
+import ru.ozero.app.ui.RootNavigation
+import ru.ozero.app.ui.RootNavigationScreensFixture
+import ru.ozero.app.ui.components.BOTTOM_DOCK_TAB_TEST_TAG_PREFIX
+import ru.ozero.app.ui.idleNavigationMain
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.settings.AutoStartGateway
@@ -74,7 +79,8 @@ import ru.ozero.enginescore.settings.TrafficMode
 @Config(sdk = [34], application = Application::class, qualifiers = "w540dp-h1200dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SettingsPersistenceComposeTest {
-    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    private val navigation = RootNavigationScreensFixture()
+    @get:Rule val rule = navigation.rule
 
     private var gate: CompletableDeferred<Unit>? = null
     private var writeFailure: IOException? = null
@@ -503,6 +509,63 @@ class SettingsPersistenceComposeTest {
         )
         rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
         assertEquals(1, exits)
+    }
+
+    @Test
+    @Config(sdk = [28], qualifiers = "en-w540dp-h1200dp-mdpi")
+    fun committedLanguagesUpdateOpenScreenAndSurviveReturningThroughSettings() {
+        val configuration = mutableStateOf("en")
+        model = rule.runOnUiThread { SettingsViewModel(repository) }
+        navigation.register(model)
+        val main = idleNavigationMain()
+        val original = AppCompatDelegate.getApplicationLocales()
+        try {
+            rule.setContent {
+                WithSettingsLocale(configuration.value) {
+                    CompositionLocalProvider(LocalViewModelStoreOwner provides navigation.owner) {
+                        OzeroTheme { RootNavigation(main) { error("Unexpected connect") } }
+                    }
+                }
+            }
+            tag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "settings").performClick()
+            row(SettingsTestTags.LANGUAGE_ROW).performClick()
+            for ((index, locale) in settingsLocales.withIndex()) {
+                val choice = tag(LanguageScreenTestTags.rowTag(locale.tag)).performScrollTo().assertIsDisplayed()
+                choice.assertIsNotSelected()
+                if (locale.tag == "ar") {
+                    tag(LanguageScreenTestTags.rowTag("es")).activateNextWithEnter(choice)
+                } else {
+                    choice.performClick()
+                }
+                choice.assertIsSelected()
+                assertEquals(index + 1, writes.size)
+                assertEquals(locale.tag, store.data.value[SettingsKeys.UI_LOCALE_TAG])
+                val applied = AppCompatDelegate.getApplicationLocales().toLanguageTags()
+                assertEquals(locale.tag.orEmpty(), applied)
+                // ComponentActivity has no AppCompat delegate. Deliver its actual locale to this composition.
+                rule.runOnIdle { configuration.value = applied.ifEmpty { "en" } }
+                assertLocalizedNavigation(locale)
+                choice.assertIsSelected()
+            }
+            rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
+            tag(SettingsTestTags.BACK).performClick()
+            tag("power_disc").assertIsDisplayed()
+        } finally {
+            rule.runOnUiThread { AppCompatDelegate.setApplicationLocales(original) }
+        }
+    }
+
+    private fun assertLocalizedNavigation(locale: SettingsLocale) {
+        rule.onNodeWithText(locale.language).assertIsDisplayed()
+        val back = tag(LanguageScreenTestTags.BACK).assertContentDescriptionEquals(locale.back)
+        val center = tag(LanguageScreenTestTags.SCREEN).fetchSemanticsNode().boundsInRoot.center.x
+        assertEquals(locale.tag == "ar", back.fetchSemanticsNode().boundsInRoot.center.x > center)
+        back.performClick()
+        rule.onNodeWithText(locale.settings).assertIsDisplayed()
+        row(SettingsTestTags.LANGUAGE_ROW)
+            .assertTextContains(locale.language)
+            .assertTextContains(locale.selection)
+            .performClick()
     }
 
     @Test

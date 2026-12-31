@@ -3,15 +3,18 @@ package ru.ozero.app.ui.settings.engines
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
@@ -22,6 +25,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import io.mockk.every
 import io.mockk.mockk
@@ -34,6 +39,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.R
+import ru.ozero.app.ui.settings.WithSettingsLocale
+import ru.ozero.app.ui.settings.activateNextWithEnter
 import ru.ozero.app.ui.settings.engines.singbox.SingboxAdvancedSettingsScreen
 import ru.ozero.app.ui.settings.engines.singbox.SingboxEngineSettingsViewModel
 import ru.ozero.app.ui.settings.engines.singbox.SingboxSettingsUiState
@@ -293,8 +300,6 @@ class EngineOptionInteractionsComposeTest {
     @Test
     @Config(qualifiers = "w600dp-h1900dp-mdpi")
     fun urnetworkLocationRowsDistinguishCountryRegionCityAndBestMatchDuringSearch() {
-        val model = mockk<UrnetworkEngineSettingsViewModel>(relaxed = true)
-        val locations = mockk<UrnetworkLocationsViewModel>(relaxed = true)
         val country = UrnetworkLocationItem(FakeLocationToken("DE"), "Country", "", "DE", "🇩🇪", 37)
         val region = country.copy(location = FakeLocationToken("DE", "West"), name = "Region", providerCount = 0)
         val city = region.copy(location = FakeLocationToken("DE", "West", "City"), name = "City", isStable = false)
@@ -313,18 +318,7 @@ class EngineOptionInteractionsComposeTest {
             providePaused = false,
         )
         val state = MutableStateFlow<UrnetworkSettingsUiState>(ready)
-        val query = MutableStateFlow("")
-        every { locations.uiState } returns state
-        every { locations.searchQuery } returns query
-        every { locations.setSearchQuery(any()) } answers { query.value = firstArg() }
-        every { model.insufficientBalance } returns MutableStateFlow(false)
-        every { model.fixedIpSize } returns MutableStateFlow(false)
-        every { model.allowDirect } returns MutableStateFlow(true)
-        every { model.windowType } returns MutableStateFlow(UrnetworkWindowType.AUTO)
-        every { model.provideNetworkMode } returns MutableStateFlow(UrnetworkProvideNetworkMode.WIFI)
-        every { model.balanceState } returns MutableStateFlow(UrnetworkBalanceState.INITIAL)
-        every { model.sharedTrafficBytes } returns MutableStateFlow(0L)
-        rule.setContent { OzeroTheme { UrnetworkEngineSettingsScreen({}, {}, model, locations) } }
+        val locations = showLocations(state)
         val best = text(R.string.urnetwork_location_best_available)
         best.assertIsSelected()
         rule.onNodeWithText("37").assertExists()
@@ -350,5 +344,88 @@ class EngineOptionInteractionsComposeTest {
         rule.runOnIdle { state.value = ready.copy(selectedLocation = null) }
         best.assertIsSelected()
         rule.onNodeWithText(match.name).assertIsNotSelected()
+    }
+
+    @Test
+    @Config(qualifiers = "w600dp-h1900dp-mdpi")
+    fun urnetworkSearchKeepsSelectionAcrossRtlAndEnterUsesTheRefreshedResult() {
+        val west = UrnetworkLocationItem(FakeLocationToken("DE", "West", "Port"), "Port", "", "DE", "", 4)
+        val east = west.copy(location = FakeLocationToken("DE", "East", "Port"))
+        val other = west.copy(location = FakeLocationToken("PT", "West", "Port"), name = "Port PT", countryCode = "PT")
+        val ready = UrnetworkSettingsUiState.Ready(
+            countries = emptyList(), regions = emptyList(), cities = listOf(east),
+            bestMatches = emptyList(), selectedLocation = west.location, providePaused = false,
+        )
+        val state = MutableStateFlow<UrnetworkSettingsUiState>(ready)
+        val locale = mutableStateOf("en")
+        val locations = showLocations(state, onClear = {
+            val current = state.value as UrnetworkSettingsUiState.Ready
+            state.value = ready.copy(selectedLocation = current.selectedLocation)
+        }) { locale.value }
+        val search = rule.onNode(hasSetTextAction())
+        rule.onNodeWithText("Exit region").assertExists()
+        search.performTextInput("Por")
+        val results = ready.copy(cities = emptyList(), bestMatches = listOf(west, other))
+        rule.runOnIdle { state.value = results }
+        rule.onNodeWithText("Port PT").assertIsNotSelected()
+        val location = rule.onNodeWithText("Port")
+        location.assertIsSelected()
+
+        rule.runOnIdle { locale.value = "ar" }
+        tag("urnetwork_back").assertContentDescriptionEquals("رجوع")
+        rule.onNodeWithText("منطقة الخروج").assertExists()
+        search.assertTextContains("Por")
+        location.assertIsSelected()
+        rule.onNodeWithText("أفضل خيار متاح").assertDoesNotExist()
+        rule.runOnIdle { state.value = results.copy(bestMatches = listOf(other, east)) }
+        location.assertIsNotSelected()
+        rule.onNodeWithText("Port PT").activateNextWithEnter(location)
+        verify(exactly = 1) { locations.selectLocation(east.location) }
+        verify(exactly = 0) { locations.selectLocation(west.location) }
+        rule.runOnIdle { state.value = results.copy(bestMatches = listOf(other, east), selectedLocation = east.location) }
+        location.assertIsSelected()
+        search.performTextClearance()
+        rule.onNodeWithText("Port PT").assertDoesNotExist()
+        location.assertIsSelected()
+        rule.onNodeWithText("أفضل خيار متاح").assertIsNotSelected()
+        rule.runOnIdle { locale.value = "en" }
+        tag("urnetwork_back").assertContentDescriptionEquals("Back")
+        rule.onNodeWithText("Best available").assertIsNotSelected()
+        location.assertIsSelected()
+        verify(exactly = 1) { locations.setSearchQuery("Por") }
+        verify(exactly = 1) { locations.setSearchQuery("") }
+    }
+
+    private fun showLocations(
+        state: MutableStateFlow<UrnetworkSettingsUiState>,
+        onClear: () -> Unit = {},
+        locale: (() -> String)? = null,
+    ): UrnetworkLocationsViewModel {
+        val model = mockk<UrnetworkEngineSettingsViewModel>(relaxed = true)
+        val locations = mockk<UrnetworkLocationsViewModel>(relaxed = true)
+        val query = MutableStateFlow("")
+        every { locations.uiState } returns state
+        every { locations.searchQuery } returns query
+        every { locations.setSearchQuery(any()) } answers {
+            query.value = firstArg()
+            if (query.value.isEmpty()) onClear()
+        }
+        every { model.insufficientBalance } returns MutableStateFlow(false)
+        every { model.fixedIpSize } returns MutableStateFlow(false)
+        every { model.allowDirect } returns MutableStateFlow(true)
+        every { model.windowType } returns MutableStateFlow(UrnetworkWindowType.AUTO)
+        every { model.provideNetworkMode } returns MutableStateFlow(UrnetworkProvideNetworkMode.WIFI)
+        every { model.balanceState } returns MutableStateFlow(UrnetworkBalanceState.INITIAL)
+        every { model.sharedTrafficBytes } returns MutableStateFlow(0L)
+        rule.setContent {
+            OzeroTheme {
+                if (locale == null) {
+                    UrnetworkEngineSettingsScreen({}, {}, model, locations)
+                } else {
+                    WithSettingsLocale(locale()) { UrnetworkEngineSettingsScreen({}, {}, model, locations) }
+                }
+            }
+        }
+        return locations
     }
 }
