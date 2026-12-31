@@ -3,6 +3,8 @@ package ru.ozero.desktop.engines.urnetwork
 import com.sun.jna.Memory
 import com.sun.jna.Pointer
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -15,9 +17,11 @@ import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
+import ru.ozero.desktop.settings.DesktopLogStore
 
 class UrnetworkDesktopSdkSessionTest {
     @Test
@@ -475,6 +479,42 @@ class UrnetworkDesktopSdkSessionTest {
     }
 
     @Test
+    fun `packet bridge failure exposes only its category`(@TempDir directory: Path) {
+        val calls = mutableListOf<String>()
+        val bridge = UrnetworkPacketTunnelBridge(TestTunnel(), TestPacketPort())
+        val pump = bridge.start()
+        val bridgeFailure = IOException("person@example.com private-marker")
+        val disableFailure = IllegalStateException("person@example.com suppressed-private-marker")
+        assertTrue(pump.complete(bridgeFailure))
+        val failDisable = AtomicBoolean(true)
+        val api = nativeApi(calls) { name, _ ->
+            if (name == "urnet_ozero_set_providing" && failDisable.compareAndSet(true, false)) {
+                throw disableFailure
+            }
+            null
+        }
+        val session = newSession(api, bootstrap(), bridge, calls, pump)
+        session.use {
+            val failure = it.exitSignal().get(3, TimeUnit.SECONDS)
+            assertEquals("URnetwork packet path failed", failure.message)
+            assertNull(failure.cause)
+            assertSame(bridgeFailure, (failure as UrnetworkSessionFailure).original)
+            assertEquals("URnetwork provide mode failed", failure.suppressed.single().message)
+            assertNull(failure.suppressed.single().cause)
+            assertSame(disableFailure, (failure.suppressed.single() as UrnetworkSessionFailure).original)
+            assertFalse(failure.toString().contains("private-marker"))
+            assertFalse(failure.suppressed.single().toString().contains("private-marker"))
+            val file = directory.resolve("desktop.log")
+            DesktopLogStore(file).appendFailure("URnetwork", "URnetwork connection failed", failure)
+            val journal = Files.readString(file)
+            assertTrue(journal.contains("URnetwork packet path failed"))
+            assertFalse(journal.contains("person@example.com"))
+            assertFalse(journal.contains("private-marker"))
+            assertTrue(journal.contains("URnetwork provide mode failed"))
+        }
+    }
+
+    @Test
     fun `monitor distinguishes disconnected device packet failure and failed status query`() {
         for (mode in listOf("device", "pump", "status")) {
             val calls = mutableListOf<String>()
@@ -486,12 +526,15 @@ class UrnetworkDesktopSdkSessionTest {
             }
             val bridge = UrnetworkPacketTunnelBridge(TestTunnel(), TestPacketPort())
             val pump = bridge.start()
-            if (mode == "pump") pump.complete(fault)
+            if (mode == "pump") assertTrue(pump.complete(fault))
             val session = newSession(api, bootstrap(), bridge, calls, pump)
             session.use {
                 val failure = it.exitSignal().get(3, TimeUnit.SECONDS)
                 when (mode) {
-                    "pump" -> assertSame(fault, failure)
+                    "pump" -> {
+                        assertEquals("URnetwork packet path failed", failure.message)
+                        assertSame(fault, (failure as UrnetworkSessionFailure).original)
+                    }
                     "device" -> assertEquals("URnetwork connection ended unexpectedly", failure.message)
                     "status" -> {
                         assertEquals("URnetwork session monitor failed", failure.message)

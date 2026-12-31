@@ -38,7 +38,11 @@ class DesktopConnectionTransitionsTest {
                     "FPTN",
                     "STOPPED -> STARTING; operation pending",
                 ),
-                DesktopConnectionLogEvent(DesktopLogStore.Level.ERROR, "URnetwork", "STOPPED -> FAILED; quota"),
+                DesktopConnectionLogEvent(
+                    DesktopLogStore.Level.ERROR,
+                    "URnetwork",
+                    "STOPPED -> FAILED; URnetwork connection failed",
+                ),
                 DesktopConnectionLogEvent(DesktopLogStore.Level.INFO, "warp", "VERIFIED"),
                 DesktopConnectionLogEvent(DesktopLogStore.Level.ERROR, "ByeDPI", "FAILED"),
             ),

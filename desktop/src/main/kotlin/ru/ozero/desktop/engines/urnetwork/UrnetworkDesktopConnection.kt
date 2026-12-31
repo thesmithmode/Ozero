@@ -1,10 +1,28 @@
 package ru.ozero.desktop.engines.urnetwork
 
+import java.io.IOException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.atomic.AtomicReference
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
+
+internal fun safeUrnetworkJournalFailure(failure: Throwable): Throwable {
+    val message = when (failure.message) {
+        "URnetwork packet path failed" -> "URnetwork packet path failed"
+        "URnetwork provide mode failed" -> "URnetwork provide mode failed"
+        "URnetwork session monitor failed" -> "URnetwork session monitor failed"
+        "URnetwork connection ended unexpectedly" -> "URnetwork connection ended unexpectedly"
+        "URnetwork egress target cleanup is incomplete" -> "URnetwork egress target cleanup is incomplete"
+        "URnetwork session cleanup failed" -> "URnetwork session cleanup failed"
+        else -> safeUrnetworkAuthMessage(failure.message) ?: "URnetwork connection failed"
+    }
+    return IOException(message).also { safe ->
+        if (failure.suppressed.any { it.message == "URnetwork provide mode failed" }) {
+            safe.addSuppressed(IOException("URnetwork provide mode failed"))
+        }
+    }
+}
 
 internal class UrnetworkDesktopConnection(
     private val hostAdapter: UrnetworkDesktopHostAdapter,
@@ -205,10 +223,12 @@ internal class UrnetworkDesktopConnection(
         val egress = egressTarget
         val active = session
         val targetState = snapshotState(egress)
-        val exitFailure = if (egress == null && active != null && targetState == State.CONNECTED) {
-            sessionExitFailure(active).takeIf { session === active && state.get() == State.CONNECTED }
-        } else {
-            null
+        val exitFailure = when {
+            egress != null && targetState == State.FAILED ->
+                exitFailure(egress.exitSignal()).takeIf { egressTarget === egress }
+            egress == null && active != null && targetState == State.CONNECTED ->
+                exitFailure(active.exitSignal()).takeIf { session === active && state.get() == State.CONNECTED }
+            else -> null
         }
         val visibleState = when {
             exitFailure != null -> State.FAILED
@@ -217,8 +237,8 @@ internal class UrnetworkDesktopConnection(
         }
         return Snapshot(
             state = visibleState,
-            failure = if (exitFailure != null) "URnetwork connection ended unexpectedly" else failureMessage,
-            diagnosticFailure = exitFailure ?: diagnosticFailure,
+            failure = failureMessage ?: if (exitFailure != null) "URnetwork connection ended unexpectedly" else null,
+            diagnosticFailure = diagnosticFailure ?: exitFailure,
             cleanupPending = session != null || egress != null || startupCleanupPending(),
         )
     }
@@ -232,8 +252,8 @@ internal class UrnetworkDesktopConnection(
         UrnetworkDesktopEgressTarget.State.STOPPED, null -> state.get()
     }
 
-    private fun sessionExitFailure(active: UrnetworkDesktopRuntimeSession): Throwable? = try {
-        active.exitSignal().getNow(null)
+    private fun exitFailure(signal: CompletableFuture<Throwable>): Throwable? = try {
+        signal.getNow(null)
     } catch (failure: CompletionException) {
         failure.cause ?: failure
     } catch (failure: CancellationException) {

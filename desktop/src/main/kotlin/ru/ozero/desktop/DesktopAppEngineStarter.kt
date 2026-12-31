@@ -334,7 +334,8 @@ internal fun UrnetworkDesktopConnection.reportOwnedExitOnEdt(
         SwingUtilities.invokeLater {
             // A disconnect or a new URnetwork session may have overtaken this queued notification.
             if (exitSignal() === signal) {
-                report(failure.message ?: "URnetwork-сеанс завершился неожиданно; защита маршрутов сохранена.")
+                val message = if (failure is InterruptedException) null else failure.message
+                report(message ?: "URnetwork-сеанс завершился неожиданно; защита маршрутов сохранена.")
             }
         }
     }

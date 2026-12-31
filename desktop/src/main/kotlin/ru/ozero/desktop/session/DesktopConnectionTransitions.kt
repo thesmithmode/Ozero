@@ -1,6 +1,7 @@
 package ru.ozero.desktop.session
 
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
+import ru.ozero.desktop.engines.urnetwork.safeUrnetworkJournalFailure
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -103,12 +104,13 @@ private fun urNetworkEvent(previous: DesktopEngineSnapshots, next: DesktopEngine
     ) {
         return null
     }
-    val error = value.failure?.let { "; $it" }.orEmpty()
+    val safeFailure = value.diagnosticFailure?.let(::safeUrnetworkJournalFailure)
+    val error = value.failure?.let { "; URnetwork connection failed" }.orEmpty()
     return event(
         "URnetwork",
         value.state == UrnetworkDesktopConnection.State.FAILED,
-        value.failure,
-        value.diagnosticFailure,
+        safeFailure?.message,
+        safeFailure,
         "URnetwork connection failed",
         "${old.state} -> ${value.state}$error",
     )

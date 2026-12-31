@@ -20,6 +20,18 @@ internal data class UrnetworkAuthDiagnostic(
     }
 }
 
+internal fun safeUrnetworkAuthMessage(message: String?): String? {
+    val match = SAFE_AUTH_MESSAGE.matchEntire(message ?: return null) ?: return null
+    val action = UrnetworkAuthAction.entries.firstOrNull { it.name.lowercase(Locale.ROOT) == match.groupValues[1] }
+        ?: return null
+    val category = UrnetworkAuthCategory.entries.firstOrNull { it.name.lowercase(Locale.ROOT) == match.groupValues[2] }
+        ?: return null
+    val statusText = match.groupValues[3]
+    val status = if (statusText.isEmpty()) null else statusText.toIntOrNull() ?: return null
+    if (status != null && (category != UrnetworkAuthCategory.HTTP || status !in 100..599)) return null
+    return UrnetworkAuthDiagnostic(action, category, status).safeMessage().takeIf { it == message }
+}
+
 internal fun classifyUrnetworkAuthFailure(action: UrnetworkAuthAction, details: String?): UrnetworkAuthDiagnostic {
     val text = details.orEmpty().lowercase(Locale.ROOT)
     val status = HTTP_STATUS.find(text)?.groupValues?.get(1)?.toIntOrNull()
@@ -34,3 +46,4 @@ internal fun classifyUrnetworkAuthFailure(action: UrnetworkAuthAction, details: 
 }
 
 private val HTTP_STATUS = Regex("^(?:http(?:/\\S+)?[ :]+)?([1-5][0-9]{2})(?:\\s|$)")
+private val SAFE_AUTH_MESSAGE = Regex("URnetwork auth: action=([a-z_]+) category=([a-z_]+)(?: status=([0-9]{3}))?")

@@ -170,7 +170,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
             try {
                 val bridgeFailure = packetBridgeFailure.getNow(null)
                 if (bridgeFailure != null) {
-                    failSession(bridgeFailure)
+                    failSession(UrnetworkSessionFailure("URnetwork packet path failed", bridgeFailure))
                     return
                 }
                 if (!hasConnectedProvider(nativeApi, connectController, expectedLocation)) {
@@ -224,7 +224,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
         packetBridge.stopPumping()
         val disableFailure = runCatching { setUrnetworkProviding(nativeApi, deviceHandle, false) }.exceptionOrNull()
         if (disableFailure != null) {
-            error.addSuppressed(disableFailure)
+            error.addSuppressed(UrnetworkSessionFailure("URnetwork provide mode failed", disableFailure))
             Thread({ runCatching { close() } }, "ozero-urnetwork-failed-cleanup").apply {
                 isDaemon = true
                 start()
