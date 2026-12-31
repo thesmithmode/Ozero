@@ -1,6 +1,7 @@
 package ru.ozero.desktop.settings
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -234,13 +235,9 @@ fun DesktopByeDpiSettingsEditor(
     val dirty = args != settings.args || commandLineMode == settings.useUiMode ||
         uiSettings != settings.uiSettings || dnsText != savedDns
     var validationError by remember(settings) { mutableStateOf<String?>(null) }
-    var pendingSave by remember { mutableStateOf<DesktopByeDpiSettings?>(null) }
-    syncPendingSave(pendingSave, settings, error) { candidate ->
-        if (candidate != null) {
-            args = candidate.args
-            dnsText = candidate.dnsServers.joinToString(", ")
-        }
-        pendingSave = null
+    var pendingSave by rememberPendingSave(settings, error) { candidate ->
+        args = candidate.args
+        dnsText = candidate.dnsServers.joinToString(", ")
     }
     SharedByeDpiSettingsScreen(
         labels = desktopByeDpiScreenLabels(),
@@ -312,18 +309,24 @@ private fun desktopByeDpiDnsState(
 )
 
 @Composable
-private fun syncPendingSave(
-    pending: DesktopByeDpiSettings?,
+private fun rememberPendingSave(
     settings: DesktopByeDpiSettings,
     error: String?,
-    clear: (DesktopByeDpiSettings?) -> Unit,
-) {
+    onConfirmed: (DesktopByeDpiSettings) -> Unit,
+): MutableState<DesktopByeDpiSettings?> {
+    val pending = remember { mutableStateOf<DesktopByeDpiSettings?>(null) }
+    val candidate = pending.value
     SideEffect {
-        pending?.let { candidate ->
-            if (error == null && settings == candidate) clear(candidate)
-            else if (error != null) clear(null)
+        candidate?.let {
+            if (error == null && settings == candidate) {
+                onConfirmed(candidate)
+                pending.value = null
+            } else if (error != null) {
+                pending.value = null
+            }
         }
     }
+    return pending
 }
 
 @Composable
