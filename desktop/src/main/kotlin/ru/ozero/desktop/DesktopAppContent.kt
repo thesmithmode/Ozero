@@ -201,16 +201,19 @@ internal fun DesktopAppState.saveIpv6Preference(enabled: Boolean) {
 
 internal fun DesktopAppState.selectManualEngine(
     engineId: String?,
+    saveSelection: (String?) -> Boolean = { saveManualEngine(it) },
     startSwitch: () -> Unit = { connectDesktopEngine() },
 ): Boolean {
     val selectedEngineId = userPreferences.effectiveManualEngineId(engineId)
     val previous = userPreferences.manualEngineId
     val other = homeOtherSession()
     val state = if (other.active) other.state else connectionSnapshot.state
-    if (!saveManualEngine(selectedEngineId)) return false
     if (selectedEngineId != previous) {
+        if (!saveSelection(selectedEngineId)) return false
         homeDismissedFailure = state == DesktopVpnController.State.FAILED ||
             warpConnectionSnapshot.state == DesktopWarpConnection.State.FAILED
+    } else if (preferenceGenerationBlocked) {
+        return false
     }
     warpConnection.clearRecoverableFailure()
     profileError = null

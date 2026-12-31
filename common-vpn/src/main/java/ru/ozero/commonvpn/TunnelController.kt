@@ -37,6 +37,8 @@ class TunnelController(
     private var failureAttemptEpoch = 0L
     private var socksRoute: TunnelSocksRoute? = null
     private var switchingWatchdogJob: Job? = null
+    private var switchingUiOwner: Any? = null
+    private var switchingGeneration = 0L
     private var sessionStartMs: Long = 0L
     private var prevTxBytes: Long = 0L
     private var prevRxBytes: Long = 0L
@@ -123,33 +125,68 @@ class TunnelController(
         to: EngineId?,
         autoTimeoutMs: Long? = null,
     ): Unit = synchronized(lock) {
+        startSwitchingLocked(from, to, autoTimeoutMs, uiOwner = null)
+    }
+
+    fun onManualSelectionCommitted(owner: Any, target: EngineId?): Unit = synchronized(lock) {
+        val pending = _switching.value
+        if (pending != null && switchingUiOwner !== owner) return
+        val running = when (val current = _state.value) {
+            is TunnelState.Connected -> current.engineId
+            is TunnelState.Connecting -> current.engineId
+            is TunnelState.Probing -> current.engineId
+            else -> null
+        }
+        if (running == null || running == target) {
+            if (pending != null) {
+                clearSwitchingLocked()
+                PersistentLoggers.info(TAG, "switching finished: manual selection reverted")
+            }
+            return
+        }
+        startSwitchingLocked(running, target, autoTimeoutMs = null, uiOwner = owner)
+    }
+
+    private fun startSwitchingLocked(from: EngineId?, to: EngineId?, autoTimeoutMs: Long?, uiOwner: Any?) {
         invalidateSocksRoute()
         val transition = SwitchingTransition(from, to)
         val timeoutMs = if (to == null && autoTimeoutMs != null) autoTimeoutMs else switchingTimeoutFor(to)
+        switchingUiOwner = uiOwner
+        val generation = ++switchingGeneration
+        switchingWatchdogJob?.cancel()
+        switchingWatchdogJob = null
         _switching.value = transition
         PersistentLoggers.info(TAG, "switching started: $from → $to")
-        switchingWatchdogJob?.cancel()
+        if (generation != switchingGeneration) return
         switchingWatchdogJob = watchdogScope?.launch {
             delay(timeoutMs)
-            if (_switching.compareAndSet(transition, null)) {
-                PersistentLoggers.warn(
-                    TAG,
-                    "switching watchdog cleared after ${timeoutMs}ms: $from → $to",
-                )
+            synchronized(lock) {
+                if (switchingGeneration == generation && _switching.value != null) {
+                    switchingWatchdogJob = null
+                    clearSwitchingLocked()
+                    PersistentLoggers.warn(TAG, "switching watchdog cleared after ${timeoutMs}ms: $from → $to")
+                }
             }
         }
     }
 
-    fun onSwitchingFinished(reason: String) {
-        if (_switching.value == null) return
-        _switching.value = null
+    private fun clearSwitchingLocked() {
+        ++switchingGeneration
+        switchingUiOwner = null
         switchingWatchdogJob?.cancel()
         switchingWatchdogJob = null
+        _switching.value = null
+    }
+
+    fun onSwitchingFinished(reason: String): Unit = synchronized(lock) {
+        if (_switching.value == null) return
+        clearSwitchingLocked()
         PersistentLoggers.info(TAG, "switching finished: $reason")
     }
 
     fun reset() {
         synchronized(lock) {
+            if (switchingUiOwner != null) clearSwitchingLocked()
             ++failureAttemptEpoch
             invalidateSocksRoute()
             _stats.value = null
@@ -260,9 +297,7 @@ class TunnelController(
                     else -> false
                 }
                 if (terminal) {
-                    _switching.value = null
-                    switchingWatchdogJob?.cancel()
-                    switchingWatchdogJob = null
+                    clearSwitchingLocked()
                     PersistentLoggers.info(TAG, "switching cleared on transition → ${name(target)}")
                 }
             }

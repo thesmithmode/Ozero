@@ -9,6 +9,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -41,6 +42,7 @@ import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.SettingsRepository
 import ru.ozero.enginescore.settings.TrafficMode
 import ru.ozero.engineurnetwork.UrnetworkSdkBridge
+import java.io.IOException
 import javax.inject.Inject
 
 sealed class IpInfoState {
@@ -426,30 +428,28 @@ class MainViewModel @Inject constructor(
     }
 
     private var manualEngineSelectionJob: Job? = null
+    private val manualSelectionOwner = Any()
 
     fun onManualEngineSelect(engine: EngineId?) {
         manualEngineSelectionJob?.cancel()
-        if (engine == EngineId.WARP || engine == EngineId.MASQUE) {
-            manualEngineSelectionJob = viewModelScope.launch {
-                selectManualEngine(settingsRepository.settings.first().warpTransport)
+        manualEngineSelectionJob = viewModelScope.launch {
+            val selection = try {
+                val saved = settingsRepository.settings.first()
+                val target = if (engine == EngineId.WARP || engine == EngineId.MASQUE) {
+                    saved.warpTransport
+                } else {
+                    engine
+                }
+                if (saved.manualEngine == target) return@launch
+                settingsRepository.setManualEngine(target)
+                target
+            } catch (_: IOException) {
+                ensureActive()
+                return@launch
             }
-        } else {
-            selectManualEngine(engine)
+            ensureActive()
+            tunnelController.onManualSelectionCommitted(manualSelectionOwner, selection)
         }
-    }
-
-    private fun selectManualEngine(engine: EngineId?) {
-        val current = tunnelController.state.value
-        val runningEngine = when (current) {
-            is TunnelState.Connected -> current.engineId
-            is TunnelState.Connecting -> current.engineId
-            is TunnelState.Probing -> current.engineId
-            else -> null
-        }
-        if (runningEngine != null && runningEngine != engine) {
-            tunnelController.onSwitchingStarted(from = runningEngine, to = engine)
-        }
-        viewModelScope.launch { settingsRepository.setManualEngine(engine) }
     }
 
     private companion object {

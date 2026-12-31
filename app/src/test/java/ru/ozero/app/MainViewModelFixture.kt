@@ -81,10 +81,11 @@ abstract class MainViewModelFixture {
     protected fun newViewModel(
         bridge: UrnetworkSdkBridge = urnetworkBridge,
         plugins: Set<EnginePlugin> = setOf(byedpiPlugin, warpPlugin, urnetworkPlugin),
+        repository: SettingsRepository = settingsRepository,
     ): MainViewModel = MainViewModel(
         tunnelController,
         healthMonitor,
-        settingsRepository,
+        repository,
         bridge,
         ipInfoProvider,
         plugins,
