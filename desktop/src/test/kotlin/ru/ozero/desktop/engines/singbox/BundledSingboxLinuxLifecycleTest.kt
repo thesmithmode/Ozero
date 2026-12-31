@@ -3,7 +3,6 @@ package ru.ozero.desktop.engines.singbox
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
-import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
 import java.nio.file.Files
@@ -23,7 +22,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
@@ -139,15 +137,6 @@ class BundledSingboxLinuxLifecycleTest {
         )
     }
 
-    private fun requireBundledRuntime() {
-        val missing = listOf("sing-box", "libcronet.so").filter {
-            javaClass.getResource("/native/singbox/linux-x86_64/$it") == null
-        }
-        val message = "Missing $missing. Run python desktop/scripts/native/singbox/stage.py --target linux-x86_64"
-        if (System.getenv("CI").equals("true", ignoreCase = true)) assertTrue(missing.isEmpty(), message)
-        assumeTrue(missing.isEmpty(), message)
-    }
-
     private fun exercisePeer(executable: Path, http: MockWebServer, dns: LoopbackDnsResponder) {
         val upstreamPort = availablePort()
         val profile = fetchProfile(upstreamPort)
@@ -224,7 +213,7 @@ class BundledSingboxLinuxLifecycleTest {
         }
     }
 
-    private fun availablePort() = ServerSocket(0, 1, loopback).use { it.localPort }
+    private fun availablePort() = availableSingboxTestPort()
 
     private fun assertEmpty(directory: Path) {
         assertTrue(Files.list(directory).use { it.findAny().isEmpty }, "Leaked config in $directory")
