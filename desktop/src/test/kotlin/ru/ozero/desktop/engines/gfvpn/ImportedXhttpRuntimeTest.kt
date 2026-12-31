@@ -3,7 +3,9 @@ package ru.ozero.desktop.engines.gfvpn
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.ConnectException
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.file.Files
@@ -17,7 +19,11 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.singboxfmt.V2RayFmt
 
 class ImportedXhttpRuntimeTest {
@@ -158,22 +164,33 @@ class ImportedXhttpRuntimeTest {
         assertFalse(Files.list(work).use { it.findAny().isPresent })
     }
 
-    @Test
-    fun cancellationAfterPackagedXrayStartsStopsProcessAndRemovesDirectory(@TempDir temp: Path) {
-        val xray = GfVpnRuntimeConfigsTest.binary("ozero.gfvpn.xray", "xray")
-        assumeTrue(xray != null, "Xray runtime is not staged")
+    @EnabledOnOs(OS.LINUX, OS.WINDOWS)
+    @ParameterizedTest(name = "cancel packaged Xray after authenticated SOCKS = {0}")
+    @ValueSource(booleans = [false, true])
+    fun cancellationAfterPackagedXrayStartsStopsProcessAndRemovesDirectory(afterAuth: Boolean, @TempDir temp: Path) {
+        val xray = requireNotNull(GfVpnV2Runtime.bundled().stageForTesting(GfVpnRuntimeKind.XRAY, temp))
+        val work = Files.createDirectory(temp.resolve("work"))
+        val sentinel = Files.writeString(work.resolve("other-session"), "untouched")
         var process: Process? = null
         var directory: Path? = null
+        var authenticatedPort: Int? = null
         val engine = GfVpnV2Engine(
-            binaries = { xray }, workingRoot = temp.resolve("work"),
+            binaries = { xray }, workingRoot = work,
             ipv4Hosts = mapOf("node.example" to listOf("192.0.2.10")),
             processStarter = { builder ->
                 directory = builder.directory().toPath()
                 val launched = builder.start()
                 process = launched
                 assertTrue(launched.isAlive)
-                Thread.currentThread().interrupt()
+                if (!afterAuth) Thread.currentThread().interrupt()
                 launched
+            },
+            trafficProbe = { port, credentials ->
+                assertTrue(afterAuth)
+                assertTrue(GfVpnV2Engine.probeAuthenticatedSocks(port, credentials))
+                authenticatedPort = port
+                Thread.currentThread().interrupt()
+                true
             },
         )
         try {
@@ -185,6 +202,13 @@ class ImportedXhttpRuntimeTest {
             assertTrue(checkNotNull(process).waitFor(5, TimeUnit.SECONDS))
             assertFalse(Files.exists(checkNotNull(directory)))
             assertNull(engine.activeNode)
+            assertEquals("untouched", Files.readString(sentinel))
+            assertEquals(afterAuth, authenticatedPort != null)
+            authenticatedPort?.let { port ->
+                assertThrows(ConnectException::class.java) {
+                    Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 5_000) }
+                }
+            }
         } finally {
             Thread.interrupted()
             try {

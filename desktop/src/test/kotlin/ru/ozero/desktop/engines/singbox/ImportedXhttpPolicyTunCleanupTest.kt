@@ -4,8 +4,10 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -23,7 +25,7 @@ import ru.ozero.singboxfmt.V2RayFmt
 
 internal class ImportedXhttpPolicyTunCleanupTest : SingboxPolicyTunRunnerTestFixture() {
     @ParameterizedTest
-    @ValueSource(strings = ["stop", "failure", "cancel"])
+    @ValueSource(strings = ["stop", "failure", "cancel", "target-loss"])
     fun `runtime releases imported xhttp and simulated routes and dns`(scenario: String, @TempDir temp: Path) {
         val fixture = Fixture(temp, scenario)
         try {
@@ -35,10 +37,11 @@ internal class ImportedXhttpPolicyTunCleanupTest : SingboxPolicyTunRunnerTestFix
     }
 
     private inner class Fixture(private val temp: Path, private val scenario: String) : AutoCloseable {
-        private val events = mutableListOf<String>()
+        private val events: MutableList<String> = CopyOnWriteArrayList()
         private val workspace = Files.createDirectory(temp.resolve("staged"))
         private val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
         private val routeEntered = CountDownLatch(1)
+        private val quiesced = CountDownLatch(1)
         private lateinit var proxyProcess: GfVpnV2PortRaceTest.SocksReadyProcess
         private var routesApplied = false
         private var dnsApplied = false
@@ -90,15 +93,29 @@ internal class ImportedXhttpPolicyTunCleanupTest : SingboxPolicyTunRunnerTestFix
         }
 
         private fun createRunner() = SingboxPolicyTunRunner(
-            process = FakeProcess(events),
+            process = object : PolicyTunProcess by FakeProcess(events) {
+                override val supportsRetainedRestart = true
+                override val supportsRetainedQuiesce = true
+                override fun quiesceRetained(): Boolean {
+                    events += "process.quiesce"
+                    quiesced.countDown()
+                    return true
+                }
+            },
             deviceFactory = PolicyTunDeviceLeaseFactory {
                 events += "device.start"
                 AutoCloseable { events += "device.stop" }
             },
             routeFactory = PolicyTunRouteLeaseFactory { config, consent ->
-                val plan = PolicyTunRoutes.plan(config, listOf("$HOST/32"), true, consent, null)
-                assertTrue(plan.tunnelRoutes.isNotEmpty())
-                assertTrue(plan.dnsServers.isNotEmpty())
+                assertEngineDns(config)
+                val hosts = PolicyTunRoutes.resolveStartupGuardedUpstreams(config.upstreamHosts, config.upstreamIpv6Enabled)
+                assertEquals(listOf("$HOST/32"), hosts)
+                for (linux in listOf(true, false)) {
+                    val plan = PolicyTunRoutes.plan(config, hosts, linux, consent, null)
+                    assertTrue(plan.tunnelRoutes.containsAll(listOf("0.0.0.0/1", "128.0.0.0/1")))
+                    assertEquals(listOf(config.dnsServerAddress), plan.dnsServers)
+                    assertEquals(listOf("$HOST/32"), plan.bypassRoutes)
+                }
                 routesApplied = true
                 dnsApplied = true
                 events += "routes.start"
@@ -116,6 +133,16 @@ internal class ImportedXhttpPolicyTunCleanupTest : SingboxPolicyTunRunnerTestFix
             privateDataDirectory = temp,
             interfaceProbe = PolicyTunInterfaceProbe { true },
         )
+
+        private fun assertEngineDns(config: SingboxPolicyTunConfig) {
+            val root = JSONObject(config.sourceJson)
+            val tag = SingboxPolicyTunConfig.ENGINE_DNS_TAG
+            assertEquals(tag, root.getJSONObject("route").getString("default_domain_resolver"))
+            val servers = root.getJSONObject("dns").getJSONArray("servers")
+            val resolver = (0 until servers.length()).map(servers::getJSONObject).single { it.getString("tag") == tag }
+            assertEquals("engine", resolver.getString("detour"))
+            assertFalse(config.requiresWindowsDirect)
+        }
 
         private fun awaitCancellation() {
             routeEntered.countDown()
@@ -145,9 +172,22 @@ internal class ImportedXhttpPolicyTunCleanupTest : SingboxPolicyTunRunnerTestFix
                 else -> {
                     assertEquals(DesktopProxyConnection.StartOutcome.Started, outcome)
                     assertProtected()
+                    if (scenario == "target-loss") loseTarget()
                     assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
                 }
             }
+        }
+
+        private fun loseTarget() {
+            proxyProcess.destroy()
+            assertTrue(quiesced.await(5, TimeUnit.SECONDS))
+            assertTrue(runner.primaryTargetExited())
+            assertFalse(runner.canRecoverClassifier)
+            assertTrue(runner.recoverClassifier() is SingboxPolicyTunRunner.State.Failed)
+            assertTrue(routesApplied && dnsApplied)
+            assertFalse("routes.stop" in events)
+            assertFalse("device.stop" in events)
+            assertEquals(1, events.count { it == "process.start" })
         }
 
         private fun assertProtected() {
@@ -161,10 +201,16 @@ internal class ImportedXhttpPolicyTunCleanupTest : SingboxPolicyTunRunnerTestFix
             assertFalse(dnsApplied)
             assertFalse(proxyProcess.isAlive)
             assertFalse(Files.exists(workspace))
+            assertEquals(1, events.count { it == "routes.start" })
+            assertEquals(1, events.count { it == "routes.stop" })
             assertTrue(events.containsAll(listOf("process.stop", "routes.stop", "device.stop", "proxy.stop")))
             assertTrue(events.indexOf("process.stop") < events.indexOf("routes.stop"))
             assertTrue(events.indexOf("routes.stop") < events.indexOf("device.stop"))
-            assertTrue(events.indexOf("device.stop") < events.indexOf("proxy.stop"))
+            if (scenario == "target-loss") {
+                assertTrue(events.indexOf("process.quiesce") < events.indexOf("process.stop"))
+            } else {
+                assertTrue(events.indexOf("device.stop") < events.indexOf("proxy.stop"))
+            }
             ServerSocket(port, 1, InetAddress.getByName("127.0.0.1")).use { assertEquals(port, it.localPort) }
         }
 

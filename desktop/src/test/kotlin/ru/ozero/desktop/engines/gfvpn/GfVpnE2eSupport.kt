@@ -5,6 +5,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -84,7 +85,26 @@ internal class GfVpnE2eSupport : AutoCloseable {
         targetPort: Int,
         payload: ByteArray,
         timeoutMs: Int = 15_000,
-    ): ByteArray {
+    ): ByteArray = withSocksStream(socksPort, credentials, targetPort, payload, timeoutMs) { input ->
+        ByteArray(payload.size).also(input::readFully)
+    }
+
+    fun assertSocksStreamClosed(socksPort: Int, credentials: SocksCredentials, targetPort: Int) {
+        withSocksStream(socksPort, credentials, targetPort, "offline".toByteArray(), 15_000) { input ->
+            // Only a reset or EOF after successful authentication, CONNECT and payload is conclusive.
+            val first = try {
+                input.read()
+            } catch (_: SocketException) {
+                -1
+            }
+            assertEquals(-1, first)
+        }
+    }
+
+    private fun <T> withSocksStream(
+        socksPort: Int, credentials: SocksCredentials, targetPort: Int, payload: ByteArray, timeoutMs: Int,
+        read: (DataInputStream) -> T,
+    ): T {
         Socket().use { socket ->
             socket.soTimeout = timeoutMs
             socket.connect(InetSocketAddress("127.0.0.1", socksPort), 5_000)
@@ -102,10 +122,11 @@ internal class GfVpnE2eSupport : AutoCloseable {
             out.write(byteArrayOf(5, 1, 0, 1, 127, 0, 0, 1) + portBytes)
             out.flush()
             val reply = ByteArray(10).also(input::readFully)
+            assertEquals(5, reply[0].toInt())
             assertEquals(0, reply[1].toInt(), "SOCKS5 CONNECT through gfVPN v2 must succeed")
             out.write(payload)
             out.flush()
-            return ByteArray(payload.size).also(input::readFully)
+            return read(input)
         }
     }
 }

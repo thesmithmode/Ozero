@@ -3,6 +3,7 @@ package ru.ozero.desktop.engines.gfvpn
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.net.SocketTimeoutException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.KeyStore
@@ -50,20 +51,21 @@ class ImportedXhttpTrafficTest {
         val binary = requireNotNull(xray)
         val certificate = createCertificate(temp)
         val uuid = UUID.randomUUID().toString()
-        val serverPort = support.freePort()
+        val trap = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        support.register(trap)
         val echoPort = support.startEcho()
-        writeServerConfig(temp, certificate, uuid, serverPort)
+        val serverPort = support.freePort()
+        writeServerConfig(temp, certificate, uuid, serverPort, echoPort)
         val peer = support.startProcess(
             listOf(binary.toString(), "run", "-c", "server.json"), temp.resolve("server.log"), temp,
         ) { support.tcpOpen(serverPort) }
+        val fixture = XhttpTrafficFixture(support, binary, temp, certificate, trap.localPort, peer)
+        val link = "vless://$uuid@127.0.0.1:$serverPort?type=xhttp&security=tls&sni=localhost&path=%2Ffixture"
         val groups = mapOf("auto" to "auto", "stream-one" to "stream-one")
         assertAll(
             groups.map { (group, mode) ->
                 Executable {
-                    val source = listOf(
-                        "vless://$uuid@127.0.0.1:$serverPort?type=xhttp&security=tls&sni=localhost" +
-                            "&path=%2Ffixture&mode=$mode#$group",
-                    )
+                    val source = listOf("$link&mode=$mode#$group")
                     var observations: List<XhttpGroupProfile>? = null
                     val acceptedChecked = mutableSetOf<String>()
                     val accepted = mutableSetOf<String>()
@@ -85,7 +87,7 @@ class ImportedXhttpTrafficTest {
                                 assertEquals("127.0.0.1", bean.serverAddress)
                                 assertEquals("localhost", bean.sni)
                                 checkImportedProfile(
-                                    XhttpTrafficFixture(support, binary, temp, certificate, echoPort, peer),
+                                    fixture,
                                     bean, group, parsed[index].identity,
                                     acceptedChecked, accepted, transferredChecked, transferred,
                                     ::trustFixtureCertificate, ::assertPortReleased, ::assertRejectedTls,
@@ -104,12 +106,57 @@ class ImportedXhttpTrafficTest {
                 }
             },
         )
-        peer.destroy()
-        assertTrue(peer.waitFor(5, TimeUnit.SECONDS), "Xray peer did not exit")
+        val selected = importProfiles(temp, "recovery", listOf("$link&mode=auto#recovery")).single()
+        checkPeerLoss(fixture, selected, trap)
         assertPortReleased(serverPort)
     }
 
-    private fun writeServerConfig(temp: Path, certificate: Path, uuid: String, serverPort: Int) {
+    private fun checkPeerLoss(fixture: XhttpTrafficFixture, bean: VLESSBean, trap: ServerSocket) {
+        val (_, binary, temp, certificate, destination, peer) = fixture
+        val work = temp.resolve("recovery-client")
+        var client: Process? = null
+        val engine = GfVpnV2Engine(
+            binaries = { binary }, workingRoot = work, maxAttempts = 1,
+            processStarter = { builder ->
+                trustFixtureCertificate(builder, certificate, "localhost")
+                builder.start().also { client = it }
+            },
+            trafficProbe = support.localTrafficProbe(destination),
+        )
+        try {
+            val session = engine.startImported(bean)
+            session.use {
+                val credentials = requireNotNull(it.socksCredentials)
+                assertNoDirectConnection(trap)
+                peer.destroy()
+                assertTrue(peer.waitFor(5, TimeUnit.SECONDS), "Xray peer did not exit")
+                support.assertSocksStreamClosed(it.port, credentials, destination)
+                assertTrue(requireNotNull(client).isAlive)
+                assertNoDirectConnection(trap)
+                val replacement = support.startProcess(
+                    listOf(binary.toString(), "run", "-c", "server.json"), temp.resolve("replacement.log"), temp,
+                ) { support.tcpOpen(bean.serverPort) }
+                val marker = UUID.randomUUID().toString().toByteArray()
+                assertArrayEquals(marker, support.socksRoundTrip(it.port, credentials, destination, marker))
+                assertNoDirectConnection(trap)
+                replacement.destroy()
+                assertTrue(replacement.waitFor(5, TimeUnit.SECONDS))
+            }
+            assertFalse(requireNotNull(client).isAlive)
+            assertNull(engine.activeNode)
+            assertFalse(Files.list(work).use { it.findAny().isPresent })
+            assertPortReleased(session.port)
+        } finally {
+            client?.takeIf { it.isAlive }?.destroyForcibly()?.waitFor(3, TimeUnit.SECONDS)
+        }
+    }
+
+    private fun assertNoDirectConnection(trap: ServerSocket) {
+        trap.soTimeout = 500
+        assertThrows(SocketTimeoutException::class.java) { trap.accept().use { } }
+    }
+
+    private fun writeServerConfig(temp: Path, certificate: Path, uuid: String, serverPort: Int, echoPort: Int) {
         val serverConfig = JSONObject()
             .put("log", JSONObject().put("loglevel", "warning"))
             .put(
@@ -145,7 +192,7 @@ class ImportedXhttpTrafficTest {
                     JSONObject().put("protocol", "freedom")
                         .put(
                             "settings",
-                            JSONObject().put(
+                            JSONObject().put("redirect", "127.0.0.1:$echoPort").put(
                                 "finalRules",
                                 JSONArray().put(
                                     JSONObject().put("action", "allow").put("ip", JSONArray().put("127.0.0.0/8")),
@@ -200,13 +247,13 @@ class ImportedXhttpTrafficTest {
     }
 
     private fun assertRejectedTls(
-        binary: Path, certificate: Path?, temp: Path, bean: VLESSBean, echoPort: Int, scenario: String,
+        binary: Path, certificate: Path?, temp: Path, bean: VLESSBean, destinationPort: Int, scenario: String,
     ) {
         var client: Process? = null
         var proxyPort = 0
         var probeResult: Boolean? = null
         val work = temp.resolve("client-$scenario")
-        val localProbe = support.localTrafficProbe(echoPort, timeoutMs = 3_000)
+        val localProbe = support.localTrafficProbe(destinationPort, timeoutMs = 3_000)
         val engine = GfVpnV2Engine(
             binaries = { binary }, workingRoot = work, maxAttempts = 1,
             processStarter = { builder ->
@@ -278,7 +325,7 @@ private data class XhttpTrafficFixture(
     val binary: Path,
     val temp: Path,
     val certificate: Path,
-    val echoPort: Int,
+    val destinationPort: Int,
     val peer: Process,
 )
 
@@ -291,7 +338,7 @@ private fun checkImportedProfile(
 ) {
     val (support, binary, temp) = fixture
     val certificate = fixture.certificate
-    val echoPort = fixture.echoPort
+    val destinationPort = fixture.destinationPort
     val peer = fixture.peer
     val config = temp.resolve("validate-$group.json")
     Files.writeString(
@@ -318,7 +365,7 @@ private fun checkImportedProfile(
         },
         trafficProbe = recordedTrafficProbe(
             { transferredChecked += identity },
-            support.localTrafficProbe(echoPort),
+            support.localTrafficProbe(destinationPort),
         ),
     )
     val session = engine.startImported(bean)
@@ -326,7 +373,7 @@ private fun checkImportedProfile(
         val payload = "xhttp-$group-${UUID.randomUUID()}".toByteArray()
         assertArrayEquals(
             payload,
-            support.socksRoundTrip(session.port, session.socksCredentials!!, echoPort, payload),
+            support.socksRoundTrip(session.port, session.socksCredentials!!, destinationPort, payload),
         )
         transferred += identity
         assertTrue(peer.isAlive)
@@ -338,9 +385,9 @@ private fun checkImportedProfile(
     assertFalse(Files.list(work).use { it.findAny().isPresent })
     assertPortReleased(session.port)
     if (group == "auto") {
-        assertRejectedTls(binary, null, temp, bean, echoPort, "untrusted-ca")
+        assertRejectedTls(binary, null, temp, bean, destinationPort, "untrusted-ca")
         bean.sni = "wrong.fixture.test"
-        assertRejectedTls(binary, certificate, temp, bean, echoPort, "wrong-sni")
+        assertRejectedTls(binary, certificate, temp, bean, destinationPort, "wrong-sni")
         assertTrue(peer.isAlive)
     }
 }
