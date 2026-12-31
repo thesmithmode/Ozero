@@ -367,6 +367,7 @@ class PolkitFixtureLifecycleTest(unittest.TestCase):
              patch.object(lab, "report_polkit_package_version") as diagnostic, \
              patch.object(lab, "report_polkit_backend_and_rule") as backend, \
              patch.object(lab, "report_polkit_backend_packages") as packages, \
+             patch.object(lab, "report_active_polkit_backend") as active_backend, \
              patch.object(lab, "report_current_grant") as grant:
             with self.assertRaisesRegex(RuntimeError, "Stored authorization unexpectedly prompted again"):
                 lab.reject_unexpected_prompt("123", application)
@@ -376,7 +377,22 @@ class PolkitFixtureLifecycleTest(unittest.TestCase):
         diagnostic.assert_called_once_with()
         backend.assert_called_once_with()
         packages.assert_called_once_with()
+        active_backend.assert_called_once_with()
         grant.assert_called_once_with()
+
+    def test_running_authority_reports_only_known_backend_names(self):
+        for result, marker in (
+            (SimpleNamespace(returncode=0, stdout=b's "local"\n'), "LOCAL"),
+            (SimpleNamespace(returncode=0, stdout=b's "js"\n'), "JS"),
+            (SimpleNamespace(returncode=1, stdout=b's "js"\n'), "UNKNOWN"),
+            (SimpleNamespace(returncode=0, stdout=b's "private"\n'), "UNKNOWN"),
+            (lab.subprocess.TimeoutExpired("private", 3), "UNKNOWN"),
+        ):
+            with patch.object(lab.subprocess, "run", side_effect=[result]) as query, \
+                 patch.object(lab, "stage") as stage:
+                lab.report_active_polkit_backend()
+            self.assertEqual(query.call_args.args[0][-1], "BackendName")
+            stage.assert_called_once_with("OZERO_POLKIT_ACTIVE_BACKEND_" + marker)
 
     def test_current_grant_diagnostic_reports_fixed_file_and_verifier_states(self):
         for metadata, result, expected in (
@@ -516,14 +532,28 @@ class PolkitFixtureLifecycleTest(unittest.TestCase):
         with patch.object(lab, "synthetic_account", return_value=account), \
              patch.object(lab, "report_polkit_grant_access") as diagnostic, \
              patch.object(lab.os.path, "lexists", side_effect=[False, True, False]), \
-             patch.object(lab.subprocess, "run", side_effect=[SimpleNamespace(returncode=0),
-                                                               SimpleNamespace(returncode=0)]) as command:
+             patch.object(lab.subprocess, "run", side_effect=[SimpleNamespace(returncode=code)
+                                                             for code in (0, 0, 1)]) as command, \
+             patch.object(lab, "stage") as stage:
             lab.revoke_fixture_authorization("synthetic", lab.Path("/fixture/home"), 1234, account)
         diagnostic.assert_called_once_with("synthetic")
+        stage.assert_called_once_with("OZERO_POLKIT_REVOKED_GRANT_REJECTED")
         self.assertEqual([entry.args[0] for entry in command.call_args_list], [
             ["/usr/libexec/ozero/ozero-auth-verify", "synthetic"],
             ["/usr/libexec/ozero/ozero-net-helper", "revoke-authorization", "1234"],
+            ["/usr/libexec/ozero/ozero-auth-verify", "synthetic"],
         ])
+
+    def test_missing_grant_file_does_not_prove_verifier_rejection(self):
+        account = SimpleNamespace(pw_uid=1234)
+        for result in (0, 2, -9):
+            with patch.object(lab, "synthetic_account", return_value=account), \
+                 patch.object(lab, "report_polkit_grant_access"), \
+                 patch.object(lab.os.path, "lexists", side_effect=[False, True, False]), \
+                 patch.object(lab.subprocess, "run", side_effect=[SimpleNamespace(returncode=code)
+                                                                 for code in (0, 0, result)]), \
+                 self.assertRaisesRegex(lab.FixtureAccountCleanupError, "GRANT_REVOCATION_UNCONFIRMED"):
+                lab.revoke_fixture_authorization("synthetic", lab.Path("/fixture/home"), 1234, account)
 
     def test_fixture_does_not_revoke_foreign_or_unverifiable_grants(self):
         account = SimpleNamespace(pw_uid=1234)

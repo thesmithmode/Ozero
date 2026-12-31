@@ -599,6 +599,20 @@ def report_polkit_backend_packages():
         stage("OZERO_POLKIT_" + marker + "_" + category)
 
 
+def report_active_polkit_backend():
+    category = "UNKNOWN"
+    try:
+        result = subprocess.run(
+            ["/usr/bin/busctl", "--system", "get-property", "org.freedesktop.PolicyKit1",
+             "/org/freedesktop/PolicyKit1/Authority", "org.freedesktop.PolicyKit1.Authority", "BackendName"],
+            capture_output=True, timeout=3, check=False)
+        if result.returncode == 0:
+            category = {b's "local"': "LOCAL", b's "js"': "JS"}.get(result.stdout.strip(), "UNKNOWN")
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    stage("OZERO_POLKIT_ACTIVE_BACKEND_" + category)
+
+
 def report_current_grant():
     file_state, verifier_state = "UNKNOWN", "UNKNOWN"
     try:
@@ -631,6 +645,7 @@ def reject_unexpected_prompt(window, application):
     report_polkit_package_version()
     report_polkit_backend_and_rule()
     report_polkit_backend_packages()
+    report_active_polkit_backend()
     report_current_grant()
     raise RuntimeError("Stored authorization unexpectedly prompted again")
 
@@ -822,20 +837,24 @@ def revoke_fixture_authorization(user, home, expected_gid, account):
     grant = "/var/lib/ozero/authorizations/" + name
     if not os.path.lexists(grant):
         return
+    verifier = ["/usr/libexec/ozero/ozero-auth-verify", user]
     try:
-        verified = subprocess.run(["/usr/libexec/ozero/ozero-auth-verify", user],
-                                  timeout=15, check=False, capture_output=True)
+        verified = subprocess.run(verifier, timeout=15, check=False, capture_output=True)
         if verified.returncode != 0:
             raise FixtureAccountCleanupError("GRANT_IDENTITY_MISMATCH")
         report_polkit_grant_access(user)
         result = subprocess.run(["/usr/libexec/ozero/ozero-net-helper", "revoke-authorization",
                                  str(account.pw_uid)], timeout=15, check=False, capture_output=True)
+        if result.returncode != 0 or os.path.lexists(grant):
+            raise FixtureAccountCleanupError("GRANT_REVOCATION_FAILED")
+        revoked = subprocess.run(verifier, timeout=15, check=False, capture_output=True)
+        if revoked.returncode != 1:
+            raise FixtureAccountCleanupError("GRANT_REVOCATION_UNCONFIRMED")
+        stage("OZERO_POLKIT_REVOKED_GRANT_REJECTED")
     except subprocess.TimeoutExpired:
         raise FixtureAccountCleanupError("GRANT_REVOCATION_TIMEOUT") from None
     except OSError:
         raise FixtureAccountCleanupError("GRANT_REVOCATION_EXEC_FAILED") from None
-    if result.returncode != 0 or os.path.lexists(grant):
-        raise FixtureAccountCleanupError("GRANT_REVOCATION_FAILED")
 
 
 def retire_fixture_account(user, home, expected_gid, account):
