@@ -177,22 +177,23 @@ private suspend fun DesktopAppState.preferencesAfterSubscriptionRefresh(): Deskt
 }
 
 private suspend fun DesktopAppState.commitSubscriptionCandidates(
-    candidates: List<DesktopSubscriptionGroup>,
-): List<DesktopSubscriptionGroup>? {
+    original: List<DesktopSubscriptionGroup>,
+    refreshedById: Map<String, DesktopSubscriptionGroup>,
+): Result<List<DesktopSubscriptionGroup>>? {
     val preferences = preferencesAfterSubscriptionRefresh()
+    if (subscriptionGroups !== original) return null
     val protected = (
         preferences.singboxChainProfileIds +
             listOfNotNull(preferences.selectedSingboxSubscriptionId(), preferences.singboxPinnedProfileId)
         ).toSet()
-    val previous = subscriptionGroups.associateBy { it.id }
-    val capped = candidates.map {
-        it.capSubscriptionProfiles(protected)
-            .withPreviousChainNames(previous.getValue(it.id), preferences.singboxChainProfileIds)
+    val capped = original.map { previous ->
+        val candidate = refreshedById[previous.id] ?: return@map previous
+        candidate.capSubscriptionProfiles(protected)
+            .withPreviousChainNames(previous, preferences.singboxChainProfileIds)
     }
     // Cached selection stays usable throughout network refresh. Freeze it only while the
     // bounded on-disk catalogue is published, so a late click cannot select a trimmed row.
     subscriptionCatalogCommitting = true
-    val original = subscriptionGroups
     return try {
         val persisted = withContext(Dispatchers.IO) {
             runCatching {
@@ -201,7 +202,7 @@ private suspend fun DesktopAppState.commitSubscriptionCandidates(
                 fitted
             }
         }
-        persisted.getOrNull()?.also { subscriptionGroups = it }
+        persisted.onSuccess { subscriptionGroups = it }
     } finally {
         subscriptionCatalogCommitting = false
     }
@@ -245,7 +246,8 @@ internal val DesktopAppState.cancelSubscriptionRefresh: (() -> Unit)?
 
 internal val DesktopAppState.refreshSubscription: (String, Boolean?) -> Unit get() = refresh@{ id, allowInsecureTls ->
     if (!canEditSubscriptionCatalog()) return@refresh
-    val existingGroup = subscriptionGroups.firstOrNull { it.id == id } ?: return@refresh
+    val original = subscriptionGroups
+    val existingGroup = original.firstOrNull { it.id == id } ?: return@refresh
     if (existingGroup.local) return@refresh
     if (allowInsecureTls == true && !existingGroup.allowInsecureTls) return@refresh
     val group = allowInsecureTls?.let { existingGroup.copy(allowInsecureTls = it) } ?: existingGroup
@@ -264,13 +266,11 @@ internal val DesktopAppState.refreshSubscription: (String, Boolean?) -> Unit get
         currentCoroutineContext().ensureActive()
         val updatedGroup = result.getOrElse { failure ->
             val errorCode = (failure as? DesktopSubscriptionRefreshException)?.errorCode ?: "unknown"
-            subscriptionErrorMessage.setSubscriptionError(errorCode)
             group.copy(lastAttemptAt = attemptedAt, lastRefreshErrorCode = errorCode)
         }
-        val updatedGroups = subscriptionGroups.map { current ->
-            if (current.id == id) updatedGroup else current
-        }
-        val committed = commitSubscriptionCandidates(updatedGroups)
+        val saved = commitSubscriptionCandidates(original, mapOf(id to updatedGroup))
+            ?: return@launchSubscriptionRefresh
+        val committed = saved.getOrNull()
         if (committed != null) {
             val savedGroup = committed.firstOrNull { it.id == id }
             if (savedGroup?.lastAttemptAt == attemptedAt) {
@@ -278,9 +278,9 @@ internal val DesktopAppState.refreshSubscription: (String, Boolean?) -> Unit get
             } else {
                 unpersistedSubscriptionAttempts[id] = System.currentTimeMillis()
             }
-            if (result.isSuccess &&
-                (savedGroup?.lastAttemptAt != attemptedAt || savedGroup?.lastRefreshErrorCode != null)
-            ) {
+            if (updatedGroup.lastRefreshErrorCode != null) {
+                subscriptionErrorMessage.setSubscriptionError(updatedGroup.lastRefreshErrorCode)
+            } else if (savedGroup?.lastAttemptAt != attemptedAt || savedGroup?.lastRefreshErrorCode != null) {
                 subscriptionErrorMessage.setResource("desktop_action_subscription_save_safe")
             }
             val latestPreferences = preferencesAfterSubscriptionRefresh()
@@ -314,7 +314,8 @@ internal val DesktopAppState.refreshSubscriptionBatch:
             busyId
         ->
         if (!canEditSubscriptionCatalog()) return@refreshBatch
-        val groupsToRefresh = requested.filter { !it.local && it in subscriptionGroups }
+        val original = subscriptionGroups
+        val groupsToRefresh = requested.filter { !it.local && it in original }
         if (groupsToRefresh.isEmpty()) return@refreshBatch
         val automatic = busyId == AUTO_SUBSCRIPTIONS_REFRESH_ID
         if (!automatic) subscriptionErrorMessage.value = null
@@ -331,8 +332,8 @@ internal val DesktopAppState.refreshSubscriptionBatch:
             }
             currentCoroutineContext().ensureActive()
             val refreshedById = refreshedGroups.associateBy(DesktopSubscriptionGroup::id)
-            val updatedGroups = subscriptionGroups.map { refreshedById[it.id] ?: it }
-            val committed = commitSubscriptionCandidates(updatedGroups)
+            val saved = commitSubscriptionCandidates(original, refreshedById) ?: return@launchSubscriptionRefresh
+            val committed = saved.getOrNull()
             if (committed != null) {
                 val savedById = committed.associateBy(DesktopSubscriptionGroup::id)
                 refreshedById.keys.forEach { id ->
