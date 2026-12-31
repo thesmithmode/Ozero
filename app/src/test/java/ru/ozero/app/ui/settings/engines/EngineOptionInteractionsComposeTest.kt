@@ -379,7 +379,7 @@ class EngineOptionInteractionsComposeTest {
         rule.onNodeWithText("أفضل خيار متاح").assertDoesNotExist()
         rule.runOnIdle { state.value = results.copy(bestMatches = listOf(other, east)) }
         location.assertIsNotSelected()
-        rule.onNodeWithText("Port PT").activateNextWithEnter(location)
+        rule.activateNextWithEnter(rule.onNodeWithText("Port PT"), location)
         verify(exactly = 1) { locations.selectLocation(east.location) }
         verify(exactly = 0) { locations.selectLocation(west.location) }
         rule.runOnIdle {

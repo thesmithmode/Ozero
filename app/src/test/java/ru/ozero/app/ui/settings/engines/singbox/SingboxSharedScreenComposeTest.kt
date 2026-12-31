@@ -1,13 +1,20 @@
 package ru.ozero.app.ui.settings.engines.singbox
 
 import android.app.Application
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -15,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -73,8 +81,9 @@ class SingboxSharedScreenComposeTest {
     private var delayCountrySave = false
     private val actions = SingboxMainActions(
         back = {}, openAdvanced = {}, selectAuto = {}, selectProfile = { events += "select:$it" },
-        toggleGroup = {}, refreshGroup = {}, pingGroup = {}, deleteGroup = { events += "delete:$it" },
-        cancelRefresh = { events += "cancel refresh" }, cancelPing = {}, refreshAll = {},
+        toggleGroup = { events += "toggle:$it" }, refreshGroup = {}, pingGroup = {},
+        deleteGroup = { events += "delete:$it" },
+        cancelRefresh = { events += "cancel refresh" }, cancelPing = { events += "cancel ping" }, refreshAll = {},
         pingAll = { events += "ping all" },
         chainAdd = { events += "add:$it" }, chainRemove = { events += "remove:$it" },
         chainMove = { id, delta -> events += "move:$id:$delta" }, showAddMenu = {}, showAddGroup = {},
@@ -150,6 +159,27 @@ class SingboxSharedScreenComposeTest {
         compose.onNodeWithText("Delete").assertIsEnabled().performClick()
         compose.onNodeWithText("Delete subscription").assertDoesNotExist()
         compose.runOnIdle { assertEquals(listOf("delete:one"), events) }
+    }
+
+    @Test
+    fun chainStepCanMoveWithoutBeingRemovableAndUnavailableCandidatesStayDisabled() {
+        val first = SingboxMainChainEntry("first", "First", testTagPrefix = "first-", removeEnabled = false)
+        state = state.copy(
+            showChain = true,
+            chain = listOf(first, SingboxMainChainEntry("second", "Second")),
+            chainAddable = listOf(
+                SingboxMainChainEntry("blocked", "Unavailable", enabled = false),
+                SingboxMainChainEntry("third", "Third"),
+            ),
+        )
+        render()
+        compose.onNodeWithTag("first-remove").assertIsNotEnabled()
+        compose.onNodeWithTag("first-down").assertIsEnabled().performClick()
+        compose.onNodeWithTag("singbox_chain_add").performClick()
+        compose.onNodeWithTag("singbox_chain_choice_blocked").assertIsNotEnabled()
+        compose.onNodeWithTag("singbox_chain_choice_third").assertIsEnabled().performClick()
+        compose.onNodeWithTag("singbox_chain_choice_blocked").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf("move:first:1", "add:third"), events) }
     }
 
     @Test
@@ -234,6 +264,72 @@ class SingboxSharedScreenComposeTest {
         compose.onNodeWithText("Excluded countries").performClick()
         compose.onNodeWithTag("singbox-country-DE").assertIsOff()
         compose.onNodeWithText("Save").assertIsEnabled()
+    }
+
+    @Test
+    fun acknowledgingSubscriptionErrorKeepsTheScrolledGroupInView() {
+        val list = LazyListState()
+        val host = SnackbarHostState()
+        var notice by mutableStateOf<String?>(null)
+        val groups = (1..20).map { group.copy(id = "$it", title = "Group $it", expanded = false) }
+        state = state.copy(groups = groups, listTag = "servers")
+        compose.setContent {
+            OzeroTheme {
+                SingboxMainScreen(
+                    state, labels, actions, modifier = Modifier.height(400.dp),
+                    listState = list, snackbarHostState = host,
+                )
+                LaunchedEffect(notice) {
+                    notice?.let {
+                        host.showSnackbar(it, actionLabel = "Dismiss", duration = SnackbarDuration.Indefinite)
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("servers").performScrollToKey("subscription:12")
+        compose.runOnIdle {
+            assertEquals("subscription:12", list.layoutInfo.visibleItemsInfo.first().key)
+            notice = "Refresh failed"
+        }
+        compose.onNodeWithText("Refresh failed").assertExists()
+        compose.onNodeWithText("Dismiss").performClick()
+        compose.onNodeWithText("Refresh failed").assertDoesNotExist()
+        compose.runOnIdle { assertEquals("subscription:12", list.layoutInfo.visibleItemsInfo.first().key) }
+    }
+
+    @Test
+    fun selectedProfileSurvivesCollapsingInlineGroupAndReopeningInVirtualizedList() {
+        val selected = group.copy(
+            testTag = "group-one", toggleTag = "toggle-one", menuTag = null,
+            profiles = listOf(group.profiles.single().copy(selected = true)),
+        )
+        state = state.copy(groups = listOf(selected), virtualizeProfiles = false, listTag = "servers")
+        render()
+        compose.onNodeWithTag("servers").performScrollToKey("subscription:one")
+        compose.onNodeWithTag("group-one").assertExists()
+        compose.onNodeWithTag("profile-a").assertIsSelected().performClick()
+        compose.onNodeWithTag("toggle-one").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("select:a", "toggle:one"), events)
+            state = state.copy(groups = listOf(selected.copy(expanded = false)))
+        }
+        compose.onNodeWithTag("profile-a").assertDoesNotExist()
+        compose.onNodeWithTag("toggle-one").performClick()
+        compose.runOnIdle { state = state.copy(groups = listOf(selected), virtualizeProfiles = true) }
+        compose.onNodeWithTag("servers").performScrollToKey("profile:one:a")
+        compose.onNodeWithTag("profile-a").assertIsSelected()
+        compose.runOnIdle { assertEquals(listOf("select:a", "toggle:one", "toggle:one"), events) }
+    }
+
+    @Test
+    fun groupProbeCanBeStoppedEvenWhenRefreshCannotBeCancelled() {
+        state = state.copy(groups = listOf(group.copy(refreshing = true)), canCancelRefresh = false)
+        render()
+        compose.onNodeWithText("Subscription").assertExists()
+        compose.onNodeWithTag("singbox-group-cancel-one").assertDoesNotExist()
+        compose.runOnIdle { state = state.copy(groups = listOf(group.copy(pinging = true))) }
+        compose.onNodeWithTag("singbox-group-cancel-one").performClick()
+        compose.runOnIdle { assertEquals(listOf("cancel ping"), events) }
     }
 
     @Test

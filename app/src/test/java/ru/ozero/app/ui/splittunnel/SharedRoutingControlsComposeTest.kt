@@ -33,6 +33,8 @@ import ru.ozero.shared.routing.RoutingGroupDraft
 import ru.ozero.shared.routing.RoutingGroupEditor
 import ru.ozero.shared.routing.RoutingGroupRow
 import ru.ozero.shared.routing.RoutingPolicyDefaults
+import ru.ozero.shared.routing.RoutingPolicyPresetLabels
+import ru.ozero.shared.routing.RoutingPolicyPresets
 import ru.ozero.shared.routing.RoutingRegionSelector
 import ru.ozero.shared.routing.defaultRoutingActionLabel
 import ru.ozero.shared.routingui.DnsProvider
@@ -50,6 +52,46 @@ class SharedRoutingControlsComposeTest {
 
     private val engines = listOf("warp", "masque", "xray")
     private val transports = mapOf("warp" to "WireGuard", "masque" to "MASQUE", "absent" to "Unavailable")
+
+    @Test
+    fun changedPolicyRequiresFreshPresetConfirmationAndFailedWriteCanBeRetried() {
+        val config = mutableStateOf(RoutingConfig())
+        val attempts = mutableListOf<Boolean>()
+        compose.setContent {
+            OzeroTheme {
+                RoutingPolicyPresets(
+                    config = config.value,
+                    enabled = true,
+                    russiaEnabled = false,
+                    rejectChanged = true,
+                    labels = RoutingPolicyPresetLabels(
+                        "Russia", "Full", "Replace?", "Regional rules", "Full tunnel",
+                        "Apply", "Cancel", "Rules changed",
+                    ),
+                    onApply = { russia ->
+                        attempts.add(russia)
+                        if (attempts.size == 1) "Write failed" else null
+                    },
+                )
+            }
+        }
+        val full = compose.onNodeWithTag("routing_preset_full")
+        val confirm = compose.onNodeWithTag("routing_preset_confirm")
+        compose.onNodeWithTag("routing_preset_russia").assertIsNotEnabled()
+        full.performClick()
+        compose.runOnIdle { config.value = RoutingConfig(dnsProvider = DnsProvider.QUAD9) }
+        confirm.performClick()
+        compose.onNodeWithText("Rules changed").assertExists()
+        compose.runOnIdle { assertEquals(emptyList<Boolean>(), attempts) }
+        compose.onNodeWithTag("routing_preset_cancel").performClick()
+        full.performClick()
+        compose.onNodeWithText("Rules changed").assertDoesNotExist()
+        confirm.performClick()
+        compose.onNodeWithText("Write failed").assertExists()
+        confirm.performClick()
+        compose.onNodeWithTag("routing_preset_dialog").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf(false, false), attempts) }
+    }
 
     @Test
     fun fallbackShowsOnlyOneTransportEngineAndPreservesDnsWhenSwitchingVariants() {

@@ -44,6 +44,7 @@ import ru.ozero.shared.routingui.RoutingDnsMode
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
+import ru.ozero.shared.routingui.RuleSetCatalog
 import ru.ozero.shared.routingui.RuleSetKind
 
 @RunWith(RobolectricTestRunner::class)
@@ -51,6 +52,29 @@ import ru.ozero.shared.routingui.RuleSetKind
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SharedRoutingEditorComposeTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun removingFromFullySelectedCatalogMakesTheRuleAvailableAgainWithoutASearch() {
+        val ids = RuleSetCatalog.entries.map { it.id }
+        val group = RoutingGroup(
+            "all", "Все списки", true, RoutingGroupAction.Auto, RoutingGroupSources(ruleSets = ids),
+        )
+        val draft = mutableStateOf(RoutingGroupDraft(group))
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    RoutingGroupEditor(draft.value, emptyList(), true, { draft.value = it }, {}, {})
+                }
+            }
+        }
+        val telegram = compose.onNodeWithTag("routing_catalog_geosite:telegram")
+        compose.onNodeWithText("Других совпадений нет").assertDoesNotExist()
+        telegram.performScrollTo().assertIsOn().performClick()
+        compose.runOnIdle { assertEquals(ids.toSet() - "geosite:telegram", draft.value.ruleSets) }
+        telegram.performScrollTo().assertIsOff().performClick()
+        compose.runOnIdle { assertEquals(ids.toSet(), draft.value.ruleSets) }
+        telegram.assertIsOn()
+    }
 
     @Test
     fun selectedCatalogAndRemoteListsRemainRemovableDuringSearch() {

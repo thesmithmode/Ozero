@@ -2,12 +2,14 @@ package ru.ozero.app.ui.settings
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.Locales
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
@@ -42,9 +44,14 @@ internal fun WithSettingsLocale(tag: String, content: @Composable () -> Unit) {
 }
 
 @OptIn(ExperimentalTestApi::class)
-internal fun SemanticsNodeInteraction.activateNextWithEnter(next: SemanticsNodeInteraction) {
-    performSemanticsAction(SemanticsActions.RequestFocus)
-    assertIsFocused()
-    performKeyInput { pressKey(Key.Tab) }
+internal fun ComposeTestRule.activateNextWithEnter(from: SemanticsNodeInteraction, next: SemanticsNodeInteraction) {
+    // A dialog has its own window, so leave touch mode on the source node's Compose view.
+    val view = (from.fetchSemanticsNode().root as ViewRootForTest).view
+    runOnIdle {
+        if (view.isInTouchMode) view.requestFocusFromTouch()
+        check(!view.isInTouchMode)
+    }
+    from.performSemanticsAction(SemanticsActions.RequestFocus)
+    from.assertIsFocused().performKeyInput { pressKey(Key.Tab) }
     next.assertIsFocused().performKeyInput { pressKey(Key.Enter) }
 }

@@ -534,7 +534,7 @@ class SettingsPersistenceComposeTest {
                 val choice = tag(LanguageScreenTestTags.rowTag(locale.tag)).performScrollTo().assertIsDisplayed()
                 choice.assertIsNotSelected()
                 if (locale.tag == "ar") {
-                    tag(LanguageScreenTestTags.rowTag("es")).activateNextWithEnter(choice)
+                    rule.activateNextWithEnter(tag(LanguageScreenTestTags.rowTag("es")), choice)
                 } else {
                     choice.performClick()
                 }

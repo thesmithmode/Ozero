@@ -108,8 +108,7 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
             assertEquals(before, preferences.load())
             click(onNodeWithTag("singbox_refresh_all_button"))
             awaitEditorMessage("Не удалось обновить подписок: 1 из 2.")
-            awaitState { store.load().first().profiles.any { it.name == "Replacement" } }
-            val (fresh, failed) = store.load()
+            val (fresh, failed) = awaitPublishedSubscriptions()
             expandGroup(fresh)
             profileAction(fresh, fresh.profiles.single(), "Replacement").assertExists()
             assertEquals(listOf("Replacement"), fresh.profiles.map { it.name })
@@ -163,8 +162,8 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
             locateSingbox(hasSetTextAction() and hasText("URL подписки")).performTextReplacement("$base/fresh")
             settle()
             click(singboxText("Добавить подписку"))
-            awaitState { store.load().last().profiles.any { it.name == "Replacement" } }
-            val saved = store.load().last()
+            val saved = awaitPublishedSubscriptions().last()
+            assertEquals("Replacement", saved.profiles.single().name)
             expandGroup(saved)
             profileAction(saved, saved.profiles.single(), "Replacement").assertExists()
             click(profileAction(saved, saved.profiles.single(), "Выбрать"))
@@ -173,9 +172,10 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
             locateSingbox(hasSetTextAction() and hasText("$base/fresh")).performTextReplacement("$base/changed")
             settle()
             click(singboxText("Сохранить подписку"))
-            awaitState { requests.get() == 2 && store.load().last().profiles.isNotEmpty() }
+            val (unchanged, edited) = awaitPublishedSubscriptions()
+            assertEquals(2, requests.get())
+            assertEquals("Replacement", edited.profiles.single().name)
             assertNull(preferences.load().singboxSelectionId)
-            val (unchanged, edited) = store.load()
             assertEquals(cached, unchanged)
             assertEquals(saved.id, edited.id)
             assertEquals("$base/changed", edited.url)
@@ -197,8 +197,8 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
             assertEquals(saved, store.load())
             assertEquals(before, preferences.load())
             click(groupAction(cached, "Обновить"))
-            awaitState { store.load().first().profiles.any { it.name == "Replacement" } }
-            val fresh = store.load().first()
+            val fresh = awaitPublishedSubscriptions().first()
+            assertEquals("Replacement", fresh.profiles.single().name)
             expandGroup(fresh)
             profileAction(fresh, fresh.profiles.single(), "Replacement").assertExists()
             assertEquals(unrelated, store.load().last())
@@ -240,8 +240,8 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
             click(onNodeWithText(review))
             click(accept)
             click("Отмена")
-            awaitState { store.load().single().profiles.any { it.name == "Replacement" } }
-            val fresh = store.load().single()
+            val fresh = awaitPublishedSubscriptions().single()
+            assertEquals("Replacement", fresh.profiles.single().name)
             expandGroup(fresh)
             profileAction(fresh, fresh.profiles.single(), "Replacement").assertExists()
             assertTrue(fresh.allowInsecureTls)
@@ -290,6 +290,14 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
         assertTrue(renderedState.coroutineScope.coroutineContext[kotlinx.coroutines.Job]!!.isCancelled)
         assertEquals(group, store.load().single())
         assertEquals(before, preferences.load())
+    }
+
+    private fun ComposeUiTest.awaitPublishedSubscriptions(): List<DesktopSubscriptionGroup> {
+        awaitState { renderedState.refreshingSubscriptionId == null }
+        settle()
+        val saved = store.load()
+        assertEquals(saved, renderedState.subscriptionGroups)
+        return saved
     }
 
     private fun ComposeUiTest.awaitEditorMessage(text: String) {

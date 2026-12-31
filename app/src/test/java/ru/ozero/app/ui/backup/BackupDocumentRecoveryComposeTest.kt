@@ -308,7 +308,7 @@ class BackupDocumentRecoveryComposeTest {
         checkBox(BackupCategory.SINGBOX).assertIsOff()
         checkBox(general).assertIsOn()
         confirm().assertIsEnabled()
-        checkBox(BackupCategory.ALL.last()).performScrollTo().activateNextWithEnter(cancel())
+        rule.activateNextWithEnter(checkBox(BackupCategory.ALL.last()).performScrollTo(), cancel())
         confirm().assertDoesNotExist()
         assertNull(request)
         coVerify(exactly = 0) { manager.export(any()) }

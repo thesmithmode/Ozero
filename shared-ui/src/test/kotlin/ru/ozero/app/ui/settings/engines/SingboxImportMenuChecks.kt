@@ -30,6 +30,8 @@ internal fun SemanticsNodeInteractionsProvider.openAndCheckSingboxImportMenu(): 
         val layouts = mutableListOf<TextLayoutResult>()
         text.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         val layout = layouts.single()
+        assertEquals(label, layout.layoutInput.text.text)
+        assertEquals(bounds, text.getBoundsInRoot(), "$label is clipped by an ancestor")
         val style = layout.layoutInput.style
         val width = layout.getLineRight(0) - layout.getLineLeft(0)
         println(
@@ -38,15 +40,32 @@ internal fun SemanticsNodeInteractionsProvider.openAndCheckSingboxImportMenu(): 
                 "fontSize=${style.fontSize} fontWeight=${style.fontWeight} fontFamily=${style.fontFamily} " +
                 "letterSpacing=${style.letterSpacing} lineHeight=${style.lineHeight}",
         )
-        val advances = label.indices.map { layout.getBoundingBox(it).width }
-        println("import-menu label=$label glyphWidths=$advances")
-        assertEquals(1, layout.lineCount, label)
-        assertEquals(label.length, layout.getLineEnd(0, visibleEnd = true), label)
-        assertTrue(!layout.hasVisualOverflow && !layout.isLineEllipsized(0), label)
+        assertImportLabelFits(label, layout)
         assertTrue(bounds.left >= item.left && bounds.right <= item.right, label)
         assertTrue(bounds.top >= item.top && bounds.bottom <= item.bottom, label)
     }
     return popup
+}
+
+private fun assertImportLabelFits(label: String, layout: TextLayoutResult) {
+    assertEquals(1, layout.lineCount, label)
+    assertEquals(0, layout.getLineStart(0), label)
+    assertEquals(label.length, layout.getLineEnd(0, visibleEnd = true), label)
+    assertTrue(!layout.didOverflowHeight && !layout.isLineEllipsized(0), label)
+    // Compose can rebuild the semantics paragraph at the menu's maximum width.
+    // Check the actual line and glyphs against the measured text node.
+    val left = layout.getLineLeft(0)
+    val right = layout.getLineRight(0)
+    assertTrue(left >= 0f && right <= layout.size.width, "$label line=$left..$right size=${layout.size}")
+    val glyphs = label.indices.map { layout.getBoundingBox(it) }
+    println("import-menu label=$label glyphWidths=${glyphs.map { it.width }}")
+    glyphs.forEachIndexed { offset, glyph ->
+        assertTrue(
+            glyph.left >= 0f && glyph.right <= layout.size.width &&
+                glyph.top >= 0f && glyph.bottom <= layout.size.height,
+            "$label[$offset] bounds=$glyph size=${layout.size}",
+        )
+    }
 }
 
 private fun reportImportMenuBounds(root: SemanticsNode) {

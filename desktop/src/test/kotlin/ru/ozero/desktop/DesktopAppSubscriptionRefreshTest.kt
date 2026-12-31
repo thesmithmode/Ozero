@@ -187,6 +187,7 @@ class DesktopAppSubscriptionRefreshTest {
                     settle()
                     assertTrue(attempted.await(5, TimeUnit.SECONDS), "Manual refresh should reach loopback server")
                     awaitText("Ошибка обновления: сервер вернул ошибку HTTP")
+                    assertEquals("http", DesktopSubscriptionStore().load().single().lastRefreshErrorCode)
                     scrollToProfile(cached)
                     onNodeWithText("Cached primary").assertIsDisplayed()
                 }
