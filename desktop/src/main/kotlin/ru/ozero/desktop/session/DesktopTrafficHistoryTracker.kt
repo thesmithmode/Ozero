@@ -55,10 +55,8 @@ internal class DesktopTrafficHistoryTracker(
         var checkpointedCounters: Pair<Long, Long>? = null
     }
 
-    private data class WarpFinish(val id: String, val endedAt: Long, val failed: Boolean)
-
     private var warpRun: WarpRun? = null
-    private var pendingWarpFinish: WarpFinish? = null
+    private var pendingWarpPublication = false
     private var lastWarpWriteFailure: Long? = null
     private var liveTrafficSource: String? = null
     private var tunnelSessionSequence = 0L
@@ -192,14 +190,16 @@ internal class DesktopTrafficHistoryTracker(
         val failed = warp.state == DesktopWarpConnection.State.FAILED
         if (run != null && (failed || warp.state == DesktopWarpConnection.State.STOPPED)) {
             // Detach on the observed boundary, even if the file is still unwritable.
-            run.id?.let { pendingWarpFinish = WarpFinish(it, now, failed) }
+            run.id?.let {
+                store.warpTerminal.remember(it, now, failed)
+                pendingWarpPublication = true
+            }
             warpRun = null
-            if (pendingWarpFinish == null) lastWarpWriteFailure = null
+            if (!pendingWarpPublication) lastWarpWriteFailure = null
         }
         if (inWarpWriteCooldown(lastWarpWriteFailure, now)) return
         // Only one durable session can await finalization. Never feed it the next run's samples.
-        val finish = pendingWarpFinish
-        if (finish != null && !finishWarp(finish, now)) return
+        if (pendingWarpPublication && !finishWarp(now)) return
         val current = warpRun ?: return
         if (!open) return
         val newlyOpened = current.id == null
@@ -260,13 +260,13 @@ internal class DesktopTrafficHistoryTracker(
                 fail("Не удалось сохранить WARP-сессию в истории статистики.")
             }.getOrNull()
 
-    private fun finishWarp(finish: WarpFinish, now: Long): Boolean =
+    private fun finishWarp(now: Long): Boolean =
         runCatching {
-            store.finishSession(finish.id, endedAt = finish.endedAt, failed = finish.failed)
+            store.warpTerminal.flush()
             store.loadForPublication()
         }.onSuccess {
             warpSessions = it
-            pendingWarpFinish = null
+            pendingWarpPublication = false
             lastWarpWriteFailure = null
             clearError()
         }.onFailure {

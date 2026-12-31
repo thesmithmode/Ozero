@@ -36,6 +36,9 @@ import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.EnginePlugin
 import ru.ozero.enginescore.ExitNodeStrategy
 import ru.ozero.engineurnetwork.UrnetworkSdkBridge
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -165,6 +168,150 @@ class MainConnectionRecoveryTest {
     }
 
     @Test
+    fun disconnectedTunnelDoesNotRepublishAPendingManualLookup() = runTest {
+        connect()
+        val model = model()
+        observe(model)
+        tick(500)
+        lateinit var pending: Continuation<ExitNodeStrategy>
+        strategy = { suspendCoroutine { pending = it } }
+        model.refreshIpInfo()
+        runCurrent()
+        assertEquals(IpInfoState.Loading, model.ipInfo.value)
+
+        tunnel.onDisconnecting()
+        runCurrent()
+        assertEquals(IpInfoState.Idle, model.ipInfo.value)
+        pending.resume(ExitNodeStrategy.ProviderLabel("old exit"))
+        runCurrent()
+        assertEquals(IpInfoState.Idle, model.ipInfo.value)
+    }
+
+    @Test
+    fun newestManualLookupWinsEvenWhenTheOlderLookupCompletesLast() = runTest {
+        connect()
+        val model = model()
+        observe(model)
+        tick(500)
+        lateinit var older: Continuation<ExitNodeStrategy>
+        strategy = { suspendCoroutine { older = it } }
+        model.refreshIpInfo()
+        runCurrent()
+
+        strategy = { ExitNodeStrategy.ProviderLabel("new exit") }
+        model.refreshIpInfo()
+        runCurrent()
+        assertEquals("new exit", assertIs<IpInfoState.Loaded>(model.ipInfo.value).info.country)
+        older.resume(ExitNodeStrategy.ProviderLabel("old exit"))
+        runCurrent()
+        assertEquals("new exit", assertIs<IpInfoState.Loaded>(model.ipInfo.value).info.country)
+    }
+
+    @Test
+    fun reconnectingOnTheSamePortDoesNotWaitForOrReuseThePreviousExit() = runTest {
+        lateinit var previous: Continuation<ExitNodeStrategy>
+        strategy = { suspendCoroutine { previous = it } }
+        connect()
+        val model = model()
+        observe(model)
+        tick(500)
+        tunnel.onDisconnecting()
+        runCurrent()
+        tunnel.reset()
+        runCurrent()
+        strategy = { ExitNodeStrategy.ProviderLabel("replacement exit") }
+        connect()
+        runCurrent()
+        tick(500)
+        assertEquals("replacement exit", assertIs<IpInfoState.Loaded>(model.ipInfo.value).info.country)
+
+        previous.resume(ExitNodeStrategy.ProviderLabel("previous exit"))
+        runCurrent()
+        assertEquals("replacement exit", assertIs<IpInfoState.Loaded>(model.ipInfo.value).info.country)
+    }
+
+    @Test
+    fun reconnectOnTheSamePortIsObservedEvenWhenIntermediateUiStatesAreConflated() = runTest {
+        connect()
+        val model = model()
+        observe(model)
+        tick(500)
+        assertEquals(IpInfoState.AutoSelected, model.ipInfo.value)
+        strategy = { ExitNodeStrategy.ProviderLabel("next session") }
+
+        // All transitions complete before the main dispatcher can consume any of them.
+        tunnel.onDisconnecting()
+        tunnel.reset()
+        connect()
+        runCurrent()
+        tick(500)
+        assertEquals(listOf(1080, 1080), attempts)
+        assertEquals("next session", assertIs<IpInfoState.Loaded>(model.ipInfo.value).info.country)
+    }
+
+    @Test
+    fun replacementUrnetworkSessionNeverDisplaysThePreviousPolledCountry() = runTest {
+        connect(EngineId.URNETWORK)
+        strategy = { ExitNodeStrategy.ProviderLabel("old country") }
+        val model = model(EngineId.URNETWORK)
+        observe(model)
+        tick(4_000)
+        assertEquals("old country", assertIs<IpInfoState.Loaded>(model.ipInfo.value).info.country)
+
+        tunnel.onDisconnecting()
+        tunnel.reset()
+        connect(EngineId.URNETWORK)
+        strategy = { port ->
+            if (port == 0) {
+                ExitNodeStrategy.Unavailable("location pending")
+            } else {
+                ExitNodeStrategy.ProviderLabel("new country")
+            }
+        }
+        runCurrent()
+        tick(500)
+        assertEquals("new country", assertIs<IpInfoState.Loaded>(model.ipInfo.value).info.country)
+        tick(4_000)
+        assertEquals("new country", assertIs<IpInfoState.Loaded>(model.ipInfo.value).info.country)
+    }
+
+    @Test
+    fun manualUrnetworkRefreshIsNotHiddenOrOverwrittenByAnEarlierPoll() = runTest {
+        connect(EngineId.URNETWORK)
+        strategy = { ExitNodeStrategy.ProviderLabel("old country") }
+        val model = model(EngineId.URNETWORK)
+        observe(model)
+        tick(4_000)
+        lateinit var olderPoll: Continuation<ExitNodeStrategy>
+        strategy = { suspendCoroutine { olderPoll = it } }
+        tick(4_000)
+
+        strategy = { ExitNodeStrategy.ProviderLabel("manual country") }
+        model.refreshIpInfo()
+        runCurrent()
+        assertEquals("manual country", assertIs<IpInfoState.Loaded>(model.ipInfo.value).info.country)
+        olderPoll.resume(ExitNodeStrategy.ProviderLabel("late country"))
+        runCurrent()
+        assertEquals("manual country", assertIs<IpInfoState.Loaded>(model.ipInfo.value).info.country)
+    }
+
+    @Test
+    fun urnetworkDoesNotPollWhenNobodyIsViewingTheExitCard() = runTest {
+        connect(EngineId.URNETWORK)
+        val model = model(EngineId.URNETWORK)
+        tick(12_000)
+        assertEquals(listOf(1080), attempts)
+        val observer = backgroundScope.launch { model.ipInfo.collect() }
+        runCurrent()
+        tick(4_000)
+        assertEquals(listOf(1080, 0), attempts)
+        observer.cancel()
+        runCurrent()
+        tick(12_000)
+        assertEquals(listOf(1080, 0), attempts)
+    }
+
+    @Test
     fun cancellationIsNotRetriedAndReplacementSessionUsesItsOwnPort() = runTest {
         strategy = { throw CancellationException("session lost") }
         connect()
@@ -235,6 +382,54 @@ class MainConnectionRecoveryTest {
         tick(2_000)
         assertEquals(0, model.urnetworkPeerCount.value)
         assertEquals(IpInfoState.Idle, model.ipInfo.value)
+    }
+
+    @Test
+    fun sameEndpointReconnectBeforeAnotherFrameStartsAFreshSpeedHistory() = runTest {
+        val model = model()
+        connect()
+        tunnel.updateStats(TunnelStats(1, 100, 1, 200, 1_000))
+        runCurrent()
+        tunnel.updateStats(TunnelStats(3, 600, 8, 2_200, 2_000))
+        runCurrent()
+        assertTrue(model.speedHistory.value.last().rxBps > 0)
+        tunnel.onDisconnecting()
+        tunnel.reset()
+        connect()
+        tunnel.updateStats(TunnelStats(1, 50, 1, 60, 3_000))
+        runCurrent()
+        assertEquals(listOf(0f), model.speedHistory.value.map { it.rxBps })
+    }
+
+    @Test
+    fun replacementSessionAfterFailureHasNoTrafficBeforeItsFirstSample() = runTest {
+        val model = model()
+        connect()
+        tunnel.updateStats(TunnelStats(1, 100, 1, 200, 1_000))
+        runCurrent()
+        assertTrue(model.speedHistory.value.isNotEmpty())
+        tunnel.onEngineDied(EngineId.WARP, "session ended")
+        connect()
+        runCurrent()
+        assertNull(tunnel.stats.value)
+        assertNull(tunnel.rawStats.value)
+        assertTrue(model.speedHistory.value.isEmpty())
+    }
+
+    @Test
+    fun recreationDoesNotRecoverEarlierTrafficWhenTwoSessionsShareAStartTimestamp() = runTest {
+        connect()
+        val start = System.currentTimeMillis() - 6_000L
+        val samples = MutableStateFlow<TunnelStats?>(totals(start))
+        val first = restored(samples)
+        runCurrent()
+        assertEquals(50f, first.speedHistory.value.last().rxBps)
+        tunnel.onEngineDied(EngineId.WARP, "session ended")
+        connect()
+        samples.value = totals(start).copy(txBytes = 0L, rxBytes = 0L, bpsIn = 0.0, bpsOut = 0.0)
+        val history = restored(samples).speedHistory.value
+        assertTrue(history.isNotEmpty())
+        assertTrue(history.all { it.rxBps == 0f && it.txBps == 0f })
     }
 
     private fun restored(statsFlow: MutableStateFlow<TunnelStats?>): MainViewModel {

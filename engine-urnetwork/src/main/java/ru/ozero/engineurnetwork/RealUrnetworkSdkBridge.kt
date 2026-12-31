@@ -66,7 +66,7 @@ class RealUrnetworkSdkBridge private constructor(
     private val tunnelStartedRef = state.tunnelStartedRef
     private val connectIssuedRef = state.connectIssuedRef
     private val walletVcRef = state.walletVcRef
-    private val unpaidBytesRef = state.unpaidBytesRef
+    private val unpaidBytes = state.unpaidBytes
     private val sharingTrafficLogged = AtomicBoolean(false)
     private val running = state.running
     private val cleanupUncertain = AtomicBoolean(false)
@@ -190,8 +190,7 @@ class RealUrnetworkSdkBridge private constructor(
             return UrnetworkSdkBridge.StartResult.Failed("ConnectViewController unavailable")
         }
         // The SDK may reuse a controller and deliver queued events after unsubscribe.
-        controllerGeneration.incrementAndGet()
-        unpaidBytesRef.set(0L)
+        unpaidBytes.begin(controllerGeneration.incrementAndGet())
         subscriptionBalance.clear()
         connectVcRef.set(cv)
         locations.attachConnectionStatusListener(cv)
@@ -239,6 +238,7 @@ class RealUrnetworkSdkBridge private constructor(
     private suspend fun stopUnderLock() = closeSessionUnderLock(releaseRuntime = true)
 
     private suspend fun closeSessionUnderLock(releaseRuntime: Boolean) {
+        unpaidBytes.end()
         controllerGeneration.incrementAndGet()
         try {
             runCatching { bridgeScope.coroutineContext.cancelChildren() }

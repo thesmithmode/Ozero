@@ -2,13 +2,10 @@ package ru.ozero.app.ui.logs
 
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.ServiceConnection
 import android.os.Build
 import android.os.Handler
-import android.os.IBinder
 import android.os.Looper
 import android.os.PersistableBundle
 import android.widget.Toast
@@ -16,25 +13,19 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
 import ru.ozero.app.R
 import ru.ozero.app.logging.LogEntry
 import ru.ozero.app.logging.LogLevel
 import ru.ozero.enginescore.RouteLogEvent
-import ru.ozero.enginescore.decodeRouteLogEvent
-import ru.ozero.enginesingbox.ISingboxEngineProcess
-import ru.ozero.singboxprocess.SingboxEngineService
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 
 @Composable
 fun LogsScreen(onBack: () -> Unit, viewModel: LogsViewModel = hiltViewModel()) {
@@ -135,13 +126,15 @@ internal fun copyToClipboard(context: Context, label: String, text: String) {
     }
     val safeText = sanitizeClipboardLogText(text)
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    val copyId = nextClipboardCopy.incrementAndGet()
     val clip = ClipData.newPlainText(label, safeText).apply {
         description.extras = PersistableBundle().apply {
             putBoolean(CLIPBOARD_SENSITIVE_EXTRA, true)
+            putLong(CLIPBOARD_COPY_EXTRA, copyId)
         }
     }
     cm.setPrimaryClip(clip)
-    scheduleClipboardClear(cm, label, safeText)
+    scheduleClipboardClear(cm, label, safeText, copyId)
     Toast.makeText(
         context,
         context.getString(R.string.logs_copy_done_private_toast_fmt, safeText.length),
@@ -151,10 +144,11 @@ internal fun copyToClipboard(context: Context, label: String, text: String) {
 
 internal fun sanitizeClipboardLogText(text: String): String = sanitizeExportLogText(text)
 
-private fun scheduleClipboardClear(cm: ClipboardManager, label: String, text: String) {
+private fun scheduleClipboardClear(cm: ClipboardManager, label: String, text: String, copyId: Long) {
     Handler(Looper.getMainLooper()).postDelayed({
         val current = cm.primaryClip
-        if (current?.description?.label == label && current.itemCount == 1 && current.getItemAt(0).text == text) {
+        if (current?.description?.extras?.getLong(CLIPBOARD_COPY_EXTRA) != copyId) return@postDelayed
+        if (current.description.label == label && current.itemCount == 1 && current.getItemAt(0).text == text) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 cm.clearPrimaryClip()
             } else {
@@ -165,6 +159,8 @@ private fun scheduleClipboardClear(cm: ClipboardManager, label: String, text: St
 }
 
 private const val CLIPBOARD_SENSITIVE_EXTRA = "android.content.extra.IS_SENSITIVE"
+private const val CLIPBOARD_COPY_EXTRA = "ru.ozero.app.logs.COPY_ID"
+private val nextClipboardCopy = AtomicLong()
 private const val CLIPBOARD_CLEAR_DELAY_MS = 60_000L
 
 object LogsScreenTestTags {
@@ -187,54 +183,16 @@ object LogsScreenTestTags {
 private fun rememberRouteEvents(): Pair<androidx.compose.runtime.State<List<RouteLogEvent>>, () -> Unit> {
     LocalRouteEventOverride.current?.let { return it }
     val context = LocalContext.current.applicationContext
-    val remote = remember { mutableStateOf<ISingboxEngineProcess?>(null) }
     val snapshots = routeEventSnapshots
     LaunchedEffect(context) {
-        var bound = false
-        var bindingDied = false
-        val connection = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-                snapshots.invalidate()
-                remote.value = ISingboxEngineProcess.Stub.asInterface(binder)
-            }
-            override fun onServiceDisconnected(name: ComponentName?) {
-                remote.value = null
-                snapshots.invalidate()
-            }
-            override fun onBindingDied(name: ComponentName?) {
-                remote.value = null
-                snapshots.invalidate()
-                bindingDied = true
-            }
-        }
+        val connection = LogRouteEventConnection(context, snapshots)
         try {
             while (isActive) {
-                if (bindingDied && bound) {
-                    context.unbindService(connection)
-                    bound = false
-                    bindingDied = false
-                }
-                if (!bound) {
-                    bound = context.bindService(Intent(context, SingboxEngineService::class.java), connection, 0)
-                }
-                val current = remote.value
-                val source = current?.let { process ->
-                    object : RouteEventSource {
-                        override suspend fun clearBefore(cutoffNanos: Long) = withContext(Dispatchers.IO) {
-                            process.clearRouteEventsBefore(cutoffNanos)
-                        }
-                        override suspend fun read(): List<RouteLogEvent> = withContext(Dispatchers.IO) {
-                            process.routeEvents.mapNotNull(::decodeRouteLogEvent)
-                        }
-                    }
-                }
-                snapshots.refresh(source)
+                connection.poll()
                 delay(1_000)
             }
         } finally {
-            if (bound) context.unbindService(connection)
-            remote.value = null
-            snapshots.invalidate()
+            connection.close()
         }
     }
     return snapshots.events to {

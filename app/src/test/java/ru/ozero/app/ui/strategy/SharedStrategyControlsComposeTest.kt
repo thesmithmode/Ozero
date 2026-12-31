@@ -21,6 +21,13 @@ import ru.ozero.app.ui.theme.OzeroTheme
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SharedStrategyControlsComposeTest : StrategyScreenFixture() {
     @Test
+    fun completedUnmeasuredResultDoesNotClaimZeroOfZeroAndRetriedResultShowsItsActualMeasurements() {
+        SharedStrategyResultRetryChecks(compose) { content ->
+            compose.setContent { OzeroTheme { content() } }
+        }.resultRetry(scaffoldLabels, ::update)
+    }
+
+    @Test
     fun scaffoldHonorsHostActionAvailabilityAndRetargetsEnabledActions() {
         val events = mutableListOf<String>()
         val presentation = mutableStateOf(

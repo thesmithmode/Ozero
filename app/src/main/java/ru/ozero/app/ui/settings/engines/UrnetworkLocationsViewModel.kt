@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.bringyour.sdk.FilteredLocations
 import com.bringyour.sdk.LocationsViewController
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -93,6 +94,8 @@ class UrnetworkLocationsViewModel @Inject constructor(
     val searchQuery = MutableStateFlow("")
 
     @Volatile private var locationsVc: LocationsViewController? = null
+    private var listenerToken: CompletableDeferred<Boolean>? = null
+    private var searchResult: LocationQueryResult? = null
     private var switchingJob: Job? = null
     private var allCountries: List<UrnetworkLocationItem> = emptyList()
     private var allRegions: List<UrnetworkLocationItem> = emptyList()
@@ -121,7 +124,7 @@ class UrnetworkLocationsViewModel @Inject constructor(
                                 cities = allCities,
                                 bestMatches = if (searchQuery.value.isBlank()) emptyList() else allBestMatches,
                                 selectedLocation = current.selectedLocation ?: selectedLocationForUi(),
-                            )
+                            ).withLocationQuery(searchQuery.value, searchResult)
                             is UrnetworkSettingsUiState.NotConnected -> buildCachedReady()
                         }
                     }
@@ -227,16 +230,28 @@ class UrnetworkLocationsViewModel @Inject constructor(
         teardownLocationsVc()
         locationsVc = vc
         withContext(Dispatchers.Main.immediate) {
+            // Registration and start may replay results inline, even if startup subsequently fails.
+            val token = CompletableDeferred<Boolean>()
             runCatching {
-                vc.addFilteredLocationsListener { filtered, _ ->
+                vc.addFilteredLocationsListener { filtered, query ->
                     viewModelScope.launch {
-                        updateLocations(filtered)
+                        if (token.await() && listenerToken === token) updateLocations(filtered, query)
                     }
                 }
                 vc.start()
                 vc.filterLocations("")
+                listenerToken = token
+                token.complete(true)
                 Log.i(TAG, "refresh: locationsVc started, listener attached, initial filterLocations(\"\") triggered")
+            }.onSuccess {
+                val query = searchQuery.value
+                if (query.isNotBlank()) {
+                    runCatching { vc.filterLocations(query) }
+                        .onFailure { PersistentLoggers.warn(TAG, "filterLocations threw: ${it.message}") }
+                }
             }.onFailure {
+                token.complete(false)
+                teardownLocationsVc()
                 PersistentLoggers.warn(TAG, "refresh: locationsVc setup threw: ${it.message}")
                 _uiState.value = UrnetworkSettingsUiState.NotConnected
             }
@@ -300,6 +315,7 @@ class UrnetworkLocationsViewModel @Inject constructor(
     }
 
     fun setSearchQuery(query: String) {
+        if (query != searchQuery.value) searchResult = null
         searchQuery.value = query
         applyFilter(query)
         val vc = locationsVc
@@ -330,45 +346,40 @@ class UrnetworkLocationsViewModel @Inject constructor(
         }
     }
 
-    private fun updateLocations(filtered: FilteredLocations?) {
-        if (filtered == null) return
-        allCountries = filtered.countries.toLocationItems()
-        allRegions = filtered.regions.toLocationItems()
-        allCities = filtered.cities.toLocationItems()
-        allBestMatches = filtered.bestMatches.toLocationItems()
-        viewModelScope.launch {
-            runCatching {
-                configStore.setCachedLocations(
-                    countries = allCountries.map { it.toCachedLocation() },
-                    regions = allRegions.map { it.toCachedLocation() },
-                    cities = allCities.map { it.toCachedLocation() },
-                    bestMatches = allBestMatches.map { it.toCachedLocation() },
-                )
+    private fun updateLocations(filtered: FilteredLocations?, query: String?) {
+        if (filtered == null || query == null) return
+        if (query.isNotEmpty() && query != searchQuery.value) return
+        val rows = LocationQueryResult(
+            query, filtered.countries.toLocationItems(), filtered.regions.toLocationItems(),
+            filtered.cities.toLocationItems(), filtered.bestMatches.toLocationItems(),
+        )
+        if (query.isEmpty()) {
+            allCountries = rows.countries
+            allRegions = rows.regions
+            allCities = rows.cities
+            allBestMatches = rows.bestMatches
+            viewModelScope.launch {
+                runCatching {
+                    configStore.setCachedLocations(
+                        countries = rows.countries.map { it.toCachedLocation() },
+                        regions = rows.regions.map { it.toCachedLocation() },
+                        cities = rows.cities.map { it.toCachedLocation() },
+                        bestMatches = rows.bestMatches.map { it.toCachedLocation() },
+                    )
+                }
             }
+        } else {
+            searchResult = rows
         }
         Log.i(
             TAG,
-            "updateLocations: countries=${allCountries.size} regions=${allRegions.size} " +
-                "cities=${allCities.size} bestMatches=${allBestMatches.size}",
+            "updateLocations: countries=${rows.countries.size} regions=${rows.regions.size} " +
+                "cities=${rows.cities.size} bestMatches=${rows.bestMatches.size}",
         )
         applyFilter(searchQuery.value)
     }
 
     private fun applyFilter(query: String) {
-        val q = query.trim().lowercase()
-        fun List<UrnetworkLocationItem>.applyQuery() = if (q.isEmpty()) {
-            this
-        } else {
-            filter { item ->
-                item.name.lowercase().contains(q) ||
-                    item.nameRu.lowercase().contains(q) ||
-                    item.countryCode.lowercase().contains(q)
-            }
-        }
-        val filteredCountries = allCountries.applyQuery()
-        val filteredRegions = allRegions.applyQuery()
-        val filteredCities = allCities.applyQuery()
-        val filteredBestMatches = if (q.isEmpty()) emptyList() else allBestMatches.applyQuery()
         _uiState.update { current ->
             val selectedLocation = if (current is UrnetworkSettingsUiState.Ready) {
                 current.selectedLocation
@@ -385,19 +396,19 @@ class UrnetworkLocationsViewModel @Inject constructor(
                 false
             }
             UrnetworkSettingsUiState.Ready(
-                countries = filteredCountries,
-                regions = filteredRegions,
-                cities = filteredCities,
-                bestMatches = filteredBestMatches,
+                countries = allCountries,
+                regions = allRegions,
+                cities = allCities,
+                bestMatches = allBestMatches,
                 selectedLocation = selectedLocation,
                 providePaused = providePaused,
-            )
+            ).withLocationQuery(query, searchResult)
         }
     }
 
     private fun isReadyWithLocations(): Boolean {
-        val s = _uiState.value
-        return s is UrnetworkSettingsUiState.Ready && s.countries.isNotEmpty()
+        if (listenerToken == null || _uiState.value !is UrnetworkSettingsUiState.Ready) return false
+        return hasCachedLocations(allCountries, allRegions, allCities, allBestMatches)
     }
 
     private fun isDeviceUnavailable(): Boolean = !bridge.isDeviceAvailable() && !bridge.isRunning()
@@ -448,9 +459,11 @@ class UrnetworkLocationsViewModel @Inject constructor(
         bestMatches = bestMatches,
         selectedLocation = selectedLocation ?: selectedLocationForUi(),
         providePaused = providePaused ?: if (isUrnetworkActive.value) bridge.isProvidePaused() else false,
-    )
+    ).withLocationQuery(searchQuery.value, searchResult)
 
     private fun teardownLocationsVc() {
+        listenerToken = null
+        searchResult = null
         locationsVc?.also {
             runCatching { it.stop() }
             runCatching { it.close() }
@@ -498,6 +511,39 @@ class UrnetworkLocationsViewModel @Inject constructor(
         private const val SWITCHING_INDICATOR_MAX_MS = 15_000L
         private const val SWITCHING_INDICATOR_SETTLE_MS = 1_500L
     }
+}
+
+private data class LocationQueryResult(
+    val query: String,
+    val countries: List<UrnetworkLocationItem>,
+    val regions: List<UrnetworkLocationItem>,
+    val cities: List<UrnetworkLocationItem>,
+    val bestMatches: List<UrnetworkLocationItem>,
+)
+
+private fun UrnetworkSettingsUiState.Ready.withLocationQuery(
+    query: String,
+    result: LocationQueryResult?,
+): UrnetworkSettingsUiState.Ready {
+    val q = query.trim().lowercase()
+    if (q.isEmpty()) return if (bestMatches.isEmpty()) this else copy(bestMatches = emptyList())
+    if (result != null && result.query == query) {
+        return copy(
+            countries = result.countries, regions = result.regions,
+            cities = result.cities, bestMatches = result.bestMatches,
+        )
+    }
+    fun List<UrnetworkLocationItem>.matching() = filter { item ->
+        item.name.lowercase().contains(q) ||
+            item.nameRu.lowercase().contains(q) ||
+            item.countryCode.lowercase().contains(q)
+    }
+    return copy(
+        countries = countries.matching(),
+        regions = regions.matching(),
+        cities = cities.matching(),
+        bestMatches = bestMatches.matching(),
+    )
 }
 
 private fun hasCachedLocations(

@@ -7,6 +7,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import ru.ozero.app.ui.components.PowerDiscState
 import ru.ozero.commonnet.IpInfo
@@ -152,42 +154,20 @@ class MainViewModel @Inject constructor(
 
     private val _speedHistory = MutableStateFlow<List<SpeedSample>>(emptyList())
     val speedHistory: StateFlow<List<SpeedSample>> = _speedHistory.asStateFlow()
+    private var speedHistorySession: TunnelController.ConnectedSession? = null
 
     private val _ipInfo = MutableStateFlow<IpInfoState>(IpInfoState.Idle)
+    private var ipLookupJob: Job? = null
+    private var ipLookupSession: TunnelController.ConnectedSession? = null
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private val urnetworkLocationOverride: StateFlow<IpInfoState?> =
-        tunnelController.state
-            .map { (it as? TunnelState.Connected)?.engineId == EngineId.URNETWORK }
-            .distinctUntilChanged()
-            .flatMapLatest { isUrnetwork ->
-                if (!isUrnetwork) {
-                    flowOf<IpInfoState?>(null)
-                } else {
-                    flow<IpInfoState?> {
-                        while (true) {
-                            delay(URNETWORK_LOCATION_POLL_MS)
-                            val r = resolveOnce(EngineId.URNETWORK, 0)
-                            if (r is IpInfoState.Loaded || r is IpInfoState.AutoSelected) emit(r)
-                        }
-                    }
-                }
-            }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(0),
-                initialValue = null,
-            )
+    val ipInfo: StateFlow<IpInfoState> = _ipInfo.asStateFlow()
 
-    val ipInfo: StateFlow<IpInfoState> = combine(
-        _ipInfo,
-        urnetworkLocationOverride,
-    ) { base, locationOverride -> locationOverride ?: base }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(0),
-            initialValue = IpInfoState.Idle,
-        )
+    private val urnetworkLocationOverride = combine(
+        _ipInfo.subscriptionCount,
+        tunnelController.connectedSession,
+    ) { observers, session ->
+        session?.takeIf { observers > 0 && it.engineId == EngineId.URNETWORK }
+    }.distinctUntilChanged()
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val currentEngineDegraded: StateFlow<Boolean> = tunnelController.state
@@ -276,49 +256,40 @@ class MainViewModel @Inject constructor(
         restoreSpeedHistory()
         viewModelScope.launch {
             combine(
-                tunnelController.state,
+                tunnelController.connectedSession,
                 tunnelController.stats,
                 tunnelController.switching,
-            ) { state, stats, switching -> Triple(state, stats, switching) }
-                .collect { (state, stats, switching) ->
-                    if (state is TunnelState.Connected && switching == null && stats != null) {
-                        val now = System.currentTimeMillis()
-                        appendSpeedSample(now, stats.bpsIn.toFloat(), stats.bpsOut.toFloat())
-                    } else {
-                        if (_speedHistory.value.isNotEmpty()) {
-                            _speedHistory.value = emptyList()
-                            cacheSpeedHistory(0L, emptyList())
-                        }
-                    }
-                }
+            ) { _, _, _ -> Unit }.collect { updateSpeedHistory() }
         }
         viewModelScope.launch {
-            var lastSessionKey: String? = null
-            tunnelController.state.collectLatest { s ->
-                if (s is TunnelState.Connected) {
-                    val key = "${s.engineId}:${s.socksPort}"
-                    if (key != lastSessionKey) {
-                        lastSessionKey = key
-                        _ipInfo.value = IpInfoState.Loading
-                        Log.i(
-                            IP_TAG,
-                            "warmup begin engine=${s.engineId} port=${s.socksPort} delay=${IP_INFO_WARMUP_MS}ms",
-                        )
-                        delay(IP_INFO_WARMUP_MS)
-                        Log.i(IP_TAG, "warmup done - resolve IP")
-                        val result = resolveIpInfoWithRetry(s.engineId, s.socksPort)
-                        when (result) {
-                            is IpInfoState.Loaded ->
-                                Log.i(IP_TAG, "resolve ok country=${result.info.country}")
-                            is IpInfoState.Error ->
-                                PersistentLoggers.warn(IP_TAG, "resolve error: ${result.message}")
-                            else -> Unit
-                        }
+            urnetworkLocationOverride.collectLatest { session ->
+                if (session == null) return@collectLatest
+                while (true) {
+                    delay(URNETWORK_LOCATION_POLL_MS)
+                    val lookup = ipLookupJob
+                    if (lookup?.isActive == true) continue
+                    val result = resolveOnce(session.engineId, 0)
+                    if (!currentCoroutineContext().isActive ||
+                        session !== tunnelController.connectedSession.value ||
+                        lookup !== ipLookupJob
+                    ) {
+                        continue
+                    }
+                    if (result is IpInfoState.Loaded || result is IpInfoState.AutoSelected) {
                         _ipInfo.value = result
                     }
+                }
+            }
+        }
+        viewModelScope.launch {
+            tunnelController.connectedSession.collect { session ->
+                if (session != null) {
+                    if (ipLookupSession !== session) startIpLookup(session, warmup = true)
                 } else {
-                    lastSessionKey = null
-                    if (_ipInfo.value !is IpInfoState.Idle) _ipInfo.value = IpInfoState.Idle
+                    ipLookupJob?.cancel()
+                    ipLookupJob = null
+                    ipLookupSession = null
+                    _ipInfo.value = IpInfoState.Idle
                 }
             }
         }
@@ -326,35 +297,70 @@ class MainViewModel @Inject constructor(
 
     fun refreshIpInfo() {
         viewModelScope.launch {
-            val s = tunnelController.state.value
-            if (s !is TunnelState.Connected) {
-                _ipInfo.value = IpInfoState.Idle
-                return@launch
+            val session = tunnelController.connectedSession.value ?: return@launch
+            startIpLookup(session, warmup = false)
+        }
+    }
+
+    private fun startIpLookup(session: TunnelController.ConnectedSession, warmup: Boolean) {
+        ipLookupJob?.cancel()
+        ipLookupSession = session
+        _ipInfo.value = IpInfoState.Loading
+        ipLookupJob = viewModelScope.launch {
+            if (warmup) {
+                Log.i(
+                    IP_TAG,
+                    "warmup begin engine=${session.engineId} port=${session.socksPort} delay=${IP_INFO_WARMUP_MS}ms",
+                )
+                delay(IP_INFO_WARMUP_MS)
+                Log.i(IP_TAG, "warmup done - resolve IP")
             }
-            _ipInfo.value = IpInfoState.Loading
-            _ipInfo.value = resolveIpInfoWithRetry(s.engineId, s.socksPort)
+            if (tunnelController.connectedSession.value !== session) return@launch
+            val result = resolveIpInfoWithRetry(session.engineId, session.socksPort)
+            // A provider may finish a blocking lookup after cancellation, including on a reused port.
+            if (!isActive || tunnelController.connectedSession.value !== session) return@launch
+            when (result) {
+                is IpInfoState.Loaded -> Log.i(IP_TAG, "resolve ok country=${result.info.country}")
+                is IpInfoState.Error -> PersistentLoggers.warn(IP_TAG, "resolve error: ${result.message}")
+                else -> Unit
+            }
+            _ipInfo.value = result
         }
     }
 
     private fun restoreSpeedHistory() {
-        if (tunnelController.state.value !is TunnelState.Connected || tunnelController.switching.value != null) return
+        val session = tunnelController.connectedSession.value ?: return
+        if (tunnelController.switching.value != null) return
         val stats = tunnelController.stats.value ?: return
         if (stats.sessionStartMs <= 0L) return
         val cached = synchronized(speedHistoryLock) {
-            if (cachedSpeedHistorySessionStartMs == stats.sessionStartMs) cachedSpeedHistory else emptyList()
+            if (cachedSpeedHistorySession === session) cachedSpeedHistory else emptyList()
         }
         val restored = cached.ifEmpty { buildSpeedHistoryFromSessionTotals(stats, System.currentTimeMillis()) }
-        if (restored.isNotEmpty()) {
+        if (restored.isNotEmpty() && tunnelController.connectedSession.value === session) {
+            speedHistorySession = session
             _speedHistory.value = restored.takeLast(MAX_SPEED_HISTORY_POINTS)
         }
     }
 
-    private fun appendSpeedSample(now: Long, rxBps: Float, txBps: Float) {
-        val sessionStartMs = tunnelController.stats.value?.sessionStartMs ?: 0L
-        val prev = _speedHistory.value
-        val next = (prev + SpeedSample(now, rxBps, txBps)).takeLast(MAX_SPEED_HISTORY_POINTS)
+    private fun updateSpeedHistory() {
+        val session = tunnelController.connectedSession.value
+        val stats = tunnelController.stats.value
+        if (session !== tunnelController.connectedSession.value) return
+        if (session == null || stats == null || tunnelController.switching.value != null) {
+            if (_speedHistory.value.isNotEmpty()) {
+                cacheSpeedHistory(speedHistorySession, emptyList())
+                _speedHistory.value = emptyList()
+            }
+            speedHistorySession = null
+            return
+        }
+        val prev = if (session === speedHistorySession) _speedHistory.value else emptyList()
+        val sample = SpeedSample(System.currentTimeMillis(), stats.bpsIn.toFloat(), stats.bpsOut.toFloat())
+        val next = (prev + sample).takeLast(MAX_SPEED_HISTORY_POINTS)
+        speedHistorySession = session
         _speedHistory.value = next
-        cacheSpeedHistory(sessionStartMs, next)
+        cacheSpeedHistory(session, next)
     }
 
     private suspend fun resolveIpInfoWithRetry(engineId: EngineId, socksPort: Int): IpInfoState {
@@ -460,12 +466,13 @@ class MainViewModel @Inject constructor(
         const val URNETWORK_LOCATION_POLL_MS = 4_000L
         val DEGRADATION_TRACKED_ENGINES = setOf(EngineId.WARP, EngineId.URNETWORK)
         val speedHistoryLock = Any()
-        var cachedSpeedHistorySessionStartMs = 0L
+        var cachedSpeedHistorySession: TunnelController.ConnectedSession? = null
         var cachedSpeedHistory: List<SpeedSample> = emptyList()
 
-        fun cacheSpeedHistory(sessionStartMs: Long, history: List<SpeedSample>) {
+        fun cacheSpeedHistory(session: TunnelController.ConnectedSession?, history: List<SpeedSample>) {
             synchronized(speedHistoryLock) {
-                cachedSpeedHistorySessionStartMs = sessionStartMs
+                if (history.isEmpty() && cachedSpeedHistorySession !== session) return
+                cachedSpeedHistorySession = session
                 cachedSpeedHistory = history
             }
         }

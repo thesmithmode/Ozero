@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
@@ -17,6 +18,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -24,8 +26,6 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -49,11 +49,24 @@ class DefaultAppListProvider @Inject constructor(
     }
 
     @Volatile private var listCache: List<InstalledApp>? = null
-    private val cacheGeneration = AtomicInteger()
+    private val listCacheLock = Any()
+    private var cacheGeneration = 0
     private val listMutex = Mutex()
     private val iconCacheLock = Any()
+    private var iconGeneration = 0
     private var iconCache = LruCache<String, ImageBitmap>(DEFAULT_ICON_CACHE_MAX_ENTRIES)
-    private val missingIcons = ConcurrentHashMap.newKeySet<String>()
+    private val missingIcons = mutableSetOf<String>()
+    private val pendingIconReads = mutableMapOf<String, IconReads>()
+
+    private class IconReads(val generation: Int) {
+        var active = 0
+        var overlapped = false
+        var winner: ImageBitmap? = null
+    }
+
+    private class PublishedIcon(val bitmap: ImageBitmap?)
+
+    private class IconLoad(val bitmap: ImageBitmap?, val knownMissing: Boolean = false)
 
     override val packageChanges: Flow<Unit> = callbackFlow {
         val receiver = object : BroadcastReceiver() {
@@ -95,10 +108,10 @@ class DefaultAppListProvider @Inject constructor(
         listCache?.let { return it }
         return listMutex.withLock {
             listCache?.let { return@withLock it }
-            val generation = cacheGeneration.get()
+            val generation = synchronized(listCacheLock) { cacheGeneration }
             val loaded = withContext(Dispatchers.IO) { loadMetadata() }
-            if (generation == cacheGeneration.get()) {
-                listCache = loaded
+            synchronized(listCacheLock) {
+                if (generation == cacheGeneration) listCache = loaded
             }
             loaded
         }
@@ -106,30 +119,74 @@ class DefaultAppListProvider @Inject constructor(
 
     override suspend fun refreshApps(): List<InstalledApp> {
         return listMutex.withLock {
-            listCache = null
-            val generation = cacheGeneration.incrementAndGet()
+            val generation = synchronized(listCacheLock) {
+                listCache = null
+                ++cacheGeneration
+            }
             val loaded = withContext(Dispatchers.IO) { loadMetadata() }
-            if (generation == cacheGeneration.get()) {
-                listCache = loaded
+            synchronized(listCacheLock) {
+                if (generation == cacheGeneration) listCache = loaded
             }
             loaded
         }
     }
 
     override suspend fun loadIcon(packageName: String): ImageBitmap? {
-        synchronized(iconCacheLock) { iconCache.get(packageName) }?.let { return it }
-        if (packageName in missingIcons) return null
-        return withContext(Dispatchers.IO) {
-            val pm = context.packageManager
-            val drawable = runCatching { pm.getApplicationIcon(packageName) }.getOrNull()
-            val bitmap = drawable?.let { drawableToImageBitmap(it) }
+        while (true) {
+            val reads = synchronized(iconCacheLock) {
+                iconCache.get(packageName)?.let { return it }
+                if (packageName in missingIcons) return null
+                val pending = pendingIconReads[packageName]?.takeIf { it.generation == iconGeneration }
+                    ?: IconReads(iconGeneration).also { pendingIconReads[packageName] = it }
+                if (pending.active++ > 0) pending.overlapped = true
+                pending
+            }
+            val published = loadAndPublishIcon(packageName, reads)
+            if (published != null) {
+                if (published.bitmap != null) logIconCachePressureIfNeeded()
+                return published.bitmap
+            }
+        }
+    }
+
+    private suspend fun loadAndPublishIcon(packageName: String, reads: IconReads): PublishedIcon? = try {
+        val loaded = withContext(Dispatchers.IO) { readIcon(packageName) }
+        publishIcon(packageName, reads, loaded)
+    } finally {
+        finishIconRead(packageName, reads)
+    }
+
+    private fun readIcon(packageName: String): IconLoad = try {
+        val drawable = context.packageManager.getApplicationIcon(packageName)
+        IconLoad(drawableToImageBitmap(drawable))
+    } catch (_: PackageManager.NameNotFoundException) {
+        IconLoad(null, knownMissing = true)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: RuntimeException) {
+        // A temporary system-service or drawable read failure is not proof of absence.
+        IconLoad(null)
+    }
+
+    private fun publishIcon(packageName: String, reads: IconReads, loaded: IconLoad): PublishedIcon? =
+        synchronized(iconCacheLock) {
+            if (reads.generation != iconGeneration) return@synchronized null
+            val bitmap = iconCache.get(packageName) ?: reads.winner ?: loaded.bitmap
             if (bitmap != null) {
-                synchronized(iconCacheLock) { iconCache.put(packageName, bitmap) }
-                logIconCachePressureIfNeeded()
-            } else {
+                reads.winner = bitmap
+                iconCache.put(packageName, bitmap)
+                missingIcons.remove(packageName)
+            } else if (loaded.knownMissing && !reads.overlapped) {
                 missingIcons.add(packageName)
             }
-            bitmap
+            PublishedIcon(bitmap)
+        }
+
+    private fun finishIconRead(packageName: String, reads: IconReads) {
+        synchronized(iconCacheLock) {
+            if (--reads.active == 0 && pendingIconReads[packageName] === reads) {
+                pendingIconReads.remove(packageName)
+            }
         }
     }
 
@@ -177,11 +234,16 @@ class DefaultAppListProvider @Inject constructor(
     }
 
     private fun invalidatePackage(packageName: String?) {
-        listCache = null
-        cacheGeneration.incrementAndGet()
+        synchronized(listCacheLock) {
+            ++cacheGeneration
+            listCache = null
+        }
         if (packageName.isNullOrBlank()) return
-        synchronized(iconCacheLock) { iconCache.remove(packageName) }
-        missingIcons.remove(packageName)
+        synchronized(iconCacheLock) {
+            ++iconGeneration
+            iconCache.remove(packageName)
+            missingIcons.remove(packageName)
+        }
     }
 
     private fun logIconCachePressureIfNeeded() {

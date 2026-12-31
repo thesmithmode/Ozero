@@ -95,6 +95,7 @@ abstract class SingboxSettingsViewModelTestFixture {
         initialProfiles: List<ProxyProfile> = emptyList(),
         initialChain: List<ProxyChainStep> = emptyList(),
         profileProbeOverride: SingboxProfileProbe? = null,
+        dataStoreOverride: DataStore<Preferences>? = null,
     ) {
         val prefsFlow = MutableStateFlow(initialPreferences)
         val groupsFlow = MutableStateFlow(initialGroups)
@@ -176,13 +177,13 @@ abstract class SingboxSettingsViewModelTestFixture {
             coEvery { rawUpdater.refresh(any()) } returns Result.success(0)
             val probeService = SingboxProbeService(
                 profileDao = profileDao,
-                dataStore = dataStore(),
+                dataStore = dataStoreOverride ?: dataStore(),
                 profileProbe = profileProbeOverride ?: RecordingProfileProbe(probeCalls),
                 probeDispatcher = Dispatchers.Main,
             )
             viewModel = SingboxEngineSettingsViewModel(
                 appContext = appContext,
-                dataStore = dataStore(),
+                dataStore = dataStoreOverride ?: dataStore(),
                 groupDao = groupDao,
                 profileDao = profileDao,
                 proxyChainDao = chainDao,

@@ -18,6 +18,11 @@ class TunnelController(
 
     private val _state = MutableStateFlow<TunnelState>(TunnelState.Idle)
     val state: StateFlow<TunnelState> = _state.asStateFlow()
+
+    // Unlike the UI state, two connections using the same engine and port are distinct sessions.
+    class ConnectedSession internal constructor(val engineId: EngineId, val socksPort: Int)
+    private val _connectedSession = MutableStateFlow<ConnectedSession?>(null)
+    val connectedSession: StateFlow<ConnectedSession?> = _connectedSession.asStateFlow()
     private val _stats = MutableStateFlow<TunnelStats?>(null)
     val stats: StateFlow<TunnelStats?> = _stats.asStateFlow()
     private val _rawStats = MutableStateFlow<TunnelStats?>(null)
@@ -57,27 +62,18 @@ class TunnelController(
 
     fun onConnecting(engineId: EngineId) = transition(TunnelState.Connecting(engineId))
 
-    fun onEngineStarted(engineId: EngineId, socksPort: Int) {
+    fun onEngineStarted(engineId: EngineId, socksPort: Int): Unit = synchronized(lock) {
         if (isStaleEngineSignal(engineId)) {
             PersistentLoggers.warn(TAG, "ignore stale engine started: engine=$engineId port=$socksPort")
-            return
+            return@synchronized
         }
-        sessionStartMs = System.currentTimeMillis()
-        prevTxBytes = 0L
-        prevRxBytes = 0L
-        prevTimestampMs = 0L
-        sessionBaseline = null
-        smoothedBpsIn = 0.0
-        smoothedBpsOut = 0.0
-        stagnationMonitor.reset()
-        _stagnant.value = false
         transition(TunnelState.Connected(engineId, socksPort))
     }
 
-    fun onEngineDied(engineId: EngineId, reason: String) {
+    fun onEngineDied(engineId: EngineId, reason: String): Unit = synchronized(lock) {
         if (isStaleEngineSignal(engineId)) {
             PersistentLoggers.warn(TAG, "ignore stale engine failure: engine=$engineId reason=$reason")
-            return
+            return@synchronized
         }
         transition(TunnelState.Failed(engineId, reason), markError = true)
     }
@@ -142,12 +138,15 @@ class TunnelController(
             smoothedBpsIn = 0.0
             smoothedBpsOut = 0.0
             stagnationMonitor.reset()
+            _connectedSession.value = null
             _state.value = TunnelState.Idle
         }
     }
 
-    fun updateStats(raw: TunnelStats) {
+    @JvmOverloads
+    fun updateStats(raw: TunnelStats, session: ConnectedSession? = null) {
         synchronized(lock) {
+            if (session != null && _connectedSession.value !== session) return
             val dtMs = (raw.timestampMs - prevTimestampMs).coerceAtLeast(1L)
             val rawBpsIn: Double = if (prevTimestampMs > 0L) {
                 ((raw.rxBytes - prevRxBytes).coerceAtLeast(0L) * 1000.0) / dtMs
@@ -192,11 +191,26 @@ class TunnelController(
         }
     }
 
+    private fun beginConnectedSession(target: TunnelState.Connected): ConnectedSession {
+        sessionStartMs = System.currentTimeMillis()
+        prevTxBytes = 0L
+        prevRxBytes = 0L
+        prevTimestampMs = 0L
+        sessionBaseline = null
+        smoothedBpsIn = 0.0
+        smoothedBpsOut = 0.0
+        stagnationMonitor.reset()
+        _stagnant.value = false
+        _stats.value = null
+        _rawStats.value = null
+        return ConnectedSession(target.engineId, target.socksPort)
+    }
+
     private fun transition(target: TunnelState, markError: Boolean = false) {
         synchronized(lock) {
             val current = _state.value
             if (current == target) return
-            if (!isAllowed(current, target)) {
+            if (!isTunnelTransitionAllowed(current, target)) {
                 PersistentLoggers.warn(
                     TAG,
                     "invalid transition ${name(current)} → ${name(target)} ignored",
@@ -209,6 +223,7 @@ class TunnelController(
                 PersistentLoggers.info(TAG, "${name(current)} → ${name(target)}")
             }
             invalidateSocksRoute()
+            _connectedSession.value = (target as? TunnelState.Connected)?.let(::beginConnectedSession)
             _state.value = target
             val sw = _switching.value
             if (sw != null) {
@@ -244,41 +259,41 @@ class TunnelController(
         else -> EngineStartupBudget.switchingTimeoutMs(target) ?: switchingTimeoutMs
     }
 
-    private fun isAllowed(from: TunnelState, to: TunnelState): Boolean = when (from) {
-        is TunnelState.Idle -> to is TunnelState.Probing
-        is TunnelState.Probing ->
-            to is TunnelState.Connecting ||
-                to is TunnelState.Failed ||
-                to is TunnelState.Disconnecting
-        is TunnelState.Connecting ->
-            to is TunnelState.Connected ||
-                to is TunnelState.Failed ||
-                to is TunnelState.Disconnecting
-        is TunnelState.Connected ->
-            to is TunnelState.Disconnecting ||
-                to is TunnelState.Failed
-        is TunnelState.Disconnecting ->
-            to is TunnelState.Idle ||
-                to is TunnelState.Failed
-        is TunnelState.Failed ->
-            to is TunnelState.Probing ||
-                to is TunnelState.Idle ||
-                to is TunnelState.Disconnecting
-    }
-
-    private fun name(s: TunnelState): String = when (s) {
-        is TunnelState.Idle -> "Idle"
-        is TunnelState.Probing -> "Probing"
-        is TunnelState.Connecting -> "Connecting(${s.engineId})"
-        is TunnelState.Connected -> "Connected(${s.engineId}, port=${s.socksPort})"
-        is TunnelState.Failed -> "Failed(${s.engineId}, ${s.reason})"
-        is TunnelState.Disconnecting -> "Disconnecting"
-    }
-
     internal companion object {
         const val TAG = "TunnelController"
         const val EWMA_ALPHA = 0.4
         const val SWITCHING_TIMEOUT_MS = 12_000L
         const val FPTN_SWITCHING_TIMEOUT_MS = 25_000L
     }
+}
+
+internal fun isTunnelTransitionAllowed(from: TunnelState, to: TunnelState): Boolean = when (from) {
+    is TunnelState.Idle -> to is TunnelState.Probing
+    is TunnelState.Probing ->
+        to is TunnelState.Connecting ||
+            to is TunnelState.Failed ||
+            to is TunnelState.Disconnecting
+    is TunnelState.Connecting ->
+        to is TunnelState.Connected ||
+            to is TunnelState.Failed ||
+            to is TunnelState.Disconnecting
+    is TunnelState.Connected ->
+        to is TunnelState.Disconnecting ||
+            to is TunnelState.Failed
+    is TunnelState.Disconnecting ->
+        to is TunnelState.Idle ||
+            to is TunnelState.Failed
+    is TunnelState.Failed ->
+        to is TunnelState.Probing ||
+            to is TunnelState.Idle ||
+            to is TunnelState.Disconnecting
+}
+
+private fun name(s: TunnelState): String = when (s) {
+    is TunnelState.Idle -> "Idle"
+    is TunnelState.Probing -> "Probing"
+    is TunnelState.Connecting -> "Connecting(${s.engineId})"
+    is TunnelState.Connected -> "Connected(${s.engineId}, port=${s.socksPort})"
+    is TunnelState.Failed -> "Failed(${s.engineId}, ${s.reason})"
+    is TunnelState.Disconnecting -> "Disconnecting"
 }

@@ -9,8 +9,8 @@ import ru.ozero.enginescore.LogSanitizer
 import ru.ozero.enginescore.PersistentLogger
 import ru.ozero.enginescore.PersistentLoggers
 import java.io.File
+import java.io.FileOutputStream
 import java.io.PrintWriter
-import java.io.RandomAccessFile
 import java.io.StringWriter
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -91,11 +91,7 @@ object UnifiedLogger : PersistentLogger {
             if (safeThrowableText != null) {
                 sb.append(safeThrowableText)
             }
-            RandomAccessFile(target, "rw").use { raf ->
-                raf.seek(raf.length())
-                raf.write(sb.toString().toByteArray(Charsets.UTF_8))
-                raf.fd.sync()
-            }
+            target.appendLogRecord(sb)
             if (target.length() > LogFileStore.MAX_BYTES) LogFileStore.rotateIfTooLarge(target)
         }
     }
@@ -105,12 +101,15 @@ object UnifiedLogger : PersistentLogger {
         val target = LogFileStore.current() ?: return
         runCatching {
             val safeText = LogSanitizer.sanitize(text)
-            RandomAccessFile(target, "rw").use { raf ->
-                raf.seek(raf.length())
-                raf.write(safeText.toByteArray(Charsets.UTF_8))
-                if (!safeText.endsWith("\n")) raf.write("\n".toByteArray(Charsets.UTF_8))
-                raf.fd.sync()
-            }
+            target.appendLogRecord(if (safeText.endsWith('\n')) safeText else "$safeText\n")
+            if (target.length() > LogFileStore.MAX_BYTES) LogFileStore.rotateIfTooLarge(target)
         }
+    }
+}
+
+internal fun File.appendLogRecord(record: CharSequence) {
+    FileOutputStream(this, true).use { out ->
+        out.write(record.toString().toByteArray(Charsets.UTF_8))
+        out.fd.sync()
     }
 }

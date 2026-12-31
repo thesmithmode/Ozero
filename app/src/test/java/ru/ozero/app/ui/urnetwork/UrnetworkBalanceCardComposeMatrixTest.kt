@@ -158,4 +158,37 @@ class UrnetworkBalanceCardComposeMatrixTest {
         composeRule.onAllNodesWithText(app.getString(R.string.urnetwork_reliability_label, 0.0)).assertCountEquals(0)
         composeRule.onNodeWithText(formatBytes(1_024L)).assertIsDisplayed()
     }
+
+    @Test
+    fun `exhausted allowance preserves used and pending details until the next balance snapshot`() {
+        val gib = 1_024L * 1_024L * 1_024L
+        val exhausted = SubscriptionBalanceSnapshot(
+            balanceBytes = 0L, pendingBytes = gib / 2, startBalanceBytes = 4 * gib,
+            usedBytes = 2 * gib, plan = null, store = null,
+        )
+        val state = mutableStateOf(UrnetworkBalanceState(exhausted, isLoading = false, lastError = null))
+        composeRule.setContent { OzeroTheme { UrnetworkBalanceCard(state.value) } }
+
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val available = app.getString(R.string.urnetwork_balance_available)
+        val pending = app.getString(R.string.urnetwork_balance_pending)
+        assertEquals(0L, state.value.availableBytes)
+        composeRule.onAllNodesWithText(available).assertCountEquals(2)
+        composeRule.onAllNodesWithText(pending).assertCountEquals(2)
+        composeRule.onNodeWithText(formatBytes(0L)).assertIsDisplayed()
+        composeRule.onNodeWithText(formatBytes(gib / 2)).assertIsDisplayed()
+        composeRule.onNodeWithText(formatBytes(2 * gib)).assertIsDisplayed()
+
+        composeRule.runOnIdle {
+            state.value = state.value.copy(snapshot = exhausted.copy(balanceBytes = gib))
+        }
+        composeRule.waitForIdle()
+        assertEquals(gib, state.value.availableBytes)
+        composeRule.onAllNodesWithText(formatBytes(0L)).assertCountEquals(0)
+        composeRule.onNodeWithText(formatBytes(gib)).assertIsDisplayed()
+        composeRule.onNodeWithText(formatBytes(gib / 2)).assertIsDisplayed()
+        composeRule.onNodeWithText(formatBytes(2 * gib)).assertIsDisplayed()
+        composeRule.onAllNodesWithText(available).assertCountEquals(2)
+        composeRule.onAllNodesWithText(pending).assertCountEquals(2)
+    }
 }

@@ -430,6 +430,68 @@ class TunnelStatsLoggerCoverageTest {
         }
     }
 
+    @Test
+    fun finishingAnOldReadCannotChargeOrNotifyTheReplacementSession() = runTest {
+        val controller = connectedController()
+        val notification = mockk<OzeroNotificationFactory>(relaxed = true)
+        val logger = logger(backgroundScope, controller, notification)
+        var reads = 0
+        mockkObject(UidTrafficStats)
+        every { UidTrafficStats.read() } answers {
+            reads++
+            if (reads == 2) {
+                controller.onDisconnecting()
+                controller.reset()
+                controller.onProbing(ru.ozero.enginescore.EngineId.BYEDPI)
+                controller.onConnecting(ru.ozero.enginescore.EngineId.BYEDPI)
+                controller.onEngineStarted(ru.ozero.enginescore.EngineId.BYEDPI, 1080)
+            }
+            UidTrafficStats.Snapshot(rxBytes = reads * 100L, txBytes = reads * 40L)
+        }
+        try {
+            logger.start()
+            advanceTimeBy(2 * TunnelStatsLogger.STATS_SAMPLE_INTERVAL_MS)
+            runCurrent()
+            assertEquals(2, reads)
+            assertNull(controller.rawStats.value)
+            assertNull(controller.stats.value)
+            verify(exactly = 1) { notification.notifyStats(any()) }
+
+            logger.start()
+            advanceTimeBy(2 * TunnelStatsLogger.STATS_SAMPLE_INTERVAL_MS)
+            runCurrent()
+            assertEquals(100L, controller.stats.value?.rxBytes)
+            assertEquals(40L, controller.stats.value?.txBytes)
+            verify(exactly = 3) { notification.notifyStats(any()) }
+        } finally {
+            stopLogger(logger)
+        }
+    }
+
+    @Test
+    fun cancellingDuringAReadPreservesTheLastAcceptedSampleEvenWithoutAReconnect() = runTest {
+        val controller = connectedController()
+        val notification = mockk<OzeroNotificationFactory>(relaxed = true)
+        val logger = logger(backgroundScope, controller, notification)
+        var reads = 0
+        mockkObject(UidTrafficStats)
+        every { UidTrafficStats.read() } answers {
+            reads++
+            if (reads == 2) logger.cancel()
+            UidTrafficStats.Snapshot(rxBytes = reads * 100L, txBytes = reads * 40L)
+        }
+        try {
+            logger.start()
+            advanceTimeBy(3 * TunnelStatsLogger.STATS_SAMPLE_INTERVAL_MS)
+            runCurrent()
+            assertEquals(2, reads)
+            assertEquals(0L, controller.stats.value?.rxBytes)
+            verify(exactly = 1) { notification.notifyStats(any()) }
+        } finally {
+            stopLogger(logger)
+        }
+    }
+
     private fun TestScope.stopLogger(logger: TunnelStatsLogger) {
         logger.cancel()
         runCurrent()

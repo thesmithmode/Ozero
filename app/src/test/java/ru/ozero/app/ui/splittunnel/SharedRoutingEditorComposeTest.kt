@@ -24,6 +24,7 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -140,6 +141,47 @@ class SharedRoutingEditorComposeTest {
             assertFalse(cancelled)
             assertEquals(emptyList<Any>(), group.sources.remoteRuleSets)
         }
+    }
+
+    @Test
+    fun textConditionsAreSavedTogetherWithoutReplacingOtherSources() {
+        val group = RoutingGroup(
+            "office", "Работа", true, RoutingGroupAction.Auto,
+            RoutingGroupSources(domains = listOf("keep.example"), userIds = listOf(1000)),
+        )
+        val draft = mutableStateOf(RoutingGroupDraft(group))
+        val writes = mutableListOf<RoutingGroup>()
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    RoutingGroupEditor(draft.value, emptyList(), true, { draft.value = it }, {}, {
+                        writes += draft.value.toGroup()
+                    })
+                }
+            }
+        }
+        fun enter(label: String, value: String) {
+            compose.onNodeWithText(label).performScrollTo().performTextInput(value)
+        }
+
+        enter("Домены с поддоменами", ".Corp.Example")
+        enter("Ключевые слова в домене", "ticket")
+        enter("Регулярные выражения", "^build[0-9]+")
+        enter("IP-адреса и подсети", "192.0.2.7")
+        enter("Порты (443 или 1000:2000)", "443\n1000:1010")
+        compose.runOnIdle { assertTrue(writes.isEmpty()) }
+        compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        val expected = group.copy(
+            sources = group.sources.copy(
+                domainSuffixes = listOf("corp.example"),
+                domainKeywords = listOf("ticket"),
+                domainRegexes = listOf("^build[0-9]+"),
+                ipCidrs = listOf("192.0.2.7/32"),
+                ports = listOf(443),
+                portRanges = listOf("1000:1010"),
+            ),
+        )
+        compose.runOnIdle { assertEquals(listOf(expected), writes) }
     }
 
     @Test

@@ -27,6 +27,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlin.test.assertNull
 
 internal class UrnetworkSessionAccountingTest : UrnetworkBridgeFixture() {
@@ -85,6 +86,22 @@ internal class UrnetworkSessionAccountingTest : UrnetworkBridgeFixture() {
     }
 
     @Test
+    fun `an old callback resumed after the generation check cannot publish to either new sampler state`() {
+        val bytes = UrnetworkUnpaidBytes()
+        bytes.begin(1)
+        assertTrue(bytes.record(1, 1_000))
+        bytes.end()
+        assertFalse(bytes.record(1, 1_010))
+        assertEquals(1_000L, bytes.sample)
+        bytes.begin(2)
+        assertFalse(bytes.record(1, 1_020))
+        assertNull(bytes.sample)
+        assertTrue(bytes.record(2, 0))
+        assertFalse(bytes.record(1, 1_040))
+        assertEquals(0L, bytes.sample)
+    }
+
+    @Test
     fun `an unpaid byte callback retained after wallet release cannot change a replacement session`() = session {
         val initialized = CompletableDeferred<Unit>()
         val wallet = spyk(WalletViewController())
@@ -93,13 +110,18 @@ internal class UrnetworkSessionAccountingTest : UrnetworkBridgeFixture() {
         assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
         withContext(Dispatchers.IO) { withTimeout(5_000) { initialized.await() } }
         val delayed = assertNotNull(wallet.unpaidListener)
+        assertNull(bridge.unpaidByteCountSnapshot())
+        delayed.stateChanged(0)
+        assertEquals(0L, bridge.unpaidByteCountSnapshot())
         delayed.stateChanged(50)
         assertEquals(50, bridge.unpaidByteCount())
+        assertEquals(50L, bridge.unpaidByteCountSnapshot())
         bridge.stop()
         space = UrnetworkRuntime.ensure(app)
         startAccounting()
         delayed.stateChanged(100)
         assertEquals(0, bridge.unpaidByteCount())
+        assertNull(bridge.unpaidByteCountSnapshot())
     }
 
     @Test

@@ -45,6 +45,45 @@ internal class UrnetworkLocationSearchViewModelTest : UrnetworkLocationsViewMode
     }
 
     @Test
+    fun `config change preserves active query across cached catalogs and clearing restores all rows`() = runTest {
+        val de = UrnetworkCachedLocation(name = "Germany", countryCode = "DE")
+        val pl = UrnetworkCachedLocation(name = "Poland", countryCode = "PL")
+        val catalog = listOf(de, pl)
+        val store = ru.ozero.engineurnetwork.InMemoryUrnetworkConfigStore(
+            UrnetworkConfig(
+                cachedCountries = catalog, cachedRegions = catalog, cachedCities = catalog, cachedBestMatches = catalog,
+            ),
+        )
+        val v = vm(FakeUrnetworkBridge(deviceAvailable = false), store)
+        advanceUntilIdle()
+        v.setSearchQuery(" PL ")
+        store.inject { it.copy(fixedIpSize = !it.fixedIpSize) }
+        advanceUntilIdle()
+
+        fun assertPolandOnly() {
+            val state = assertIs<UrnetworkSettingsUiState.Ready>(v.uiState.value)
+            for (rows in listOf(state.countries, state.regions, state.cities, state.bestMatches)) {
+                assertEquals(listOf("PL"), rows.map { it.countryCode })
+            }
+        }
+        assertPolandOnly()
+        v.refresh()
+        assertIs<UrnetworkSettingsUiState.NotConnected>(v.uiState.value)
+        v.setProvidePaused(true)
+        assertPolandOnly()
+        v.refresh()
+        store.inject { it.copy(fixedIpSize = !it.fixedIpSize) }
+        advanceUntilIdle()
+        assertPolandOnly()
+        v.setSearchQuery("")
+        val all = assertIs<UrnetworkSettingsUiState.Ready>(v.uiState.value)
+        for (rows in listOf(all.countries, all.regions, all.cities)) {
+            assertEquals(listOf("DE", "PL"), rows.map { it.countryCode })
+        }
+        assertTrue(all.bestMatches.isEmpty())
+    }
+
+    @Test
     fun `setSearchQuery filters cached regions and cities independently`() = runTest {
         val store = ru.ozero.engineurnetwork.InMemoryUrnetworkConfigStore(
             UrnetworkConfig(

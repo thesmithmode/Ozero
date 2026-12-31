@@ -303,6 +303,14 @@ class WarpAndSingboxImportComposeTest {
         assertTrue(oversized.closed)
         coVerify(exactly = 0) { model.onImportFromFile(any(), any()) }
 
+        val metadataFailure = document("expired-metadata")
+        resolver.registerInputStreamSupplier(metadataFailure) {
+            throw android.database.sqlite.SQLiteException("document provider unavailable")
+        }
+        chooseSingbox(metadataFailure)
+        dismissImportError(R.string.singbox_file_import_failed)
+        coVerify(exactly = 0) { model.onImportFromFile(any(), any()) }
+
         val valid = document("opaque-1042")
         val nameCursor = displayName(valid, "Мои серверы.txt")
         val content = "fixture://example.invalid/#Север\nfixture://example.invalid/#南"
@@ -389,12 +397,34 @@ class WarpAndSingboxImportComposeTest {
                 compose.waitUntil { received.get() == index + 1 }
                 coVerify(exactly = 1) { model.onImportFromFile("row-$index", name) }
             }
+            assertMetadataFreeImports(model, received)
+
             compose.waitUntil { interruptSeen.count == 0L && closed.count == 0L }
             compose.onNodeWithText(app.getString(R.string.singbox_file_import_failed)).assertDoesNotExist()
         } finally {
             release.countDown()
         }
-        assertEquals(3, received.get())
+        assertEquals(5, received.get())
+    }
+
+    private fun assertMetadataFreeImports(model: SingboxEngineSettingsViewModel, received: AtomicInteger) {
+        val emptyMetadata = document("empty-metadata")
+        val cursor = displayName(emptyMetadata, null)
+        resolver.registerInputStream(emptyMetadata, "still readable".byteInputStream())
+        chooseSingbox(emptyMetadata)
+        compose.waitUntil { received.get() == 4 }
+        assertTrue(cursor.getCloseWasCalled())
+        coVerify(exactly = 1) { model.onImportFromFile("still readable", "empty-metadata") }
+
+        coEvery { model.onImportFromFile(any(), null) } answers {
+            received.incrementAndGet()
+            Unit
+        }
+        val noPath = Uri.parse("content://ozero.fixture")
+        resolver.registerInputStream(noPath, "readable without URI path".byteInputStream())
+        chooseSingbox(noPath)
+        compose.waitUntil { received.get() == 5 }
+        coVerify(exactly = 1) { model.onImportFromFile("readable without URI path", null) }
     }
 
     private fun dismissImportError(resource: Int) {

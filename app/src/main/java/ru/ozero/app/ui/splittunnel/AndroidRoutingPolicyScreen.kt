@@ -86,11 +86,7 @@ internal fun AndroidRoutingPolicyScreen(
         enabled = enabled,
         requester = editorRequester,
         state = state,
-        submitted = editor.submitted,
-        submittedAfterAttempt = editor.submittedAfterAttempt,
-        onFinished = { error ->
-            editor.observe(state.config, state.saving, error, state.writeAttempt)
-        },
+        editor = editor,
     )
 
     Scaffold(
@@ -289,9 +285,7 @@ private fun AndroidRoutingEditorEffects(
     enabled: Boolean,
     requester: BringIntoViewRequester,
     state: AndroidRoutingPolicyState,
-    submitted: RoutingConfig?,
-    submittedAfterAttempt: Long,
-    onFinished: (String?) -> Unit,
+    editor: RoutingPolicyDraftState,
 ) {
     LaunchedEffect(draftId, openRequest, enabled) {
         if (draftId != null && enabled) {
@@ -300,14 +294,10 @@ private fun AndroidRoutingEditorEffects(
             requester.bringIntoView()
         }
     }
-    LaunchedEffect(submitted, submittedAfterAttempt, state.config, state.saving, state.error, state.writeAttempt) {
-        if (submitted != null) {
-            if (state.config == submitted) {
-                onFinished(null)
-            } else if (state.writeAttempt > submittedAfterAttempt && !state.saving && state.error != null) {
-                onFinished(state.error)
-            }
-        }
+    LaunchedEffect(
+        editor.submitted, editor.submittedAfterAttempt, state.config, state.saving, state.error, state.writeAttempt,
+    ) {
+        editor.observe(state.config, state.saving, state.error, state.writeAttempt)
     }
 }
 

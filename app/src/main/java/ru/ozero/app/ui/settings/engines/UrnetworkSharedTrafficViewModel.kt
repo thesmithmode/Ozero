@@ -32,6 +32,7 @@ class UrnetworkSharedTrafficViewModel @Inject constructor(
     val dailyBytes: StateFlow<List<DayBytes>> = _dailyBytes.asStateFlow()
 
     private val loadMutex = Mutex()
+    private var lastRecordedSample: Long? = null
 
     init {
         viewModelScope.launch { load() }
@@ -40,10 +41,8 @@ class UrnetworkSharedTrafficViewModel @Inject constructor(
             while (true) {
                 delay(60_000)
                 val today = LocalDate.now()
-                if (today != loadedDate) {
-                    _dailyBytes.value = history.loadLast30Days(today)
-                    loadedDate = today
-                }
+                sampleCachedTraffic(today, dateChanged = today != loadedDate)
+                loadedDate = today
             }
         }
     }
@@ -55,10 +54,27 @@ class UrnetworkSharedTrafficViewModel @Inject constructor(
     private suspend fun load() = loadMutex.withLock {
         _isLoading.value = true
         runCatching { bridge.fetchTransferStats() }
-        val current = runCatching { bridge.unpaidByteCount() }.getOrDefault(0L)
-        _unpaidBytes.value = current
-        runCatching { history.record(current) }
-        _dailyBytes.value = history.loadLast30Days()
+        val current = runCatching { bridge.unpaidByteCountSnapshot() }.getOrNull()
+        val today = LocalDate.now()
+        _unpaidBytes.value = current ?: 0L
+        if (current != null) recordSample(current, today)
+        _dailyBytes.value = history.loadLast30Days(today)
         _isLoading.value = false
+    }
+
+    private suspend fun sampleCachedTraffic(today: LocalDate, dateChanged: Boolean) = loadMutex.withLock {
+        val current = if (_unpaidBytes.subscriptionCount.value > 0) {
+            runCatching { bridge.unpaidByteCountSnapshot() }.getOrNull()
+        } else {
+            null
+        }
+        current?.let { _unpaidBytes.value = it }
+        val updated = current?.takeUnless { it == lastRecordedSample }
+        if (updated != null) recordSample(updated, today)
+        if (dateChanged || updated != null) _dailyBytes.value = history.loadLast30Days(today)
+    }
+
+    private fun recordSample(current: Long, today: LocalDate) {
+        if (runCatching { history.record(current, today) }.isSuccess) lastRecordedSample = current
     }
 }

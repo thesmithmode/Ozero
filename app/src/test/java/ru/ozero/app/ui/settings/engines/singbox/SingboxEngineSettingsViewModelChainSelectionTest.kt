@@ -1,8 +1,20 @@
 package ru.ozero.app.ui.settings.engines.singbox
 
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
+import kotlinx.coroutines.test.StandardTestDispatcher
+import org.junit.jupiter.api.io.TempDir
 import androidx.datastore.preferences.core.mutablePreferencesOf
+import io.mockk.coEvery
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import ru.ozero.enginesingbox.SINGBOX_AUTO_GROUP_KEY
@@ -17,6 +29,30 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SingboxEngineSettingsViewModelChainSelectionTest : SingboxSettingsViewModelTestFixture() {
+
+    @Test
+    fun `chain move ignores missing steps and movements past either edge`() = runTest {
+        val first = profile(1L, 1L, "First", 0)
+        val second = profile(2L, 1L, "Second", 1)
+        val harness = Harness(
+            initialProfiles = listOf(first, second),
+            initialChain = listOf(chainStep(first.id, 0), chainStep(second.id, 1)),
+        )
+        harness.startStateCollection(backgroundScope)
+        advanceUntilIdle()
+
+        harness.viewModel.onChainProfileMove(99L, 1)
+        harness.viewModel.onChainProfileMove(first.id, -1)
+        harness.viewModel.onChainProfileMove(second.id, 1)
+        advanceUntilIdle()
+
+        assertEquals(listOf(first.id, second.id), harness.viewModel.state.value.chainProfileIds)
+        assertTrue(harness.chainDao.replaceCalls.isEmpty())
+
+        harness.viewModel.onChainProfileMove(first.id, 1)
+        advanceUntilIdle()
+        assertEquals(listOf(listOf(second.id, first.id)), harness.chainDao.replaceCalls)
+    }
 
     @Test
     fun `adding a profile removed or replaced since selection leaves chain unchanged`() = runTest {
@@ -226,6 +262,139 @@ class SingboxEngineSettingsViewModelChainSelectionTest : SingboxSettingsViewMode
         assertNull(prefs[SINGBOX_PIN_IDENTITY_KEY])
         assertEquals(second.id, prefs[SingboxProbeService.SELECTED_PROFILE_KEY])
         assertTrue(second.beanBlob.contentEquals(prefs[SingboxProbeService.BEAN_KEY]))
+    }
+
+    @Test
+    fun `manual selection ignores a removed or changed row without clearing the current pin`() = runTest {
+        val current = profile(1, 1, "Current", 0)
+        val stale = profile(2, 1, "Stale", 1)
+        val harness = Harness(initialProfiles = listOf(current, stale))
+        harness.viewModel.onPinProfile(current)
+        advanceUntilIdle()
+        val pinned = harness.prefsFlow.value
+
+        for (updated in listOf(null, stale.copy(groupId = 2), profile(2, 1, "Changed", 1))) {
+            harness.profilesFlow.value = listOfNotNull(current, updated)
+            harness.viewModel.onProfileSelect(stale)
+            advanceUntilIdle()
+            assertEquals(pinned, harness.prefsFlow.value)
+        }
+
+        harness.profilesFlow.value = listOf(current, stale.copy(latencyMs = 20))
+        harness.viewModel.onProfileSelect(stale)
+        advanceUntilIdle()
+        val selected = harness.prefsFlow.value
+        assertEquals(stale.id, selected[SingboxProbeService.SELECTED_PROFILE_KEY])
+        assertNull(selected[SINGBOX_PINNED_PROFILE_KEY])
+        assertTrue(stale.beanBlob.contentEquals(selected[SingboxProbeService.BEAN_KEY]))
+    }
+
+    @Test
+    fun `automatic selection ignores a group deleted while its card was visible`() = runTest {
+        val current = profile(1, 1, "Current", 0)
+        val first = group(1, 0)
+        val stale = group(2, 1)
+        val harness = Harness(initialProfiles = listOf(current), initialGroups = listOf(first, stale))
+        harness.viewModel.onPinProfile(current)
+        advanceUntilIdle()
+        val pinned = harness.prefsFlow.value
+
+        harness.groupsFlow.value = listOf(first)
+        harness.viewModel.onSelectAutoGroup(stale.id)
+        advanceUntilIdle()
+        assertEquals(pinned, harness.prefsFlow.value)
+
+        harness.viewModel.onSelectAutoGroup(first.id)
+        advanceUntilIdle()
+        val automatic = harness.prefsFlow.value
+        assertEquals(first.id, automatic[SINGBOX_AUTO_GROUP_KEY])
+        assertEquals(-1L, automatic[SingboxProbeService.SELECTED_PROFILE_KEY])
+        assertNull(automatic[SINGBOX_PINNED_PROFILE_KEY])
+        harness.viewModel.onSelectAutoGroup(stale.id)
+        advanceUntilIdle()
+        assertEquals(automatic, harness.prefsFlow.value)
+    }
+
+    @Test
+    fun `selection cannot restore references between deletion cleanup and database removal`() = runTest {
+        val keep = group(1, 0)
+        val remove = group(2, 1)
+        val current = profile(1, keep.id, "Current", 0)
+        val removed = profile(2, remove.id, "Removed", 1)
+        val harness = Harness(initialProfiles = listOf(current, removed), initialGroups = listOf(keep, remove))
+        harness.viewModel.onPinProfile(current)
+        advanceUntilIdle()
+        val pinned = harness.prefsFlow.value
+
+        val cleaned = CompletableDeferred<Unit>()
+        val finishDeletion = CompletableDeferred<Unit>()
+        coEvery { harness.groupSeeder.deleteGroup(remove, any()) } coAnswers {
+            secondArg<suspend () -> Unit>()()
+            cleaned.complete(Unit)
+            finishDeletion.await()
+            harness.groupsFlow.value = listOf(keep)
+            harness.profilesFlow.value = listOf(current)
+        }
+        harness.viewModel.onDeleteGroup(remove)
+        cleaned.await()
+        harness.viewModel.onProfileSelect(removed)
+        harness.viewModel.onSelectAutoGroup(remove.id)
+        runCurrent()
+        finishDeletion.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(pinned, harness.prefsFlow.value)
+    }
+
+    @Test
+    fun `country policy callbacks cannot persist references for a deleted group`(@TempDir directory: File) = runTest {
+        val keep = group(1, 0)
+        val remove = group(2, 1)
+        val keepKey = singboxExcludedCountriesKey(keep.id)
+        val removeKey = singboxExcludedCountriesKey(remove.id)
+        val file = directory.resolve("policy.preferences_pb")
+        fun storageScope() = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        fun openStore(scope: CoroutineScope) = PreferenceDataStoreFactory.create(scope = scope) { file }
+        var scope = storageScope()
+        try {
+            val store = openStore(scope)
+            val harness = Harness(initialGroups = listOf(keep, remove), dataStoreOverride = store)
+            harness.viewModel.onSetExcludedCountries(keep.id, setOf("DE"))
+            harness.viewModel.onSetExcludedCountries(remove.id, setOf("JP"))
+            advanceUntilIdle()
+            assertEquals(setOf("DE"), store.data.first()[keepKey])
+            assertEquals(setOf("JP"), store.data.first()[removeKey])
+
+            val cleaned = CompletableDeferred<Unit>()
+            val finishDeletion = CompletableDeferred<Unit>()
+            coEvery { harness.groupSeeder.deleteGroup(remove, any()) } coAnswers {
+                secondArg<suspend () -> Unit>()()
+                cleaned.complete(Unit)
+                finishDeletion.await()
+                harness.groupsFlow.value = listOf(keep)
+            }
+            harness.viewModel.onDeleteGroup(remove)
+            cleaned.await()
+            harness.viewModel.onSetExcludedCountries(remove.id, setOf("FR"))
+            runCurrent()
+            finishDeletion.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(setOf("DE"), store.data.first()[keepKey])
+            scope.coroutineContext.job.cancelAndJoin()
+
+            scope = storageScope()
+            val reopened = openStore(scope)
+            assertNull(reopened.data.first()[removeKey])
+            assertEquals(setOf("DE"), reopened.data.first()[keepKey])
+
+            val current = Harness(initialGroups = listOf(keep), dataStoreOverride = reopened)
+            current.viewModel.onSetExcludedCountries(remove.id, setOf("IT"))
+            current.viewModel.onSetExcludedCountries(keep.id, setOf("GB"))
+            advanceUntilIdle()
+            assertNull(reopened.data.first()[removeKey])
+            assertEquals(setOf("GB"), reopened.data.first()[keepKey])
+        } finally {
+            scope.coroutineContext.job.cancelAndJoin()
+        }
     }
 
     @Test

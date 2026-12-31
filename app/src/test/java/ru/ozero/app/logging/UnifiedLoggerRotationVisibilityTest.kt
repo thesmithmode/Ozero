@@ -7,6 +7,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.io.RandomAccessFile
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -27,6 +28,21 @@ class UnifiedLoggerRotationVisibilityTest {
         every { ctx.filesDir } returns tmp
         every { ctx.getExternalFilesDir(null) } returns null
         return ctx
+    }
+
+    @Test
+    fun `raw logcat entries rotate only past the same cap and remain visible after rotation`() {
+        val target = requireNotNull(LogFileStore.init(mockContext()))
+        RandomAccessFile(target, "rw").use { it.setLength(LogFileStore.MAX_BYTES - 3) }
+        UnifiedLogger.writeRawSync("ok")
+        assertEquals(LogFileStore.MAX_BYTES, target.length())
+        assertFalse(requireNotNull(LogFileStore.prev()).exists())
+
+        UnifiedLogger.writeRawSync("!")
+        assertEquals(0L, target.length())
+        assertEquals(LogFileStore.MAX_BYTES + 2, requireNotNull(LogFileStore.prev()).length())
+        UnifiedLogger.writeRawSync("next")
+        assertEquals("ok\n!\nnext\n", UnifiedLogger.readTail(10))
     }
 
     private fun forceRotation() {

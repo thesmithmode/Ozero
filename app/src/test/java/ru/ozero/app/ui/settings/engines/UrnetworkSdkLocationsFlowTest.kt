@@ -27,6 +27,7 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 import ru.ozero.engineurnetwork.SdkLocationToken
+import ru.ozero.engineurnetwork.UrnetworkCachedLocation
 import ru.ozero.engineurnetwork.UrnetworkSdkBridge
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -46,6 +47,8 @@ class LocationsControllerShadow {
 
     val calls = mutableListOf<String>()
     lateinit var listener: FilteredLocationsListener
+    var onStart: () -> Unit = {}
+    var onFilter: (String) -> Unit = {}
     var failStart = false
     var failStop = false
 
@@ -59,12 +62,14 @@ class LocationsControllerShadow {
     @Implementation
     fun start() {
         calls += "start"
+        onStart()
         check(!failStart)
     }
 
     @Implementation
     fun filterLocations(query: String) {
         calls += "filter:$query"
+        onFilter(query)
         check(query != "broken")
     }
 
@@ -215,6 +220,35 @@ class UrnetworkSdkLocationsFlowTest {
     }
 
     @Test
+    fun cachedCountriesDoNotPreventAttachingOnceToTheActiveTunnel() = runTest(dispatcher) {
+        model.viewModelScope.cancel()
+        current = LocationsViewController()
+        store.update { it.copy(cachedCountries = listOf(UrnetworkCachedLocation("Germany", "DE"))) }
+        model = UrnetworkLocationsViewModel(bridge, FakeSettingsRepo(), store, tunnel)
+        runCurrent()
+        assertEquals("Germany", ready().countries.single().name)
+        assertEquals(listOf("listener", "start", "filter:"), controller().calls)
+        controller().listener.filteredLocationsChanged(batch(row("Oslo", "Norway", "NO")), "")
+        advanceUntilIdle()
+        assertEquals("Oslo", ready().countries.single().name)
+        assertEquals(1, controller().calls.count { it == "start" })
+    }
+
+    @Test
+    fun aSearchWithNoVisibleCountriesDoesNotReopenAWorkingCatalog() = runTest(dispatcher) {
+        runCurrent()
+        controller().listener.filteredLocationsChanged(batch(row("Oslo", "Norway", "NO")), "")
+        runCurrent()
+        model.setSearchQuery("no-match")
+        advanceUntilIdle()
+        assertTrue(ready().countries.isEmpty())
+        assertEquals(listOf("listener", "start", "filter:", "filter:no-match"), controller().calls)
+        model.setSearchQuery("")
+        runCurrent()
+        assertEquals("Oslo", ready().cities.single().name)
+    }
+
+    @Test
     fun nativeResultsUpdateAllListsAndPersistFallbackMetadata() = runTest(dispatcher) {
         runCurrent()
         val remote = controller()
@@ -253,6 +287,126 @@ class UrnetworkSdkLocationsFlowTest {
         assertEquals(1, remote.calls.count { it == "start" })
     }
 
+    private fun batch(vararg entries: ConnectLocation): FilteredLocations = FilteredLocations().also {
+        val list = ConnectLocationList()
+        Shadow.extract<LocationListShadow>(list).items.addAll(entries)
+        Shadow.extract<FilteredResultsShadow>(it).items = list
+    }
+
+    @Test
+    fun searchCallbacksNeverReplaceTheOfflineCatalogOrPopulateANewerSearch() = runTest(dispatcher) {
+        runCurrent()
+        val listener = controller().listener
+        val berlin = row("Berlin", "Germany", "DE")
+        val oslo = row("Oslo", "Norway", "NO")
+        listener.filteredLocationsChanged(batch(berlin, oslo), "")
+        runCurrent()
+        model.setSearchQuery("Berlin")
+        listener.filteredLocationsChanged(batch(berlin), "Berlin")
+        runCurrent()
+        assertEquals(listOf("Berlin"), ready().countries.map { it.name })
+        assertEquals(listOf("Berlin", "Oslo"), store.config().first().cachedCountries.map { it.name })
+        model.setSearchQuery("Oslo")
+        listener.filteredLocationsChanged(batch(berlin), "Berlin")
+        runCurrent()
+        assertEquals(listOf("Oslo"), ready().countries.map { it.name })
+        model.setSearchQuery("")
+        runCurrent()
+        assertEquals(listOf("Berlin", "Oslo"), ready().countries.map { it.name })
+        assertTrue(ready().bestMatches.isEmpty())
+    }
+
+    @Test
+    fun synchronousStartupCallbacksAreProvisionalUntilTheControllerSucceeds() = runTest(dispatcher) {
+        runCurrent()
+        val full = batch(row("Oslo", "Norway", "NO"))
+        current = LocationsViewController()
+        val failed = controller()
+        failed.onStart = {
+            failed.listener.filteredLocationsChanged(full, "")
+            testScheduler.runCurrent()
+        }
+        failed.failStart = true
+        model.refresh()
+        runCurrent()
+        assertTrue(store.config().first().cachedCities.isEmpty())
+
+        current = LocationsViewController()
+        val live = controller()
+        live.onStart = {
+            live.listener.filteredLocationsChanged(full, "")
+            testScheduler.runCurrent()
+        }
+        model.refresh()
+        runCurrent()
+        assertEquals("Oslo", store.config().first().cachedCities.single().name)
+    }
+
+    @Test
+    fun replacementRequestsBothTheFullCatalogAndTheAlreadyActiveSearch() = runTest(dispatcher) {
+        runCurrent()
+        model.setSearchQuery("capital")
+        current = LocationsViewController()
+        val next = controller()
+        next.onFilter = { query ->
+            val city = if (query.isEmpty()) "Oslo" else "Berlin"
+            next.listener.filteredLocationsChanged(batch(row(city, "Germany", "DE")), query)
+        }
+        model.refresh()
+        runCurrent()
+        assertEquals(listOf("listener", "start", "filter:", "filter:capital"), next.calls)
+        assertEquals("Berlin", ready().bestMatches.single().name)
+        assertEquals("Oslo", store.config().first().cachedCities.single().name)
+    }
+
+    @Test
+    fun failedRestoredSearchStillDisplaysLocalMatchesFromTheSuccessfullyStartedCatalog() = runTest(dispatcher) {
+        runCurrent()
+        model.setSearchQuery("broken")
+        current = LocationsViewController()
+        val next = controller()
+        next.onFilter = { query ->
+            if (query.isEmpty()) {
+                val full = batch(row("Broken Hill", "Australia", "AU"), row("Berlin", "Germany", "DE"))
+                next.listener.filteredLocationsChanged(full, "")
+            }
+        }
+        model.refresh()
+        runCurrent()
+        assertEquals("Broken Hill", ready().cities.single().name)
+        assertEquals(listOf("Broken Hill", "Berlin"), store.config().first().cachedCountries.map { it.name })
+    }
+
+    @Test
+    fun matchingSdkSearchKeepsItsNativeSuggestionWhenUnrelatedSettingsChange() = runTest(dispatcher) {
+        runCurrent()
+        val listener = controller().listener
+        val berlin = row("Berlin", "Germany", "DE")
+        listener.filteredLocationsChanged(batch(berlin, row("Oslo", "Norway", "NO")), "")
+        runCurrent()
+        model.setSearchQuery("capital")
+        listener.filteredLocationsChanged(batch(berlin), "capital")
+        runCurrent()
+        store.update { it.copy(fixedIpSize = !it.fixedIpSize) }
+        runCurrent()
+        assertEquals("Berlin", ready().bestMatches.single().name)
+        assertIs<SdkLocationToken>(ready().bestMatches.single().location)
+    }
+
+    @Test
+    fun anAlreadyQueuedCallbackFromAReleasedControllerCannotReplaceTheCatalog() = runTest(dispatcher) {
+        runCurrent()
+        val old = controller().listener
+        current = LocationsViewController()
+        model.refresh()
+        runCurrent()
+        controller().listener.filteredLocationsChanged(batch(row("Oslo", "Norway", "NO")), "")
+        old.filteredLocationsChanged(batch(row("Berlin", "Germany", "DE")), "")
+        runCurrent()
+        assertEquals("Oslo", ready().countries.single().name)
+        assertEquals("Oslo", store.config().first().cachedCountries.single().name)
+    }
+
     @Test
     fun selectingRepeatedLiveResultUsesItsSdkIdentity() = runTest(dispatcher) {
         runCurrent()
@@ -283,18 +437,25 @@ class UrnetworkSdkLocationsFlowTest {
     }
 
     @Test
-    fun failedStartCanBeReplacedAndFailingStopStillClosesThePreviousController() = runTest(dispatcher) {
+    fun failedStartIsClosedBeforeRetryEvenWhenStoppingFails() = runTest(dispatcher) {
         val old = controller()
         old.failStart = true
         old.failStop = true
         runCurrent()
         assertIs<UrnetworkSettingsUiState.NotConnected>(model.uiState.value)
-        assertEquals(listOf("listener", "start"), old.calls)
+        assertEquals(listOf("listener", "start", "stop", "close"), old.calls)
+        old.listener.filteredLocationsChanged(batch(row("Berlin", "Germany", "DE")), "")
+        runCurrent()
+        assertIs<UrnetworkSettingsUiState.NotConnected>(model.uiState.value)
+        assertTrue(store.config().first().cachedCountries.isEmpty())
+        model.setSearchQuery("Berlin")
+        runCurrent()
+        assertFalse("filter:Berlin" in old.calls)
         current = LocationsViewController()
         model.refresh()
         runCurrent()
-        assertEquals(listOf("stop", "close"), old.calls.takeLast(2))
-        assertEquals(listOf("listener", "start", "filter:"), controller().calls)
+        assertEquals(1, old.calls.count { it == "close" })
+        assertEquals(listOf("listener", "start", "filter:", "filter:Berlin"), controller().calls)
         val clear = UrnetworkLocationsViewModel::class.java.getDeclaredMethod("onCleared")
         clear.isAccessible = true
         clear.invoke(model)

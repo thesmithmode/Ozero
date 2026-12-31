@@ -249,22 +249,27 @@ class WarpEngineSettingsViewModel @Inject constructor(
         val existingSlot = _uiState.value.slots.firstOrNull { it.id == draft.slotId }
         val existingConfig = existingSlot?.config
         val basAwg = existingConfig?.awgParams ?: AwgParams()
-        val config = draft.toWarpConfig(basAwg).copy(
-            accountLicense = existingConfig?.accountLicense ?: "",
-            allowedIps = existingConfig?.allowedIps ?: WarpConfig.DEFAULT_ALLOWED_IPS,
-        )
+        val config = try {
+            draft.toWarpConfig(basAwg).copy(
+                accountLicense = existingConfig?.accountLicense ?: "",
+                allowedIps = existingConfig?.allowedIps ?: WarpConfig.DEFAULT_ALLOWED_IPS,
+            )
+        } catch (invalid: IllegalArgumentException) {
+            _uiState.update { it.copy(errorMessage = invalid.message, errorMessageRes = null) }
+            return
+        }
         val slotId = draft.slotId
         val name = draft.name.trim().ifBlank { "WARP" }
-        val rawIni = existingSlot?.rawIniOverride?.let {
-            runCatching { WarpIniBuilder.build(config, it) }.getOrElse { WarpIniBuilder.build(config) }
-        }
-        val endpointList = if (existingConfig?.peerEndpoint?.trim() == config.peerEndpoint.trim()) {
-            existingSlot?.endpointList ?: emptyList()
+        val rawIni = existingSlot?.rawIniOverride?.let { WarpIniBuilder.build(config, it) }
+        val endpointList = if (existingSlot != null && existingSlot.config.peerEndpoint.trim() == config.peerEndpoint) {
+            existingSlot.endpointList
         } else {
             listOf(config.peerEndpoint)
         }
         viewModelScope.launch {
-            runCatching { store.updateSlot(slotId, name, config, rawIni, endpointList) }
+            val result = runCatching { store.updateSlot(slotId, name, config, rawIni, endpointList) }
+            if (_uiState.value.editDraft !== draft) return@launch
+            result
                 .onSuccess {
                     _uiState.value = _uiState.value.copy(
                         editDraft = null,

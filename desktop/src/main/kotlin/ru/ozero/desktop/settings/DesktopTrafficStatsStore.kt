@@ -13,10 +13,30 @@ import org.json.JSONObject
 
 internal data class DesktopTrafficHistoryRead(val sessions: List<DesktopTrafficSession>, val revision: Long)
 
+/** One pending WARP boundary, serialized with every mutation of its owning store. */
+internal class DesktopWarpTerminal(private val store: DesktopTrafficStatsStore) {
+    private data class Finish(val id: String, val endedAt: Long, val failed: Boolean)
+
+    private var pending: Finish? = null
+
+    fun remember(id: String, endedAt: Long, failed: Boolean) = synchronized(store) {
+        check(pending == null) { "A WARP session already awaits finalization" }
+        pending = Finish(id, endedAt, failed)
+    }
+
+    fun flush() = synchronized(store) {
+        val finish = pending ?: return@synchronized
+        store.finishSession(finish.id, finish.endedAt, finish.failed)
+        pending = null
+    }
+}
+
 internal class DesktopTrafficStatsStore(
     private val file: Path = DesktopPaths.current.trafficHistory(),
     private val now: () -> Long = System::currentTimeMillis,
 ) {
+    internal val warpTerminal = DesktopWarpTerminal(this)
+
     private val trafficSessionRecorder by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         DesktopTrafficSessionRecorder(this)
     }
@@ -133,6 +153,8 @@ internal class DesktopTrafficStatsStore(
     @Synchronized
     fun finishRunningSessions(endedAt: Long = now(), failed: Boolean = false) {
         require(endedAt >= 0L) { "Invalid desktop traffic session timestamp" }
+        // Retry an already known boundary before assigning a shutdown time to other running rows.
+        warpTerminal.flush()
         val current = ensureLoaded()
         val before = current.toList()
         var changed = false

@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.preferencesOf
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -27,6 +28,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,10 +37,16 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.R
 import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.enginesingbox.SINGBOX_AUTO_GROUP_KEY
+import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
+import ru.ozero.enginesingbox.singboxExcludedCountriesKey
 import ru.ozero.enginewarp.DnsPresets
+import ru.ozero.singboxfmt.KryoSerializer
+import ru.ozero.singboxfmt.TrojanBean
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
+import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 import ru.ozero.singboxsubscription.GroupSeeder
 import ru.ozero.singboxsubscription.RawUpdater
@@ -89,6 +97,64 @@ class SingboxAdvancedRouteComposeTest {
         rule.runOnIdle { state.value = state.value.copy(isPinging = emptySet()) }
         ping.assertIsEnabled().performClick()
         verify(exactly = 2) { viewModel.onPing() }
+    }
+
+    @Test
+    fun missingPinMenuFollowsLiveProfileRecoveryAndUnpinsOnlyTheMissingSelection() {
+        val row = ProxyProfile(
+            id = 41L, groupId = group.id, name = "Saved route", protocolType = 2,
+            beanBlob = KryoSerializer.serialize(
+                TrojanBean().apply {
+                    name = "Saved route"
+                    serverAddress = "fixture.invalid"
+                    serverPort = 443
+                    password = "synthetic-fixture"
+                },
+            ),
+        )
+        val live = MutableStateFlow<ProxyProfile?>(row)
+        every { profiles.getByIdFlow(row.id) } returns live
+        coEvery { profiles.getById(row.id) } answers { live.value }
+        groupFlow.value = listOf(group)
+        val original = preferencesOf(
+            SingboxProbeService.SELECTED_PROFILE_KEY to row.id,
+            SINGBOX_PINNED_PROFILE_KEY to row.id,
+            SingboxProbeService.BEAN_KEY to row.beanBlob,
+            SINGBOX_AUTO_GROUP_KEY to group.id,
+            singboxExcludedCountriesKey(group.id) to setOf("DE"),
+        )
+        store.data.value = original
+        render()
+
+        val options = rule.onNodeWithTag("singbox_advanced_more_button")
+        val unpin = rule.onNodeWithText(rule.activity.getString(R.string.saved_strategy_unpin))
+        rule.waitUntil(5_000) { model.state.value.pinnedProfile?.id == row.id }
+        options.assertDoesNotExist()
+
+        rule.runOnIdle { live.value = null }
+        rule.waitUntil(5_000) { model.state.value.pinnedProfile == null }
+        options.performClick()
+        unpin.assertExists()
+
+        rule.runOnIdle { live.value = row }
+        rule.waitUntil(5_000) { model.state.value.pinnedProfile?.id == row.id }
+        options.assertDoesNotExist()
+        unpin.assertDoesNotExist()
+        assertEquals(original, store.data.value)
+
+        rule.runOnIdle { live.value = null }
+        rule.waitUntil(5_000) { model.state.value.pinnedProfile == null }
+        options.performClick()
+        unpin.performClick()
+        rule.waitUntil(5_000) { model.state.value.pinnedProfileId == null }
+        options.assertDoesNotExist()
+        val restored = store.data.value
+        assertNull(restored[SINGBOX_PINNED_PROFILE_KEY])
+        assertNull(restored[SingboxProbeService.SELECTED_PROFILE_KEY])
+        assertNull(restored[SingboxProbeService.BEAN_KEY])
+        assertEquals(group.id, restored[SINGBOX_AUTO_GROUP_KEY])
+        assertEquals(setOf("DE"), restored[singboxExcludedCountriesKey(group.id)])
+        assertEquals(listOf(group), model.state.value.groups)
     }
 
     @Test

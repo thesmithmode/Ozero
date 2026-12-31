@@ -353,11 +353,13 @@ class AndroidRoutingPolicyScreenComposeTest {
                     onBack = {},
                     onChange = {
                         requests += it
-                        state.value = if (requests.size == 2) {
+                        if (requests.size == 2) {
                             // A fast failure can hide the intermediate saving state from Compose.
-                            state.value.copy(writeAttempt = state.value.writeAttempt + 1)
-                        } else {
-                            state.value.copy(saving = true, error = null, writeAttempt = state.value.writeAttempt + 1)
+                            state.value = state.value.copy(writeAttempt = state.value.writeAttempt + 1)
+                        } else if (requests.size > 2) {
+                            state.value = state.value.copy(
+                                saving = true, error = null, writeAttempt = state.value.writeAttempt + 1,
+                            )
                         }
                     },
                     onReset = {},
@@ -374,6 +376,8 @@ class AndroidRoutingPolicyScreenComposeTest {
             assertEquals(1, requests.size)
             state.value = state.value.copy(error = "Предыдущая ошибка")
         }
+        compose.onNodeWithTag("routing_group_editor").assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(saving = true, writeAttempt = 1) }
         compose.onNodeWithTag("routing_group_editor").assertDoesNotExist()
         compose.runOnIdle { state.value = state.value.copy(saving = false, error = null) }
         compose.onNodeWithTag("routing_group_editor").assertDoesNotExist()

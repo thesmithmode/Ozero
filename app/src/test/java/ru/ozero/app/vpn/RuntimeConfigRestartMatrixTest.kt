@@ -3,10 +3,15 @@ package ru.ozero.app.vpn
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
@@ -124,6 +129,110 @@ class RuntimeConfigRestartMatrixTest {
         assertTrue(coordinator.restartQueue().isEmpty())
         assertFalse(coordinator.restartInProgress())
         assertNull(controller.switching.value)
+    }
+
+    @Test
+    fun `cancelling an FPTN restart during queued settle releases the runner for future requests`() =
+        verifySettleCancellation(newManualSwitch = false)
+
+    @Test
+    fun `cancelling a settled restart leaves a new manual switching transition intact`() =
+        verifySettleCancellation(newManualSwitch = true)
+
+    private fun verifySettleCancellation(newManualSwitch: Boolean) = runTest {
+        val actions = mutableListOf<String?>()
+        val controller = TunnelController()
+        controller.setState(TunnelState.Connected(EngineId.FPTN, 51820))
+        val allowFirstStart = CompletableDeferred<Unit>()
+        val transitioned = CompletableDeferred<Unit>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            var sawSwitching = false
+            controller.switching.collect { switching ->
+                if (switching != null) {
+                    sawSwitching = true
+                } else if (sawSwitching && !transitioned.isCompleted) {
+                    controller.setState(TunnelState.Connecting(EngineId.FPTN))
+                    transitioned.complete(Unit)
+                }
+            }
+        }
+        val coordinator = RuntimeConfigRestartCoordinator(
+            context = recordingContext(actions) {
+                controller.setState(TunnelState.Disconnecting)
+                launch {
+                    if (actions.size == 1) allowFirstStart.await()
+                    controller.setState(TunnelState.Connected(EngineId.FPTN, 51820))
+                }
+            },
+            observer = EngineRuntimeConfigRestartObserver(emptySet()),
+            tunnelController = controller,
+            settingsRepository = fakeSettingsRepository(),
+        )
+        val first = launch { coordinator.restartVpnIfRunning("first") }
+        runCurrent()
+        assertTrue(coordinator.restartVpnIfRunning("queued"))
+        allowFirstStart.complete(Unit)
+        runCurrent()
+
+        assertTrue(transitioned.isCompleted)
+        assertTrue(controller.state.value is TunnelState.Connecting)
+        assertTrue(coordinator.restartInProgress())
+        assertEquals(1, coordinator.restartQueue().size)
+        if (newManualSwitch) controller.onSwitchingStarted(from = EngineId.FPTN, to = EngineId.WARP)
+        first.cancelAndJoin()
+
+        assertTrue(coordinator.restartQueue().isEmpty())
+        assertFalse(coordinator.restartInProgress())
+        if (newManualSwitch) {
+            assertEquals(EngineId.WARP, controller.switching.value?.to)
+            controller.onSwitchingFinished("test manual transition complete")
+        } else {
+            assertNull(controller.switching.value)
+        }
+        controller.setState(TunnelState.Connected(EngineId.FPTN, 51820))
+        assertTrue(coordinator.restartVpnIfRunning("fresh"))
+        assertEquals(2, actions.size)
+    }
+
+    @Test
+    fun `cancelled restart clears ownership even when another caller holds the queue mutex`() = runTest {
+        val actions = mutableListOf<String?>()
+        val controller = TunnelController()
+        controller.setState(TunnelState.Connected(EngineId.FPTN, 51820))
+        val coordinator = RuntimeConfigRestartCoordinator(
+            context = recordingContext(actions) {
+                controller.setState(TunnelState.Disconnecting)
+                if (actions.size > 1) launch { controller.setState(TunnelState.Connected(EngineId.FPTN, 51820)) }
+            },
+            observer = EngineRuntimeConfigRestartObserver(emptySet()),
+            tunnelController = controller,
+            settingsRepository = fakeSettingsRepository(),
+        )
+        val first = launch { coordinator.restartVpnIfRunning("first") }
+        runCurrent()
+        assertTrue(coordinator.restartVpnIfRunning("queued"))
+
+        val mutex = coordinator.restartMutex()
+        mutex.lock()
+        try {
+            first.cancel()
+            runCurrent()
+        } finally {
+            mutex.unlock()
+        }
+        first.join()
+        assertTrue(coordinator.restartQueue().isEmpty())
+        assertFalse(coordinator.restartInProgress())
+        assertNull(controller.switching.value)
+        controller.setState(TunnelState.Connected(EngineId.FPTN, 51820))
+        assertTrue(coordinator.restartVpnIfRunning("fresh"))
+        assertEquals(2, actions.size)
+    }
+
+    private fun RuntimeConfigRestartCoordinator.restartMutex(): Mutex {
+        val field = javaClass.getDeclaredField("restartMutex")
+        field.isAccessible = true
+        return field.get(this) as Mutex
     }
 
     private fun recordingContext(

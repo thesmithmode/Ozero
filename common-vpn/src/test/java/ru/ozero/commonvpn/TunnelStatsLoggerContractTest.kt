@@ -91,7 +91,7 @@ class TunnelStatsLoggerContractTest {
     fun `start пишет TunnelStats через tunnelController updateStats`() {
         val body = source.substringAfter("fun start(").substringBefore("fun cancel(")
         assertTrue(
-            body.contains("tunnelController.updateStats(snapshot)"),
+            body.contains("tunnelController.updateStats(snapshot, session)"),
             "updateStats обязателен — UI читает state через tunnelController.stats. Body:\n$body",
         )
     }

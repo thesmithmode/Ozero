@@ -28,12 +28,52 @@ import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
+import ru.ozero.shared.routingui.RoutingPresets
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "ru-w360dp-h800dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AndroidRoutingPolicyDefaultsComposeTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun presetUsesTheLatestDnsAndWritesOnceOnlyAfterConfirmation() {
+        val config = mutableStateOf(RoutingConfig(dnsProvider = DnsProvider.QUAD9))
+        val writes = mutableListOf<RoutingConfig>()
+        compose.setContent {
+            OzeroTheme {
+                AndroidRoutingPolicyScreen(
+                    AndroidRoutingPolicyState(config = config.value, loaded = true),
+                    apps = emptyList(),
+                    editable = true,
+                    onBack = {},
+                    onChange = {
+                        writes += it
+                        config.value = it
+                    },
+                    onReset = {},
+                )
+            }
+        }
+
+        compose.onNodeWithTag("routing_preset_russia").performScrollTo().performClick()
+        compose.runOnIdle { config.value = config.value.copy(dnsProvider = DnsProvider.GOOGLE) }
+        compose.onNodeWithTag("routing_preset_cancel").performClick()
+        compose.runOnIdle {
+            assertEquals(emptyList<RoutingConfig>(), writes)
+            assertEquals(RoutingConfig(dnsProvider = DnsProvider.GOOGLE), config.value)
+        }
+
+        compose.onNodeWithTag("routing_preset_russia").performScrollTo().performClick()
+        compose.runOnIdle { config.value = config.value.copy(dnsProvider = DnsProvider.CLOUDFLARE) }
+        compose.onNodeWithTag("routing_preset_confirm").performClick()
+        compose.runOnIdle {
+            val expected = RoutingPresets.russiaForAndroid().copy(dnsProvider = DnsProvider.CLOUDFLARE)
+            assertEquals(listOf(expected), writes)
+            assertEquals(expected, config.value)
+        }
+        compose.onNodeWithTag("routing_preset_dialog").assertDoesNotExist()
+    }
 
     @Test
     fun defaultActionDnsAndLocalNetworkCanChangeIndependently() {

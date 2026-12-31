@@ -6,7 +6,7 @@ import ru.ozero.enginescore.PersistentLoggers
 internal class UrnetworkBridgeProvide(state: UrnetworkBridgeState) : UrnetworkProvideOperations {
     private val deviceRef = state.deviceRef
     private val running = state.running
-    private val unpaidBytesRef = state.unpaidBytesRef
+    private val unpaidBytes = state.unpaidBytes
     private val provideControl = state.provideControl
 
     override fun setProvidePaused(paused: Boolean) = provideControl.setProvidePaused(paused)
@@ -31,7 +31,7 @@ internal class UrnetworkBridgeProvide(state: UrnetworkBridgeState) : UrnetworkPr
             append(" provideNetworkMode=").append(runCatching { device.provideNetworkMode }.getOrNull())
             append(" connectEnabled=").append(runCatching { device.connectEnabled }.getOrNull())
             append(" offline=").append(runCatching { device.offline }.getOrNull())
-            append(" unpaidBytes=").append(unpaidBytesRef.get())
+            append(" unpaidBytes=").append(unpaidBytes.sample ?: 0L)
         }
     }
 
@@ -60,11 +60,13 @@ internal class UrnetworkBridgeProvide(state: UrnetworkBridgeState) : UrnetworkPr
 internal class UrnetworkBridgeTraffic(state: UrnetworkBridgeState) : UrnetworkTrafficMetrics {
     private val running = state.running
     private val walletVcRef = state.walletVcRef
-    private val unpaidBytesRef = state.unpaidBytesRef
+    private val unpaidBytes = state.unpaidBytes
     private val subscriptionBalance = state.subscriptionBalance
     private val apiHelper = state.apiHelper
 
-    override fun unpaidByteCount(): Long = unpaidBytesRef.get()
+    override fun unpaidByteCount(): Long = unpaidByteCountSnapshot() ?: 0L
+
+    override fun unpaidByteCountSnapshot(): Long? = unpaidBytes.sample
 
     override fun fetchTransferStats() {
         if (!running.get()) return

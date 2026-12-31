@@ -127,5 +127,6 @@ interface UrnetworkProvideOperations {
 
 interface UrnetworkTrafficMetrics : UrnetworkAccountMetrics {
     fun unpaidByteCount(): Long
+    fun unpaidByteCountSnapshot(): Long? = unpaidByteCount()
     fun fetchTransferStats()
 }

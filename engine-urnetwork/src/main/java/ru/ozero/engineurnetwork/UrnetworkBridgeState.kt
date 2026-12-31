@@ -22,7 +22,7 @@ internal class UrnetworkBridgeState {
     val tunnelStartedRef = AtomicBoolean(false)
     val connectIssuedRef = AtomicBoolean(false)
     val walletVcRef = AtomicReference<WalletViewController?>(null)
-    val unpaidBytesRef = AtomicReference(0L)
+    val unpaidBytes = UrnetworkUnpaidBytes()
     val running = AtomicBoolean(false)
     val preferredLocationRef = AtomicReference<UrnetworkLocationSelection?>(null)
     val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -34,4 +34,30 @@ internal class UrnetworkBridgeState {
     val locations = UrnetworkBridgeLocations(this)
     val provideOperations = UrnetworkBridgeProvide(this)
     val trafficMetrics = UrnetworkBridgeTraffic(this)
+}
+
+internal class UrnetworkUnpaidBytes {
+    private var generation: Long? = null
+
+    @Volatile
+    var sample: Long? = null
+        private set
+
+    @Synchronized
+    fun begin(generation: Long) {
+        this.generation = generation
+        sample = null
+    }
+
+    @Synchronized
+    fun end() {
+        generation = null
+    }
+
+    @Synchronized
+    fun record(generation: Long, bytes: Long): Boolean {
+        if (this.generation != generation) return false
+        sample = bytes
+        return true
+    }
 }

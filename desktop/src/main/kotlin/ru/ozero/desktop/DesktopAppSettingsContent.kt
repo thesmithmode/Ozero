@@ -3,6 +3,7 @@ package ru.ozero.desktop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -15,6 +16,7 @@ import ru.ozero.app.ui.settings.engines.UrnetworkSharedTrafficRenderer
 import ru.ozero.desktop.settings.UrnetworkDesktopTrafficHistory
 import ru.ozero.desktop.settings.desktopString
 import ru.ozero.app.ui.utils.formatBytes
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -637,7 +639,7 @@ private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
     )
     UrnetworkServicesEffect(connected, query, history, servicesState, dailyBytesState, recordedState)
     LaunchedEffect(showTraffic) {
-        if (showTraffic) loadUrnetworkTrafficHistory(history, dailyBytesState)
+        if (showTraffic) loadUrnetworkTrafficHistory(history, dailyBytesState, recordedState)
     }
     if (showTraffic) {
         val peakFormat = desktopString("urnetwork_shared_traffic_chart_peak", "%s")
@@ -707,18 +709,24 @@ private fun DesktopAppState.saveUrnetworkProvideNetwork(network: UrnetworkDeskto
     )
 }
 
-private suspend fun loadUrnetworkTrafficHistory(
+internal suspend fun loadUrnetworkTrafficHistory(
     history: UrnetworkDesktopTrafficHistory,
     dailyBytesState: MutableState<List<SharedTrafficDay>>,
+    lastRecording: State<Pair<java.time.LocalDate, Long>?>,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     var loadedDate: java.time.LocalDate? = null
     while (true) {
         val today = java.time.LocalDate.now()
         if (today != loadedDate) {
-            dailyBytesState.value = withContext(Dispatchers.IO) {
-                runCatching { history.load(today) }.getOrDefault(emptyList())
+            val recordingAtStart = lastRecording.value
+            withContext(ioDispatcher) { runCatching { history.load(today) } }.onSuccess { days ->
+                // A live recording can publish a newer file snapshot while this read returns to the UI.
+                if (lastRecording.value === recordingAtStart) {
+                    dailyBytesState.value = days
+                    loadedDate = today
+                }
             }
-            loadedDate = today
         }
         delay(60_000)
     }

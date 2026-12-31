@@ -18,7 +18,7 @@ internal class UrnetworkBridgeWalletSetup(
     private val running = state.running
     private val deviceRef = state.deviceRef
     private val walletVcRef = state.walletVcRef
-    private val unpaidBytesRef = state.unpaidBytesRef
+    private val unpaidBytes = state.unpaidBytes
 
     // Owned by lifecycleMutex; never let a deferred wallet setup outlive its session.
     var job: Job? = null
@@ -52,7 +52,7 @@ internal class UrnetworkBridgeWalletSetup(
             walletVcRef.set(walletVc)
             walletVc.addUnpaidByteCountListener { ubc ->
                 if (generation != controllerGeneration.get() || !running.get()) return@addUnpaidByteCountListener
-                unpaidBytesRef.set(ubc)
+                if (!unpaidBytes.record(generation, ubc)) return@addUnpaidByteCountListener
                 if (ubc > 0L && sharingTrafficLogged.compareAndSet(false, true)) {
                     PersistentLoggers.debug(
                         TAG,

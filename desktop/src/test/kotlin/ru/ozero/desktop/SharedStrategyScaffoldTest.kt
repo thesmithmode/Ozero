@@ -9,6 +9,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import ru.ozero.app.ui.strategy.SharedStrategyResultRetryChecks
 import ru.ozero.app.ui.strategy.SharedStrategyTestScaffold
 import ru.ozero.app.ui.strategy.StrategyResult
 import ru.ozero.app.ui.strategy.StrategyScaffoldLabels
@@ -16,6 +17,13 @@ import ru.ozero.app.ui.strategy.StrategyTestSettings
 
 @OptIn(ExperimentalTestApi::class)
 class SharedStrategyScaffoldTest {
+    @Test
+    fun completedUnmeasuredResultDoesNotClaimZeroOfZeroAndRetriedResultShowsItsActualMeasurements() = runComposeUiTest {
+        SharedStrategyResultRetryChecks(this) { content ->
+            setContent { OzeroDesktopTheme(languageTag = "en") { content() } }
+        }.resultRetry(labels) { block -> runOnIdle(block) }
+    }
+
     @Test
     fun `mode run and result actions use supplied callbacks`() = runComposeUiTest {
         var settings by mutableStateOf(StrategyTestSettings(evolutionMode = false))

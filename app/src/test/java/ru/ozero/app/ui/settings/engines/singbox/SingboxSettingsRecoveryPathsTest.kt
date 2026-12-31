@@ -36,6 +36,7 @@ import org.junit.jupiter.api.Test
 import ru.ozero.enginewarp.DnsPresets
 import ru.ozero.app.di.AndroidCyberportalCatalog
 import ru.ozero.enginescore.settings.CyberportalCatalog
+import ru.ozero.singboxroom.dao.ChainEditorStep
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
@@ -58,6 +59,7 @@ class SingboxSettingsRecoveryPathsTest {
     private val history = mockk<PresetSeedHistory>()
     private val profiles = mockk<ProxyProfileDao>()
     private val chain = mockk<ProxyChainDao>(relaxUnitFun = true)
+    private val chainSteps = MutableStateFlow<List<ChainEditorStep>>(emptyList())
     private val updater = mockk<RawUpdater>()
     private val probe = mockk<SingboxProbeService>()
     private val catalog = mockk<AndroidCyberportalCatalog>()
@@ -74,7 +76,7 @@ class SingboxSettingsRecoveryPathsTest {
         Dispatchers.setMain(dispatcher)
         every { groups.getAllFlow() } returns flowOf(listOf(group))
         every { profiles.getAllLimitedFlow(any()) } returns flowOf(emptyList())
-        every { chain.getEditorStepsFlow() } returns flowOf(emptyList())
+        every { chain.getEditorStepsFlow() } returns chainSteps
         coEvery { groups.getById(group.id) } returns group
         coEvery { profiles.getByGroupIdLimited(group.id, any()) } returns emptyList()
         every { history.keyFor(group.subscriptionUrl) } returns null
@@ -103,6 +105,76 @@ class SingboxSettingsRecoveryPathsTest {
         advanceUntilIdle()
         coVerify(exactly = 1) { catalog.importCatalog() }
         coVerify { groups.insert(match { it.subscriptionUrl == "https://example.test/other" }) }
+    }
+
+    @Test
+    fun unchangedCatalogFieldsKeepAnInFlightImportAndDontStartADuplicate() = runTest(dispatcher) {
+        val pending = CompletableDeferred<Unit>()
+        coEvery { catalog.importCatalog() } coAnswers { pending.await() }
+        vm.onAddGroupDialog(true)
+        vm.onAddGroupFieldChanged(name = "Catalog", url = CyberportalCatalog.CATALOG_URL)
+        vm.onAddGroupConfirm()
+        runCurrent()
+
+        vm.onAddGroupFieldChanged(name = "Catalog", url = CyberportalCatalog.CATALOG_URL)
+        vm.onAddGroupConfirm()
+        runCurrent()
+        coVerify(exactly = 1) { catalog.importCatalog() }
+        assertTrue(vm.state.value.showAddGroupDialog)
+
+        pending.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(false, vm.state.value.showAddGroupDialog)
+        assertTrue(vm.state.value.addGroupName.isEmpty())
+        assertTrue(vm.state.value.addGroupUrl.isEmpty())
+    }
+
+    @Test
+    fun changedNameAloneInvalidatesAnOldCatalogCompletion() = runTest(dispatcher) {
+        val pending = CompletableDeferred<Unit>()
+        coEvery { catalog.importCatalog() } coAnswers { withContext(NonCancellable) { pending.await() } }
+        vm.onAddGroupDialog(true)
+        vm.onAddGroupFieldChanged(name = "Old", url = CyberportalCatalog.CATALOG_URL)
+        vm.onAddGroupConfirm()
+        runCurrent()
+
+        vm.onAddGroupFieldChanged(name = "New")
+        pending.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.showAddGroupDialog)
+        assertEquals("New", vm.state.value.addGroupName)
+        assertEquals(CyberportalCatalog.CATALOG_URL, vm.state.value.addGroupUrl)
+    }
+
+    @Test
+    fun namedUnavailableStepsStayInTheirSavedPositions() = runTest(dispatcher) {
+        chainSteps.value = listOf(ChainEditorStep(9L, "Old server"), ChainEditorStep(5L, null))
+        runCurrent()
+
+        assertEquals(listOf(9L, 5L), vm.state.value.chainProfileIds)
+        assertEquals(mapOf(9L to "Old server"), vm.state.value.unavailableChainNames)
+    }
+
+    @Test
+    fun regularSubscriptionDialogWaitsForStorageBeforeClosing() = runTest(dispatcher) {
+        val pending = CompletableDeferred<Long>()
+        coEvery { groups.getAll() } returns listOf(group)
+        coEvery { groups.insert(any()) } coAnswers { pending.await() }
+        vm.onAddGroupDialog(true)
+        vm.onAddGroupFieldChanged(name = "Local", url = "https://example.test/new")
+        vm.onAddGroupConfirm()
+        runCurrent()
+
+        assertTrue(vm.state.value.showAddGroupDialog)
+        assertEquals("Local", vm.state.value.addGroupName)
+        coVerify(exactly = 1) { groups.insert(match { it.name == "Local" }) }
+        pending.complete(8L)
+        advanceUntilIdle()
+
+        assertEquals(false, vm.state.value.showAddGroupDialog)
+        assertTrue(vm.state.value.addGroupName.isEmpty())
     }
 
     @Test

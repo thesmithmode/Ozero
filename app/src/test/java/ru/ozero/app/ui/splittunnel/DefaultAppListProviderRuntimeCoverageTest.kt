@@ -13,13 +13,16 @@ import android.graphics.drawable.Drawable
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -28,6 +31,9 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowPackageManager
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -73,6 +79,243 @@ class DefaultAppListProviderRuntimeCoverageTest {
         provider.invalidateForTest("pkg.missing")
 
         assertNotNull(provider.loadIcon("pkg.missing"))
+    }
+
+    @Test
+    fun `temporary package manager icon failure is retried on the next normal load`() = runTest {
+        val context = mockk<Context>()
+        val pm = mockk<PackageManager>()
+        every { context.packageManager } returns pm
+        val resources = RuntimeEnvironment.getApplication().resources
+        val drawable = BitmapDrawable(resources, Bitmap.createBitmap(12, 12, Bitmap.Config.ARGB_8888))
+        val failure = RuntimeException(TransactionTooLargeException("fixture Binder read failed"))
+        var reads = 0
+        every { pm.getApplicationIcon("pkg.transient") } answers {
+            if (++reads == 1) throw failure
+            drawable
+        }
+        val provider = DefaultAppListProvider(context)
+        assertNull(provider.loadIcon("pkg.transient"))
+        val loaded = assertNotNull(provider.loadIcon("pkg.transient"))
+        assertEquals(12, loaded.width)
+        assertSame(loaded, provider.loadIcon("pkg.transient"))
+        assertEquals(2, reads)
+    }
+
+    @Test
+    fun `temporary drawable conversion failure is not cached as missing package`() = runTest {
+        val context = mockk<Context>()
+        val pm = mockk<PackageManager>()
+        every { context.packageManager } returns pm
+        val unavailable = mockk<BitmapDrawable>()
+        every { unavailable.bitmap } returns null
+        val resources = RuntimeEnvironment.getApplication().resources
+        val drawable = BitmapDrawable(resources, Bitmap.createBitmap(12, 12, Bitmap.Config.ARGB_8888))
+        var reads = 0
+        every { pm.getApplicationIcon("pkg.transient") } answers {
+            if (++reads == 1) unavailable else drawable
+        }
+        val provider = DefaultAppListProvider(context)
+        assertNull(provider.loadIcon("pkg.transient"))
+        val loaded = assertNotNull(provider.loadIcon("pkg.transient"))
+        assertSame(loaded, provider.loadIcon("pkg.transient"))
+        assertEquals(2, reads)
+    }
+
+    @Test
+    fun `install while a missing icon is in flight does not leave it permanently missing`() = runTest {
+        verifyLatestIcon(firstMissing = true)
+    }
+
+    @Test
+    fun `replacement during icon loading does not publish the old drawable`() = runTest {
+        verifyLatestIcon(firstMissing = false)
+    }
+
+    private suspend fun TestScope.verifyLatestIcon(firstMissing: Boolean) {
+        val resources = RuntimeEnvironment.getApplication().resources
+        val context = mockk<Context>()
+        val pm = mockk<PackageManager>()
+        every { context.packageManager } returns pm
+        val provider = DefaultAppListProvider(context)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val reads = AtomicInteger()
+        val old = BitmapDrawable(resources, Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888))
+        val current = BitmapDrawable(resources, Bitmap.createBitmap(12, 12, Bitmap.Config.ARGB_8888))
+        every { pm.getApplicationIcon("pkg.changed") } answers {
+            if (reads.incrementAndGet() == 1) {
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                if (firstMissing) throw PackageManager.NameNotFoundException("previous version")
+                old
+            } else {
+                current
+            }
+        }
+
+        val pending = async { provider.loadIcon("pkg.changed") }
+        try {
+            assertTrue(withContext(Dispatchers.IO) { entered.await(10, TimeUnit.SECONDS) })
+            provider.invalidateForTest("pkg.changed")
+        } finally {
+            release.countDown()
+        }
+        val loaded = assertNotNull(pending.await())
+        assertEquals(12, loaded.width)
+        assertSame(loaded, provider.loadIcon("pkg.changed"))
+        assertEquals(2, reads.get())
+    }
+
+    @Test
+    fun `overlapping positive icon survives a late missing lookup even after eviction`() = runTest {
+        verifyConcurrentPositiveWins(negativeBeforePositive = false)
+    }
+
+    @Test
+    fun `concurrent positive does not leave an earlier missing result cached`() = runTest {
+        verifyConcurrentPositiveWins(negativeBeforePositive = true)
+    }
+
+    private suspend fun TestScope.verifyConcurrentPositiveWins(negativeBeforePositive: Boolean) {
+        val resources = RuntimeEnvironment.getApplication().resources
+        val context = mockk<Context>()
+        val pm = mockk<PackageManager>()
+        every { context.packageManager } returns pm
+        val provider = DefaultAppListProvider(context, iconCacheMaxEntries = 1)
+        val firstEntered = CountDownLatch(1)
+        val secondEntered = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val releaseSecond = CountDownLatch(1)
+        val reads = AtomicInteger()
+        val drawable = BitmapDrawable(resources, Bitmap.createBitmap(12, 12, Bitmap.Config.ARGB_8888))
+        every { pm.getApplicationIcon("pkg.other") } returns drawable
+        every { pm.getApplicationIcon("pkg.changed") } answers {
+            when (reads.incrementAndGet()) {
+                1 -> {
+                    firstEntered.countDown()
+                    check(releaseFirst.await(10, TimeUnit.SECONDS))
+                    throw PackageManager.NameNotFoundException("previous result")
+                }
+                2 -> {
+                    secondEntered.countDown()
+                    check(releaseSecond.await(10, TimeUnit.SECONDS))
+                }
+            }
+            drawable
+        }
+
+        val negative = async { provider.loadIcon("pkg.changed") }
+        try {
+            assertTrue(withContext(Dispatchers.IO) { firstEntered.await(10, TimeUnit.SECONDS) })
+            val positive = async { provider.loadIcon("pkg.changed") }
+            assertTrue(withContext(Dispatchers.IO) { secondEntered.await(10, TimeUnit.SECONDS) })
+
+            if (negativeBeforePositive) {
+                releaseFirst.countDown()
+                assertNull(negative.await())
+                releaseSecond.countDown()
+                assertNotNull(positive.await())
+            } else {
+                releaseSecond.countDown()
+                val winner = assertNotNull(positive.await())
+                assertNotNull(provider.loadIcon("pkg.other"))
+                releaseFirst.countDown()
+                assertSame(winner, negative.await())
+            }
+            // A negative marker must not hide the successful package after LRU eviction.
+            assertNotNull(provider.loadIcon("pkg.other"))
+            assertEquals(12, assertNotNull(provider.loadIcon("pkg.changed")).width)
+            assertEquals(3, reads.get())
+        } finally {
+            releaseFirst.countDown()
+            releaseSecond.countDown()
+        }
+    }
+
+    @Test
+    fun `cancelled stale generation cannot release a newer overlapping icon owner`() = runTest {
+        val resources = RuntimeEnvironment.getApplication().resources
+        val context = mockk<Context>()
+        val pm = mockk<PackageManager>()
+        every { context.packageManager } returns pm
+        val provider = DefaultAppListProvider(context, iconCacheMaxEntries = 1)
+        val oldEntered = CountDownLatch(1)
+        val releaseOld = CountDownLatch(1)
+        val freshEntered = CountDownLatch(1)
+        val releaseFresh = CountDownLatch(1)
+        val reads = AtomicInteger()
+        val oldDrawable = BitmapDrawable(resources, Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888))
+        val freshDrawable = BitmapDrawable(resources, Bitmap.createBitmap(12, 12, Bitmap.Config.ARGB_8888))
+        every { pm.getApplicationIcon("pkg.other") } returns freshDrawable
+        every { pm.getApplicationIcon("pkg.changed") } answers {
+            when (reads.incrementAndGet()) {
+                1 -> {
+                    oldEntered.countDown()
+                    check(releaseOld.await(10, TimeUnit.SECONDS))
+                    oldDrawable
+                }
+                2 -> {
+                    freshEntered.countDown()
+                    check(releaseFresh.await(10, TimeUnit.SECONDS))
+                    throw PackageManager.NameNotFoundException("late replacement read")
+                }
+                else -> freshDrawable
+            }
+        }
+
+        val old = async { provider.loadIcon("pkg.changed") }
+        try {
+            assertTrue(withContext(Dispatchers.IO) { oldEntered.await(10, TimeUnit.SECONDS) })
+            provider.invalidateForTest("pkg.changed")
+            val missing = async { provider.loadIcon("pkg.changed") }
+            assertTrue(withContext(Dispatchers.IO) { freshEntered.await(10, TimeUnit.SECONDS) })
+            old.cancel()
+            releaseOld.countDown()
+            old.join()
+
+            val winner = assertNotNull(provider.loadIcon("pkg.changed"))
+            assertEquals(12, winner.width)
+            assertNotNull(provider.loadIcon("pkg.other"))
+            releaseFresh.countDown()
+            assertSame(winner, missing.await())
+            assertNotNull(provider.loadIcon("pkg.other"))
+            assertEquals(12, assertNotNull(provider.loadIcon("pkg.changed")).width)
+            assertEquals(4, reads.get())
+        } finally {
+            releaseOld.countDown()
+            releaseFresh.countDown()
+        }
+    }
+
+    @Test
+    fun `cancelled icon read releases its overlap ownership`() = runTest {
+        val context = mockk<Context>()
+        val pm = mockk<PackageManager>()
+        every { context.packageManager } returns pm
+        val provider = DefaultAppListProvider(context)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val reads = AtomicInteger()
+        every { pm.getApplicationIcon("pkg.missing") } answers {
+            if (reads.incrementAndGet() == 1) {
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+            }
+            throw PackageManager.NameNotFoundException("missing")
+        }
+
+        val pending = async { provider.loadIcon("pkg.missing") }
+        try {
+            assertTrue(withContext(Dispatchers.IO) { entered.await(10, TimeUnit.SECONDS) })
+            pending.cancel()
+        } finally {
+            release.countDown()
+        }
+        pending.join()
+        assertNull(provider.loadIcon("pkg.missing"))
+        assertNull(provider.loadIcon("pkg.missing"))
+        assertEquals(2, reads.get())
     }
 
     @Test
@@ -138,11 +381,17 @@ class DefaultAppListProviderRuntimeCoverageTest {
         every { context.getSystemService(Context.LAUNCHER_APPS_SERVICE) } returns null
         val provider = DefaultAppListProvider(context)
         var reads = 0
+        val fourthEntered = CountDownLatch(1)
+        val releaseFourth = CountDownLatch(1)
         every { pm.getPackagesHoldingPermissions(any(), 0) } answers {
             reads++
             when (reads) {
                 1 -> provider.invalidateForTest(" ")
                 3 -> provider.invalidateForTest("pkg.3")
+                4 -> {
+                    fourthEntered.countDown()
+                    check(releaseFourth.await(10, TimeUnit.SECONDS))
+                }
             }
             listOf(packageInfo("pkg.$reads", "App", system = false))
         }
@@ -151,10 +400,16 @@ class DefaultAppListProviderRuntimeCoverageTest {
         assertEquals("pkg.2", provider.loadApps().single().packageName)
         assertEquals("pkg.3", provider.refreshApps().single().packageName)
         val reload = async(start = CoroutineStart.UNDISPATCHED) { provider.loadApps() }
-        val concurrent = async(start = CoroutineStart.UNDISPATCHED) { provider.loadApps() }
-        assertEquals("pkg.4", reload.await().single().packageName)
-        assertSame(reload.await(), concurrent.await())
-        assertEquals(4, reads)
+        try {
+            assertTrue(withContext(Dispatchers.IO) { fourthEntered.await(10, TimeUnit.SECONDS) })
+            val concurrent = async(start = CoroutineStart.UNDISPATCHED) { provider.loadApps() }
+            releaseFourth.countDown()
+            assertEquals("pkg.4", reload.await().single().packageName)
+            assertSame(reload.await(), concurrent.await())
+            assertEquals(4, reads)
+        } finally {
+            releaseFourth.countDown()
+        }
     }
 
     @Test

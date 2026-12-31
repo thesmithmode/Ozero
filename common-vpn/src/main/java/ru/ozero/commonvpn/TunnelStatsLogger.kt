@@ -5,6 +5,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import ru.ozero.enginescore.PersistentLoggers
 import java.util.concurrent.atomic.AtomicBoolean
@@ -34,6 +35,7 @@ class TunnelStatsLogger(
 
     fun start() {
         statsJobRef.getAndSet(null)?.cancel()
+        val session = tunnelController.connectedSession.value ?: return
         val job = scope.launch {
             var prevTx = 0L
             var prevRx = 0L
@@ -46,7 +48,9 @@ class TunnelStatsLogger(
                 while (true) {
                     delay(STATS_SAMPLE_INTERVAL_MS)
                     if (stopSignal.get()) return@launch
+                    if (tunnelController.connectedSession.value !== session) return@launch
                     val read = readStats()
+                    ensureActive()
                     if (read == null) {
                         if (tickCount % STATS_LOG_EVERY == 0) {
                             PersistentLoggers.debug(TAG, "TunnelStats: ни iface, ни uid stats недоступны")
@@ -76,16 +80,12 @@ class TunnelStatsLogger(
                         rxBytes = normalizedRxBytes,
                         timestampMs = System.currentTimeMillis(),
                     )
-                    tunnelController.updateStats(snapshot)
+                    tunnelController.updateStats(snapshot, session)
+                    val stats = tunnelController.stats.value
+                    if (tunnelController.connectedSession.value !== session) return@launch
                     previousReadsBySource[source] = read
                     tickCount++
-                    if (tickCount % STATS_NOTIFY_EVERY == 0 && !stopSignal.get()) {
-                        tunnelController.stats.value?.let { stats ->
-                            notificationFactory.notifyStats(
-                                NotificationStatsFormatter.format(stats, engineExtras()),
-                            )
-                        }
-                    }
+                    notifyStats(tickCount, stats)
                     if (tickCount % STATS_LOG_EVERY == 0) {
                         val dTx = txBytes - prevTx
                         val dRx = rxBytes - prevRx
@@ -106,6 +106,14 @@ class TunnelStatsLogger(
             }
         }
         statsJobRef.set(job)
+    }
+
+    private fun notifyStats(tickCount: Int, stats: TunnelStats?) {
+        if (tickCount % STATS_NOTIFY_EVERY == 0 && !stopSignal.get() && stats != null) {
+            notificationFactory.notifyStats(
+                NotificationStatsFormatter.format(stats, engineExtras()),
+            )
+        }
     }
 
     private fun readStats(): TunnelStatsReadResult? {

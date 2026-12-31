@@ -4,10 +4,14 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Test
 import ru.ozero.singboxsubscription.SubscriptionRefreshErrorCode
 import kotlin.test.assertEquals
@@ -200,6 +204,97 @@ class SingboxEngineSettingsViewModelRefreshTest : SingboxSettingsViewModelTestFi
 
         assertFalse(refreshCancelled)
         coVerify(exactly = 1) { harness.rawUpdater.refresh(match { it.id == 1L }) }
+    }
+
+    @Test
+    fun `explicit cancellation stops automatic empty group refresh and permits a new expansion`() = runTest {
+        val harness = Harness(initialGroups = listOf(group(id = 1L, userOrder = 0)))
+        var cancelled = 0
+        coEvery { harness.rawUpdater.refresh(any()) } coAnswers {
+            try {
+                awaitCancellation()
+            } finally {
+                cancelled++
+            }
+        }
+        harness.startStateCollection(backgroundScope)
+        advanceUntilIdle()
+
+        harness.viewModel.onGroupExpand(1L)
+        runCurrent()
+        assertEquals(setOf(1L), harness.viewModel.state.value.isRefreshing)
+        harness.viewModel.onCancel(refresh = true)
+        runCurrent()
+
+        assertEquals(1, cancelled)
+        assertTrue(harness.viewModel.state.value.isRefreshing.isEmpty())
+
+        harness.viewModel.onGroupExpand(1L)
+        harness.viewModel.onGroupExpand(1L)
+        runCurrent()
+        coVerify(exactly = 2) { harness.rawUpdater.refresh(match { it.id == 1L }) }
+        assertEquals(setOf(1L), harness.viewModel.state.value.isRefreshing)
+        harness.viewModel.onCancel(refresh = true)
+        runCurrent()
+
+        assertEquals(2, cancelled)
+        assertTrue(harness.viewModel.state.value.isRefreshing.isEmpty())
+    }
+
+    @Test
+    fun `reopening a cancelled group cannot start another refresh while the old owner settles`() = runTest {
+        val harness = Harness(initialGroups = listOf(group(id = 1L, userOrder = 0)))
+        val oldRequestMayFinish = CompletableDeferred<Unit>()
+        var launches = 0
+        coEvery { harness.rawUpdater.refresh(any()) } coAnswers {
+            if (++launches == 1) withContext(NonCancellable) { oldRequestMayFinish.await() }
+            Result.success(1)
+        }
+        harness.startStateCollection(backgroundScope)
+        advanceUntilIdle()
+
+        try {
+            harness.viewModel.onGroupExpand(1L)
+            runCurrent()
+            harness.viewModel.onCancel(refresh = true)
+            harness.viewModel.onGroupExpand(1L)
+            harness.viewModel.onGroupExpand(1L)
+            runCurrent()
+
+            assertEquals(1, launches)
+        } finally {
+            oldRequestMayFinish.complete(Unit)
+        }
+        advanceUntilIdle()
+        harness.viewModel.onGroupExpand(1L)
+        harness.viewModel.onGroupExpand(1L)
+        advanceUntilIdle()
+
+        assertEquals(2, launches)
+        assertTrue(harness.viewModel.state.value.isRefreshing.isEmpty())
+    }
+
+    @Test
+    fun `cancelling a queued automatic refresh before it starts permits reopening`() = runTest {
+        val harness = Harness(initialGroups = listOf(group(id = 1L, userOrder = 0)))
+        coEvery { harness.rawUpdater.refresh(any()) } returns Result.success(1)
+        harness.startStateCollection(backgroundScope)
+        advanceUntilIdle()
+
+        harness.viewModel.onGroupExpand(1L)
+        launch {
+            // The collector was queued first; its nested refresh is queued behind this cancel.
+            coVerify(exactly = 0) { harness.rawUpdater.refresh(any()) }
+            harness.viewModel.onCancel(refresh = true)
+        }
+        advanceUntilIdle()
+        coVerify(exactly = 0) { harness.rawUpdater.refresh(any()) }
+
+        harness.viewModel.onGroupExpand(1L)
+        harness.viewModel.onGroupExpand(1L)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { harness.rawUpdater.refresh(match { it.id == 1L }) }
+        assertTrue(harness.viewModel.state.value.isRefreshing.isEmpty())
     }
 
     @Test

@@ -6,6 +6,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import ru.ozero.app.logging.AppLogger
 import ru.ozero.commonvpn.EngineStartupBudget
@@ -111,6 +113,16 @@ class RuntimeConfigRestartCoordinator @Inject constructor(
             AppLogger.d(TAG, "runtime config restart request coalesced")
             return true
         }
+        return try {
+            drainQueuedRestarts()
+        } catch (failure: Exception) {
+            // Queue ownership spans the settle wait, which may no longer have a switching transition.
+            withContext(NonCancellable) { abortQueuedRestarts() }
+            throw failure
+        }
+    }
+
+    private suspend fun drainQueuedRestarts(): Boolean {
         var completed = false
         while (true) {
             val nextReason = restartMutex.withLock {
@@ -187,14 +199,12 @@ class RuntimeConfigRestartCoordinator @Inject constructor(
                 awaitAutoRestarted(startupTimeoutMs)
             }
             return finishRestart(restarted)
-        } catch (e: CancellationException) {
-            abortQueuedRestarts()
+        } catch (cancelled: CancellationException) {
             tunnelController.onSwitchingFinished("runtime config restart cancelled")
-            throw e
-        } catch (e: Exception) {
-            abortQueuedRestarts()
-            tunnelController.onSwitchingFinished("runtime config restart failed: ${e.message}")
-            throw e
+            throw cancelled
+        } catch (failure: Exception) {
+            tunnelController.onSwitchingFinished("runtime config restart failed: ${failure.message}")
+            throw failure
         }
     }
 

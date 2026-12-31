@@ -14,16 +14,22 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -97,6 +103,86 @@ class SingboxRefreshOverlapTest {
         assertEquals(second.id, state.expandedGroupId)
         assertEquals(mapOf(second.id to listOf(current)), state.groupProfiles)
         coVerify(exactly = 0) { updater.refresh(any(), any()) }
+    }
+
+    @Test
+    fun replacingManualRefreshClearsTheCancelledGroupEvenIfItsRoomQueryCannotRun() = runTest(dispatcher) {
+        coEvery { profiles.getByGroupIdLimited(first.id, any()) } coAnswers {
+            currentCoroutineContext().ensureActive()
+            emptyList()
+        }
+        var oldCancelled = false
+        coEvery { updater.refresh(first, false) } coAnswers {
+            try {
+                awaitCancellation()
+            } finally {
+                oldCancelled = true
+            }
+        }
+        coEvery { updater.refresh(second, false) } returns Result.failure(IOException("offline"))
+
+        model.onRefresh(first.id)
+        advanceUntilIdle()
+        assertEquals(setOf(first.id), state.isRefreshing)
+        model.onRefresh(second.id)
+        advanceUntilIdle()
+
+        assertTrue(oldCancelled)
+        assertTrue(state.isRefreshing.isEmpty())
+        assertEquals(mapOf(second.id to SubscriptionRefreshErrorCode.UNKNOWN), state.groupRefreshErrors)
+    }
+
+    @Test
+    fun completingAnAutomaticRefreshKeepsTheSimultaneouslyActiveManualSpinner() = runTest(dispatcher) {
+        verifySpinnerOwnership(cancelOld = false)
+    }
+
+    @Test
+    fun aCancelledAutomaticRefreshCannotClearTheNewManualSpinner() = runTest(dispatcher) {
+        verifySpinnerOwnership(cancelOld = true)
+    }
+
+    private suspend fun TestScope.verifySpinnerOwnership(cancelOld: Boolean) {
+        val oldRelease = CompletableDeferred<Unit>()
+        val newRelease = CompletableDeferred<Unit>()
+        var launches = 0
+        var oldExited = false
+        coEvery { updater.refresh(first, false) } coAnswers {
+            if (++launches == 1) {
+                try {
+                    withContext(NonCancellable) { oldRelease.await() }
+                    if (cancelOld) Result.failure(IOException("old")) else Result.success(1)
+                } finally {
+                    oldExited = true
+                }
+            } else {
+                newRelease.await()
+                Result.failure(IOException("offline"))
+            }
+        }
+
+        try {
+            model.onGroupExpand(first.id)
+            advanceUntilIdle()
+            assertEquals(setOf(first.id), state.isRefreshing)
+            if (cancelOld) model.onCancel(refresh = true)
+            model.onRefresh(first.id)
+            advanceUntilIdle()
+            assertEquals(2, launches)
+            assertEquals(setOf(first.id), state.isRefreshing)
+
+            oldRelease.complete(Unit)
+            advanceUntilIdle()
+            assertTrue(oldExited)
+            assertEquals(setOf(first.id), state.isRefreshing)
+            assertTrue(state.groupRefreshErrors.isEmpty())
+        } finally {
+            oldRelease.complete(Unit)
+            newRelease.complete(Unit)
+        }
+        advanceUntilIdle()
+        assertTrue(state.isRefreshing.isEmpty())
+        assertEquals(mapOf(first.id to SubscriptionRefreshErrorCode.UNKNOWN), state.groupRefreshErrors)
     }
 
     @Test

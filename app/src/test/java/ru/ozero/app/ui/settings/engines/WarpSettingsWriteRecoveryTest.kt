@@ -78,6 +78,47 @@ class WarpSettingsWriteRecoveryTest {
     }
 
     @Test
+    fun finishingAnEarlierSaveDoesNotCloseAReopenedEditor() = runTest(dispatcher) {
+        val finish = CompletableDeferred<Unit>()
+        coEvery { store.updateSlot(any(), any(), any(), any(), any()) } coAnswers { finish.await() }
+        advanceUntilIdle()
+        model.onStartEdit(existing.id)
+        model.onSaveEdit()
+        runCurrent()
+        model.onEditCancel()
+        model.onStartEdit(existing.id)
+        val reopened = assertNotNull(state.editDraft)
+        finish.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(reopened, state.editDraft)
+        coVerify(exactly = 1) { store.updateSlot(existing.id, existing.name, any(), any(), existing.endpointList) }
+    }
+
+    @Test
+    fun failureFromAnEarlierSaveDoesNotOverwriteAChangedDraftError() = runTest(dispatcher) {
+        val finish = CompletableDeferred<Unit>()
+        coEvery { store.updateSlot(any(), any(), any(), any(), any()) } coAnswers {
+            finish.await()
+            throw IOException("old request failed")
+        }
+        advanceUntilIdle()
+        model.onStartEdit(existing.id)
+        model.onSaveEdit()
+        runCurrent()
+        val newer = assertNotNull(state.editDraft).copy(endpoint = "")
+        model.onEditDraftChange(newer)
+        model.onSaveEdit()
+        val validationError = assertNotNull(state.errorMessageRes)
+        finish.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(newer, state.editDraft)
+        assertEquals(validationError, state.errorMessageRes)
+        assertNull(state.errorMessage)
+    }
+
+    @Test
     fun missingSlotDuringSavePreservesDraftAndRetryUsesRestoredMetadata() = runTest(dispatcher) {
         advanceUntilIdle()
         assertEquals("migration failed", state.errorMessage)

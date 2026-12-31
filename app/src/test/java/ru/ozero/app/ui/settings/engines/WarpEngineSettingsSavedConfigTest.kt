@@ -4,12 +4,52 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
+import ru.ozero.enginewarp.WarpIniBuilder
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class WarpEngineSettingsSavedConfigTest : WarpEngineSettingsTestFixtures() {
+
+    @Test
+    fun `invalid numeric setting keeps the editor open without writing and can be corrected`() = runTest {
+        val id = store.addSlot("S", sampleConfig)
+        advanceUntilIdle()
+        vm.onStartEdit(id)
+        val original = assertNotNull(vm.uiState.value.editDraft)
+        val invalid = original.copy(jc = "129")
+        vm.onEditDraftChange(invalid)
+        vm.onSaveEdit()
+        advanceUntilIdle()
+        assertEquals(invalid, vm.uiState.value.editDraft)
+        assertTrue(assertNotNull(vm.uiState.value.errorMessage).contains("Jc"))
+        assertNull(store.lastUpdateCall)
+
+        vm.onEditDraftChange(original.copy(jc = "5"))
+        vm.onSaveEdit()
+        advanceUntilIdle()
+        assertEquals(5, store.lastUpdateCall?.third?.awgParams?.junkPacketCount)
+        assertNull(vm.uiState.value.editDraft)
+        assertNull(vm.uiState.value.errorMessage)
+    }
+
+    @Test
+    fun `headerless imported text falls back to canonical INI and keeps candidates for same endpoint`() = runTest {
+        val candidates = listOf(sampleConfig.peerEndpoint, "192.0.2.41:2408")
+        val id = store.addSlot("S", sampleConfig, "stray text\nEndpoint = old", candidates)
+        advanceUntilIdle()
+        vm.onStartEdit(id)
+        val draft = assertNotNull(vm.uiState.value.editDraft)
+        vm.onEditDraftChange(draft.copy(endpoint = "  ${draft.endpoint}  ", dns = "192.0.2.40"))
+        vm.onSaveEdit()
+        advanceUntilIdle()
+        val config = assertNotNull(store.lastUpdateCall).third
+        assertEquals(listOf("192.0.2.40"), config.dnsServers)
+        assertEquals(WarpIniBuilder.build(config), store.lastUpdateRawIni)
+        assertEquals(candidates, store.lastUpdateEndpointList)
+    }
 
     @Test
     fun `onSaveEdit rebuilds rawIniOverride from updated config`() = runTest {
