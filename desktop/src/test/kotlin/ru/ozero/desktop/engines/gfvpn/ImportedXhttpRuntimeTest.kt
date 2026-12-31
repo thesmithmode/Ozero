@@ -1,8 +1,14 @@
 package ru.ozero.desktop.engines.gfvpn
 
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -61,6 +67,65 @@ class ImportedXhttpRuntimeTest {
     }
 
     @Test
+    fun cancellationAfterProcessStartReleasesOnlyOwnedResources(@TempDir temp: Path) {
+        val binary = Files.writeString(temp.resolve("xray"), "test")
+        binary.toFile().setExecutable(true)
+        val work = Files.createDirectory(temp.resolve("work"))
+        val foreignFile = Files.writeString(work.resolve("foreign"), "keep")
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { foreignSocket ->
+            var launches = 0
+            var ownedSocket: ServerSocket? = null
+            var ownedDirectory: Path? = null
+            var stopped = false
+            val engine = GfVpnV2Engine(
+                binaries = { binary }, workingRoot = work,
+                ipv4Hosts = mapOf("node.example" to listOf("192.0.2.10", "192.0.2.11")),
+                processStarter = { builder ->
+                    launches++
+                    ownedDirectory = builder.directory().toPath()
+                    val config = JSONObject(Files.readString(Path.of(builder.command().last())))
+                    val port = config.getJSONArray("inbounds").getJSONObject(0).getInt("port")
+                    val socket = ServerSocket(port, 1, InetAddress.getByName("127.0.0.1"))
+                    ownedSocket = socket
+                    val process = object : Process() {
+                        override fun getInputStream() = ByteArrayInputStream(byteArrayOf())
+                        override fun getErrorStream() = ByteArrayInputStream(byteArrayOf())
+                        override fun getOutputStream() = ByteArrayOutputStream()
+                        override fun isAlive() = !stopped
+                        override fun exitValue(): Int = if (stopped) 0 else throw IllegalThreadStateException()
+                        override fun waitFor(): Int = exitValue()
+                        override fun waitFor(timeout: Long, unit: TimeUnit) = stopped
+                        override fun destroy() {
+                            stopped = true
+                            socket.close()
+                        }
+                    }
+                    Thread.currentThread().interrupt()
+                    process
+                },
+            )
+            try {
+                val failure = assertThrows(IllegalStateException::class.java) {
+                    engine.startImported(V2RayFmt.parseVLESS(link))
+                }
+                assertTrue(failure.message.orEmpty().contains("прерван"))
+                assertTrue(Thread.interrupted())
+                assertEquals(1, launches)
+                assertTrue(stopped)
+                assertTrue(checkNotNull(ownedSocket).isClosed)
+                assertFalse(Files.exists(checkNotNull(ownedDirectory)))
+                assertEquals("keep", Files.readString(foreignFile))
+                Socket(foreignSocket.inetAddress, foreignSocket.localPort).use { assertTrue(it.isConnected) }
+                assertNull(engine.activeNode)
+            } finally {
+                Thread.interrupted()
+                engine.closeOwnedProcess()
+                ownedSocket?.close()
+            }
+        }
+    }
+
+    @Test
     fun missingAdmittedAddressDoesNotLaunch(@TempDir temp: Path) {
         var staging = 0
         val engine = GfVpnV2Engine(binaries = {
@@ -91,6 +156,48 @@ class ImportedXhttpRuntimeTest {
         }
         assertNull(engine.activeNode)
         assertFalse(Files.list(work).use { it.findAny().isPresent })
+    }
+
+    @Test
+    fun cancellationAfterPackagedXrayStartsStopsProcessAndRemovesDirectory(@TempDir temp: Path) {
+        val xray = GfVpnRuntimeConfigsTest.binary("ozero.gfvpn.xray", "xray")
+        assumeTrue(xray != null, "Xray runtime is not staged")
+        var process: Process? = null
+        var directory: Path? = null
+        val engine = GfVpnV2Engine(
+            binaries = { xray }, workingRoot = temp.resolve("work"),
+            ipv4Hosts = mapOf("node.example" to listOf("192.0.2.10")),
+            processStarter = { builder ->
+                directory = builder.directory().toPath()
+                val launched = builder.start()
+                process = launched
+                assertTrue(launched.isAlive)
+                Thread.currentThread().interrupt()
+                launched
+            },
+        )
+        try {
+            val failure = assertThrows(IllegalStateException::class.java) {
+                engine.startImported(V2RayFmt.parseVLESS(link))
+            }
+            assertTrue(failure.message.orEmpty().contains("прерван"))
+            assertTrue(Thread.interrupted())
+            assertTrue(checkNotNull(process).waitFor(5, TimeUnit.SECONDS))
+            assertFalse(Files.exists(checkNotNull(directory)))
+            assertNull(engine.activeNode)
+        } finally {
+            Thread.interrupted()
+            try {
+                engine.closeOwnedProcess()
+            } finally {
+                process?.let {
+                    if (it.isAlive) {
+                        it.destroyForcibly()
+                        it.waitFor(5, TimeUnit.SECONDS)
+                    }
+                }
+            }
+        }
     }
 
     @Test
