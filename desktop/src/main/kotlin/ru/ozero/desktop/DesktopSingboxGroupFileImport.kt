@@ -22,6 +22,25 @@ internal fun readDesktopSingboxGroupFile(file: File): ByteArray = file.inputStre
     it.readNBytes(DesktopSingboxShareLinkImporter.MAX_MANUAL_INPUT_BYTES + 1)
 }
 
+private fun readGroupFileBytes(file: File, read: (File) -> ByteArray): ByteArray = try {
+    read(file)
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (failure: Exception) {
+    throw GroupFileReadException(failure)
+}
+
+private fun decodeGroupFile(bytes: ByteArray): String {
+    if (bytes.size > DesktopSingboxShareLinkImporter.MAX_MANUAL_INPUT_BYTES) {
+        throw DesktopSingboxShareImportException("too_large", "")
+    }
+    return try {
+        Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
+    } catch (failure: java.nio.charset.CharacterCodingException) {
+        throw GroupFileReadException(failure)
+    }
+}
+
 internal fun DesktopAppState.cancelDesktopManualGroupImport(): Boolean {
     if (singboxManualImportInProgress && subscriptionCatalogCommitting) return false
     if (singboxManualImportInProgress) singboxProfileImportJob?.cancel()
@@ -43,20 +62,7 @@ internal fun DesktopAppState.startDesktopSingboxGroupFileImport(file: File, read
     var text = ""
     singboxManualFileImport = null
     startDesktopGroupImport(name, manual = false, load = { groups ->
-        val bytes = try {
-            read(file)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            throw GroupFileReadException(failure)
-        }
-        val limit = DesktopSingboxShareLinkImporter.MAX_MANUAL_INPUT_BYTES
-        if (bytes.size > limit) throw DesktopSingboxShareImportException("too_large", "")
-        text = try {
-            Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
-        } catch (failure: java.nio.charset.CharacterCodingException) {
-            throw GroupFileReadException(failure)
-        }
+        text = decodeGroupFile(readGroupFileBytes(file, read))
         GroupFile(text, prepareDesktopManualSingboxGroup(groups, name, text))
     }, failed = { failure ->
         if ((failure as? DesktopSingboxShareImportException)?.errorCode == "too_large") {
