@@ -214,12 +214,28 @@ private fun DesktopAppState.AppSettingsSingbox(
             },
             preferencesError = profileSaveError,
             preferencesErrorEvent = profileSaveErrorMessage.eventSequence,
+            manualFileImport = singboxManualFileImport,
+            onManualDialogChange = ::onSingboxManualDialogChanged,
+            discardManualFileImport = {
+                singboxManualFileImportErrorKey?.let { subscriptionErrorMessage.setResource(it) }
+                singboxManualFileImport = null
+                singboxManualFileImportErrorKey = null
+            },
+            clearManualFileImport = {
+                manualImportErrorKey = singboxManualFileImportErrorKey
+                singboxManualFileImport = null
+                singboxManualFileImportErrorKey = null
+            },
+            manualImportSuccess = singboxManualImportSuccess,
+            clearManualImportSuccess = { singboxManualImportSuccess = null },
             hasLocalProfile = savedPreview != null ||
                 (profile != null && (!hasSubscriptionSelection || profile === importedSingboxProfile?.get())),
         ),
         connectionSnapshot = connectionSnapshot,
         subscriptionState = singboxSubscriptionState(manualImportError),
-        subscriptionActions = singboxSubscriptionActions(),
+        subscriptionActions = singboxSubscriptionActions().copy(
+            onCancelManualImport = ::cancelDesktopManualGroupImport,
+        ),
         selection = singboxSubscriptionSelection(autoPlan?.isFailure == true),
         onSelectImportedProfile = ::selectImportedSingboxProfile,
         onImport = importSingboxProfile,
@@ -232,6 +248,7 @@ private fun DesktopAppState.AppSettingsSingbox(
 }
 
 internal fun DesktopAppState.singboxSubscriptionState(manualImportError: String?) = SingboxSubscriptionState(
+    manualImportInProgress = singboxManualImportInProgress || singboxGroupFileImportInProgress,
     subscriptions = subscriptionGroups,
     subscriptionStoreAvailable = subscriptionStoreAvailable,
     refreshingSubscriptionId = refreshingSubscriptionId,

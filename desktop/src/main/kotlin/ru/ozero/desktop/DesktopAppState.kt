@@ -219,6 +219,10 @@ internal class DesktopAppState(
         autoHistory.identity(physicalNetwork())
     }
     var singboxImportError by run { mutableStateOf<String?>(null) }
+    var singboxManualFileImport by mutableStateOf<Pair<String, String>?>(null)
+    var singboxGroupFileImportInProgress by mutableStateOf(false)
+    var singboxManualDialogOpen = false
+    var singboxManualDialogGeneration = 0L
     val profileErrorMessage = DesktopLocalizedMessageState { userPreferences.languageTag }
     var profileError by profileErrorMessage
     var homeDismissedFailure by run { mutableStateOf(false) }
@@ -283,6 +287,9 @@ internal class DesktopAppState(
     var addSubscriptionError by addSubscriptionErrorMessage
     val backgroundRefreshError = DesktopLocalizedMessageState { userPreferences.languageTag }
     var manualImportErrorKey by mutableStateOf<String?>(null)
+    var singboxManualFileImportErrorKey by mutableStateOf<String?>(null)
+    var singboxManualImportSuccess by mutableStateOf<Pair<String, String>?>(null)
+    var singboxManualImportInProgress by mutableStateOf(false)
     val subscriptionClient = run { factories.subscriptionClient() }
     var singboxProbeJob: Job? = null
     var singboxProbeReservation: AutoCloseable? = null

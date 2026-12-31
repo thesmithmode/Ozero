@@ -463,11 +463,16 @@ internal val DesktopAppState.cancelWarpProfileGeneration: () -> Unit get() = {
 internal val DesktopAppState.importSingboxProfile: () -> Boolean get() = { startSingboxProfileImport() }
 
 internal fun DesktopAppState.startSingboxProfileImport(
+    readGroupFile: (File) -> ByteArray = ::readDesktopSingboxGroupFile,
     read: (File) -> SingboxDesktopProfile = { SingboxDesktopProfile.read(it.toPath()) },
 ): Boolean {
     if (singboxProfileImportJob?.isActive == true || singboxProfileChangeBlocked()) return false
     val file = ui.chooseSingboxProfileFile(userPreferences.languageTag) ?: return false
     if (singboxProfileImportJob?.isActive == true || singboxProfileChangeBlocked()) return false
+    if (file.extension.equals("txt", ignoreCase = true)) {
+        startDesktopSingboxGroupFileImport(file, readGroupFile)
+        return false
+    }
     val originalProfile = profile
     val originalSelection = userPreferences.singboxSelectionId
     val originalEngine = userPreferences.lastEngineId

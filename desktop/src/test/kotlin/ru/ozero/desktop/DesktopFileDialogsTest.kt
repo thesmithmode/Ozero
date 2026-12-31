@@ -102,7 +102,7 @@ class DesktopFileDialogsTest {
         }
         val selected = File(folder, "chosen")
         assertEquals(selected, picker(FileDialog.LOAD, null).chooseFptnTokenFile())
-        assertEquals(selected, picker(FileDialog.LOAD, null, "JSON").chooseSingboxProfileFile())
+        assertEquals(selected, picker(FileDialog.LOAD, null, "JSON", "TXT").chooseSingboxProfileFile())
         assertEquals(selected, picker(FileDialog.LOAD, null, "CONF").chooseWarpProfileFile())
         assertEquals(selected, picker(FileDialog.SAVE, "ozero.log", "LOG").chooseDesktopLogExportFile())
         for (save in listOf(false, true)) {

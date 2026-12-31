@@ -89,7 +89,8 @@ internal fun DesktopSingboxMain(
             showManualLinks = dialogs.manualDialog, manualInput = dialogs.manualInput,
             manualGroupName = dialogs.manualName,
             manualError = state.manualImportError,
-            savingManual = !access.canEditSubscriptions, showInsecureConfirmation = false,
+            savingManual = !access.canEditSubscriptions || state.manualImportInProgress,
+            showInsecureConfirmation = false,
             autoEnabled = access.canSelectAutomatic,
             chainEnabled = access.canEditChain,
             byeDpiChainEnabled = selection.byeDpiChainEnabled,
@@ -262,16 +263,26 @@ private fun desktopSingboxActions(
         confirmAddGroup = {},
         showManualLinks = { show ->
             setAddMenu(false)
-            showDesktopManualLinks(show, access, dialogs, actions.subscriptions)
+            showDesktopManualLinks(
+                show, access, dialogs, actions.subscriptions, inputs.importInputs.onManualDialogChange,
+            )
         },
         manualInput = {
-            if (access.canEditSubscriptions) {
+            if (access.canEditSubscriptions && !inputs.subscriptions.manualImportInProgress) {
                 dialogs.manualInput = it
                 actions.subscriptions.onClearManualImportError()
             }
         },
-        manualGroupName = { if (access.canEditSubscriptions) dialogs.manualName = it },
-        confirmManual = { confirmDesktopManualLinks(access, dialogs, actions.subscriptions) },
+        manualGroupName = {
+            if (access.canEditSubscriptions && !inputs.subscriptions.manualImportInProgress) dialogs.manualName = it
+        },
+        confirmManual = {
+            if (!inputs.subscriptions.manualImportInProgress) {
+                confirmDesktopManualLinks(
+                    access, dialogs, actions.subscriptions, inputs.importInputs.onManualDialogChange,
+                )
+            }
+        },
         importFile = {
             if (access.canImport) {
                 dialogs.profileDialog = actions.importFile()
@@ -366,9 +377,13 @@ private fun showDesktopManualLinks(
     access: SingboxSettingsAccess,
     dialogs: DesktopSingboxDialogsState,
     actions: SingboxSubscriptionActions,
+    onDialogChange: (Boolean) -> Unit,
 ) {
+    if (!show && !actions.onCancelManualImport()) return
     dialogs.manualDialog = show && access.canEditSubscriptions
+    onDialogChange(dialogs.manualDialog)
     if (!show) {
+        dialogs.manualSavePending = false
         dialogs.manualInput = ""
         dialogs.manualName = ""
         actions.onClearManualImportError()
@@ -379,9 +394,14 @@ private fun confirmDesktopManualLinks(
     access: SingboxSettingsAccess,
     dialogs: DesktopSingboxDialogsState,
     actions: SingboxSubscriptionActions,
+    onDialogChange: (Boolean) -> Unit,
 ) {
-    if (access.canEditSubscriptions && actions.onImportManualLinks(dialogs.manualName, dialogs.manualInput)) {
+    if (!access.canEditSubscriptions) return
+    dialogs.manualSavePending = true
+    if (actions.onImportManualLinks(dialogs.manualName, dialogs.manualInput)) {
+        dialogs.manualSavePending = false
         dialogs.manualDialog = false
+        onDialogChange(false)
         dialogs.manualInput = ""
         dialogs.manualName = ""
     }

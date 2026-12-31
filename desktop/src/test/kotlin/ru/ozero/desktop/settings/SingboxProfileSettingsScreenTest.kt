@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
@@ -1194,6 +1195,54 @@ class SingboxSubscriptionSettingsScreenTest {
     }
 
     @Test
+    fun `late file import failure preserves an open manual form`() = runComposeUiTest {
+        val update = render(Model(snapshot = stopped), mutableListOf())
+        addAction("Добавить ссылки вручную").performClick()
+        onNodeWithTag("singbox_manual_input").performTextReplacement("my unsaved input")
+        update(Model(snapshot = stopped, manualFileImport = "file" to "invalid file text"))
+        onNodeWithTag("singbox_manual_input").assertTextContains("my unsaved input")
+        onNodeWithText("Отмена").performClick()
+        onNodeWithTag("singbox_manual_input").assertDoesNotExist()
+    }
+
+    @Test
+    fun `manual dialog cannot be dismissed during atomic persistence`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val update = render(Model(snapshot = stopped), events)
+        addAction("Добавить ссылки вручную").performClick()
+        onNodeWithTag("singbox_manual_input").performTextReplacement("pending input")
+        update(Model(snapshot = stopped, manualImportInProgress = true, manualImportCommitting = true))
+        onNodeWithText("Отмена").performClick()
+        onNodeWithTag("singbox_manual_input").assertTextContains("pending input")
+        assertTrue("manual-cancel" !in events)
+        update(Model(snapshot = stopped, manualImportInProgress = true))
+        onNodeWithText("Отмена").performClick()
+        onNodeWithTag("singbox_manual_input").assertDoesNotExist()
+        assertTrue("manual-cancel" in events)
+    }
+
+    @Test
+    fun `manual form closes only after asynchronous success`() = runComposeUiTest {
+        val update = render(Model(snapshot = stopped, manualSaveFailure = true), mutableListOf())
+        addAction("Добавить ссылки вручную").performClick()
+        onNodeWithTag("singbox_manual_input").performTextReplacement("hy2://p@example.com:443")
+        onNodeWithTag("singbox_manual_save").performClick()
+        onNodeWithTag("singbox_manual_input").assertExists()
+        update(Model(snapshot = stopped, manualSaveFailure = true, manualImportSuccess = "" to "hy2://p@example.com:443"))
+        onNodeWithTag("singbox_manual_input").assertDoesNotExist()
+    }
+
+    @Test
+    fun `dismissing manual form cancels its pending import`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val update = render(Model(snapshot = stopped), events)
+        addAction("Добавить ссылки вручную").performClick()
+        update(Model(snapshot = stopped, manualImportInProgress = true))
+        onNodeWithText("Отмена").performClick()
+        assertTrue("manual-cancel" in events)
+    }
+
+    @Test
     fun `saved selection and cancelled export keep profile and subscription form intact`() = runComposeUiTest {
         val events = mutableListOf<String>()
         val profile = SingboxDesktopProfile.parse(profileJson("saved.example"))
@@ -1518,6 +1567,10 @@ private data class Model(
     val addSubscriptionError: String? = null,
     val backgroundRefreshError: String? = null,
     val manualImportError: String? = null,
+    val manualImportInProgress: Boolean = false,
+    val manualImportCommitting: Boolean = false,
+    val manualFileImport: Pair<String, String>? = null,
+    val manualImportSuccess: Pair<String, String>? = null,
     val anotherSession: Boolean = false,
     val tunStatusKey: String? = null,
     val selectedSubscriptionProfileId: String? = null,
@@ -1585,6 +1638,7 @@ private fun Model.subscriptionState() = SingboxSubscriptionState(
     addSubscriptionError = addSubscriptionError,
     backgroundRefreshError = backgroundRefreshError,
     manualImportError = manualImportError,
+    manualImportInProgress = manualImportInProgress,
     anotherSessionActive = anotherSession,
     tunStatusKey = tunStatusKey,
     probe = probe,
@@ -1612,6 +1666,9 @@ private fun ComposeUiTest.render(
                         savedProfileId = model.savedProfileId,
                         importError = model.importError,
                         preferencesError = model.preferencesError,
+                        manualFileImport = model.manualFileImport,
+                        discardManualFileImport = { model = model.copy(manualFileImport = null) },
+                        manualImportSuccess = model.manualImportSuccess,
                     ),
                     dns = SingboxDnsSelection(onPresetSelected = { events += "dns:$it" }),
                     connectionSnapshot = model.snapshot,
@@ -1664,6 +1721,12 @@ private fun testSubscriptionActions(
     update: (Model) -> Unit,
     events: MutableList<String>,
 ) = SingboxSubscriptionActions(
+    onCancelManualImport = {
+        if (model().manualImportCommitting) false else {
+            if (model().manualImportInProgress) events += "manual-cancel"
+            true
+        }
+    },
     onClearManualImportError = { update(model().copy(manualImportError = null)) },
     onImportManualLinks = { name, links ->
         events.add("manual:$name:$links")
