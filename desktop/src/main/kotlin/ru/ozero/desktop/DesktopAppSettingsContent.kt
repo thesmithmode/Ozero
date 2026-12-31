@@ -199,38 +199,7 @@ private fun DesktopAppState.AppSettingsSingbox(
             userPreferences.dnsPresetId, desktopDnsSettings(profileSaveErrorMessage).onPresetSelected,
         ),
         scrollState = singboxSettingsScrollState,
-        importInputs = SingboxImportInputs(
-            profile = profile ?: savedPreview,
-            profileId = profileId ?: savedPreview?.desktopSelectionId(),
-            savedProfileId = savedProfileId?.takeUnless {
-                userPreferences.isLocalSingboxSelection() &&
-                    profile != null &&
-                    profile?.sourceJson != persistedLocalSingboxProfile?.sourceJson
-            },
-            importError = singboxImportError ?: if (previewReadError) {
-                desktopString("desktop_action_saved_preview_read_failed")
-            } else {
-                null
-            },
-            preferencesError = profileSaveError,
-            preferencesErrorEvent = profileSaveErrorMessage.eventSequence,
-            manualFileImport = singboxManualFileImport,
-            onManualDialogChange = ::onSingboxManualDialogChanged,
-            discardManualFileImport = {
-                singboxManualFileImportErrorKey?.let { subscriptionErrorMessage.setResource(it) }
-                singboxManualFileImport = null
-                singboxManualFileImportErrorKey = null
-            },
-            clearManualFileImport = {
-                manualImportErrorKey = singboxManualFileImportErrorKey
-                singboxManualFileImport = null
-                singboxManualFileImportErrorKey = null
-            },
-            manualImportSuccess = singboxManualImportSuccess,
-            clearManualImportSuccess = { singboxManualImportSuccess = null },
-            hasLocalProfile = savedPreview != null ||
-                (profile != null && (!hasSubscriptionSelection || profile === importedSingboxProfile?.get())),
-        ),
+        importInputs = singboxImportInputs(savedPreview, previewReadError, hasSubscriptionSelection),
         connectionSnapshot = connectionSnapshot,
         subscriptionState = singboxSubscriptionState(manualImportError),
         subscriptionActions = singboxSubscriptionActions().copy(
@@ -244,6 +213,44 @@ private fun DesktopAppState.AppSettingsSingbox(
             if (profile == null && preview != null) saveSavedSingboxPreview(preview) else saveSingboxProfileSelection()
         },
         isCurrentImportedProfile = { candidate -> isCurrentSingboxPreview(candidate, savedPreview) },
+    )
+}
+
+@Composable
+private fun DesktopAppState.singboxImportInputs(
+    savedPreview: SingboxDesktopProfile?, previewReadError: Boolean, hasSubscriptionSelection: Boolean,
+): SingboxImportInputs {
+    return SingboxImportInputs(
+        profile = profile ?: savedPreview,
+        profileId = profileId ?: savedPreview?.desktopSelectionId(),
+        savedProfileId = savedProfileId?.takeUnless {
+            userPreferences.isLocalSingboxSelection() &&
+                profile != null &&
+                profile?.sourceJson != persistedLocalSingboxProfile?.sourceJson
+        },
+        importError = singboxImportError ?: if (previewReadError) {
+            desktopString("desktop_action_saved_preview_read_failed")
+        } else {
+            null
+        },
+        preferencesError = profileSaveError,
+        preferencesErrorEvent = profileSaveErrorMessage.eventSequence,
+        manualFileImport = singboxManualFileImport,
+        onManualDialogChange = ::onSingboxManualDialogChanged,
+        discardManualFileImport = {
+            singboxManualFileImportErrorKey?.let { subscriptionErrorMessage.setResource(it) }
+            singboxManualFileImport = null
+            singboxManualFileImportErrorKey = null
+        },
+        clearManualFileImport = {
+            manualImportErrorKey = singboxManualFileImportErrorKey
+            singboxManualFileImport = null
+            singboxManualFileImportErrorKey = null
+        },
+        manualImportSuccess = singboxManualImportSuccess,
+        clearManualImportSuccess = { singboxManualImportSuccess = null },
+        hasLocalProfile = savedPreview != null ||
+            (profile != null && (!hasSubscriptionSelection || profile === importedSingboxProfile?.get())),
     )
 }
 

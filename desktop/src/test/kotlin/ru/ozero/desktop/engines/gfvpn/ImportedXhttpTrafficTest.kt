@@ -83,56 +83,12 @@ class ImportedXhttpTrafficTest {
                             assertEquals(mode, bean.splithttpMode)
                             assertEquals("127.0.0.1", bean.serverAddress)
                             assertEquals("localhost", bean.sni)
-                            val config = temp.resolve("validate-$group.json")
-                            Files.writeString(
-                                config,
-                                ImportedXhttpXrayConfig.build(bean, support.freePort(), SocksCredentials("u", "p")),
+                            checkImportedProfile(
+                                XhttpTrafficFixture(support, binary, temp, certificate, echoPort, peer),
+                                bean, group, parsed[index].identity,
+                                acceptedChecked, accepted, transferredChecked, transferred,
+                                ::trustFixtureCertificate, ::assertPortReleased, ::assertRejectedTls,
                             )
-                            val validation = ProcessBuilder(binary.toString(), "run", "-test", "-c", config.toString())
-                                .redirectErrorStream(true)
-                                .redirectOutput(temp.resolve("validate-$group.log").toFile()).start()
-                            if (!validation.waitFor(15, TimeUnit.SECONDS)) {
-                                validation.destroyForcibly().waitFor(3, TimeUnit.SECONDS)
-                                error("Xray validation timed out")
-                            }
-                            acceptedChecked += parsed[index].identity
-                            assertEquals(0, validation.exitValue(), Files.readString(temp.resolve("validate-$group.log")))
-                            accepted += parsed[index].identity
-                            var client: Process? = null
-                            val work = temp.resolve("client-$group")
-                            val engine = GfVpnV2Engine(
-                                binaries = { binary }, workingRoot = work,
-                                processStarter = { builder ->
-                                    trustFixtureCertificate(builder, certificate, "localhost")
-                                    builder.start().also { client = it }
-                                },
-                                trafficProbe = recordedTrafficProbe(
-                                    { transferredChecked += parsed[index].identity },
-                                    support.localTrafficProbe(echoPort),
-                                ),
-                            )
-                            val session = engine.startImported(bean)
-                            try {
-                                val payload = "xhttp-$group-${UUID.randomUUID()}".toByteArray()
-                                assertArrayEquals(
-                                    payload,
-                                    support.socksRoundTrip(session.port, session.socksCredentials!!, echoPort, payload),
-                                )
-                                transferred += parsed[index].identity
-                                assertTrue(peer.isAlive)
-                            } finally {
-                                session.close()
-                            }
-                            assertFalse(requireNotNull(client).isAlive)
-                            assertNull(engine.activeNode)
-                            assertFalse(Files.list(work).use { it.findAny().isPresent })
-                            assertPortReleased(session.port)
-                            if (group == "auto") {
-                                assertRejectedTls(binary, null, temp, bean, echoPort, "untrusted-ca")
-                                bean.sni = "wrong.fixture.test"
-                                assertRejectedTls(binary, certificate, temp, bean, echoPort, "wrong-sni")
-                                assertTrue(peer.isAlive)
-                            }
                         }
                     }
                     assertAll(listOf(Executable { assertEquals(source.size, profiles.size) }) + checks)
@@ -312,5 +268,74 @@ class ImportedXhttpTrafficTest {
             temp.resolve("peer.key"), pem("PRIVATE KEY", keys.getKey("peer", password.toCharArray()).encoded),
         )
         return cert
+    }
+}
+
+private data class XhttpTrafficFixture(
+    val support: GfVpnE2eSupport,
+    val binary: Path,
+    val temp: Path,
+    val certificate: Path,
+    val echoPort: Int,
+    val peer: Process,
+)
+
+private fun checkImportedProfile(
+    fixture: XhttpTrafficFixture, bean: VLESSBean, group: String, identity: String,
+    acceptedChecked: MutableSet<String>, accepted: MutableSet<String>,
+    transferredChecked: MutableSet<String>, transferred: MutableSet<String>,
+    trustFixtureCertificate: (ProcessBuilder, Path, String) -> Unit, assertPortReleased: (Int) -> Unit,
+    assertRejectedTls: (Path, Path?, Path, VLESSBean, Int, String) -> Unit,
+) {
+    val (support, binary, temp, certificate, echoPort, peer) = fixture
+    val config = temp.resolve("validate-$group.json")
+    Files.writeString(
+        config,
+        ImportedXhttpXrayConfig.build(bean, support.freePort(), SocksCredentials("u", "p")),
+    )
+    val validation = ProcessBuilder(binary.toString(), "run", "-test", "-c", config.toString())
+        .redirectErrorStream(true)
+        .redirectOutput(temp.resolve("validate-$group.log").toFile()).start()
+    if (!validation.waitFor(15, TimeUnit.SECONDS)) {
+        validation.destroyForcibly().waitFor(3, TimeUnit.SECONDS)
+        error("Xray validation timed out")
+    }
+    acceptedChecked += identity
+    assertEquals(0, validation.exitValue(), Files.readString(temp.resolve("validate-$group.log")))
+    accepted += identity
+    var client: Process? = null
+    val work = temp.resolve("client-$group")
+    val engine = GfVpnV2Engine(
+        binaries = { binary }, workingRoot = work,
+        processStarter = { builder ->
+            trustFixtureCertificate(builder, certificate, "localhost")
+            builder.start().also { client = it }
+        },
+        trafficProbe = recordedTrafficProbe(
+            { transferredChecked += identity },
+            support.localTrafficProbe(echoPort),
+        ),
+    )
+    val session = engine.startImported(bean)
+    try {
+        val payload = "xhttp-$group-${UUID.randomUUID()}".toByteArray()
+        assertArrayEquals(
+            payload,
+            support.socksRoundTrip(session.port, session.socksCredentials!!, echoPort, payload),
+        )
+        transferred += identity
+        assertTrue(peer.isAlive)
+    } finally {
+        session.close()
+    }
+    assertFalse(requireNotNull(client).isAlive)
+    assertNull(engine.activeNode)
+    assertFalse(Files.list(work).use { it.findAny().isPresent })
+    assertPortReleased(session.port)
+    if (group == "auto") {
+        assertRejectedTls(binary, null, temp, bean, echoPort, "untrusted-ca")
+        bean.sni = "wrong.fixture.test"
+        assertRejectedTls(binary, certificate, temp, bean, echoPort, "wrong-sni")
+        assertTrue(peer.isAlive)
     }
 }

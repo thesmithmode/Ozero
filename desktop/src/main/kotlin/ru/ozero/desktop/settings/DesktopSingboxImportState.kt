@@ -3,6 +3,7 @@ package ru.ozero.desktop.settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 
 internal data class SingboxImportInputs(
@@ -22,7 +23,8 @@ internal data class SingboxImportInputs(
 )
 
 @Composable
-internal fun DesktopSingboxImportEffects(importInputs: SingboxImportInputs, dialogs: DesktopSingboxDialogsState) {
+internal fun rememberDesktopSingboxDialogs(importInputs: SingboxImportInputs): DesktopSingboxDialogsState {
+    val dialogs = remember { DesktopSingboxDialogsState() }
     DisposableEffect(Unit) {
         onDispose { importInputs.onManualDialogChange(false) }
     }
@@ -53,4 +55,5 @@ internal fun DesktopSingboxImportEffects(importInputs: SingboxImportInputs, dial
             importInputs.clearManualImportSuccess()
         }
     }
+    return dialogs
 }

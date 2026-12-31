@@ -99,9 +99,7 @@ private fun DesktopAppState.startDesktopGroupImport(
                 Result.failure(failure)
             }
             val imported = result.getOrElse { failed(it); return@launch }
-            if (profile !== originalProfile || userPreferences.singboxSelectionId != originalSelection ||
-                userPreferences.lastEngineId != originalEngine || singboxProfileChangeBlocked() ||
-                !canEditSubscriptionCatalog() || subscriptionGroups != originalGroups) {
+            if (!desktopGroupImportIsCurrent(originalProfile, originalSelection, originalEngine, originalGroups)) {
                 failed(IllegalStateException())
                 return@launch
             }
@@ -127,6 +125,15 @@ private fun DesktopAppState.startDesktopGroupImport(
         }
     }
 }
+
+private fun DesktopAppState.desktopGroupImportIsCurrent(
+    originalProfile: ru.ozero.desktop.engines.singbox.SingboxDesktopProfile?,
+    originalSelection: String?,
+    originalEngine: String?,
+    originalGroups: List<DesktopSubscriptionGroup>,
+): Boolean = profile === originalProfile && userPreferences.singboxSelectionId == originalSelection &&
+    userPreferences.lastEngineId == originalEngine && !singboxProfileChangeBlocked() &&
+    canEditSubscriptionCatalog() && subscriptionGroups == originalGroups
 
 internal val DesktopAppState.importManualSingboxLinks: (String, String) -> Boolean get() = import@{ name, links ->
     startDesktopManualGroupImport(name, links)

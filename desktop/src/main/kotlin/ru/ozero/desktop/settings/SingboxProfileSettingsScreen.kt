@@ -59,8 +59,7 @@ internal fun SingboxProfileSettingsScreen(
     isCurrentImportedProfile: (SingboxDesktopProfile) -> Boolean = { true },
 ) {
     val access = SingboxSettingsAccess.from(connectionSnapshot, subscriptionState)
-    val dialogs = remember { DesktopSingboxDialogsState() }
-    DesktopSingboxImportEffects(importInputs, dialogs)
+    val dialogs = rememberDesktopSingboxDialogs(importInputs)
     val inputs = DesktopSingboxMainInputs(importInputs, subscriptionState, selection, access)
     val actions = DesktopSingboxMainActions(
         subscriptionActions, onSelectImportedProfile, onImport, onSaveSelection, isCurrentImportedProfile,
