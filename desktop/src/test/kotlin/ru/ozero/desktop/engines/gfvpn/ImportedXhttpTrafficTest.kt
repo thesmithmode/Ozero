@@ -64,6 +64,8 @@ class ImportedXhttpTrafficTest {
             var transferred = 0
             profiles.forEach { bean ->
                 assertEquals(mode, bean.splithttpMode)
+                assertEquals("127.0.0.1", bean.serverAddress)
+                assertEquals("localhost", bean.sni)
                 val config = temp.resolve("validate-$group.json")
                 Files.writeString(
                     config,
@@ -82,7 +84,7 @@ class ImportedXhttpTrafficTest {
                 val engine = GfVpnV2Engine(
                     binaries = { binary }, workingRoot = work,
                     processStarter = { builder ->
-                        builder.environment()["SSL_CERT_FILE"] = certificate.toString()
+                        trustFixtureCertificate(builder, certificate, "localhost")
                         builder.start().also { client = it }
                     },
                     trafficProbe = support.localTrafficProbe(echoPort),
@@ -104,8 +106,9 @@ class ImportedXhttpTrafficTest {
                 assertFalse(Files.list(work).use { it.findAny().isPresent })
                 assertPortReleased(session.port)
                 if (group == "auto") {
+                    assertRejectedTls(binary, null, temp, bean, echoPort, "untrusted-ca")
                     bean.sni = "wrong.fixture.test"
-                    assertRejectedTls(binary, certificate, temp, bean, echoPort)
+                    assertRejectedTls(binary, certificate, temp, bean, echoPort, "wrong-sni")
                     assertTrue(peer.isAlive)
                 }
             }
@@ -192,16 +195,42 @@ class ImportedXhttpTrafficTest {
             restored.profiles.map { requireNotNull(it.importedXhttpBean()) }
         }
 
-    private fun assertRejectedTls(binary: Path, certificate: Path, temp: Path, bean: VLESSBean, echoPort: Int) {
+    private fun trustFixtureCertificate(builder: ProcessBuilder, certificate: Path, expectedName: String) {
+        val file = Path.of(builder.command().last())
+        val config = JSONObject(Files.readString(file))
+        val outbounds = config.getJSONArray("outbounds")
+        check(outbounds.length() == 1)
+        val outbound = outbounds.getJSONObject(0)
+        check(outbound.getJSONObject("settings").getJSONArray("vnext").getJSONObject(0)
+            .getString("address") == "127.0.0.1")
+        val stream = outbound.getJSONObject("streamSettings")
+        check(stream.getString("network") == "xhttp")
+        check(stream.getString("security") == "tls")
+        val tls = stream.getJSONObject("tlsSettings")
+        check(tls.getString("serverName") == expectedName)
+        check(!tls.has("certificates") && !tls.has("allowInsecure"))
+        check(!tls.has("verifyPeerCertByName") && !tls.has("pinnedPeerCertSha256"))
+        tls.put("disableSystemRoot", true)
+        tls.put("certificates", JSONArray().put(
+            JSONObject().put("usage", "verify").put("certificateFile", certificate.toString()),
+        ))
+        Files.writeString(file, config.toString())
+    }
+
+    private fun assertRejectedTls(
+        binary: Path, certificate: Path?, temp: Path, bean: VLESSBean, echoPort: Int, scenario: String,
+    ) {
         var client: Process? = null
         var proxyPort = 0
         var probeResult: Boolean? = null
-        val work = temp.resolve("client-wrong-sni")
+        val work = temp.resolve("client-$scenario")
         val localProbe = support.localTrafficProbe(echoPort, timeoutMs = 3_000)
         val engine = GfVpnV2Engine(
             binaries = { binary }, workingRoot = work, maxAttempts = 1,
             processStarter = { builder ->
-                builder.environment()["SSL_CERT_FILE"] = certificate.toString()
+                builder.environment().remove("SSL_CERT_FILE")
+                builder.environment().remove("SSL_CERT_DIR")
+                certificate?.let { trustFixtureCertificate(builder, it, "wrong.fixture.test") }
                 builder.start().also { client = it }
             },
             trafficProbe = { port, credentials ->
