@@ -123,19 +123,25 @@ internal class DesktopEnterpriseVpnEngineTest {
 
     @Test
     fun `openconnect passes certificate name and IPv6 policy to its child`(@TempDir temp: Path) {
-        val profile = SingboxDesktopProfile.parse(
-            """{"endpoints":[{"type":"openconnect","server":"https://192.0.2.1:8443",
-                "tls":{"server_name":"vpn.example.org"},"username":"user","password":"secret"}]}""",
-        )
+        val source = """{"endpoints":[{"type":"openconnect","server":"https://1.1.1.1:8443",
+                "tls":{"server_name":"vpn.example.org"},"username":"user","password":"secret"}]}"""
+        for (invalid in listOf("192.0.2.1", "127.0.0.1", "10.0.0.1")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                SingboxDesktopProfile.parse(source.replace("1.1.1.1", invalid))
+            }
+        }
+        val profile = SingboxDesktopProfile.parse(source)
         for (enabled in listOf(false, true)) {
             val fixture = Fixture(temp)
             fixture.engine(profile, enabled).start("").use {
                 val json = JSONObject(fixture.child.stdin.toString("UTF-8"))
                 val endpoint = json.getJSONArray("endpoints").getJSONObject(0)
+                assertEquals("https://1.1.1.1:8443", endpoint.getString("server"))
                 val tls = endpoint.getJSONObject("tls")
                 assertEquals(setOf("server_name"), tls.keys().asSequence().toSet())
                 assertEquals("vpn.example.org", tls.getString("server_name"))
                 assertEquals(!enabled, endpoint.optBoolean("ipv6_disabled"))
+                assertEquals(!enabled, endpoint.has("ipv6_disabled"))
                 val rules = json.getJSONObject("route").getJSONArray("rules")
                 assertEquals(
                     !enabled,

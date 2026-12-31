@@ -12,6 +12,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -42,6 +43,7 @@ class BundledSingboxAutomaticSelectionTest {
                     override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
                         "/generate_204" -> MockResponse().setResponseCode(204)
                         "/traffic" -> MockResponse().setBody("selected-second")
+                            .setSocketPolicy(SocketPolicy.DISCONNECT_AT_END)
                         else -> MockResponse().setResponseCode(404)
                     }
                 }
