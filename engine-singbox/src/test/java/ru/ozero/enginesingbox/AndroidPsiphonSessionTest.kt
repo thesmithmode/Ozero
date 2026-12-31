@@ -51,7 +51,10 @@ class AndroidPsiphonSessionTest {
         info.nativeLibraryDir = root.absolutePath
         every { context.cacheDir } returns root
         PsiphonAdapterContract.check { child ->
-            AndroidPsiphonSession(context, launch = { child }, verify = { it == 1080 })
+            AndroidPsiphonSession(context, launch = { builder ->
+                assertEquals(listOf(executable.absolutePath), builder.command())
+                child
+            }, verify = { it == 1080 })
         }
     }
 

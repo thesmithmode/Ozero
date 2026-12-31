@@ -21,6 +21,10 @@ object PsiphonAdapterContract {
         try {
             assertFalse(session.isReady())
             assertEquals(12345, session.start(bean))
+            val config = ready.output.toString("UTF-8")
+            assertTrue(config.contains(bean.propagationChannelId))
+            assertTrue(config.contains(bean.sponsorId))
+            assertTrue(config.contains(bean.targetServerEntry))
             assertTrue(session.isReady())
             assertTrue(session.verifyRoute(1080))
             assertFalse(session.verifyRoute(1081))
@@ -50,7 +54,7 @@ object PsiphonAdapterContract {
 
     private class Child(message: String) : Process() {
         private val input = ByteArrayInputStream(message.toByteArray())
-        private val output = ByteArrayOutputStream()
+        val output = ByteArrayOutputStream()
 
         @Volatile var running = true
         override fun getOutputStream() = output
