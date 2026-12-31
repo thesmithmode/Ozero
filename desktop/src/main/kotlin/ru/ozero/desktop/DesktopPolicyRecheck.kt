@@ -49,8 +49,7 @@ internal fun DesktopPolicyRuntime.schedulePolicyRecheck(
         ) ?: return@launch
         currentCoroutineContext().ensureActive()
         if (periodicClaim && !periodicOwner(session)) return@launch
-        completeRecheck(session, task, result)
-        if (currentPolicySession === session) onResult(result)
+        if (completeRecheck(session, task, result) && currentPolicySession === session) onResult(result)
     }
     if (!recheck(session, task, periodicAuto = periodic && periodicOwner(session))) {
         task.cancel()

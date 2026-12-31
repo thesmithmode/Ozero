@@ -69,6 +69,7 @@ class DesktopPolicyRecheckTest {
                 val session = runtime.start()
                 val entered = CompletableDeferred<Unit>()
                 val release = CompletableDeferred<Unit>()
+                val published = mutableListOf<LinuxPolicyProbeResult>()
                 val probe = DesktopPolicyProbe {
                     entered.complete(Unit)
                     release.await()
@@ -76,7 +77,11 @@ class DesktopPolicyRecheckTest {
                 }
                 assertNull(runtime.scheduleTestRecheck(probe, this))
                 runtime.networkChanged()
-                val first = checkNotNull(runtime.scheduleTestRecheck(probe, this))
+                val first = checkNotNull(
+                    runtime.schedulePolicyRecheck(
+                        probe, this, onResult = { published.add(it) }, physicalNetwork = { listOf("physical-route") },
+                    )
+                )
                 try {
                     withTimeout(5_000) { entered.await() }
                     runtime.networkChanged()
@@ -86,9 +91,16 @@ class DesktopPolicyRecheckTest {
                 }
                 withTimeout(5_000) { first.join() }
                 assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
-                val second = checkNotNull(runtime.scheduleTestRecheck(DesktopPolicyProbe { verified }, this))
+                assertTrue(published.isEmpty(), "stale probe must not publish its result")
+                val second = checkNotNull(
+                    runtime.schedulePolicyRecheck(
+                        DesktopPolicyProbe { verified }, this, onResult = { published.add(it) },
+                        physicalNetwork = { listOf("physical-route") },
+                    )
+                )
                 withTimeout(5_000) { second.join() }
                 assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
+                assertEquals(listOf(verified), published)
                 assertEquals(PolicyNetworkRecovery.NONE, session.networkRecovery)
                 assertFalse(events.contains("routes:close"))
             }
@@ -106,6 +118,26 @@ class DesktopPolicyRecheckTest {
             assertEquals(PolicyNetworkRecovery.RECOVERING, session.networkRecovery)
             assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
             assertFalse(events.contains("routes:close"))
+        }
+    }
+
+    @Test
+    fun `accepted unavailable result is passed to the result handler`() = runBlocking {
+        runtime().use { runtime ->
+            val session = runtime.start()
+            runtime.networkChanged()
+            val unavailable = LinuxPolicyProbeResult.Unavailable("temporarily offline")
+            val published = mutableListOf<LinuxPolicyProbeResult>()
+            val task = checkNotNull(
+                runtime.schedulePolicyRecheck(
+                    DesktopPolicyProbe { unavailable }, this, onResult = { published.add(it) },
+                    physicalNetwork = { listOf("physical-route") },
+                )
+            )
+            withTimeout(5_000) { task.join() }
+            assertEquals(listOf(unavailable), published)
+            assertEquals(unavailable, session.probeResult)
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
         }
     }
 

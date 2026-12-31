@@ -219,18 +219,19 @@ internal class DesktopPolicyRuntime(
 
     fun completeRecheck(
         session: PolicySession, job: Job, result: LinuxPolicyProbeResult, now: PolicyTime = PolicyTime.now(),
-    ) {
+    ): Boolean {
         val revisions = session.proof.revisions()
-        synchronized(lock) {
-            if (policySession !== session || session.probe !== job || job.isCancelled) return@synchronized
-            if (operationPending || disconnecting) return@synchronized
-            if (runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized
-            if (!session.proof.matches(revisions)) return@synchronized
+        return synchronized(lock) {
+            if (policySession !== session || session.probe !== job || job.isCancelled) return@synchronized false
+            if (shutdown.closed || operationPending || disconnecting) return@synchronized false
+            if (runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized false
+            if (!session.proof.matches(revisions)) return@synchronized false
             if (!session.networkProof.current(session.probeNetworkGeneration, now, session.probeNetworkClaimed)) {
-                return@synchronized
+                return@synchronized false
             }
             verified = session.completeProof(result, now) { ++proofGeneration }
             classifierRecovery.recordProofValidity(verified)
+            true
         }
     }
 

@@ -1,6 +1,8 @@
 package ru.ozero.desktop.engines.singbox
 
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -82,6 +84,52 @@ class DesktopPolicyRuntimeRecheckOwnershipTest {
                 probe.cancel()
                 probe.join()
             }
+        }
+    }
+
+    @Test
+    fun `close rejects a completed recheck before disconnect starts`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val pending = object : CompletableFuture<Void>() {
+            override fun get(timeout: Long, unit: TimeUnit): Void? {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                return null
+            }
+        }
+        val runtime = runtime()
+        try {
+            val session = runtime.start { "first" }
+            runtime.networkChanged()
+            val probe = Job()
+            assertTrue(runtime.recheck(session, probe))
+            probe.complete()
+            val evidence = session.evidence
+
+            // Hold shutdown at its existing operation wait, after it marks the runtime closed.
+            val field = DesktopPolicyRuntime::class.java.getDeclaredField("operations").apply { isAccessible = true }
+            val operations = field.get(runtime)
+            val track = operations.javaClass.getDeclaredMethod("track", CompletableFuture::class.java)
+                .apply { isAccessible = true }
+            track.invoke(operations, pending)
+            val closing = CompletableFuture.supplyAsync { runtime.stopAndClose() }
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                assertTrue(runtime.isClosedForProbe)
+                assertSame(session, runtime.currentPolicySession)
+                assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+                assertFalse(runtime.completeRecheck(session, probe, result))
+                assertSame(evidence, session.evidence)
+                assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+            } finally {
+                release.countDown()
+            }
+            assertTrue(closing.get(5, TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+            pending.complete(null)
+            runtime.close()
         }
     }
 
