@@ -89,6 +89,26 @@ class SingboxSharedScreenComposeTest {
     }
 
     @Test
+    fun editingCountryDraftDuringSaveKeepsNewSelectionAfterEarlierSaveCompletes() {
+        delayCountrySave = true
+        render()
+        compose.onNodeWithTag("group-menu").performClick()
+        compose.onNodeWithText("Excluded countries").performClick()
+        compose.onNodeWithTag("singbox-country-DE").performClick().assertIsOff()
+        compose.onNodeWithText("Save").performClick().assertIsNotEnabled()
+        compose.onNodeWithTag("singbox-country-US").performClick().assertIsOn()
+        compose.runOnIdle { countryCompletion!!(true) }
+        compose.onNodeWithTag("singbox-country-DE").assertIsOff()
+        compose.onNodeWithTag("singbox-country-US").assertIsOn()
+        compose.onNodeWithText("Save").assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("countries:one:[]", "countries:one:[US]"), events)
+            countryCompletion!!(true)
+        }
+        compose.onNodeWithText("Save").assertDoesNotExist()
+    }
+
+    @Test
     fun failedSaveKeepsDraftAndPendingSavePreventsReopening() {
         delayCountrySave = true
         render()

@@ -86,6 +86,22 @@ class AndroidRuleSetValidationTest {
     }
 
     @Test
+    fun `legacy matcher marker is accepted only for version one domain fields`() {
+        val legacyMatcher = matcher(listOf(2L), listOf(6L), octets(97)).also { it[0] = 1 }
+        val cache = RuleSetValidationCache()
+        for ((version, item, accepted) in listOf(
+            Triple(1, 2, true),
+            Triple(2, 2, false),
+            Triple(4, 2, false),
+            Triple(2, 16, false),
+        )) {
+            file.writeBytes(testRuleSetBytes(version, itemPayload(item, legacyMatcher)))
+            assertTrue(isValidRuleSet(file) == accepted, "version=$version item=$item")
+            assertTrue(cache.isValid(file) == accepted, "cache version=$version item=$item")
+        }
+    }
+
+    @Test
     fun `validates nested rules and all records including truncated suffixes`() {
         val defaultRule = testDefaultRuleBytes()
         val payload = octets(2) + defaultRule + octets(1, 1, 2) + defaultRule +
