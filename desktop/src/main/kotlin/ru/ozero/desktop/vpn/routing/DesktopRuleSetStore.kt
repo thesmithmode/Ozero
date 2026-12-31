@@ -266,7 +266,7 @@ class DesktopRuleSetStore(
     override fun catalogPath(entry: RuleSetEntry): String? = withCatalogReadLock {
         val replacements = CatalogRuleSetReplacement(ruleSetMove)
         val target = cacheDirectory.resolve(entry.cacheFileName)
-        val state = if (replacements.hasPending(target)) readStateForRecovery() else readState()
+        val state = if (replacements.hasPending(target)) readStateForRecovery(stateFile, FILES) else readState()
         val metadata = state.optJSONObject(FILES)?.optJSONObject(entry.cacheFileName)
         replacements.recover(target, metadata)
         catalogCachePath(entry.cacheFileName, metadata)
@@ -305,7 +305,9 @@ class DesktopRuleSetStore(
 
     /** Ensure every enabled list has a validated file before policy startup can acquire routes. */
     override fun prepare(config: RoutingConfig) {
-        if (config.enabledGroups.none { it.sources.ruleSets.isNotEmpty() || it.sources.remoteRuleSets.isNotEmpty() }) return
+        if (config.enabledGroups.none { it.sources.ruleSets.isNotEmpty() || it.sources.remoteRuleSets.isNotEmpty() }) {
+            return
+        }
         val deadlineNanos = monotonicNanos() + TimeUnit.MILLISECONDS.toNanos(startupPrepareBudgetMillis)
         fun missing() = withCatalogReadLock(
             minOf(
@@ -380,11 +382,15 @@ class DesktopRuleSetStore(
         Files.createDirectories(cacheDirectory)
         val replacements = CatalogRuleSetReplacement(ruleSetMove)
         val state = withCatalogReadLock {
-            val pending = RuleSetCatalog.entries.any { replacements.hasPending(cacheDirectory.resolve(it.cacheFileName)) }
-            val current = if (pending) readStateForRecovery() else readState()
+            val pending = RuleSetCatalog.entries.any {
+                replacements.hasPending(cacheDirectory.resolve(it.cacheFileName))
+            }
+            val current = if (pending) readStateForRecovery(stateFile, FILES) else readState()
             val files = current.optJSONObject(FILES) ?: JSONObject()
             RuleSetCatalog.entries.forEach { entry ->
-                replacements.recover(cacheDirectory.resolve(entry.cacheFileName), files.optJSONObject(entry.cacheFileName))
+                replacements.recover(
+                    cacheDirectory.resolve(entry.cacheFileName), files.optJSONObject(entry.cacheFileName),
+                )
             }
             current
         }
@@ -430,13 +436,14 @@ class DesktopRuleSetStore(
         val isRemote = item.fileName.startsWith("remote-")
         val targetName = if (isRemote) versionedRemoteName(item.fileName, item.hash) else item.fileName
         val target = cacheDirectory.resolve(targetName)
-        val unchanged = previous?.optBoolean("validated", false) == true &&
-            previous.optString("sha256") == item.hash && validFile(target) != null &&
-            Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS).use { existing ->
-                Files.newInputStream(item.path, LinkOption.NOFOLLOW_LINKS).use { staged ->
-                    existing.readNBytes(MAX_BYTES + 1).contentEquals(staged.readNBytes(MAX_BYTES + 1))
+        val unchanged =
+            previous?.optBoolean("validated", false) == true &&
+                previous.optString("sha256") == item.hash && validFile(target) != null &&
+                Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS).use { existing ->
+                    Files.newInputStream(item.path, LinkOption.NOFOLLOW_LINKS).use { staged ->
+                        existing.readNBytes(MAX_BYTES + 1).contentEquals(staged.readNBytes(MAX_BYTES + 1))
+                    }
                 }
-            }
         if (!unchanged) {
             if (isRemote) {
                 checkRemoteCacheCapacity(item.size)
@@ -467,7 +474,7 @@ class DesktopRuleSetStore(
     fun status(config: RoutingConfig): List<RuleSetStatus> = withCatalogReadLock {
         val replacements = CatalogRuleSetReplacement(ruleSetMove)
         val pending = RuleSetCatalog.entries.any { replacements.hasPending(cacheDirectory.resolve(it.cacheFileName)) }
-        val state = if (pending) readStateForRecovery() else readState()
+        val state = if (pending) readStateForRecovery(stateFile, FILES) else readState()
         val files = state.optJSONObject(FILES) ?: JSONObject()
         val used = config.groups.flatMap { it.sources.ruleSets }.toSet()
         fun row(
@@ -597,26 +604,6 @@ class DesktopRuleSetStore(
         }
     }
 
-    private fun readStateForRecovery(): JSONObject {
-        if (Files.notExists(stateFile, LinkOption.NOFOLLOW_LINKS)) return JSONObject()
-        if (!Files.isRegularFile(stateFile, LinkOption.NOFOLLOW_LINKS)) throw IOException("Rule-set metadata is unavailable")
-        return try {
-            JSONObject(Files.readString(stateFile)).also { state ->
-                if (state.has(FILES) && state.optJSONObject(FILES) == null) {
-                    throw IOException("Invalid rule-set metadata")
-                }
-                val files = state.optJSONObject(FILES)
-                RuleSetCatalog.entries.forEach { entry ->
-                    if (files?.has(entry.cacheFileName) == true && files.optJSONObject(entry.cacheFileName) == null) {
-                        throw IOException("Invalid rule-set metadata")
-                    }
-                }
-            }
-        } catch (failure: Exception) {
-            throw IOException("Rule-set metadata is unavailable", failure)
-        }
-    }
-
     private fun readState(): JSONObject = try {
         if (Files.isRegularFile(stateFile, LinkOption.NOFOLLOW_LINKS)) {
             JSONObject(Files.readString(stateFile))
@@ -720,3 +707,27 @@ private fun readPackagedRuleSet(
 } catch (_: IOException) {
     null
 }
+
+private fun readStateForRecovery(stateFile: Path, filesKey: String): JSONObject {
+    if (Files.notExists(stateFile, LinkOption.NOFOLLOW_LINKS)) return JSONObject()
+    if (!Files.isRegularFile(stateFile, LinkOption.NOFOLLOW_LINKS)) {
+        throw IOException("Rule-set metadata is unavailable")
+    }
+    return try {
+        JSONObject(Files.readString(stateFile)).also { state ->
+            if (state.has(filesKey) && state.optJSONObject(filesKey) == null) {
+                invalidRuleSetMetadata()
+            }
+            val files = state.optJSONObject(filesKey)
+            RuleSetCatalog.entries.forEach { entry ->
+                if (files?.has(entry.cacheFileName) == true && files.optJSONObject(entry.cacheFileName) == null) {
+                    invalidRuleSetMetadata()
+                }
+            }
+        }
+    } catch (failure: Exception) {
+        throw IOException("Rule-set metadata is unavailable", failure)
+    }
+}
+
+private fun invalidRuleSetMetadata(): Nothing = throw IOException("Invalid rule-set metadata")

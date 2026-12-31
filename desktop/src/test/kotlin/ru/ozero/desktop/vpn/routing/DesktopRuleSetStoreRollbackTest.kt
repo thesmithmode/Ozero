@@ -80,7 +80,9 @@ class DesktopRuleSetStoreRollbackTest : DesktopRuleSetStoreFixture() {
                 if (target.fileName.toString() == entries[0].cacheFileName &&
                     source.fileName.toString().startsWith(".rule-set-") &&
                     !source.fileName.toString().startsWith(".rule-set-restore-")
-                ) throw IOException("replacement refused")
+                ) {
+                    throw IOException("replacement refused")
+                }
                 moveRuleSetFile(source, target)
             },
         )
@@ -131,5 +133,4 @@ class DesktopRuleSetStoreRollbackTest : DesktopRuleSetStoreFixture() {
         assertEquals("SRSother", Files.readString(unrelated))
         assertEquals(setOf(unrelated), Files.newDirectoryStream(directory, "remote-*.srs").use { it.toSet() })
     }
-
 }

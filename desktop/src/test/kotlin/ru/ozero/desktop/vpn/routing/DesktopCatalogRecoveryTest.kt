@@ -28,7 +28,8 @@ class DesktopCatalogRecoveryTest {
             .joinToString("") { "%02x".format(it) }
         Files.writeString(
             cache.resolve("state.json"),
-            JSONObject().put("files", JSONObject().put(entry.cacheFileName, JSONObject().put("sha256", hash))).toString(),
+            JSONObject().put("files", JSONObject().put(entry.cacheFileName, JSONObject().put("sha256", hash)))
+                .toString(),
         )
         val name = MessageDigest.getInstance("SHA-256").digest(entry.cacheFileName.toByteArray())
             .joinToString("") { "%02x".format(it) }

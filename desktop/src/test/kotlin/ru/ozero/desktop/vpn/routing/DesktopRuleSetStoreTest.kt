@@ -52,7 +52,6 @@ abstract class DesktopRuleSetStoreFixture {
 
     protected fun store(fetcher: RuleSetFetcher, bundled: Path? = null) =
         DesktopRuleSetStore(root.resolve("ozero/rulesets"), bundled, fetcher, { RuleSetValidator {} }) { now }
-
 }
 
 class DesktopRuleSetStoreTest : DesktopRuleSetStoreFixture() {

@@ -35,14 +35,16 @@ class DesktopRuleSetStorePreparationTest {
         entries.forEach { Files.writeString(directory.resolve(it.cacheFileName), "SRSold") }
         val fetching = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val store = DesktopRuleSetStore(directory, bundledDirectory = null, resourceReader = { null },
+        val store = DesktopRuleSetStore(
+            directory, bundledDirectory = null, resourceReader = { null },
             fetcher = { url, _ ->
                 if (url == entries[1].url) {
                     fetching.countDown()
                     check(release.await(5, TimeUnit.SECONDS))
                 }
                 "SRSnew".toByteArray()
-            }, validatorFactory = { RuleSetValidator {} })
+            }, validatorFactory = { RuleSetValidator {} },
+        )
         val executor = Executors.newSingleThreadExecutor()
         try {
             val refresh = executor.submit { store.update(RoutingConfig()) }
@@ -59,10 +61,14 @@ class DesktopRuleSetStorePreparationTest {
     @Test
     fun `startup uses valid catalog cache while refresh is downloading`() {
         val entry = RuleSetCatalog.bundled.first()
-        val config = RoutingConfig(groups = listOf(RoutingGroup(
-            "catalog", "Catalog", true, RoutingGroupAction.Auto,
-            RoutingGroupSources(ruleSets = listOf(entry.id)),
-        )))
+        val config = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "catalog", "Catalog", true, RoutingGroupAction.Auto,
+                    RoutingGroupSources(ruleSets = listOf(entry.id)),
+                ),
+            ),
+        )
         val directory = root.resolve("ozero/rulesets")
         Files.createDirectories(directory)
         Files.writeString(directory.resolve(entry.cacheFileName), "SRSold")
@@ -94,10 +100,14 @@ class DesktopRuleSetStorePreparationTest {
     @Test
     fun `catalog preparation observes cache wait budget during refresh`() {
         val entry = RuleSetCatalog.bundled.first()
-        val config = RoutingConfig(groups = listOf(RoutingGroup(
-            "catalog", "Catalog", true, RoutingGroupAction.Auto,
-            RoutingGroupSources(ruleSets = listOf(entry.id)),
-        )))
+        val config = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "catalog", "Catalog", true, RoutingGroupAction.Auto,
+                    RoutingGroupSources(ruleSets = listOf(entry.id)),
+                ),
+            ),
+        )
         val fetching = CountDownLatch(1)
         val release = CountDownLatch(1)
         val store = DesktopRuleSetStore(
@@ -128,10 +138,14 @@ class DesktopRuleSetStorePreparationTest {
     @Test
     fun `catalog preparation preserves interruption while cache is busy`() {
         val entry = RuleSetCatalog.bundled.first()
-        val config = RoutingConfig(groups = listOf(RoutingGroup(
-            "catalog", "Catalog", true, RoutingGroupAction.Auto,
-            RoutingGroupSources(ruleSets = listOf(entry.id)),
-        )))
+        val config = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "catalog", "Catalog", true, RoutingGroupAction.Auto,
+                    RoutingGroupSources(ruleSets = listOf(entry.id)),
+                ),
+            ),
+        )
         val fetching = CountDownLatch(1)
         val release = CountDownLatch(1)
         val started = CountDownLatch(1)
@@ -288,10 +302,14 @@ class DesktopRuleSetStorePreparationTest {
     fun `startup retains validated downloads when deadline expires during publication`() {
         val entries = RuleSetCatalog.bundled.take(2)
         assertEquals(2, entries.size)
-        val config = RoutingConfig(groups = listOf(RoutingGroup(
-            "catalog", "Catalog", true, RoutingGroupAction.Auto,
-            RoutingGroupSources(ruleSets = entries.map { it.id }),
-        )))
+        val config = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "catalog", "Catalog", true, RoutingGroupAction.Auto,
+                    RoutingGroupSources(ruleSets = entries.map { it.id }),
+                ),
+            ),
+        )
         var elapsedNanos = 0L
         val store = DesktopRuleSetStore(
             root.resolve("ozero/rulesets"), bundledDirectory = null, resourceReader = { null },

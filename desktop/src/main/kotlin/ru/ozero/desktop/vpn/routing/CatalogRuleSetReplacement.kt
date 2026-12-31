@@ -57,7 +57,9 @@ internal class CatalogRuleSetReplacement(private val move: (Path, Path) -> Unit)
     fun recover(target: Path, metadata: JSONObject?) {
         val backup = backupPath(target)
         if (Files.notExists(backup, LinkOption.NOFOLLOW_LINKS)) return
-        if (!Files.isRegularFile(backup, LinkOption.NOFOLLOW_LINKS)) throw IOException("Rule-set recovery is unavailable")
+        if (!Files.isRegularFile(backup, LinkOption.NOFOLLOW_LINKS)) {
+            throw IOException("Rule-set recovery is unavailable")
+        }
         val hash = metadata?.optString("sha256").orEmpty()
         if (hash.isNotEmpty() && matches(target, hash)) {
             Files.delete(backup)
@@ -95,7 +97,8 @@ internal class CatalogRuleSetReplacement(private val move: (Path, Path) -> Unit)
         val bytes = Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS).use {
             it.readNBytes(DesktopRuleSetStore.MAX_BYTES + 1)
         }
-        return DesktopRuleSetStore.isRuleSet(bytes) && bytes.size <= DesktopRuleSetStore.MAX_BYTES &&
+        return DesktopRuleSetStore.isRuleSet(bytes) &&
+            bytes.size <= DesktopRuleSetStore.MAX_BYTES &&
             MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) } == expected
     }
 }
@@ -124,7 +127,9 @@ internal class RemoteRuleSetPublication {
                 copyNew(staged, target)
             }
         } else {
-            if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) throw IOException("Invalid remote rule-set cache")
+            if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+                throw IOException("Invalid remote rule-set cache")
+            }
             val backup = Files.createTempFile(target.parent, ".remote-backup-", ".srs")
             try {
                 Files.copy(target, backup, StandardCopyOption.REPLACE_EXISTING, LinkOption.NOFOLLOW_LINKS)
@@ -177,18 +182,7 @@ internal class RuleSetBatchPublication(private val catalog: CatalogRuleSetReplac
         try {
             staged.forEach { item ->
                 checkCancelled()
-                val catalogCheckpoint = catalog.checkpoint()
-                val remoteCheckpoint = remote.checkpoint()
-                try {
-                    replace(item, files, catalog, remote)
-                    updated += item.fileName
-                } catch (failure: IOException) {
-                    val suppressedBeforeRollback = failure.suppressed.size
-                    remote.rollbackTo(remoteCheckpoint, failure)
-                    catalog.rollbackTo(catalogCheckpoint, failure)
-                    if (failure.suppressed.size != suppressedBeforeRollback) throw failure
-                    failed[item.fileName] = failure.message ?: failure.javaClass.simpleName
-                }
+                publishItem(item, files, failed, updated, replace)
             }
             if (updated.isNotEmpty()) {
                 checkCancelled()
@@ -204,12 +198,39 @@ internal class RuleSetBatchPublication(private val catalog: CatalogRuleSetReplac
         return updated
     }
 
+    private fun publishItem(
+        item: StagedRuleSet,
+        files: JSONObject,
+        failed: MutableMap<String, String>,
+        updated: MutableList<String>,
+        replace: (StagedRuleSet, JSONObject, CatalogRuleSetReplacement, RemoteRuleSetPublication) -> Unit,
+    ) {
+        val catalogCheckpoint = catalog.checkpoint()
+        val remoteCheckpoint = remote.checkpoint()
+        try {
+            replace(item, files, catalog, remote)
+            updated += item.fileName
+        } catch (failure: IOException) {
+            val suppressedBeforeRollback = failure.suppressed.size
+            remote.rollbackTo(remoteCheckpoint, failure)
+            catalog.rollbackTo(catalogCheckpoint, failure)
+            if (failure.suppressed.size != suppressedBeforeRollback) throw failure
+            failed[item.fileName] = failure.message ?: failure.javaClass.simpleName
+        }
+    }
+
     private fun checkCancelled() {
         if (Thread.currentThread().isInterrupted) throw IOException("Rule-set preparation was cancelled.")
     }
 }
 
-internal data class StagedRuleSet(val fileName: String, val url: String, val hash: String, val size: Int, val path: Path)
+internal data class StagedRuleSet(
+    val fileName: String,
+    val url: String,
+    val hash: String,
+    val size: Int,
+    val path: Path,
+)
 
 internal class CatalogRuleSetLoader(
     private val cacheDirectory: Path,
@@ -247,14 +268,11 @@ internal class CatalogRuleSetLoader(
         if (Thread.currentThread().isInterrupted) throw IOException("Rule-set preparation was cancelled.")
         val remaining = deadlineNanos?.let { TimeUnit.NANOSECONDS.toMillis(it - monotonicNanos()) }
             ?: MAX_RULE_SET_REQUEST_MILLIS
-        if (remaining <= 0) throw IOException("Rule-set preparation deadline expired.")
+        if (remaining <= 0) ruleSetDeadlineExpired()
         val bytes = fetcher.fetchWithTimeout(
             url, DesktopRuleSetStore.MAX_BYTES, remaining.coerceAtMost(MAX_RULE_SET_REQUEST_MILLIS),
         )
-        if (bytes.size > DesktopRuleSetStore.MAX_BYTES) {
-            throw IOException("список больше ${DesktopRuleSetStore.MAX_BYTES / 1024 / 1024} МБ")
-        }
-        if (!DesktopRuleSetStore.isRuleSet(bytes)) throw IOException("файл не является списком правил sing-box")
+        validateRuleSetBytes(bytes)
         val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         val unchanged = alreadyValidated(fileName, hash, bytes)
         val path = Files.createTempFile(cacheDirectory, ".rule-set-", ".srs")
@@ -262,12 +280,14 @@ internal class CatalogRuleSetLoader(
             Files.write(path, bytes)
             val budget = deadlineNanos?.let { TimeUnit.NANOSECONDS.toMillis(it - monotonicNanos()) }
                 ?: DesktopRuleSetStore.MAX_RULE_SET_VALIDATION_MILLIS
-            if (budget <= 0) throw IOException("Rule-set preparation deadline expired.")
+            if (budget <= 0) ruleSetDeadlineExpired()
             if (!unchanged) {
-                validator.validateWithTimeout(path, budget.coerceAtMost(DesktopRuleSetStore.MAX_RULE_SET_VALIDATION_MILLIS))
+                validator.validateWithTimeout(
+                    path, budget.coerceAtMost(DesktopRuleSetStore.MAX_RULE_SET_VALIDATION_MILLIS),
+                )
             }
             if (deadlineNanos != null && monotonicNanos() >= deadlineNanos) {
-                throw IOException("Rule-set preparation deadline expired.")
+                ruleSetDeadlineExpired()
             }
             return StagedRuleSet(fileName, url, hash, bytes.size, path)
         } catch (failure: Throwable) {
@@ -276,3 +296,12 @@ internal class CatalogRuleSetLoader(
         }
     }
 }
+
+private fun validateRuleSetBytes(bytes: ByteArray) {
+    if (bytes.size > DesktopRuleSetStore.MAX_BYTES) {
+        throw IOException("список больше ${DesktopRuleSetStore.MAX_BYTES / 1024 / 1024} МБ")
+    }
+    if (!DesktopRuleSetStore.isRuleSet(bytes)) throw IOException("файл не является списком правил sing-box")
+}
+
+private fun ruleSetDeadlineExpired(): Nothing = throw IOException("Rule-set preparation deadline expired.")
