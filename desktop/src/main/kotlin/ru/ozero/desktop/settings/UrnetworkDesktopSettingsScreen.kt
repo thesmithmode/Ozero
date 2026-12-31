@@ -210,7 +210,8 @@ private fun desktopUrnetworkBalanceState(
     services: UrnetworkDesktopServices?,
 ): UrnetworkBalanceCardState {
     val balance = services?.balance
-    val details = balance?.let {
+    val failed = services?.balanceLoad == UrnetworkServiceLoad.ERROR || balance?.stale == true
+    val details = balance?.takeUnless { failed }?.let {
         UrnetworkBalanceDetailsState(
             usedBytes = it.used, pendingBytes = it.pending, availableBytes = it.available,
             totalBytes = (it.used.toDouble() + it.pending.toDouble() + it.available.toDouble())
@@ -226,7 +227,11 @@ private fun desktopUrnetworkBalanceState(
     return UrnetworkBalanceCardState(
         title = desktopString("urnetwork_balance_title"),
         details = details,
-        message = if (details == null) desktopString("urnetwork_balance_empty") else null,
+        message = when {
+            failed -> desktopString("urnetwork_balance_error", desktopString("error_generic"))
+            details == null -> desktopString("urnetwork_balance_empty")
+            else -> null
+        },
         messageStyle = UrnetworkBalanceMessageStyle.SECONDARY,
     )
 }
