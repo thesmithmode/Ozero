@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.backup.BackupPicker
 import ru.ozero.app.ui.backup.SharedBackupScreen
+import ru.ozero.app.ui.components.LanguageName
 
 internal enum class OnboardingPage { Language, Intro, Backup, Permissions }
 
@@ -287,11 +288,7 @@ internal fun OnboardingLanguage(
                     onClick = { onSelect(tag) },
                 )
                 Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.padding(start = 12.dp),
-                )
+                LanguageName(tag, label)
             }
         }
     }

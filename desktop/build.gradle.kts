@@ -129,16 +129,18 @@ val stageRobotoFonts = tasks.register("stageRobotoFonts") {
     doLast {
         val hashes = mapOf(
             "DroidSansMono.ttf" to "e82b1097b4eebacda57a1dd7815701851059dd45e2bfa72d98604225c8b924f9",
+            "NotoNaskhArabicUI-Regular.ttf" to "2829a809d437e3bda7e995728c06235c8c9e0b3dc3af887d087c8066c80f7d8e",
+            "NotoSansDevanagariUI-Regular.ttf" to "1fb3424f547f5af942a9f8a95c15add3cc3223132d10a56833db0388dc519154",
             "Roboto-Regular.ttf" to "3ff65d702417183a54cbd292f91dda1f76049acad072deac9682f8343230b763",
             "Roboto-Medium.ttf" to "9951888fb5ce32876be4cb471bff0265eb40b1e51538f72d76d9fc7718b1273a",
             "Roboto-Bold.ttf" to "dfd9a3cf98ad22ed2ff8325dbab7e568a9b4b6380c43362706bcb59113d52467",
         )
         ZipFile(robotoFonts.singleFile).use { archive ->
             val fonts = hashes.mapValues { (name, expected) ->
-                val entry = requireNotNull(archive.getEntry("fonts/$name")) { "Missing Roboto font: $name" }
+                val entry = requireNotNull(archive.getEntry("fonts/$name")) { "Missing Android font: $name" }
                 val bytes = archive.getInputStream(entry).use { it.readBytes() }
                 val actual = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
-                check(actual == expected) { "Roboto font SHA-256 mismatch: $name" }
+                check(actual == expected) { "Android font SHA-256 mismatch: $name" }
                 bytes
             }
             val output = robotoOutput.get().asFile.resolve("fonts")

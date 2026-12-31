@@ -14,10 +14,19 @@ import androidx.compose.ui.text.platform.Font
 private val roboto = FontFamily(
     Font("fonts/Roboto-Regular.ttf", FontWeight.Normal),
     Font("fonts/Roboto-Medium.ttf", FontWeight.Medium),
+    // At 600 Android's Minikin keeps the first equally close face in fonts.xml (500).
+    // Compose's font list otherwise searches upward and selects Bold (700).
+    Font("fonts/Roboto-Medium.ttf", FontWeight.SemiBold),
     Font("fonts/Roboto-Bold.ttf", FontWeight.Bold),
 )
 
 internal val desktopMonospace = FontFamily(Font("fonts/DroidSansMono.ttf"))
+
+// Android's compact sans-serif fallbacks for scripts absent from Roboto.
+internal val desktopLanguageNameFonts = mapOf(
+    "ar" to FontFamily(Font("fonts/NotoNaskhArabicUI-Regular.ttf")),
+    "hi" to FontFamily(Font("fonts/NotoSansDevanagariUI-Regular.ttf")),
+)
 
 @OptIn(ExperimentalTextApi::class)
 private val androidTextStyle = PlatformTextStyle(

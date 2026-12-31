@@ -27,6 +27,7 @@ import androidx.compose.ui.window.DialogProperties
 import kotlin.math.ceil
 import ru.ozero.app.ui.components.LakeColors
 import ru.ozero.app.ui.components.LocalChartLabelWidth
+import ru.ozero.app.ui.components.LocalLanguageNameFonts
 import ru.ozero.app.ui.components.OzeroBackground
 import ru.ozero.app.ui.components.OzeroBackgroundState
 import ru.ozero.app.ui.icons.OzeroIcons
@@ -91,6 +92,7 @@ internal fun OzeroDesktopTheme(
             maxOf(layout.size.width, ceil(layout.getLineRight(0)).toInt())
         },
         LocalOzeroMonospace provides desktopMonospace,
+        LocalLanguageNameFonts provides desktopLanguageNameFonts,
         LocalDesktopLanguageTag provides languageTag,
         LocalLayoutDirection provides
             if (DesktopStrings.resolveTag(languageTag) == "ar") LayoutDirection.Rtl else LayoutDirection.Ltr,

@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import ru.ozero.app.ui.components.LanguageName
 
 @Composable
 internal fun SectionHeader(
@@ -163,10 +164,6 @@ internal fun LanguageRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioButton(selected = currentTag == tag, onClick = null)
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.padding(start = 12.dp),
-        )
+        LanguageName(tag, label)
     }
 }
