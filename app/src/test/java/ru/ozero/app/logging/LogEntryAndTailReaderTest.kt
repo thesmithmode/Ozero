@@ -59,6 +59,28 @@ class LogEntryAndTailReaderTest {
     }
 
     @Test
+    fun `rotating the current log keeps history available before the replacement is created`() {
+        val current = file("current.log", "before rotate")
+        val previous = File(tempDir, "previous.log")
+        assertTrue(current.renameTo(previous))
+        assertEquals("before rotate", LogTailReader.read(current, previous))
+        assertEquals("rotate", LogTailReader.readTail(current, previous, maxBytes = 6))
+
+        current.writeText("X")
+        assertEquals("tateX", LogTailReader.readTail(current, previous, maxBytes = 5))
+    }
+
+    @Test
+    fun `an unavailable input does not mask the other log in the viewer or export`() {
+        val valid = file("valid.log", "123")
+        assertEquals("123", LogTailReader.read(tempDir, valid))
+        assertEquals("123", LogTailReader.read(valid, tempDir))
+        assertEquals("123", LogTailReader.readTail(tempDir, valid, maxBytes = 8))
+        assertEquals("123", LogTailReader.readTail(valid, tempDir, maxBytes = 8))
+        assertEquals("", LogTailReader.readTail(valid, valid, maxBytes = -1))
+    }
+
+    @Test
     fun `readTail respects a zero byte limit and tolerates a directory in place of a log`() {
         val current = file("current.log", "content")
 

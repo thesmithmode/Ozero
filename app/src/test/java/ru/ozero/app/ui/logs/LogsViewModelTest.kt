@@ -311,6 +311,52 @@ class LogsViewModelTest {
     }
 
     @Test
+    fun `clipboard preserves an unterminated file and separates the first route event`() {
+        initUnifiedLogger()
+        val file = requireNotNull(UnifiedLogger.file())
+        val finalLine = logLine("WARN", "App", "last written entry")
+        val events = listOf(RouteLogEvent(8, RouteNetwork.UDP, RoutePath.DIRECT, 2))
+        file.writeText(finalLine)
+        assertEquals(finalLine, vm.copyAll())
+        val joined = vm.copyAll(events)
+        assertEquals(2, joined.lineSequence().filter(String::isNotEmpty).count())
+        assertEquals(finalLine, joined.substringBefore('\n'))
+        assertTrue(joined.substringAfter('\n').contains("#8 UDP DIRECT"))
+        file.appendText("\n")
+        assertEquals(joined, vm.copyAll(events))
+    }
+
+    @Test
+    fun `route-only clipboard still works when there is no directory for a share file`() = runTest(dispatcher) {
+        val events = listOf(RouteLogEvent(9, RouteNetwork.TCP, RoutePath.PROXY, 3))
+        assertTrue(vm.copyAll(events).contains("#9 TCP PROXY"))
+        assertEquals("", vm.copyFiltered(LogLevel.WARN, events))
+        var ready: File? = File(tempDir, "sentinel")
+        vm.createFilteredFile(LogLevel.INFO, events) { ready = it }
+        runCurrent()
+        assertNull(ready)
+    }
+
+    @Test
+    fun `clearing logs releases a route-only filter but preserves an explicit application tag`() = runTest(dispatcher) {
+        val observer = backgroundScope.launch(dispatcher) { vm.uiState.collect {} }
+        try {
+            vm.onTagFilter("route")
+            runCurrent()
+            assertEquals("route", vm.uiState.value.tagFilter)
+            vm.clear()
+            runCurrent()
+            assertEquals(FILTER_ALL, vm.uiState.value.tagFilter)
+            vm.onTagFilter("Engine")
+            vm.clear()
+            runCurrent()
+            assertEquals("Engine", vm.uiState.value.tagFilter)
+        } finally {
+            observer.cancel()
+        }
+    }
+
+    @Test
     fun `createFilteredFile returns null when no entries match`() = runTest(dispatcher) {
         initUnifiedLogger()
         UnifiedLogger.writeRawSync(logLine("INFO", "App", "info only"))
@@ -330,6 +376,28 @@ class LogsViewModelTest {
         runCurrent()
 
         assertNull(ready)
+    }
+
+    @Test
+    fun `clear invalidates the visible tail even when the replacement has the same size`() = runTest(dispatcher) {
+        initUnifiedLogger()
+        val line = { message: String -> logLine("INFO", "Engine", message) }
+        UnifiedLogger.writeRawSync(line("old"))
+        val job = backgroundScope.launch(dispatcher) { vm.uiState.collect {} }
+        try {
+            runCurrent()
+            assertEquals(listOf("old"), vm.uiState.value.entries.map { it.message })
+            val before = vm.uiState.value.fileSize
+            vm.clear()
+            runCurrent()
+            UnifiedLogger.writeRawSync(line("new"))
+            assertEquals(before, UnifiedLogger.fileSize())
+            advanceTimeBy(501)
+            runCurrent()
+            assertEquals(listOf("new"), vm.uiState.value.entries.map { it.message })
+        } finally {
+            job.cancel()
+        }
     }
 
     @Test

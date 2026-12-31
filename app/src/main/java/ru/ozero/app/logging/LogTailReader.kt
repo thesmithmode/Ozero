@@ -1,39 +1,40 @@
 package ru.ozero.app.logging
 
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 
 internal object LogTailReader {
+    private val empty = ByteArray(0)
 
-    fun read(current: File?, prev: File?): String {
-        val cur = current?.takeIf { it.exists() }?.readText().orEmpty()
-        val p = prev?.takeIf { it.exists() }?.readText().orEmpty()
-        return p + cur
-    }
+    fun read(current: File?, prev: File?): String =
+        readOrEmpty(prev, "") { it.readText() } + readOrEmpty(current, "") { it.readText() }
 
     fun readTail(current: File?, prev: File?, maxBytes: Long): String {
-        val f = current ?: return ""
-        if (!f.exists()) return ""
-        val curLen = f.length()
-        val p = prev?.takeIf { it.exists() }
-        if (p == null) return tailOf(f, curLen, maxBytes)
-        if (curLen >= maxBytes) return tailOf(f, curLen, maxBytes)
-        val needFromPrev = maxBytes - curLen
-        val prevPart = tailOf(p, p.length(), needFromPrev)
-        val currentPart = f.readText()
-        return prevPart + currentPart
+        if (maxBytes <= 0) return ""
+        val newest = tailOf(current, maxBytes)
+        val older = tailOf(prev, maxBytes - newest.size)
+        return String(older, Charsets.UTF_8) + String(newest, Charsets.UTF_8)
     }
 
-    private fun tailOf(file: File, len: Long, maxBytes: Long): String {
-        if (len <= maxBytes) return runCatching { file.readText() }.getOrDefault("")
-        val safeBytes = minOf(maxBytes, Int.MAX_VALUE.toLong()).toInt()
-        return runCatching {
-            RandomAccessFile(file, "r").use { raf ->
-                raf.seek(len - safeBytes)
-                val buf = ByteArray(safeBytes)
-                val read = raf.read(buf)
-                if (read <= 0) "" else String(buf, 0, read, Charsets.UTF_8)
+    private fun tailOf(file: File?, maxBytes: Long): ByteArray {
+        if (maxBytes <= 0) return empty
+        return readOrEmpty(file, empty) { path ->
+            RandomAccessFile(path, "r").use { reader ->
+                val length = reader.length()
+                val count = minOf(length, maxBytes, Int.MAX_VALUE.toLong()).toInt()
+                reader.seek(length - count)
+                ByteArray(count).also(reader::readFully)
             }
-        }.getOrDefault("")
+        }
+    }
+
+    private inline fun <T> readOrEmpty(file: File?, fallback: T, read: (File) -> T): T = try {
+        if (file?.isFile == true) read(file) else fallback
+    } catch (_: IOException) {
+        // Rotation or clear may remove a file between the metadata check and the read.
+        fallback
+    } catch (_: SecurityException) {
+        fallback
     }
 }

@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.ozero.app.logging.LogBuffer
@@ -146,7 +147,7 @@ class LogsViewModel @Inject constructor(
         viewModelScope.launch(ioContext) {
             reader.clearAll()
             UnifiedLogger.clear()
-            _refresh.value = System.currentTimeMillis()
+            _refresh.update { previous -> maxOf(System.currentTimeMillis(), previous + 1L) }
         }
     }
 
@@ -156,11 +157,14 @@ class LogsViewModel @Inject constructor(
 
     private fun fileEntriesFlow() = flow {
         var lastSize = -1L
+        var lastRefresh = -1L
         var cached = emptyList<LogEntry>()
         while (true) {
+            val refresh = _refresh.value
             val size = withContext(ioContext) { UnifiedLogger.fileSize() }
-            if (size != lastSize) {
+            if (size != lastSize || refresh != lastRefresh) {
                 lastSize = size
+                lastRefresh = refresh
                 cached = withContext(ioContext) {
                     UnifiedLogFileParser.parseAll(UnifiedLogger.readTail())
                 }
