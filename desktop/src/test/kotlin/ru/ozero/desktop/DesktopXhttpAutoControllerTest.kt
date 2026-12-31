@@ -86,7 +86,7 @@ internal abstract class DesktopXhttpAutoControllerFixture : MainDesktopActionFix
         assertTrue(
             log.any {
                 it.contains("[${desktopEngineLogLabel("SINGBOX")}]") &&
-                    "connect phase=ROUTES outcome=failed code=START_FAILED cleanup=true" in it
+                    "connect phase=STARTING outcome=failed code=START_FAILED cleanup=true" in it
             },
         )
     }
