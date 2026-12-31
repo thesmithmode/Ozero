@@ -132,6 +132,8 @@ abstract class MainViewModelFixture {
             ),
         ),
     ) : IpInfoProvider {
+        var fetchHandler: (suspend () -> Result<IpInfo>)? = null
+
         @Volatile var calls: Int = 0
 
         @Volatile var fetchCalls: Int = 0
@@ -147,7 +149,7 @@ abstract class MainViewModelFixture {
         override suspend fun fetch(): Result<IpInfo> {
             calls += 1
             fetchCalls += 1
-            return result
+            return fetchHandler?.invoke() ?: result
         }
         override suspend fun fetchVia(socksHost: String?, socksPort: Int?): Result<IpInfo> {
             calls += 1

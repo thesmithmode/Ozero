@@ -1,6 +1,9 @@
 package ru.ozero.app
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -14,6 +17,7 @@ import ru.ozero.enginescore.IpProbeRoute
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModelIpInfoTest : MainViewModelFixture() {
@@ -285,6 +289,45 @@ class MainViewModelIpInfoTest : MainViewModelFixture() {
         assertEquals(0, ipInfoProvider.calls)
         assertEquals(0, ipInfoProvider.fetchCalls)
         assertEquals(0, ipInfoProvider.fetchViaCalls)
+    }
+
+    @Test
+    fun lateIpResponseFromCancelledSessionCannotReplaceReconnectedSession() = runTest {
+        val firstResponse = CompletableDeferred<Result<ru.ozero.commonnet.IpInfo>>()
+        val freshInfo = ipInfoProvider.result.getOrThrow().copy(ip = "203.0.113.2")
+        ipInfoProvider.fetchHandler = {
+            if (ipInfoProvider.fetchCalls == 1) {
+                withContext(NonCancellable) { firstResponse.await() }
+            } else {
+                Result.success(freshInfo)
+            }
+        }
+        backgroundScope.launch { viewModel.ipInfo.collect {} }
+        tunnelController.onProbing(EngineId.BYEDPI)
+        tunnelController.onConnecting(EngineId.BYEDPI)
+        tunnelController.onEngineStarted(EngineId.BYEDPI, 1080)
+        runCurrent()
+        advanceTimeBy(4_000)
+        runCurrent()
+        assertEquals(1, ipInfoProvider.fetchCalls)
+        assertIs<IpInfoState.Loading>(viewModel.ipInfo.value)
+
+        tunnelController.onDisconnecting()
+        runCurrent()
+        assertIs<IpInfoState.Idle>(viewModel.ipInfo.value)
+        tunnelController.reset()
+        tunnelController.onProbing(EngineId.BYEDPI)
+        tunnelController.onConnecting(EngineId.BYEDPI)
+        tunnelController.onEngineStarted(EngineId.BYEDPI, 1080)
+        runCurrent()
+        advanceTimeBy(4_000)
+        runCurrent()
+        assertEquals(2, ipInfoProvider.fetchCalls)
+        assertEquals(freshInfo, assertIs<IpInfoState.Loaded>(viewModel.ipInfo.value).info)
+
+        assertTrue(firstResponse.complete(ipInfoProvider.result))
+        runCurrent()
+        assertEquals(freshInfo, assertIs<IpInfoState.Loaded>(viewModel.ipInfo.value).info)
     }
 
     @Test
