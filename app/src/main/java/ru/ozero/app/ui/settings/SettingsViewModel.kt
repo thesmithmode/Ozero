@@ -10,9 +10,11 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import ru.ozero.app.ui.components.moveTransportPriority
 import ru.ozero.enginescore.EngineId
+import ru.ozero.enginescore.PersistentLoggers
 import ru.ozero.enginescore.settings.SettingsRepository
 import ru.ozero.enginescore.settings.SplitTunnelMode
 import ru.ozero.enginescore.settings.TrafficMode
+import java.io.IOException
 import javax.inject.Inject
 
 @HiltViewModel
@@ -29,40 +31,50 @@ class SettingsViewModel @Inject constructor(
                 initialValue = SettingsUiState.Loading,
             )
 
+    private fun save(write: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                write()
+            } catch (_: IOException) {
+                PersistentLoggers.warn("SettingsViewModel", "settings write failed")
+            }
+        }
+    }
+
     fun onSplitModeChange(mode: SplitTunnelMode) {
-        viewModelScope.launch { repository.setSplitMode(mode) }
+        save { repository.setSplitMode(mode) }
     }
 
     fun onIpv6Toggle(enabled: Boolean) {
-        viewModelScope.launch { repository.setIpv6Enabled(enabled) }
+        save { repository.setIpv6Enabled(enabled) }
     }
 
     fun onAutoStartToggle(enabled: Boolean) {
-        viewModelScope.launch { repository.setAutoStart(enabled) }
+        save { repository.setAutoStart(enabled) }
     }
 
     fun onTrafficModeSelect(mode: TrafficMode) {
-        viewModelScope.launch { repository.setTrafficMode(mode) }
+        save { repository.setTrafficMode(mode) }
     }
 
     fun onKillswitchToggle(enabled: Boolean) {
-        viewModelScope.launch { repository.setKillswitchEnabled(enabled) }
+        save { repository.setKillswitchEnabled(enabled) }
     }
 
     fun onAlwaysOnBannerDismissed() {
-        viewModelScope.launch { repository.setAlwaysOnBannerDismissed(true) }
+        save { repository.setAlwaysOnBannerDismissed(true) }
     }
 
     fun onWarpTransportSelect(engine: EngineId) {
-        viewModelScope.launch { repository.setWarpTransport(engine) }
+        save { repository.setWarpTransport(engine) }
     }
 
     fun onManualEngineSelect(engine: EngineId?) {
-        viewModelScope.launch { repository.setManualEngine(engine) }
+        save { repository.setManualEngine(engine) }
     }
 
     fun onUiLocaleSelect(tag: String?) {
-        viewModelScope.launch {
+        save {
             repository.setUiLocaleTag(tag)
             LocaleApplier.apply(tag)
         }
@@ -71,7 +83,7 @@ class SettingsViewModel @Inject constructor(
     fun onMoveAutoPriority(current: List<EngineId>, engine: EngineId, delta: Int) {
         val next = moveTransportPriority(current, engine, delta)
         if (next == current) return
-        viewModelScope.launch { repository.setEngineAutoPriority(next) }
+        save { repository.setEngineAutoPriority(next) }
     }
 
     private companion object {

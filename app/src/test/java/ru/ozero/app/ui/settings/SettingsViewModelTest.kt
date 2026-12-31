@@ -1,5 +1,6 @@
 ﻿package ru.ozero.app.ui.settings
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -21,6 +22,7 @@ import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.SettingsRepository
 import ru.ozero.enginescore.settings.SplitTunnelMode
 import ru.ozero.enginescore.settings.TrafficMode
+import java.io.IOException
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
@@ -192,6 +194,32 @@ class SettingsViewModelTest {
         viewModel.onAlwaysOnBannerDismissed()
         advanceUntilIdle()
         assertEquals(listOf(true), repository.alwaysOnBannerDismissedUpdates)
+    }
+
+    @Test
+    fun `cancelled reorder is quiet and a failed reorder can be retried`() = runTest(dispatcher) {
+        val order = listOf(EngineId.BYEDPI, EngineId.WARP)
+        var persisted = order
+        val failures = ArrayDeque<Exception>().apply {
+            add(CancellationException("navigation"))
+            add(IOException("disk full"))
+        }
+        val failing = object : SettingsRepository by repository {
+            override suspend fun setEngineAutoPriority(priority: List<EngineId>) {
+                failures.removeFirstOrNull()?.let { throw it }
+                persisted = priority
+            }
+        }
+        val vm = SettingsViewModel(failing)
+        vm.onMoveAutoPriority(order, EngineId.WARP, -1)
+        testScheduler.runCurrent()
+        assertEquals(order, persisted)
+        vm.onMoveAutoPriority(order, EngineId.WARP, -1)
+        testScheduler.runCurrent()
+        assertEquals(order, persisted)
+        vm.onMoveAutoPriority(order, EngineId.WARP, -1)
+        testScheduler.runCurrent()
+        assertEquals(order.reversed(), persisted)
     }
 
     private class FakeSettingsRepository : SettingsRepository {

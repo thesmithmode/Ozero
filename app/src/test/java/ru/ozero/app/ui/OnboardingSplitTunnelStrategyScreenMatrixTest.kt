@@ -21,6 +21,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import ru.ozero.app.ui.onboarding.OnboardingCompletion
 import ru.ozero.app.ui.onboarding.OnboardingScreen
 import ru.ozero.app.ui.onboarding.OnboardingState
 import ru.ozero.app.ui.onboarding.OnboardingViewModel
@@ -74,7 +75,7 @@ class OnboardingSplitTunnelStrategyScreenMatrixTest {
         verify(exactly = 1) { viewModel.onFinish() }
 
         composeRule.runOnIdle {
-            state.value = state.value.copy(completed = true)
+            state.value = state.value.copy(completion = OnboardingCompletion.Done)
         }
         composeRule.waitForIdle()
         assertEquals(1, completions)
