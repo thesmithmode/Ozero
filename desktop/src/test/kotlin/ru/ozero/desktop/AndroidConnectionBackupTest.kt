@@ -365,7 +365,7 @@ internal class AndroidConnectionBackupTest {
     fun `unsupported row outside the full cache is not imported but a protected row must be valid`() {
         val unsupported = androidRow(51).put("profile", JSONObject().put("kind", "unrecognized-portable-kind"))
         val rows = (1..50).map(::androidRow) + unsupported
-        val group = androidGroup("Local", "", 1..1, false).put("profiles", JSONArray(rows))
+        val group = androidGroup("Remote", "https://sub.example/list", 1..1, false).put("profiles", JSONArray(rows))
         val catalogue = JSONObject().put("groups", JSONArray(listOf(group))).put("chain", JSONArray())
         fun archive(selected: Int): ByteArray = portableAndroidBackup {
             it.copy(singbox = BackupSingbox(catalogue.put("selected", selected).toString()))
@@ -750,7 +750,7 @@ internal class MainAndroidConnectionTransferTest : MainDesktopActionFixture() {
         val rows = (1..49).map { id ->
             androidRow(1).put("id", id).put("name", "Profile $id")
         } + (50..100).map(::androidRow)
-        val group = androidGroup("Local", "", 1..1, false).put("profiles", JSONArray(rows))
+        val group = androidGroup("Remote", "https://sub.example/list", 1..1, false).put("profiles", JSONArray(rows))
         val chain = if (selected == 49L) listOf(99, 100) else listOf(49, 99)
         val catalogue = JSONObject().put("groups", JSONArray(listOf(group)))
             .put("chain", JSONArray(chain)).put("selected", selected)

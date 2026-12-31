@@ -169,7 +169,7 @@ internal class AndroidSingboxBackup private constructor(
             val url = source.getString("url")
             val groupId = DesktopSubscriptionStore.newGroupId()
             val profilesJson = source.getJSONArray("profiles")
-            require(profilesJson.length() <= MAX_ANDROID_GROUP_PROFILES)
+            require(profilesJson.length() <= DesktopSubscriptionStore.MAX_LOCAL_PROFILES_PER_GROUP)
             val indexed = (0 until profilesJson.length()).map { position ->
                 val row = profilesJson.getJSONObject(position)
                 val id = profileId(row.get("id"))
@@ -178,7 +178,11 @@ internal class AndroidSingboxBackup private constructor(
             }
             // Reserve distinct desktop identities for the saved selection and chain,
             // even if their Android row IDs refer to aliases near the end of the list.
-            val cap = DesktopSubscriptionStore.MAX_PROFILES_PER_GROUP
+            val cap = if (url.isEmpty()) {
+                DesktopSubscriptionStore.MAX_LOCAL_PROFILES_PER_GROUP
+            } else {
+                DesktopSubscriptionStore.MAX_PROFILES_PER_GROUP
+            }
             val requiredRows = indexed.filter { it.first in protected }.associate { (id, row) ->
                 id to restoreRow(id, row, groupId, ids)
             }
@@ -260,7 +264,6 @@ internal class AndroidSingboxBackup private constructor(
             )
         }
 
-        private const val MAX_ANDROID_GROUP_PROFILES = 2_000
 
         private fun profileId(value: Any): Long = when (value) {
             is Long -> value

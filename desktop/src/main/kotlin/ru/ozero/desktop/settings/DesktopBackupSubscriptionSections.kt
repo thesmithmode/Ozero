@@ -25,7 +25,10 @@ internal object DesktopBackupSubscriptionSections {
                         .put("id", profile.id)
                         .put("name", profile.name)
                         .put("profileJson", profile.profileJson)
-                        .also { json -> profile.importedXhttpJson?.let { json.put("importedXhttpJson", it) } },
+                        .also { json ->
+                            profile.importedXhttpJson?.let { json.put("importedXhttpJson", it) }
+                            profile.localOccurrence?.let { json.put("localOccurrence", it) }
+                        },
                 )
             }
             result.put(
@@ -84,11 +87,12 @@ internal object DesktopBackupSubscriptionSections {
         }
         val profilesJson = item.optJSONArray("profiles")
             ?: throw IOException("Backup subscription profiles are invalid")
-        val profiles = decodeProfiles(profilesJson)
+        val url = requiredString(item, "url")
+        val profiles = decodeProfiles(profilesJson, url.isEmpty())
         return DesktopSubscriptionGroup(
             id = requiredString(item, "id"),
             name = requiredString(item, "name"),
-            url = requiredString(item, "url"),
+            url = url,
             allowInsecureTls = requiredBoolean(item, "allowInsecureTls"),
             autoUpdate = requiredBoolean(item, "autoUpdate"),
             autoUpdateDelayMinutes = requiredInt(item, "autoUpdateDelayMinutes"),
@@ -108,8 +112,13 @@ internal object DesktopBackupSubscriptionSections {
         )
     }
 
-    private fun decodeProfiles(profilesJson: JSONArray): List<DesktopSubscriptionProfile> {
-        if (profilesJson.length() > DesktopSubscriptionStore.MAX_PROFILES_PER_GROUP) {
+    private fun decodeProfiles(profilesJson: JSONArray, local: Boolean): List<DesktopSubscriptionProfile> {
+        val limit = if (local) {
+            DesktopSubscriptionStore.MAX_LOCAL_PROFILES_PER_GROUP
+        } else {
+            DesktopSubscriptionStore.MAX_PROFILES_PER_GROUP
+        }
+        if (profilesJson.length() > limit) {
             throw IOException("Backup has too many profiles in a subscription group")
         }
         return buildList {
@@ -123,6 +132,11 @@ internal object DesktopBackupSubscriptionSections {
                         name = profile.getString("name"),
                         profileJson = profile.getString("profileJson"),
                         importedXhttpJson = profile.opt("importedXhttpJson") as? String,
+                        localOccurrence = if (profile.has("localOccurrence")) {
+                            requiredInt(profile, "localOccurrence")
+                        } else {
+                            null
+                        },
                     ),
                 )
             }
@@ -131,7 +145,10 @@ internal object DesktopBackupSubscriptionSections {
 
     private fun validateProfile(profile: JSONObject) {
         val fields = profile.keys().asSequence().toSet()
-        if (fields != SUBSCRIPTION_PROFILE_FIELDS && fields != SUBSCRIPTION_PROFILE_FIELDS + "importedXhttpJson") {
+        if (
+            !fields.containsAll(SUBSCRIPTION_PROFILE_FIELDS) ||
+            (fields - SUBSCRIPTION_PROFILE_FIELDS - setOf("importedXhttpJson", "localOccurrence")).isNotEmpty()
+        ) {
             throw IOException("Backup subscription profile format is not supported")
         }
         val invalidXhttp = profile.has("importedXhttpJson") && profile.opt("importedXhttpJson") !is String
