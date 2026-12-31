@@ -137,8 +137,13 @@ internal class AppBackupManagerFixture {
             rules.value = current
         }
         override fun observeAll(): Flow<List<AppSplitRule>> = rules
+        override suspend fun getForMode(isExcluded: Boolean) = rules.value.filter { it.isExcluded == isExcluded }
         override suspend fun delete(packageName: String) {
             rules.value = rules.value.filter { it.packageName != packageName }
+        }
+
+        override suspend fun deleteForModeAndPackages(isExcluded: Boolean, packageNames: List<String>) {
+            rules.value = rules.value.filterNot { it.isExcluded == isExcluded && it.packageName in packageNames }
         }
 
         override suspend fun deleteAll() {

@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
+import ru.ozero.app.logging.AppLogger
 import ru.ozero.commonvpn.TunnelController
 import ru.ozero.commonvpn.TunnelState
 import ru.ozero.corestorage.dao.AppSplitRuleDao
@@ -196,9 +197,14 @@ class SplitTunnelViewModel @Inject constructor(
         viewModelScope.launch {
             val mode = settingsRepository.settings.map { it.splitMode }.first()
             val isBlocklist = mode == SplitTunnelMode.BLOCKLIST
-            val snapshot = runCatching { dao.observeAll().first() }.getOrNull() ?: return@launch
             if (tunnelController.state.value !is TunnelState.Idle) return@launch
-            snapshot.filter { it.isExcluded == isBlocklist }.forEach { dao.delete(it.packageName) }
+            try {
+                dao.clearModeSnapshot(isBlocklist) { tunnelController.state.value is TunnelState.Idle }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                AppLogger.w("SplitTunnel", "Could not clear app rules: ${failure.javaClass.simpleName}")
+            }
         }
     }
 

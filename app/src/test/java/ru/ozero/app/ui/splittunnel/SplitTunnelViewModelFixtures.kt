@@ -43,10 +43,17 @@ internal class SplitTunnelTestRuleDao : AppSplitRuleDao {
     }
 
     override fun observeAll(): Flow<List<AppSplitRule>> = flow.asStateFlow()
+    override suspend fun getForMode(isExcluded: Boolean) = flow.value.filter { it.isExcluded == isExcluded }
 
     override suspend fun delete(packageName: String) {
         deletes += packageName
         flow.value = flow.value.filterNot { it.packageName == packageName }
+    }
+
+    override suspend fun deleteForModeAndPackages(isExcluded: Boolean, packageNames: List<String>) {
+        val matching = flow.value.filter { it.isExcluded == isExcluded && it.packageName in packageNames }
+        deletes += matching.map { it.packageName }
+        flow.value = flow.value - matching.toSet()
     }
 
     override suspend fun deleteAll() {

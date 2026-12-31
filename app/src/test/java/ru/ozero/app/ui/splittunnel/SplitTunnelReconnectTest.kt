@@ -56,12 +56,19 @@ class SplitTunnelReconnectTest {
     private var failure: Throwable? = null
     private val dao = object : AppSplitRuleDao {
         override fun observeAll() = failure?.let { error -> flow<List<AppSplitRule>> { throw error } } ?: rows
+        override suspend fun getForMode(isExcluded: Boolean): List<AppSplitRule> {
+            failure?.let { throw it }
+            return rows.value.filter { it.isExcluded == isExcluded }
+        }
         override suspend fun upsert(rule: AppSplitRule) {
             delete(rule.packageName)
             rows.value += rule
         }
         override suspend fun delete(packageName: String) {
             rows.value = rows.value.filterNot { it.packageName == packageName }
+        }
+        override suspend fun deleteForModeAndPackages(isExcluded: Boolean, packageNames: List<String>) {
+            rows.value = rows.value.filterNot { it.isExcluded == isExcluded && it.packageName in packageNames }
         }
         override suspend fun deleteAll() {
             rows.value = emptyList()

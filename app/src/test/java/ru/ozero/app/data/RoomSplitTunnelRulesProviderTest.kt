@@ -25,7 +25,9 @@ class RoomSplitTunnelRulesProviderTest {
             return flow.asStateFlow()
         }
         override suspend fun upsert(rule: AppSplitRule) = Unit
+        override suspend fun getForMode(isExcluded: Boolean) = flow.value.filter { it.isExcluded == isExcluded }
         override suspend fun delete(packageName: String) = Unit
+        override suspend fun deleteForModeAndPackages(isExcluded: Boolean, packageNames: List<String>) = Unit
         override suspend fun deleteAll() = Unit
     }
 
