@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -17,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -28,13 +30,17 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.ozero.app.ui.MainScreenTestTags
 import ru.ozero.app.ui.theme.OzeroPalette
+
+internal val LocalChartLabelWidth = staticCompositionLocalOf<((TextLayoutResult) -> Int)?> { null }
 
 @Composable
 internal fun TrafficCard(
@@ -210,8 +216,15 @@ private fun LiveTrafficChart(
     )
 
     val measurer = rememberTextMeasurer()
-    val widest = listOf(maxLabel, midLabel, "0").maxOf { measurer.measure(it, axisStyle, softWrap = false).size.width }
-    val axisWidth = maxOf(44.dp * density.fontScale, with(density) { widest.toDp() })
+    val platformWidth = LocalChartLabelWidth.current
+    fun labelWidth(text: String): Dp {
+        val layout = measurer.measure(text, axisStyle, softWrap = false)
+        return with(density) { (platformWidth?.invoke(layout) ?: layout.size.width).toDp() }
+    }
+    fun labelModifier(text: String): Modifier =
+        if (platformWidth == null) Modifier else Modifier.widthIn(min = labelWidth(text))
+    val speedLabels = listOf(maxLabel, midLabel, "0")
+    val axisWidth = maxOf(44.dp * density.fontScale, speedLabels.maxOf(::labelWidth))
     Column(modifier = modifier) {
         Row(modifier = Modifier.weight(1f)) {
             Column(
@@ -223,9 +236,10 @@ private fun LiveTrafficChart(
                 horizontalAlignment = Alignment.End,
             ) {
                 if (dataAvailable || showEmptyAxis) {
-                    Text(if (dataAvailable) maxLabel else "—", style = axisStyle)
-                    Text(if (dataAvailable) midLabel else "—", style = axisStyle)
-                    Text(if (dataAvailable) "0" else "—", style = axisStyle)
+                    speedLabels.forEach {
+                        val label = if (dataAvailable) it else "—"
+                        Text(label, modifier = labelModifier(label), style = axisStyle)
+                    }
                 }
             }
             Spacer(modifier = Modifier.width(4.dp))
@@ -247,7 +261,7 @@ private fun LiveTrafficChart(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             timeLabels.forEach { label ->
-                Text(label, style = axisStyle)
+                Text(label, modifier = labelModifier(label), style = axisStyle)
             }
         }
     }

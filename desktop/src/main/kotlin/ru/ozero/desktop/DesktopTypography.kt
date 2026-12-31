@@ -2,7 +2,6 @@ package ru.ozero.desktop
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.ExperimentalTextApi
-import androidx.compose.ui.text.FontHinting
 import androidx.compose.ui.text.FontRasterizationSettings
 import androidx.compose.ui.text.FontSmoothing
 import androidx.compose.ui.text.PlatformParagraphStyle
@@ -26,7 +25,8 @@ private val androidTextStyle = PlatformTextStyle(
     paragraphStyle = PlatformParagraphStyle(
         FontRasterizationSettings(
             smoothing = FontSmoothing.AntiAlias,
-            hinting = FontHinting.Normal,
+            // FreeType's normal hinting changes Roboto advances before Skia rounds them to pixels.
+            hinting = FontRasterizationSettings.PlatformDefault.hinting,
             subpixelPositioning = false,
             autoHintingForced = false,
         ),

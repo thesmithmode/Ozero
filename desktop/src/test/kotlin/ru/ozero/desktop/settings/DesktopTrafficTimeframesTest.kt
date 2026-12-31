@@ -57,7 +57,12 @@ class DesktopTrafficTimeframesTest {
                 val layout = layouts.single()
                 assertEquals(1, layout.lineCount, "$text at $font")
                 assertTrue(!layout.didOverflowHeight && !layout.isLineEllipsized(0), "$text at $font")
-                assertTrue(layout.getLineLeft(0) >= 0f && layout.getLineRight(0) <= layout.size.width, "$text at $font")
+                val left = layout.getLineLeft(0)
+                val right = layout.getLineRight(0)
+                assertTrue(
+                    left >= 0f && right <= layout.size.width,
+                    "$text at $font: line=$left..$right size=${layout.size} ${layout.layoutInput.constraints}",
+                )
             }
         }
     }

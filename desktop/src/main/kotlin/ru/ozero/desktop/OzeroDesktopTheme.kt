@@ -24,7 +24,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import kotlin.math.ceil
 import ru.ozero.app.ui.components.LakeColors
+import ru.ozero.app.ui.components.LocalChartLabelWidth
 import ru.ozero.app.ui.components.OzeroBackground
 import ru.ozero.app.ui.components.OzeroBackgroundState
 import ru.ozero.app.ui.icons.OzeroIcons
@@ -84,6 +86,10 @@ internal fun OzeroDesktopTheme(
     }
     CompositionLocalProvider(
         LocalDesktopPalette provides palette,
+        // Skia can report a fractional line end beyond the rounded intrinsic width.
+        LocalChartLabelWidth provides { layout ->
+            maxOf(layout.size.width, ceil(layout.getLineRight(0)).toInt())
+        },
         LocalOzeroMonospace provides desktopMonospace,
         LocalDesktopLanguageTag provides languageTag,
         LocalLayoutDirection provides

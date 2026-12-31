@@ -35,7 +35,9 @@ class DesktopComparisonThemeTest {
         runOnIdle {
             val rasterization = requireNotNull(innerType.bodyLarge.platformStyle?.paragraphStyle)
                 .fontRasterizationSettings
-            assertEquals(FontHinting.Normal, rasterization.hinting)
+            val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
+            assertEquals(if (linux) FontHinting.Slight else FontHinting.Normal, rasterization.hinting)
+            assertEquals(false, rasterization.autoHintingForced)
             assertEquals(FontSmoothing.AntiAlias, rasterization.smoothing)
             assertEquals(false, rasterization.subpixelPositioning)
             assertEquals(desktopTypography.bodyMedium, outerType.bodyMedium)
