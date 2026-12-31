@@ -121,6 +121,30 @@ internal class DesktopEnterpriseVpnEngineTest {
         assertFalse(second.child.isAlive)
     }
 
+    @Test
+    fun `openconnect passes certificate name and IPv6 policy to its child`(@TempDir temp: Path) {
+        val profile = SingboxDesktopProfile.parse(
+            """{"endpoints":[{"type":"openconnect","server":"https://192.0.2.1:8443",
+                "tls":{"server_name":"vpn.example.org"},"username":"user","password":"secret"}]}""",
+        )
+        for (enabled in listOf(false, true)) {
+            val fixture = Fixture(temp)
+            fixture.engine(profile, enabled).start("").use {
+                val json = JSONObject(fixture.child.stdin.toString("UTF-8"))
+                val endpoint = json.getJSONArray("endpoints").getJSONObject(0)
+                val tls = endpoint.getJSONObject("tls")
+                assertEquals(setOf("server_name"), tls.keys().asSequence().toSet())
+                assertEquals("vpn.example.org", tls.getString("server_name"))
+                assertEquals(!enabled, endpoint.optBoolean("ipv6_disabled"))
+                val rules = json.getJSONObject("route").getJSONArray("rules")
+                assertEquals(!enabled, (0 until rules.length()).any { index ->
+                    rules.getJSONObject(index).optInt("ip_version") == 6 &&
+                        rules.getJSONObject(index).optString("action") == "reject"
+                })
+            }
+        }
+    }
+
     private class Fixture(temp: Path, checkCode: Int = 0) {
         val directory = Files.createTempDirectory(temp, "runtime")
         val executable = Files.writeString(directory.resolve("sing-box"), "fixture").also {
@@ -133,10 +157,10 @@ internal class DesktopEnterpriseVpnEngineTest {
         var probedPort: Int? = null
         var probedCredentials: SocksCredentials? = null
 
-        fun engine(profile: SingboxDesktopProfile) = DesktopEnterpriseVpnEngine(
+        fun engine(profile: SingboxDesktopProfile, ipv6Enabled: Boolean = false) = DesktopEnterpriseVpnEngine(
             runtime = BundledSingboxRuntime(executable, directory),
             profile = profile,
-            ipv6Enabled = false,
+            ipv6Enabled = ipv6Enabled,
             process = DesktopSingboxProcess(executable, processStarter = { builder ->
                 commands.add(builder.command().toList())
                 if ("check" in builder.command()) validation else child

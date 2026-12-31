@@ -221,6 +221,35 @@ class EnterpriseVpnSessionTest {
         verify(exactly = 1) { protection.close() }
     }
 
+    @Test
+    fun `openconnect passes certificate name and IPv6 policy to its child`() = runTest {
+        for (enabled in listOf(false, true)) {
+            val input = ByteArrayOutputStream()
+            val bean = testEnterpriseBean("openconnect")
+            val session = EnterpriseVpnSession(
+                bean, config(proxy = true).copy(ipv6Enabled = enabled), File("unused"),
+                launch = { childProcess(input) },
+                awaitListener = { _, _, _ -> true },
+            )
+            try {
+                session.start(14000)
+                val json = JSONObject(input.toString("UTF-8"))
+                val endpoint = json.getJSONArray("endpoints").getJSONObject(0)
+                val tls = endpoint.getJSONObject("tls")
+                assertEquals(setOf("server_name"), tls.keys().asSequence().toSet())
+                assertEquals(bean.serverName, tls.getString("server_name"))
+                assertEquals(!enabled, endpoint.optBoolean("ipv6_disabled"))
+                val rules = json.getJSONObject("route").getJSONArray("rules")
+                assertEquals(!enabled, (0 until rules.length()).any {
+                    rules.getJSONObject(it).optInt("ip_version") == 6 &&
+                        rules.getJSONObject(it).optString("action") == "reject"
+                })
+            } finally {
+                session.stop()
+            }
+        }
+    }
+
     private fun config(proxy: Boolean) = EngineConfig.Singbox(
         byteArrayOf(), PersistedProtocol.ENTERPRISE_VPN.id, profileId = 12, proxyMode = proxy,
     )
