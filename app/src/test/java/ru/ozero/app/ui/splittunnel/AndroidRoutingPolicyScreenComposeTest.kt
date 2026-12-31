@@ -547,6 +547,40 @@ class AndroidRoutingPolicyScreenComposeTest {
     }
 
     @Test
+    fun failedResetCanBeRetriedAndRestoresPolicy() {
+        val state = mutableStateOf(AndroidRoutingPolicyState(loaded = true, error = "Ошибка чтения"))
+        var resets = 0
+        compose.setContent {
+            OzeroTheme {
+                AndroidRoutingPolicyScreen(
+                    state.value,
+                    apps = emptyList(),
+                    editable = true,
+                    onBack = {},
+                    onChange = { error("Unexpected policy change") },
+                    onReset = {
+                        resets++
+                        state.value = state.value.copy(saving = true, error = null)
+                    },
+                )
+            }
+        }
+        val reset = compose.onNodeWithText("Сбросить сохранённые правила")
+        reset.performClick()
+        reset.assertIsNotEnabled()
+        compose.runOnIdle { state.value = state.value.copy(saving = false, error = "Ошибка сброса") }
+        compose.onNodeWithText("Ошибка сброса").assertIsDisplayed()
+        reset.assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(2, resets)
+            state.value = AndroidRoutingPolicyState(config = RoutingConfig(), loaded = true)
+        }
+        reset.assertDoesNotExist()
+        compose.onNodeWithText("Ошибка сброса").assertDoesNotExist()
+        compose.onNodeWithTag("android_routing_add").performScrollTo().assertIsEnabled()
+    }
+
+    @Test
     fun presetConfirmationDoesNotOverwritePolicyThatBecomesUnavailableOrLocked() {
         val original = RoutingConfig(dnsProvider = DnsProvider.QUAD9)
         val state = mutableStateOf(AndroidRoutingPolicyState(config = original, loaded = true))
