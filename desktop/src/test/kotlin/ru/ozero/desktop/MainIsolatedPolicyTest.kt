@@ -890,7 +890,7 @@ internal class MainIsolatedHandoverPolicyTest : MainOrchestrationFixture() {
 private fun handoverUsesKaring(scenario: String): Boolean =
     scenario.startsWith("restore-") || scenario.startsWith("manual-karing-") || scenario == "auto-karing-fallback"
 
-private fun offlineFptn(home: Path, events: MutableList<String>): FptnDesktopConnection {
+internal fun offlineFptn(home: Path, events: MutableList<String>): FptnDesktopConnection {
     val fptn = FptnDesktopConnection.forTesting(
         tunInterfaceExists = { true },
         resolveServerIpv4 = { "192.0.2.3" },

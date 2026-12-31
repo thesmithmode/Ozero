@@ -17,9 +17,10 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
-import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopGfVpnController
 import ru.ozero.desktop.settings.DesktopGfVpnSettingsStore
+import ru.ozero.desktop.settings.DesktopLogStore
+import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopSubscriptionClient
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
@@ -31,6 +32,8 @@ internal abstract class MainDesktopActionFixture : MainOrchestrationFixture() {
     protected open fun createWarpConnection() = DesktopWarpConnection()
 
     protected open fun createFptnConnection() = FptnDesktopConnection()
+
+    protected open fun createPolicyRuntime(store: DesktopRoutingPolicyStore) = DesktopPolicyRuntime(store)
 
     protected open fun createGfVpnController(store: DesktopGfVpnSettingsStore) = DesktopGfVpnController(store)
 
@@ -49,7 +52,7 @@ internal abstract class MainDesktopActionFixture : MainOrchestrationFixture() {
             DesktopTrafficStatsStore(),
             DesktopAutoConnectCoordinator(),
             createUrnetworkConnection(),
-            DesktopPolicyRuntime(policy),
+            createPolicyRuntime(policy),
             policy,
             DesktopLogStore(),
             DesktopAppNavigationState(),
