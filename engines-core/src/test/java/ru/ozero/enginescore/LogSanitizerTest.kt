@@ -8,6 +8,55 @@ import kotlin.test.assertTrue
 class LogSanitizerTest {
 
     @Test
+    fun `sanitize redacts supported proxy links and authorization schemes without consuming next line`() {
+        listOf("anytls", "hy2", "wg").forEach { scheme ->
+            assertEquals(
+                "<redacted-uri>",
+                LogSanitizer.sanitize("$scheme://user@private.example/path?secret=value"),
+            )
+        }
+        listOf("Bearer", "Basic").forEach { scheme ->
+            assertEquals(
+                "Authorization=<redacted-token> next line",
+                LogSanitizer.sanitize("Authorization: $scheme abc\nnext line"),
+            )
+            assertEquals(
+                "Authorization=<redacted-token> line",
+                LogSanitizer.sanitize("Authorization: $scheme\nnext line"),
+            )
+            listOf("\n", "\r\n").forEach { newline ->
+                assertEquals(
+                    "Authorization=<redacted-token> next line",
+                    LogSanitizer.sanitize("Authorization: $scheme${newline}abc${newline}next line"),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `sanitize redacts sensitive values on the line after the separator`() {
+        assertEquals("password=<redacted-token>", LogSanitizer.sanitize("password:\nsecret"))
+        assertEquals(
+            "Authorization=<redacted-token> next line",
+            LogSanitizer.sanitize("Authorization:\nBearer abc\nnext line"),
+        )
+    }
+
+    @Test
+    fun `sanitize redacts indented authorization continuations and preserves the next line`() {
+        listOf("Bearer", "Basic").forEach { scheme ->
+            listOf("\n", "\r\n").forEach { newline ->
+                listOf(" ", "\t").forEach { indent ->
+                    assertEquals(
+                        "Authorization=<redacted-token> next line",
+                        LogSanitizer.sanitize("Authorization: $scheme abc${newline}${indent}def${newline}next line"),
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
     fun `sanitize redacts userinfo proxy uri and long tokens`() {
         val raw = listOf(
             "socks5://user:pass@proxy.example.com",

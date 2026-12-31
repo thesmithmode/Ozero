@@ -11,6 +11,7 @@ object LogSanitizer {
         out = PROXY_URI.replace(out, "<redacted-uri>")
         out = UUID.replace(out, "<redacted-uuid>")
         out = JSON_SENSITIVE_FIELD.replace(out) { m -> "${m.groupValues[1]}<redacted>${m.groupValues[3]}" }
+        out = AUTHORIZATION_CONTINUATION.replace(out, "Authorization=<redacted-token>")
         out = SENSITIVE_FIELD.replace(out) { m -> "${m.groupValues[1]}=<redacted-token>" }
         out = HOST_FIELD.replace(out) { m -> "${m.groupValues[1]}=<redacted-host>" }
         out = KEYED_LONG_TOKEN.replace(out) { m -> "${m.groupValues[1]}=<redacted-token>" }
@@ -37,10 +38,15 @@ object LogSanitizer {
 
     private val UUID = Regex("(?i)\\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\b")
 
+    private val AUTHORIZATION_CONTINUATION = Regex(
+        "(?i)\\bauthorization\\s*[:=]\\s*(?:(?:Bearer|Basic)\\s++[^\\s,;]++|[^\\s,;]++)" +
+            "(?:\\r?\\n[ \\t]++[^\\r\\n]*+)++",
+    )
+
     private val SENSITIVE_FIELD = Regex(
         "(?i)\\b(authorization|auth|cookie|credential|token|password|username|uuid|private[_-]?key|" +
             "public[_-]?key|short[_-]?id|reality[_-]?key|key|headers|" +
-            "proxy[_-]?(?:user|password|credential)s?)\\s*[:=]\\s*[^\\s,;]+",
+            "proxy[_-]?(?:user|password|credential)s?)\\s*[:=]\\s*(?:(?:Bearer|Basic)\\s++[^\\s,;]++|[^\\s,;]++)",
     )
 
     private val HOST_FIELD = Regex(
@@ -54,7 +60,7 @@ object LogSanitizer {
     )
 
     private val PROXY_URI = Regex(
-        "(?i)\\b(vless|vmess|trojan|ss|hysteria2?|tuic|naive\\+https?|wireguard|awg)://\\S+",
+        "(?i)\\b(vless|vmess|trojan|ss|hysteria2?|hy2|tuic|anytls|naive\\+https?|wireguard|wg|awg)://\\S+",
     )
 
     private val KEYED_LONG_TOKEN = Regex(
