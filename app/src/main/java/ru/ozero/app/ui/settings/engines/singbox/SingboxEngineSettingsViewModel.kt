@@ -97,6 +97,7 @@ data class SingboxSettingsUiState(
     val savingAddGroup: Boolean = false,
     val showAddMenu: Boolean = false,
     val showAddManualLinksDialog: Boolean = false,
+    val manualLinksDialogGeneration: Long = 0,
     val manualLinksInput: String = "",
     val manualLinksGroupName: String = "",
     val manualLinksError: String? = null,

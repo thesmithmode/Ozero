@@ -2,7 +2,9 @@ package ru.ozero.app.ui.settings.engines.singbox
 
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import io.mockk.coVerify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
@@ -15,6 +17,80 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SingboxEngineSettingsViewModelImportTest : SingboxSettingsViewModelTestFixture() {
+
+    @Test
+    fun `delayed invalid file does not reopen a successfully saved draft`() = runTest {
+        val harness = Harness()
+        harness.startStateCollection(backgroundScope)
+        advanceUntilIdle()
+        harness.viewModel.onShowAddManualLinksDialog(true)
+        harness.viewModel.onManualLinksFieldChanged(
+            input = "vless://12345678-1234-1234-1234-123456789abc@host.example.com:443?type=tcp#East",
+            groupName = "mine",
+        )
+        val generation = harness.viewModel.manualImport.fileDialogGeneration()
+        val release = CompletableDeferred<Unit>()
+        val job = launch {
+            release.await()
+            harness.viewModel.onImportFromFile("invalid", "File.txt", generation)
+        }
+        harness.viewModel.onConfirmManualLinks()!!.join()
+        advanceUntilIdle()
+        assertEquals("mine", harness.insertedGroups.single().name)
+        assertEquals("East", harness.profileDao.insertedProfiles.single().name)
+        release.complete(Unit)
+        job.join()
+        advanceUntilIdle()
+        val state = harness.viewModel.state.value
+        assertFalse(state.showAddManualLinksDialog)
+        assertEquals("", state.manualLinksInput)
+        assertEquals("", state.manualLinksGroupName)
+        assertNull(state.manualLinksError)
+    }
+
+    @Test
+    fun `delayed invalid file does not replace or reopen a manual draft`() = runTest {
+        val harness = Harness()
+        harness.startStateCollection(backgroundScope)
+        advanceUntilIdle()
+
+        for (cancel in listOf(false, true)) {
+            val generation = harness.viewModel.manualImport.fileDialogGeneration()
+            val release = CompletableDeferred<Unit>()
+            val job = launch {
+                release.await()
+                harness.viewModel.onImportFromFile("invalid", "File.txt", generation)
+            }
+            harness.viewModel.onShowAddManualLinksDialog(true)
+            harness.viewModel.onManualLinksFieldChanged(input = "my draft", groupName = "mine")
+            if (cancel) harness.viewModel.onShowAddManualLinksDialog(false)
+            harness.groupsFlow.value = listOf(group(id = if (cancel) 2 else 1, userOrder = 0))
+            advanceUntilIdle()
+            release.complete(Unit)
+            job.join()
+            advanceUntilIdle()
+
+            val state = harness.viewModel.state.value
+            assertEquals(!cancel, state.showAddManualLinksDialog)
+            assertEquals(if (cancel) "" else "my draft", state.manualLinksInput)
+            assertEquals(if (cancel) "" else "mine", state.manualLinksGroupName)
+            if (!cancel) harness.viewModel.onShowAddManualLinksDialog(false)
+        }
+
+        harness.viewModel.onShowAddManualLinksDialog(true)
+        val openGeneration = harness.viewModel.manualImport.fileDialogGeneration()
+        harness.viewModel.onShowAddManualLinksDialog(false)
+        harness.viewModel.onImportFromFile("invalid", "File.txt", openGeneration)
+        advanceUntilIdle()
+        assertFalse(harness.viewModel.state.value.showAddManualLinksDialog)
+
+        val generation = harness.viewModel.manualImport.fileDialogGeneration()
+        harness.viewModel.onImportFromFile("invalid", "File.txt", generation)
+        advanceUntilIdle()
+        assertTrue(harness.viewModel.state.value.showAddManualLinksDialog)
+        assertEquals("invalid", harness.viewModel.state.value.manualLinksInput)
+        assertEquals("File", harness.viewModel.state.value.manualLinksGroupName)
+    }
 
     @Test
     fun `manual proxy imports through dialog and file remain recoverable and selectable`() = runTest {

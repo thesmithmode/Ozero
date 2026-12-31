@@ -43,6 +43,7 @@ import org.robolectric.fakes.RoboCursor
 import ru.ozero.app.R
 import ru.ozero.app.ui.settings.engines.singbox.SingboxEngineSettingsScreen
 import ru.ozero.app.ui.settings.engines.singbox.SingboxEngineSettingsViewModel
+import ru.ozero.app.ui.settings.engines.singbox.SingboxManualImport
 import ru.ozero.app.ui.settings.engines.singbox.SingboxSettingsUiState
 import ru.ozero.app.ui.settings.engines.singbox.SingboxSettingsViewModelTestFixture
 import ru.ozero.singboxconfig.ConfigBuilder
@@ -59,6 +60,7 @@ import java.io.InterruptedIOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w480dp-h900dp")
@@ -216,7 +218,7 @@ class WarpAndSingboxImportComposeTest : SingboxSettingsViewModelTestFixture() {
         }
         val singbox = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
         val imports = AtomicInteger()
-        coEvery { singbox.onImportFromFile(any(), any()) } answers {
+        coEvery { singbox.onImportFromFile(any(), any(), any()) } answers {
             imports.incrementAndGet()
             Unit
         }
@@ -258,13 +260,13 @@ class WarpAndSingboxImportComposeTest : SingboxSettingsViewModelTestFixture() {
         chooseSingbox(missing)
         dismissImportError(R.string.singbox_file_import_failed)
         verify(exactly = 2) { provider.openInputStream(missing) }
-        coVerify(exactly = 0) { singbox.onImportFromFile(any(), any()) }
+        coVerify(exactly = 0) { singbox.onImportFromFile(any(), any(), any()) }
         val content = "fixture://example.invalid/#North"
         every { provider.openInputStream(missing) } returns content.byteInputStream()
         every { provider.query(missing, any(), null, null, null) } throws UnsupportedOperationException()
         chooseSingbox(missing)
         compose.waitUntil { imports.get() == 1 }
-        coVerify(exactly = 1) { singbox.onImportFromFile(content, "missing.conf") }
+        coVerify(exactly = 1) { singbox.onImportFromFile(content, "missing.conf", any()) }
     }
 
     @Test
@@ -349,7 +351,7 @@ class WarpAndSingboxImportComposeTest : SingboxSettingsViewModelTestFixture() {
         every { model.onShowAddMenu(any()) } answers {
             state.value = state.value.copy(showAddMenu = firstArg())
         }
-        coEvery { model.onImportFromFile(any(), any()) } answers {
+        coEvery { model.onImportFromFile(any(), any(), any()) } answers {
             imports.incrementAndGet()
             Unit
         }
@@ -366,19 +368,19 @@ class WarpAndSingboxImportComposeTest : SingboxSettingsViewModelTestFixture() {
             openSingboxPicker()
             dismissImportError(R.string.singbox_file_import_failed)
             compose.runOnIdle { assertEquals(null, pendingRequest) }
-            coVerify(exactly = 0) { model.onImportFromFile(any(), any()) }
+            coVerify(exactly = 0) { model.onImportFromFile(any(), any(), any()) }
         }
 
         compose.runOnIdle { pickerLaunchFailure = null }
         chooseSingbox(null)
-        coVerify(exactly = 0) { model.onImportFromFile(any(), any()) }
+        coVerify(exactly = 0) { model.onImportFromFile(any(), any(), any()) }
         val valid = document("picker-retry")
         val content = "fixture://example.invalid/#Recovered"
         val cursor = displayName(valid, "recovered.txt")
         resolver.registerInputStreamSupplier(valid) { ByteArrayInputStream(content.toByteArray()) }
         chooseSingbox(valid)
         compose.waitUntil { imports.get() == 1 }
-        coVerify(exactly = 1) { model.onImportFromFile(content, "recovered.txt") }
+        coVerify(exactly = 1) { model.onImportFromFile(content, "recovered.txt", any()) }
         assertTrue(cursor.getCloseWasCalled())
         compose.onNodeWithText(app.getString(R.string.singbox_file_import_failed)).assertDoesNotExist()
     }
@@ -387,8 +389,12 @@ class WarpAndSingboxImportComposeTest : SingboxSettingsViewModelTestFixture() {
     fun singboxShowsImportFailuresAndRemainsResponsiveWhileDocumentProviderIsBlocked() {
         val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
         val state = MutableStateFlow(SingboxSettingsUiState())
+        val manualImport = mockk<SingboxManualImport>()
+        val generation = AtomicLong(41)
+        every { model.manualImport } returns manualImport
+        every { manualImport.fileDialogGeneration() } answers { generation.get() }
         val imports = AtomicInteger()
-        coEvery { model.onImportFromFile(any(), any()) } answers {
+        coEvery { model.onImportFromFile(any(), any(), any()) } answers {
             imports.incrementAndGet()
             Unit
         }
@@ -414,7 +420,7 @@ class WarpAndSingboxImportComposeTest : SingboxSettingsViewModelTestFixture() {
         chooseSingbox(large)
         dismissImportError(R.string.singbox_file_import_too_large)
         assertTrue(oversized.closed)
-        coVerify(exactly = 0) { model.onImportFromFile(any(), any()) }
+        coVerify(exactly = 0) { model.onImportFromFile(any(), any(), any()) }
 
         val metadataFailure = document("expired-metadata")
         resolver.registerInputStreamSupplier(metadataFailure) {
@@ -422,7 +428,7 @@ class WarpAndSingboxImportComposeTest : SingboxSettingsViewModelTestFixture() {
         }
         chooseSingbox(metadataFailure)
         dismissImportError(R.string.singbox_file_import_failed)
-        coVerify(exactly = 0) { model.onImportFromFile(any(), any()) }
+        coVerify(exactly = 0) { model.onImportFromFile(any(), any(), any()) }
 
         val valid = document("opaque-1042")
         val nameCursor = displayName(valid, "Мои серверы.txt")
@@ -440,13 +446,14 @@ class WarpAndSingboxImportComposeTest : SingboxSettingsViewModelTestFixture() {
             compose.waitUntil { entered.count == 0L }
             compose.onNodeWithTag("singbox_add_button").assertIsDisplayed()
             assertEquals(0, imports.get())
+            generation.set(42)
         } finally {
             release.countDown()
         }
         compose.waitUntil { imports.get() == 1 }
         assertTrue(stream.closed)
         assertTrue(nameCursor.getCloseWasCalled())
-        coVerify(exactly = 1) { model.onImportFromFile(content, "Мои серверы.txt") }
+        coVerify(exactly = 1) { model.onImportFromFile(content, "Мои серверы.txt", 41L) }
     }
 
     @Test
@@ -458,7 +465,7 @@ class WarpAndSingboxImportComposeTest : SingboxSettingsViewModelTestFixture() {
             state.value = state.value.copy(showAddMenu = firstArg())
         }
         val received = AtomicInteger()
-        coEvery { model.onImportFromFile(any(), any()) } answers {
+        coEvery { model.onImportFromFile(any(), any(), any()) } answers {
             received.incrementAndGet()
             Unit
         }
@@ -508,7 +515,7 @@ class WarpAndSingboxImportComposeTest : SingboxSettingsViewModelTestFixture() {
                 }
                 chooseSingbox(uri)
                 compose.waitUntil { received.get() == index + 1 }
-                coVerify(exactly = 1) { model.onImportFromFile("row-$index", name) }
+                coVerify(exactly = 1) { model.onImportFromFile("row-$index", name, any()) }
             }
             assertMetadataFreeImports(model, received)
 
@@ -527,9 +534,9 @@ class WarpAndSingboxImportComposeTest : SingboxSettingsViewModelTestFixture() {
         chooseSingbox(emptyMetadata)
         compose.waitUntil { received.get() == 4 }
         assertTrue(cursor.getCloseWasCalled())
-        coVerify(exactly = 1) { model.onImportFromFile("still readable", "empty-metadata") }
+        coVerify(exactly = 1) { model.onImportFromFile("still readable", "empty-metadata", any()) }
 
-        coEvery { model.onImportFromFile(any(), null) } answers {
+        coEvery { model.onImportFromFile(any(), null, any()) } answers {
             received.incrementAndGet()
             Unit
         }
@@ -537,7 +544,7 @@ class WarpAndSingboxImportComposeTest : SingboxSettingsViewModelTestFixture() {
         resolver.registerInputStream(noPath, "readable without URI path".byteInputStream())
         chooseSingbox(noPath)
         compose.waitUntil { received.get() == 5 }
-        coVerify(exactly = 1) { model.onImportFromFile("readable without URI path", null) }
+        coVerify(exactly = 1) { model.onImportFromFile("readable without URI path", null, any()) }
     }
 
     private fun dismissImportError(resource: Int) {

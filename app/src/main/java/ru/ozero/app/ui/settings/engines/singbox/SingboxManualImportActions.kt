@@ -29,7 +29,11 @@ interface SingboxManualImportActions {
 
     fun onConfirmManualLinks(): Job? = manualImport.confirm()
 
-    suspend fun onImportFromFile(text: String, fileName: String?) = manualImport.importFromFile(text, fileName)
+    suspend fun onImportFromFile(
+        text: String,
+        fileName: String?,
+        dialogGeneration: Long = manualImport.fileDialogGeneration(),
+    ) = manualImport.importFromFile(text, fileName, dialogGeneration)
 }
 
 class SingboxManualImport internal constructor(
@@ -46,14 +50,14 @@ class SingboxManualImport internal constructor(
         if (!show) manualImportJob?.cancel()
         uiState.update {
             if (show) {
-                it.copy(showAddManualLinksDialog = true, showAddMenu = false)
-            } else {
                 it.copy(
-                    showAddManualLinksDialog = false,
-                    manualLinksInput = "",
-                    manualLinksGroupName = "",
-                    manualLinksError = null,
+                    showAddManualLinksDialog = true,
+                    showAddMenu = false,
+                    manualLinksDialogGeneration = it.manualLinksDialogGeneration +
+                        if (it.showAddManualLinksDialog) 0 else 1,
                 )
+            } else {
+                it.closeManualDialog()
             }
         }
     }
@@ -92,14 +96,7 @@ class SingboxManualImport internal constructor(
             return
         }
         insertLocalProfiles(draft.manualLinksGroupName.trim().ifEmpty { null }, prepared)
-        uiState.update {
-            it.copy(
-                showAddManualLinksDialog = false,
-                manualLinksInput = "",
-                manualLinksGroupName = "",
-                manualLinksError = null,
-            )
-        }
+        uiState.update { it.closeManualDialog() }
     }
 
     // Large lists from either the clipboard or a document are decoded off the UI thread.
@@ -120,13 +117,19 @@ class SingboxManualImport internal constructor(
             }.toList()
     }
 
-    internal suspend fun importFromFile(text: String, fileName: String?) {
+    internal fun fileDialogGeneration(): Long = uiState.value.manualLinksDialogGeneration
+
+    internal suspend fun importFromFile(text: String, fileName: String?, dialogGeneration: Long) {
         val prepared = prepareLocalProfiles(text)
         val name = fileName?.substringBeforeLast(".")?.trim()?.ifEmpty { null }
         if (prepared.isNullOrEmpty()) {
             uiState.update {
+                if (it.showAddManualLinksDialog || it.manualLinksDialogGeneration != dialogGeneration) {
+                    return@update it
+                }
                 it.copy(
                     showAddManualLinksDialog = true,
+                    manualLinksDialogGeneration = it.manualLinksDialogGeneration + 1,
                     manualLinksInput = text.take(2000),
                     manualLinksGroupName = name.orEmpty(),
                     manualLinksError = if (prepared == null) "parse" else "unsupported",
@@ -153,3 +156,11 @@ class SingboxManualImport internal constructor(
         const val MAX_IMPORT_PROFILES = 2_000
     }
 }
+
+private fun SingboxSettingsUiState.closeManualDialog() = copy(
+    showAddManualLinksDialog = false,
+    manualLinksDialogGeneration = manualLinksDialogGeneration + if (showAddManualLinksDialog) 1 else 0,
+    manualLinksInput = "",
+    manualLinksGroupName = "",
+    manualLinksError = null,
+)

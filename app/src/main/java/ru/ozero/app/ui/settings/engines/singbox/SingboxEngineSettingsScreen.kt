@@ -90,6 +90,7 @@ private fun rememberSingboxFileImporter(viewModel: SingboxEngineSettingsViewMode
         if (uri == null) return@rememberLauncherForActivityResult
         importJob?.cancel()
         fileError = null
+        val dialogGeneration = viewModel.manualImport.fileDialogGeneration()
         importJob = scope.launch {
             try {
                 val (text, fileName) = runInterruptible(Dispatchers.IO) {
@@ -99,7 +100,7 @@ private fun rememberSingboxFileImporter(viewModel: SingboxEngineSettingsViewMode
                     } ?: throw FileNotFoundException()
                     contents to resolver.importDisplayName(uri)
                 }
-                viewModel.onImportFromFile(text, fileName)
+                viewModel.onImportFromFile(text, fileName, dialogGeneration)
             } catch (_: InputTooLargeException) {
                 if (isActive) fileError = R.string.singbox_file_import_too_large
             } catch (_: IOException) {
