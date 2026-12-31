@@ -2,6 +2,9 @@ package ru.ozero.app.ui.strategy
 
 import android.app.Application
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -84,7 +87,8 @@ class SharedStrategyControlsComposeTest : StrategyScreenFixture() {
                     usageHistory = null, currentNetworkId = null,
                     onApply = { events += "apply:$it" }, onDelete = { events += "delete:$it" },
                     onPin = { id, pinned -> events += "pin:$id:$pinned" },
-                    onEdit = { _, _, _ -> }, onAddManual = { _, _ -> },
+                    onEdit = { _, _, _, receipt -> receipt(true) },
+                    onAddManual = { _, _, receipt -> receipt(SavedStrategyAddResult.SAVED) },
                     editable = editable.value, activeCommand = active.value, actionError = "Read only",
                 )
             }
@@ -107,14 +111,17 @@ class SharedStrategyControlsComposeTest : StrategyScreenFixture() {
     @Test
     fun limitedEditorRetainsInputAfterSaveFailureAndClosesOnRetry() {
         val attempts = mutableListOf<Pair<String, String>>()
-        var failure: String? = "Could not save"
+        var saved = false
         compose.setContent {
             OzeroTheme {
                 SharedSavedStrategiesSheet(
                     onDismiss = {}, labels = savedLabels, strategies = emptyList(), usageHistory = null,
                     currentNetworkId = null, onApply = {}, onDelete = {}, onPin = { _, _ -> },
-                    onEdit = { _, _, _ -> }, onAddManual = { name, command -> attempts += name to command },
-                    editorLimits = StrategyEditorLimits(name = 4, command = 5), saveError = { failure },
+                    onEdit = { _, _, _, receipt -> receipt(true) }, onAddManual = { name, command, receipt ->
+                        attempts += name to command
+                        receipt(if (saved) SavedStrategyAddResult.SAVED else SavedStrategyAddResult.FAILED)
+                    },
+                    editorLimits = StrategyEditorLimits(name = 4, command = 5),
                 )
             }
         }
@@ -129,12 +136,39 @@ class SharedStrategyControlsComposeTest : StrategyScreenFixture() {
         tag("saved_strategy_command").assertTextContains("valid")
         compose.onNodeWithText("longer").assertDoesNotExist()
         click("saved_strategy_confirm")
-        compose.onNodeWithText("Could not save").assertIsDisplayed()
+        tag("saved_strategy_confirm").assertIsEnabled()
         tag("saved_strategy_command").assertTextContains("valid")
-        update { failure = null }
+        update { saved = true }
         click("saved_strategy_confirm")
         tag("saved_strategy_confirm").assertDoesNotExist()
         assertEquals(listOf("name" to "valid", "name" to "valid"), attempts)
+    }
+
+    @Test
+    fun duplicateAddShowsCommandErrorOnlyAfterConfirmedRejectionAndClearsOnChange() {
+        var receipt: ((SavedStrategyAddResult) -> Unit)? = null
+        compose.setContent {
+            OzeroTheme {
+                SharedSavedStrategiesSheet(
+                    onDismiss = {}, labels = savedLabels,
+                    strategies = listOf(SavedStrategy("first", "existing")), usageHistory = null,
+                    currentNetworkId = null, onApply = {}, onDelete = {}, onPin = { _, _ -> },
+                    onEdit = { _, _, _, done -> done(true) }, onAddManual = { _, _, done -> receipt = done },
+                )
+            }
+        }
+        val error = SemanticsMatcher.keyIsDefined(SemanticsProperties.Error)
+        click("add_manual_button")
+        tag("saved_strategy_command").performTextReplacement("existing")
+        click("saved_strategy_confirm")
+        tag("saved_strategy_command").assert(!error)
+        update { receipt!!(SavedStrategyAddResult.FAILED) }
+        tag("saved_strategy_command").assert(!error)
+        click("saved_strategy_confirm")
+        update { receipt!!(SavedStrategyAddResult.DUPLICATE) }
+        tag("saved_strategy_command").assert(error)
+        tag("saved_strategy_command").performTextReplacement("new")
+        tag("saved_strategy_command").assert(!error)
     }
 
     private val scaffoldLabels = StrategyScaffoldLabels(

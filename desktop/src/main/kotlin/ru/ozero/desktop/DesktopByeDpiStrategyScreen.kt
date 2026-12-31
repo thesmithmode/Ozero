@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import ru.ozero.app.ui.strategy.DomainList
 import ru.ozero.app.ui.strategy.SavedStrategy
+import ru.ozero.app.ui.strategy.SavedStrategyAddResult
 import ru.ozero.app.ui.strategy.SharedSavedStrategiesSheet
 import ru.ozero.app.ui.strategy.SharedStrategyDomainListsSheet
 import ru.ozero.app.ui.strategy.SharedStrategyTestScaffold
@@ -94,9 +95,16 @@ internal fun DesktopByeDpiStrategyScreen(
             onApply = { editor.apply(saved, it) },
             onDelete = { editor.actionFailed = !saved.delete(it) },
             onPin = { id, pin -> editor.actionFailed = !saved.pin(id, pin) },
-            onEdit = { id, name, args -> editor.edited(saved.edit(id, name, args), rows.clearError) },
-            onAddManual = { name, args -> editor.edited(saved.edit(null, name, args), rows.clearError) },
-            saveError = { failure.takeIf { editor.editFailed } },
+            onEdit = { id, name, args, receipt ->
+                val success = saved.edit(id, name, args)
+                editor.edited(success, rows.clearError)
+                receipt(success)
+            },
+            onAddManual = { name, args, receipt ->
+                val success = saved.edit(null, name, args)
+                editor.edited(success, rows.clearError)
+                receipt(if (success) SavedStrategyAddResult.SAVED else SavedStrategyAddResult.FAILED)
+            },
             actionError = failure.takeIf { editor.actionFailed },
         )
     }
@@ -104,17 +112,14 @@ internal fun DesktopByeDpiStrategyScreen(
 
 private class StrategyEditorState {
     var actionFailed by mutableStateOf(false)
-    var editFailed by mutableStateOf(false)
-        private set
 
     fun apply(saved: DesktopSavedByeDpiPanel, command: String) {
         saved.entries.singleOrNull { it.args == command }?.let { actionFailed = !saved.apply(it.id) }
     }
 
     fun edited(success: Boolean, clearError: () -> Unit) {
-        editFailed = !success
+        actionFailed = !success
         if (success) {
-            actionFailed = false
             clearError()
         }
     }

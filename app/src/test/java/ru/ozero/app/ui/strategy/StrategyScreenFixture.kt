@@ -11,6 +11,7 @@ import androidx.compose.ui.test.performClick
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import org.junit.Rule
 import ru.ozero.app.ui.theme.OzeroTheme
 
@@ -28,6 +29,7 @@ abstract class StrategyScreenFixture {
     protected val options = MutableStateFlow(StrategyTestSettings(evolutionMode = false))
     protected val history = MutableStateFlow<List<UsageEntry>>(emptyList())
     protected val network = MutableStateFlow("")
+    protected val applySuccess = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     protected val model = mockk<StrategyTestViewModel>(relaxUnitFun = true)
     protected var backCount = 0
 
@@ -43,7 +45,13 @@ abstract class StrategyScreenFixture {
         every { target.settings } returns options
         every { target.usageHistory } returns history
         every { target.currentNetworkId } returns network
+        every { target.applySuccess } returns applySuccess
+        every { target.onApply(any()) } answers { applySuccess.tryEmit(Unit); Unit }
         every { target.onSettingsChange(any()) } answers { options.value = firstArg() }
+        every { target.onEdit(any(), any(), any(), any()) } answers { lastArg<(Boolean) -> Unit>()(true) }
+        every { target.onAddManual(any(), any(), any()) } answers {
+            lastArg<(SavedStrategyAddResult) -> Unit>()(SavedStrategyAddResult.SAVED)
+        }
         every { target.onErrorDismiss() } answers { error.value = null }
         every { target.onStart() } answers { running.value = true }
         every { target.onStop() } answers { running.value = false }

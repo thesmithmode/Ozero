@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import ru.ozero.app.settings.ByeDpiEditorSettingsRepository
 import ru.ozero.commonvpn.TunnelController
 import ru.ozero.commonnet.NetworkProfile
 import ru.ozero.commonnet.NetworkProfileDetector
@@ -429,10 +430,12 @@ internal class StrategyFavoritesAndHistoryTest : StrategyViewModelFixture() {
         savedStore.save(listOf(original))
         val vm = newVm()
         advanceUntilIdle()
+        val receipts = mutableListOf<Boolean>()
+        val addReceipts = mutableListOf<SavedStrategyAddResult>()
         val mutations = listOf<() -> Unit>(
             { vm.onToggleSave("-Ku") },
-            { vm.onAddManual("Other", "-Ku") },
-            { vm.onEdit(original.id, "Edited", "-Ku") },
+            { vm.onAddManual("Other", "-Ku") { addReceipts += it } },
+            { vm.onEdit(original.id, "Edited", "-Ku") { receipts += it } },
             { vm.onPinSaved(original.id, true) },
             { vm.onDeleteSaved(original.id) },
         )
@@ -446,6 +449,12 @@ internal class StrategyFavoritesAndHistoryTest : StrategyViewModelFixture() {
             assertEquals(snapshot, vm.savedStrategies.value)
             savedStore.failWrites = false
         }
+        assertEquals(listOf(SavedStrategyAddResult.FAILED), addReceipts)
+        assertEquals(listOf(false), receipts)
+        vm.onEdit(original.id, "Retried title", "local retry text") { receipts += it }
+        advanceUntilIdle()
+        assertEquals(listOf(false, true), receipts)
+        assertEquals("Retried title", vm.savedStrategies.value.single().name)
         assertEquals(mutations.size, savedStore.failedWrites)
     }
 
@@ -943,7 +952,7 @@ internal abstract class StrategyViewModelFixture {
         override fun readCommitted(): List<DomainList> = data
     }
 
-    protected class FakeSettingsRepository : SettingsRepository {
+    protected class FakeSettingsRepository : SettingsRepository, ByeDpiEditorSettingsRepository {
         private val state = MutableStateFlow(SettingsModel.DEFAULT)
         override val settings: Flow<SettingsModel> = state.asStateFlow()
         val byedpiUpdates: MutableList<String?> = mutableListOf()
@@ -966,6 +975,14 @@ internal abstract class StrategyViewModelFixture {
         override suspend fun setAppMode(mode: AppMode) = Unit
         override suspend fun setKillswitchEnabled(enabled: Boolean) = Unit
         override suspend fun setAlwaysOnBannerDismissed(dismissed: Boolean) = Unit
+
+        override suspend fun updateByeDpiEditorSettings(update: ByeDpiEditorSettingsRepository.Update) {
+            byedpiUpdates += update.args
+            state.value = state.value.copy(
+                byedpiWinningArgs = update.args,
+                byedpiUseUiMode = update.useUiMode ?: state.value.byedpiUseUiMode,
+            )
+        }
 
         override suspend fun setByedpiWinningArgs(args: String?) {
             byedpiUpdates += args

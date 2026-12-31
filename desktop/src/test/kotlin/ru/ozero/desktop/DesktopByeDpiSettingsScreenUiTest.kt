@@ -28,6 +28,41 @@ import ru.ozero.enginescore.settings.ByeDpiUiSettings
 @OptIn(ExperimentalTestApi::class)
 class DesktopByeDpiSettingsScreenUiTest {
     @Test
+    fun `successful normalized save clears drafts while failed save retains them`() = runComposeUiTest {
+        var current by mutableStateOf(DesktopByeDpiSettings(args = "-s1", dnsServers = listOf("9.9.9.9")))
+        var saveError by mutableStateOf<String?>(null)
+        var fail = true
+        setContent {
+            OzeroDesktopTheme {
+                ByeDpiDesktopSettingsScreen(
+                    availability = ByeDpiScreenAvailability(true, ""),
+                    state = DesktopVpnController.State.STOPPED,
+                    failure = null, operationPending = false, settings = current,
+                    settingsError = saveError, settingsEditable = true,
+                    onSaveSettings = {
+                        if (fail) saveError = "save failed" else { current = it; saveError = null }
+                    },
+                    onConnect = {}, onDisconnect = {}, onOpenStrategy = {},
+                )
+            }
+        }
+        val args = onNodeWithTag("byedpi_args_field")
+        val dns = onNodeWithTag("byedpi_dns_field")
+        val save = onNodeWithTag("byedpi_save_btn")
+        args.performScrollTo().performTextReplacement("  -s1  ")
+        dns.performScrollTo().performTextReplacement("  9.9.9.9  ")
+        save.performScrollTo().performClick()
+        args.assertTextContains("  -s1  ")
+        dns.assertTextContains("  9.9.9.9  ")
+        onNodeWithText("save failed").assertExists()
+        runOnIdle { fail = false }
+        save.performScrollTo().performClick()
+        args.assertTextContains("-s1")
+        dns.assertTextContains("9.9.9.9")
+        save.assertIsNotEnabled()
+    }
+
+    @Test
     fun `reset persists factory options without DNS edits and Auto removes override`() = runComposeUiTest {
         val original = DesktopByeDpiSettings(
             args = "-Kt,h -o2", hosts = listOf("example.org"),

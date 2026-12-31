@@ -15,6 +15,17 @@ class DesktopSavedByeDpiPersistenceBoundaryTest {
     lateinit var directory: Path
 
     @Test
+    fun `failure to secure replacement leaves the previous settings intact`() {
+        val path = directory.resolve("byedpi.json")
+        val initial = DesktopByeDpiSettings(args = "-s1", useUiMode = false)
+        DesktopByeDpiSettingsStore(path).save(initial)
+        val failing = DesktopByeDpiSettingsStore(path, secureReplacement = { throw IOException("denied") })
+
+        assertThrows(IOException::class.java) { failing.save(initial.copy(args = "-s2")) }
+        assertEquals(initial, DesktopByeDpiSettingsStore(path).load())
+    }
+
+    @Test
     fun `malformed saved strategy metadata never replaces a valid user library with defaults`() {
         val entries = DesktopSavedByeDpiStrategies.edit(
             DesktopSavedByeDpiStrategies.edit(emptyList(), null, "One", "-s2", 100),

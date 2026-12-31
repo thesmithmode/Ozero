@@ -1,6 +1,5 @@
 package ru.ozero.app.ui.strategy
 
-import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.material3.AlertDialog
@@ -10,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -32,6 +32,12 @@ fun StrategyTestScreen(
     val state = strategyScreenContent(viewModel)
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val context = LocalContext.current
+
+    LaunchedEffect(viewModel, context) {
+        viewModel.applySuccess.collect {
+            Toast.makeText(context, R.string.strategy_test_applied_toast, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showDomainLists by rememberSaveable { mutableStateOf(false) }
@@ -72,7 +78,7 @@ fun StrategyTestScreen(
             strategies = state.savedStrategies,
             usageHistory = state.usageHistory,
             currentNetworkId = state.currentNetworkId,
-            onApply = { cmd -> applyStrategy(context, viewModel::onApply, cmd) },
+            onApply = viewModel::onApply,
             onDelete = viewModel::onDeleteSaved,
             onPin = { id, pin -> viewModel.onPinSaved(id, pin) },
             onEdit = viewModel::onEdit,
@@ -132,11 +138,6 @@ private fun StrategyScreenFeedback(viewModel: StrategyTestViewModel, isRunning: 
         if (isRunning) viewModel.onStop() else onBack()
     }
     StrategyErrorDialog(viewModel, errorMessage, domainListFailure)
-}
-
-private fun applyStrategy(context: Context, onApply: (String) -> Unit, command: String) {
-    onApply(command)
-    Toast.makeText(context, R.string.strategy_test_applied_toast, Toast.LENGTH_SHORT).show()
 }
 
 @Composable
@@ -211,17 +212,13 @@ internal fun StrategyTestScaffold(
     onApply: (String) -> Unit,
     onToggleSave: (String) -> Unit,
 ) {
-    val context = LocalContext.current
     SharedStrategyTestScaffold(
         isRunning = isRunning, strategies = strategies, savedStrategies = savedStrategies,
         evolutionState = evolutionState, runSummary = runSummary, settings = settings,
         labels = strategyScaffoldLabels(),
         onBack = onBack, onShowSheet = onShowSheet, onModeChange = onModeChange,
         onRunToggle = onRunToggle,
-        onApply = { command ->
-            onApply(command)
-            Toast.makeText(context, R.string.strategy_test_applied_toast, Toast.LENGTH_SHORT).show()
-        },
+        onApply = onApply,
         onToggleSave = onToggleSave,
     )
 }

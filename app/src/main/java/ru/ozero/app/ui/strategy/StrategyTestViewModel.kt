@@ -16,17 +16,20 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import ru.ozero.app.settings.ByeDpiEditorSettingsRepository
 import ru.ozero.app.di.StrategyTestEngine
 import ru.ozero.commonnet.NetworkProfileDetector
 import ru.ozero.commonvpn.TunnelController
@@ -56,7 +59,7 @@ sealed interface StrategyTestError {
 @HiltViewModel
 class StrategyTestViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val repository: ru.ozero.enginescore.settings.SettingsRepository,
+    private val repository: ByeDpiEditorSettingsRepository,
     private val assetSource: StrategyAssetSource,
     private val resultsStore: StrategyResultsStore,
     private val settingsStore: StrategyTestSettingsStore,
@@ -95,9 +98,12 @@ class StrategyTestViewModel @Inject constructor(
 
     private val _savedStrategies = MutableStateFlow<List<SavedStrategy>>(emptyList())
     val savedStrategies: StateFlow<List<SavedStrategy>> = _savedStrategies.asStateFlow()
+    private val savedEditor = SavedStrategyEditorWrites(savedStrategyStore, _savedStrategies)
 
     private val _usageHistory = MutableStateFlow<List<UsageEntry>>(emptyList())
     val usageHistory: StateFlow<List<UsageEntry>> = _usageHistory.asStateFlow()
+    private val appliedEvents = Channel<Unit>(Channel.BUFFERED)
+    val applySuccess = appliedEvents.receiveAsFlow()
 
     private val _evolutionState = MutableStateFlow<EvolutionUiState?>(null)
     val evolutionState: StateFlow<EvolutionUiState?> = _evolutionState.asStateFlow()
@@ -129,9 +135,7 @@ class StrategyTestViewModel @Inject constructor(
             _settings.value = withContext(ioDispatcher) {
                 runCatching { settingsStore.load() }.getOrDefault(StrategyTestSettings())
             }
-            _savedStrategies.value = withContext(ioDispatcher) {
-                runCatching { savedStrategyStore.load() }.getOrDefault(emptyList())
-            }
+            savedEditor.load(ioDispatcher)
             _usageHistory.value = withContext(ioDispatcher) {
                 runCatching { usageHistoryStore.load() }.getOrDefault(emptyList())
             }
@@ -263,59 +267,56 @@ class StrategyTestViewModel @Inject constructor(
     }
 
     fun onToggleSave(command: String) {
-        val existing = _savedStrategies.value.find { it.command == command }
-        if (existing != null) {
-            onDeleteSaved(existing.id)
-        } else {
-            viewModelScope.launch(ioDispatcher) {
-                val updated = runCatching { savedStrategyStore.add(command) }.getOrElse { savedStrategyStore.load() }
-                _savedStrategies.value = updated
-            }
+        viewModelScope.launch {
+            savedEditor.toggle(command, ioDispatcher)
         }
     }
 
     fun onDeleteSaved(id: String) {
-        viewModelScope.launch(ioDispatcher) {
-            val updated = runCatching { savedStrategyStore.delete(id) }.getOrElse { savedStrategyStore.load() }
-            _savedStrategies.value = updated
+        viewModelScope.launch {
+            savedEditor.delete(id, ioDispatcher)
         }
     }
 
     fun onPinSaved(id: String, pin: Boolean) {
-        viewModelScope.launch(ioDispatcher) {
-            val updated = runCatching {
-                if (pin) savedStrategyStore.pin(id) else savedStrategyStore.unpin(id)
-            }.getOrElse { savedStrategyStore.load() }
-            _savedStrategies.value = updated
+        viewModelScope.launch {
+            savedEditor.setPinned(id, pin, ioDispatcher)
         }
     }
 
-    fun onEdit(id: String, name: String, command: String) {
-        viewModelScope.launch(ioDispatcher) {
-            val updated = runCatching { savedStrategyStore.editStrategy(id, name, command) }
-                .getOrElse { savedStrategyStore.load() }
-            _savedStrategies.value = updated
+    fun onEdit(id: String, name: String, command: String, onFinished: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            onFinished(savedEditor.write(id, name, command, ioDispatcher))
         }
     }
 
-    fun onAddManual(name: String, command: String) {
+    fun onAddManual(name: String, command: String, onFinished: (SavedStrategyAddResult) -> Unit = {}) {
         if (command.isBlank()) return
-        viewModelScope.launch(ioDispatcher) {
-            val updated = runCatching { savedStrategyStore.addWithName(name, command) }
-                .getOrElse { savedStrategyStore.load() }
-            _savedStrategies.value = updated
+        viewModelScope.launch {
+            var duplicate = false
+            val saved = savedEditor.write(null, name, command, ioDispatcher) { duplicate = it }
+            onFinished(when {
+                saved -> SavedStrategyAddResult.SAVED
+                duplicate -> SavedStrategyAddResult.DUPLICATE
+                else -> SavedStrategyAddResult.FAILED
+            })
         }
     }
 
     fun onApply(command: String) {
         viewModelScope.launch {
             val applied = runCatching {
-                repository.setByedpiWinningArgs(command)
-                repository.setByedpiUseUiMode(false)
+                repository.updateByeDpiEditorSettings(
+                    ByeDpiEditorSettingsRepository.Update(args = command, useUiMode = false),
+                )
             }
-                .onFailure { PersistentLoggers.warn(TAG, "onApply failed: ${it.message}") }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    PersistentLoggers.warn(TAG, "onApply failed: ${it.message}")
+                }
                 .isSuccess
             if (!applied) return@launch
+            appliedEvents.trySend(Unit)
             withContext(ioDispatcher) {
                 val savedName = _savedStrategies.value.find { it.command == command }?.name
                 val newHistory = runCatching { usageHistoryStore.record(command, savedName) }
@@ -409,15 +410,9 @@ class StrategyTestViewModel @Inject constructor(
         evaluatedCommands: Set<String>,
         networkId: String,
     ) {
-        withContext(ioDispatcher) {
-            runCatching { savedStrategyStore.markVerified(evaluatedCommands, System.currentTimeMillis()) }
-                .onSuccess { _savedStrategies.value = it }
-        }
+        savedEditor.markVerified(evaluatedCommands, System.currentTimeMillis(), ioDispatcher)
         if (finalCmd.isNotBlank() && bestFitness > 0.0) {
-            withContext(ioDispatcher) {
-                runCatching { savedStrategyStore.markBestOnNetwork(setOf(finalCmd), networkId) }
-                    .onSuccess { _savedStrategies.value = it }
-            }
+            savedEditor.markBestOnNetwork(setOf(finalCmd), networkId, ioDispatcher)
         }
     }
 

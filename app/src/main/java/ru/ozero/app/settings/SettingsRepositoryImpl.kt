@@ -18,11 +18,15 @@ import ru.ozero.enginescore.settings.SettingsRepository
 import ru.ozero.enginescore.settings.SplitTunnelMode
 import ru.ozero.enginescore.settings.TrafficMode
 import javax.inject.Inject
+import javax.inject.Singleton
 
+@Singleton
 class SettingsRepositoryImpl @Inject constructor(
     private val dataStore: DataStore<Preferences>,
     private val autoStartGateway: AutoStartGateway,
-) : SettingsRepository, EngineSettingsRepository by DataStoreEngineSettingsRepository(dataStore) {
+) : SettingsRepository,
+    ByeDpiEditorSettingsRepository,
+    EngineSettingsRepository by DataStoreEngineSettingsRepository(dataStore) {
 
     override val settings: Flow<SettingsModel> =
         dataStore.data.map { prefs -> prefs.toSettingsModel() }
@@ -76,13 +80,7 @@ class SettingsRepositoryImpl @Inject constructor(
     }
 
     override suspend fun setByedpiWinningArgs(args: String?) {
-        dataStore.edit { prefs ->
-            if (args.isNullOrBlank()) {
-                prefs.remove(SettingsKeys.BYDPI_WINNING_ARGS)
-            } else {
-                prefs[SettingsKeys.BYDPI_WINNING_ARGS] = args
-            }
-        }
+        dataStore.edit { it.putByeDpiWinningArgs(args) }
     }
 
     override suspend fun setByedpiDefaultAccepted(accepted: Boolean) {
@@ -98,15 +96,16 @@ class SettingsRepositoryImpl @Inject constructor(
     }
 
     override suspend fun setCustomDnsServers(servers: List<String>) {
+        dataStore.edit { it.putCustomDnsServers(servers) }
+    }
+
+    override suspend fun updateByeDpiEditorSettings(update: ByeDpiEditorSettingsRepository.Update) {
         dataStore.edit { prefs ->
-            val cleaned = servers
-                .map { it.trim() }
-                .filter { it.isNotEmpty() && isValidDnsAddress(it) }
-            if (cleaned.isEmpty()) {
-                prefs.remove(SettingsKeys.CUSTOM_DNS_SERVERS)
-            } else {
-                prefs[SettingsKeys.CUSTOM_DNS_SERVERS] = cleaned.joinToString(",")
-            }
+            prefs.putByeDpiWinningArgs(update.args)
+            update.defaultAccepted?.let { prefs[SettingsKeys.BYDPI_DEFAULT_ACCEPTED] = it }
+            update.dnsServers?.let { prefs.putCustomDnsServers(it) }
+            update.useUiMode?.let { prefs[SettingsKeys.BYDPI_USE_UI_MODE] = it }
+            update.uiSettings?.let { prefs[SettingsKeys.BYDPI_UI_SETTINGS_JSON] = it.toJson() }
         }
     }
 
@@ -151,5 +150,22 @@ class SettingsRepositoryImpl @Inject constructor(
 
     private companion object {
         const val MAX_ROUTING_CONFIG_BYTES = 524288
+    }
+}
+
+private fun MutablePreferences.putByeDpiWinningArgs(args: String?) {
+    if (args.isNullOrBlank()) {
+        remove(SettingsKeys.BYDPI_WINNING_ARGS)
+    } else {
+        this[SettingsKeys.BYDPI_WINNING_ARGS] = args
+    }
+}
+
+private fun MutablePreferences.putCustomDnsServers(servers: List<String>) {
+    val cleaned = servers.map { it.trim() }.filter { it.isNotEmpty() && isValidDnsAddress(it) }
+    if (cleaned.isEmpty()) {
+        remove(SettingsKeys.CUSTOM_DNS_SERVERS)
+    } else {
+        this[SettingsKeys.CUSTOM_DNS_SERVERS] = cleaned.joinToString(",")
     }
 }

@@ -55,6 +55,8 @@ data class StrategySavedLabels(
 
 data class StrategyEditorLimits(val name: Int, val command: Int)
 
+enum class SavedStrategyAddResult { SAVED, DUPLICATE, FAILED }
+
 private data class EditDialogState(val id: String?, val name: String, val command: String)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -68,12 +70,11 @@ fun SharedSavedStrategiesSheet(
     onApply: (String) -> Unit,
     onDelete: (String) -> Unit,
     onPin: (String, Boolean) -> Unit,
-    onEdit: (String, String, String) -> Unit,
-    onAddManual: (String, String) -> Unit,
+    onEdit: (String, String, String, (Boolean) -> Unit) -> Unit,
+    onAddManual: (String, String, (SavedStrategyAddResult) -> Unit) -> Unit,
     editable: Boolean = true,
     activeCommand: String? = null,
     editorLimits: StrategyEditorLimits? = null,
-    saveError: (() -> String?)? = null,
     actionError: String? = null,
 ) {
     ModalBottomSheet(
@@ -96,10 +97,22 @@ fun SharedSavedStrategiesSheet(
                 state = state,
                 editable = editable,
                 limits = editorLimits,
+                actionError = actionError,
                 onDismiss = { editState = null },
-                onConfirm = { name, command ->
-                    if (state.id == null) onAddManual(name, command) else onEdit(state.id, name, command)
-                    saveError?.invoke().also { if (it == null) editState = null }
+                onConfirm = { name, command, receipt ->
+                    val complete: (Boolean, Boolean) -> Unit = { saved, duplicate ->
+                        if (editState === state) {
+                            if (saved) editState = null
+                            receipt(saved, duplicate)
+                        }
+                    }
+                    if (state.id == null) {
+                        onAddManual(name, command) {
+                            complete(it == SavedStrategyAddResult.SAVED, it == SavedStrategyAddResult.DUPLICATE)
+                        }
+                    } else {
+                        onEdit(state.id, name, command) { complete(it, false) }
+                    }
                 },
             )
         }
@@ -115,7 +128,7 @@ fun SharedSavedStrategiesSheet(
                 labels, savedExpanded, editable, { savedExpanded = !savedExpanded },
                 { editState = EditDialogState(id = null, name = "", command = "") },
             )
-            actionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (editState == null) actionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             SavedStrategiesList(
                 labels, strategies, currentNetworkId, editable, activeCommand, savedExpanded,
                 onApply, onDelete, onPin,
@@ -136,20 +149,21 @@ private fun SavedStrategyEditDialog(
     state: EditDialogState,
     editable: Boolean,
     limits: StrategyEditorLimits?,
+    actionError: String?,
     onDismiss: () -> Unit,
-    onConfirm: (name: String, command: String) -> String?,
+    onConfirm: (name: String, command: String, receipt: (Boolean, Boolean) -> Unit) -> Unit,
 ) {
     var name by remember { mutableStateOf(state.name) }
     var command by remember { mutableStateOf(state.command) }
-    var saveError by remember { mutableStateOf<String?>(null) }
+    var pending by remember { mutableStateOf(false) }
     var commandError by remember { mutableStateOf(false) }
-    val commandErrorText: (@Composable () -> Unit)? = if (commandError) {
+    val commandErrorText: (@Composable () -> Unit)? = if (commandError && command.isBlank()) {
         { Text(labels.commandEmpty) }
     } else {
         null
     }
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!pending) onDismiss() },
         title = {
             Text(
                 if (state.id == null) labels.addTitle else labels.editTitle,
@@ -157,9 +171,11 @@ private fun SavedStrategyEditDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                actionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { if (limits == null || it.length <= limits.name) name = it },
+                    onValueChange = { if (!pending && (limits == null || it.length <= limits.name)) name = it },
+                    enabled = !pending,
                     label = { Text(labels.renameHint) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("saved_strategy_name"),
@@ -167,33 +183,39 @@ private fun SavedStrategyEditDialog(
                 OutlinedTextField(
                     value = command,
                     onValueChange = {
-                        if (limits == null || it.length <= limits.command) command = it
-                        commandError = false
+                        if (!pending) {
+                            if (limits == null || it.length <= limits.command) command = it
+                            commandError = false
+                        }
                     },
+                    enabled = !pending,
                     label = { Text(labels.commandHint) },
                     isError = commandError,
                     supportingText = commandErrorText,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("saved_strategy_command"),
                 )
-                saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
         confirmButton = {
             TextButton(
-                enabled = editable && (limits == null || command.isNotBlank()),
+                enabled = editable && !pending && (limits == null || command.isNotBlank()),
                 modifier = Modifier.testTag("saved_strategy_confirm"),
                 onClick = {
                     if (command.isBlank()) {
                         commandError = true
                     } else {
-                        saveError = onConfirm(name, command)
+                        pending = true
+                        onConfirm(name, command) { _, duplicate ->
+                            pending = false
+                            commandError = duplicate
+                        }
                     }
                 },
             ) { Text(labels.save) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(labels.cancel) }
+            TextButton(onClick = onDismiss, enabled = !pending) { Text(labels.cancel) }
         },
     )
 }

@@ -26,6 +26,17 @@ def require_sheet(source, function, condition, renderer, *, nested=False):
     require_call_mutations(branch, 'ContractBranch', renderer, nested=nested)
 
 
+def require_saved_editor_callbacks(source):
+    screen = remove_dead_blocks(body(source, 'StrategyTestScreen'))
+    patterns = (
+        r'onDelete\s*=\s*viewModel\s*::\s*onDeleteSaved\b',
+        r'onEdit\s*=\s*viewModel\s*::\s*onEdit\b',
+        r'onAddManual\s*=\s*viewModel\s*::\s*onAddManual\b',
+    )
+    if not all(re.search(pattern, screen) for pattern in patterns):
+        raise AssertionError('Android saved editor must forward the actual mutation and its receipt')
+
+
 def require_desktop_strategy_branch(source):
     code = remove_dead_blocks(body(source, 'AppSettingsByeDpi'))
     matches = list(re.finditer(r'\bif\s*\(\s*strategyOpen\s*\)\s*\{', code))
@@ -126,7 +137,7 @@ class StrategySettingsOwnershipTest(unittest.TestCase):
         wrapper = body(source, 'StrategyTestScaffold')
         for callback in ('onBack', 'onShowSheet', 'onModeChange', 'onRunToggle', 'onToggleSave'):
             self.assertRegex(wrapper, rf'{callback}\s*=\s*{callback}\b')
-        self.assertRegex(wrapper, r'onApply\s*\(\s*command\s*\)')
+        self.assertRegex(wrapper, r'onApply\s*=\s*onApply\b')
 
     def test_android_route_uses_shared_domain_lists(self):
         source = (ROOT / ANDROID / 'strategy/StrategyTestScreen.kt').read_text()
@@ -142,9 +153,14 @@ class StrategySettingsOwnershipTest(unittest.TestCase):
     def test_android_route_uses_shared_saved_strategies(self):
         source = (ROOT / ANDROID / 'strategy/StrategyTestScreen.kt').read_text()
         require_sheet(source, 'StrategyTestScreen', 'showSaved', 'SharedSavedStrategiesSheet')
-        screen = body(source, 'StrategyTestScreen')
-        for callback, method in (('onDelete', 'onDeleteSaved'), ('onEdit', 'onEdit'), ('onAddManual', 'onAddManual')):
-            self.assertRegex(screen, rf'{callback}\s*=\s*viewModel\s*::\s*{method}\b')
+        require_saved_editor_callbacks(source)
+        mutations = (
+            ('onEdit = viewModel::onEdit', 'onEdit = { _, _, _, _ -> Unit }'),
+            ('onAddManual = viewModel::onAddManual', 'onAddManual = { _, _, _ -> Unit }'),
+        )
+        for original, replacement in mutations:
+            with self.subTest(replacement=replacement), self.assertRaises(AssertionError):
+                require_saved_editor_callbacks(source.replace(original, replacement, 1))
         shared = (ROOT / SHARED / 'strategy/SharedSavedStrategiesSheet.kt').read_text()
         self.assertRegex(shared, r'fun\s+SavedStrategyEditDialog\s*\(')
         self.assertNotRegex(source, r'fun\s+(?:SavedStrategiesSheet|SavedStrategyEditDialog)\s*\(')

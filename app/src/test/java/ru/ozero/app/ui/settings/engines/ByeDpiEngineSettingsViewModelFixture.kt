@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
+import ru.ozero.app.settings.ByeDpiEditorSettingsRepository
 import ru.ozero.enginescore.settings.ByeDpiUiSettings
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.SettingsRepository
@@ -35,7 +36,7 @@ abstract class ByeDpiEngineSettingsViewModelFixture {
         Dispatchers.resetMain()
     }
 
-    protected class FakeSettingsRepository : SettingsRepository {
+    protected class FakeSettingsRepository : SettingsRepository, ByeDpiEditorSettingsRepository {
         private val state = MutableStateFlow(SettingsModel.DEFAULT)
         override val settings: Flow<SettingsModel> = state.asStateFlow()
 
@@ -66,6 +67,22 @@ abstract class ByeDpiEngineSettingsViewModelFixture {
         override suspend fun setAppMode(mode: AppMode) = Unit
         override suspend fun setKillswitchEnabled(enabled: Boolean) = Unit
         override suspend fun setAlwaysOnBannerDismissed(dismissed: Boolean) = Unit
+
+        override suspend fun updateByeDpiEditorSettings(update: ByeDpiEditorSettingsRepository.Update) {
+            byedpiUpdates += update.args
+            update.defaultAccepted?.let { defaultAcceptedUpdates += it }
+            update.dnsServers?.let { dnsUpdates += it }
+            update.useUiMode?.let { useUiModeUpdates += it }
+            update.uiSettings?.let { uiSettingsUpdates += it }
+            val previous = state.value
+            state.value = previous.copy(
+                byedpiWinningArgs = update.args,
+                byedpiDefaultAccepted = update.defaultAccepted ?: previous.byedpiDefaultAccepted,
+                customDnsServers = update.dnsServers ?: previous.customDnsServers,
+                byedpiUseUiMode = update.useUiMode ?: previous.byedpiUseUiMode,
+                byedpiUiSettings = update.uiSettings ?: previous.byedpiUiSettings,
+            )
+        }
 
         override suspend fun setByedpiWinningArgs(args: String?) {
             byedpiUpdates += args

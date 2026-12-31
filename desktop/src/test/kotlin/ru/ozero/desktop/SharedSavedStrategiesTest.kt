@@ -8,6 +8,7 @@ import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.app.ui.strategy.SavedStrategy
+import ru.ozero.app.ui.strategy.SavedStrategyAddResult
 import ru.ozero.app.ui.strategy.SharedSavedStrategiesSheet
 import ru.ozero.app.ui.strategy.StrategySavedLabels
 import ru.ozero.app.ui.strategy.UsageEntry
@@ -25,7 +26,9 @@ class SharedSavedStrategiesTest {
                     strategies = listOf(SavedStrategy("one", "saved command")),
                     usageHistory = listOf(UsageEntry("history command")), currentNetworkId = "",
                     labels = labels, onApply = { applied = it }, onPin = { id, _ -> pin = id },
-                    onDelete = {}, onEdit = { _, _, _ -> }, onAddManual = { _, _ -> },
+                    onDelete = {},
+                    onEdit = { _, _, _, receipt -> receipt(true) },
+                    onAddManual = { _, _, receipt -> receipt(SavedStrategyAddResult.SAVED) },
                 )
             }
         }

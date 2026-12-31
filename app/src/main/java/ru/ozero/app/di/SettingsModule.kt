@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import ru.ozero.app.BootReceiver
 import ru.ozero.app.settings.BootReceiverAutoStartGateway
+import ru.ozero.app.settings.ByeDpiEditorSettingsRepository
 import ru.ozero.app.settings.LegacyAutoStartPreferencesMigration
 import ru.ozero.app.settings.LegacyEnginePreferencesMigration
 import ru.ozero.app.settings.SettingsRepositoryImpl
@@ -54,6 +55,9 @@ abstract class SettingsModule {
     @Binds
     @Singleton
     abstract fun bindSettingsRepository(impl: SettingsRepositoryImpl): SettingsRepository
+
+    @Binds
+    abstract fun bindByeDpiEditorSettingsRepository(impl: SettingsRepositoryImpl): ByeDpiEditorSettingsRepository
 
     @Binds
     @Singleton

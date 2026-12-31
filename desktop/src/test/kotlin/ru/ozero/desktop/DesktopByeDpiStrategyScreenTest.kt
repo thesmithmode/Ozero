@@ -372,6 +372,7 @@ internal class DesktopByeDpiStrategyScreenTest {
         runOnIdle { allowSave = true }
         onNodeWithTag("saved_strategy_confirm").performClick()
         onNodeWithText("Retry candidate").assertIsDisplayed()
+        onNodeWithText(DesktopStrings.get("desktop_bye_strategy_library_failed", "en")).assertDoesNotExist()
         runOnIdle {
             assertEquals(listOf("Retry candidate" to "-s2", "Retry candidate" to "-s2"), attempts)
             assertEquals("-s2", entries.value.single().args)

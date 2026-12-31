@@ -3,16 +3,17 @@ package ru.ozero.app.ui.settings.engines
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import ru.ozero.app.settings.ByeDpiEditorSettingsRepository
 import ru.ozero.enginescore.ByeDpiArgs
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.settings.ByeDpiUiSettings
-import ru.ozero.enginescore.settings.SettingsRepository
 import javax.inject.Inject
 
 sealed interface ByeDpiSettingsUiState {
@@ -41,7 +42,7 @@ sealed interface ByeDpiSettingsUiState {
 
 @HiltViewModel
 class ByeDpiEngineSettingsViewModel @Inject constructor(
-    private val repository: SettingsRepository,
+    private val repository: ByeDpiEditorSettingsRepository,
 ) : ViewModel() {
 
     private val defaultArgs = EngineConfig.ByeDpi().args
@@ -119,26 +120,40 @@ class ByeDpiEngineSettingsViewModel @Inject constructor(
 
     fun onSave() {
         val state = _uiState.value as? ByeDpiSettingsUiState.Content ?: return
-        viewModelScope.launch {
-            val toSave = state.args.trim().takeIf { it.isNotBlank() && it != defaultArgs }
-                ?.takeIf(ByeDpiArgs::validate)
-            repository.setByedpiWinningArgs(toSave)
-            if (toSave == null) repository.setByedpiDefaultAccepted(true)
-            val dns = state.dnsText.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-            repository.setCustomDnsServers(dns)
-            repository.setByedpiUseUiMode(state.useUiMode)
-            repository.setByedpiUiSettings(state.uiSettings)
-        }
+        val toSave = state.args.trim().takeIf { it.isNotBlank() && it != defaultArgs }
+            ?.takeIf(ByeDpiArgs::validate)
+        val dns = state.dnsText.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        updateSettings(
+            ByeDpiEditorSettingsRepository.Update(
+                args = toSave,
+                defaultAccepted = true.takeIf { toSave == null },
+                dnsServers = dns,
+                useUiMode = state.useUiMode,
+                uiSettings = state.uiSettings,
+            ),
+        )
     }
 
     fun onResetToDefault() {
-        viewModelScope.launch {
-            repository.setByedpiWinningArgs(null)
-            repository.setByedpiDefaultAccepted(true)
-            repository.setByedpiUiSettings(ByeDpiUiSettings.DEFAULT)
+        updateSettings(
+            ByeDpiEditorSettingsRepository.Update(
+                args = null,
+                defaultAccepted = true,
+                uiSettings = ByeDpiUiSettings.DEFAULT,
+            ),
+        ) {
             val state = _uiState.value as? ByeDpiSettingsUiState.Content
-            if (state != null) {
-                _uiState.value = state.copy(args = defaultArgs, uiSettings = ByeDpiUiSettings.DEFAULT)
+            if (state != null) _uiState.value = state.copy(args = defaultArgs, uiSettings = ByeDpiUiSettings.DEFAULT)
+        }
+    }
+
+    private fun updateSettings(update: ByeDpiEditorSettingsRepository.Update, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            try {
+                repository.updateByeDpiEditorSettings(update)
+                onSuccess()
+            } catch (_: IOException) {
+                // Keep the draft available for another attempt.
             }
         }
     }

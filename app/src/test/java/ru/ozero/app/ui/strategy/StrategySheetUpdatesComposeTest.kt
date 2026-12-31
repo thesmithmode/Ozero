@@ -75,13 +75,13 @@ class StrategySheetUpdatesComposeTest : StrategyScreenFixture() {
         click("history_apply_0")
         click("saved_delete_same")
         verifyOrder {
-            replacement.onEdit("same", "Updated", "one command")
+            replacement.onEdit("same", "Updated", "one command", any())
             replacement.onPinSaved("same", true)
             replacement.onApply("history command")
             replacement.onDeleteSaved("same")
         }
         verify(exactly = 0) {
-            model.onEdit(any(), any(), any())
+            model.onEdit(any(), any(), any(), any())
             model.onPinSaved(any(), any())
             model.onApply(any())
             model.onDeleteSaved(any())
@@ -284,7 +284,7 @@ class StrategySheetUpdatesComposeTest : StrategyScreenFixture() {
         inputs[0].assertTextContains("New title")
         inputs[1].assertTextContains("New command")
         text(R.string.saved_strategy_save).performClick()
-        verify(exactly = 1) { model.onEdit("one", "New title", "New command") }
+        verify(exactly = 1) { model.onEdit("one", "New title", "New command", any()) }
         text(R.string.strategy_badge_best_on_network).assertIsDisplayed()
         click("saved_pin_one")
         tag("history_apply_0").performScrollTo().performClick()
@@ -324,6 +324,6 @@ class StrategySheetUpdatesComposeTest : StrategyScreenFixture() {
         text(R.string.saved_strategy_cancel).performClick()
         click("saved_apply_one")
         verify(exactly = 1) { model.onApply("after") }
-        verify(exactly = 0) { model.onEdit(any(), any(), any()) }
+        verify(exactly = 0) { model.onEdit(any(), any(), any(), any()) }
     }
 }

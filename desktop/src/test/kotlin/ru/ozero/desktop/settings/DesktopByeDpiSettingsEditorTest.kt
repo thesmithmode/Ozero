@@ -2,6 +2,9 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -24,6 +27,23 @@ import ru.ozero.desktop.OzeroDesktopTheme
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopByeDpiSettingsEditorTest {
+    @Test
+    fun `failed save retains the exact command draft for retry`() = runComposeUiTest {
+        val original = DesktopByeDpiSettings(args = "-s1", useUiMode = false)
+        var error by mutableStateOf<String?>(null)
+        setContent {
+            OzeroDesktopTheme {
+                Column(Modifier.size(900.dp, 600.dp)) {
+                    DesktopByeDpiSettingsEditor(original, error, true, onSave = { error = "Save failed" })
+                }
+            }
+        }
+        onNode(hasSetTextAction() and hasText("-s1")).performTextReplacement("  -s2  ")
+        onNode(hasText("Сохранить")).performScrollTo().performClick()
+        onNode(hasText("Save failed")).assertExists()
+        onNode(hasSetTextAction() and hasText("  -s2  ")).assertExists()
+    }
+
     @Test
     fun `simple and command line modes keep saved args intact`() = runComposeUiTest {
         val original = DesktopByeDpiSettings(

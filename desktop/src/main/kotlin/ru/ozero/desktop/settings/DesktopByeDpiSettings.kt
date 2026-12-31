@@ -1,6 +1,7 @@
 package ru.ozero.desktop.settings
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -113,6 +114,7 @@ data class DesktopByeDpiSettings(
 
 internal class DesktopByeDpiSettingsStore(
     file: Path = DesktopPaths.current.byeDpi(),
+    private val secureReplacement: (Path) -> Unit = DesktopPrivateFiles::restrictFile,
 ) {
     private val settingsFile = file.toAbsolutePath().normalize()
     private val directory = settingsFile.parent ?: throw IllegalArgumentException("Settings file needs a parent")
@@ -173,6 +175,7 @@ internal class DesktopByeDpiSettingsStore(
                     while (buffer.hasRemaining()) channel.write(buffer)
                     channel.force(true)
                 }
+                secureReplacement(temporary)
                 try {
                     Files.move(
                         temporary,
@@ -183,7 +186,6 @@ internal class DesktopByeDpiSettingsStore(
                 } catch (failure: AtomicMoveNotSupportedException) {
                     throw IOException("Filesystem does not support atomic ByeDPI settings replacement", failure)
                 }
-                DesktopPrivateFiles.restrictFile(settingsFile)
             } finally {
                 Files.deleteIfExists(temporary)
             }
@@ -234,6 +236,18 @@ fun DesktopByeDpiSettingsEditor(
     val uiChanged = uiSettings != settings.uiSettings
     val dirty = argsChanged || modeChanged || uiChanged || dnsText != savedDns
     var validationError by remember(settings) { mutableStateOf<String?>(null) }
+    var pendingSave by remember { mutableStateOf<DesktopByeDpiSettings?>(null) }
+    SideEffect {
+        pendingSave?.let { candidate ->
+            if (error == null && settings == candidate) {
+                args = candidate.args
+                dnsText = candidate.dnsServers.joinToString(", ")
+                pendingSave = null
+            } else if (error != null) {
+                pendingSave = null
+            }
+        }
+    }
     SharedByeDpiSettingsScreen(
         labels = desktopByeDpiScreenLabels(),
         uiLabels = desktopByeDpiUiLabels(uiSettings),
@@ -241,14 +255,17 @@ fun DesktopByeDpiSettingsEditor(
         enabled = enabled, saveEnabled = enabled && (dirty || error != null),
         resetEnabled = enabled && !usingDefault,
         onModeChange = {
+            pendingSave = null
             commandLineMode = !it
             validationError = null
         },
         onUiChange = {
+            pendingSave = null
             uiSettings = it
             validationError = null
         },
         onArgsChange = {
+            pendingSave = null
             args = it
             validationError = null
         },
@@ -257,8 +274,7 @@ fun DesktopByeDpiSettingsEditor(
                 desktopByeDpiCandidate(settings, args, commandLineMode, uiSettings, dnsText)
             }.onSuccess {
                 validationError = null
-                args = it.args
-                dnsText = it.dnsServers.joinToString(", ")
+                pendingSave = it
                 onSave(it)
             }
                 .onFailure { validationError = it.message ?: "Параметры ByeDPI некорректны." }
@@ -277,10 +293,12 @@ fun DesktopByeDpiSettingsEditor(
             automatic = desktopString("byedpi_dns_auto"),
             fieldLabel = desktopString("byedpi_dns_field_label"),
             onPreset = {
+                pendingSave = null
                 dnsText = it.joinToString(", ")
                 validationError = null
             },
             onChange = {
+                pendingSave = null
                 dnsText = it
                 validationError = null
             },

@@ -18,9 +18,9 @@ import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import ru.ozero.app.settings.ByeDpiEditorSettingsRepository
 import ru.ozero.enginescore.settings.ByeDpiUiSettings
 import ru.ozero.enginescore.settings.SettingsModel
-import ru.ozero.enginescore.settings.SettingsRepository
 import ru.ozero.engineurnetwork.InMemoryUrnetworkConfigStore
 import ru.ozero.engineurnetwork.UrnetworkCachedLocation
 import ru.ozero.engineurnetwork.UrnetworkConfig
@@ -58,7 +58,7 @@ class SettingsDraftAndCacheTransitionsTest {
     @Test
     fun editsBeforeFirstEmissionDoNotPersistAndResetRemainsAvailable() = runTest(dispatcher) {
         val changes = MutableSharedFlow<SettingsModel>()
-        val repository = mockk<SettingsRepository>(relaxUnitFun = true) {
+        val repository = mockk<ByeDpiEditorSettingsRepository>(relaxUnitFun = true) {
             every { settings } returns changes
         }
         val model = ByeDpiEngineSettingsViewModel(repository).also { models.add(it) }
@@ -69,11 +69,16 @@ class SettingsDraftAndCacheTransitionsTest {
         model.onUiSettingsChange(ByeDpiUiSettings.DEFAULT.copy(splitPosition = 9))
         model.onSave()
         advanceUntilIdle()
-        coVerify(exactly = 0) { repository.setByedpiWinningArgs(any()) }
+        coVerify(exactly = 0) { repository.updateByeDpiEditorSettings(any()) }
         model.onResetToDefault()
         advanceUntilIdle()
-        coVerify(exactly = 1) { repository.setByedpiWinningArgs(null) }
-        coVerify(exactly = 1) { repository.setByedpiUiSettings(ByeDpiUiSettings.DEFAULT) }
+        coVerify(exactly = 1) {
+            repository.updateByeDpiEditorSettings(
+                ByeDpiEditorSettingsRepository.Update(
+                    args = null, defaultAccepted = true, uiSettings = ByeDpiUiSettings.DEFAULT,
+                ),
+            )
+        }
         assertEquals(ByeDpiSettingsUiState.Loading, model.uiState.value)
         changes.emit(SettingsModel(byedpiWinningArgs = "  "))
         runCurrent()
@@ -88,7 +93,7 @@ class SettingsDraftAndCacheTransitionsTest {
         val changes = MutableSharedFlow<SettingsModel>(replay = 1)
         val initial = SettingsModel(byedpiUseUiMode = false, byedpiWinningArgs = "-K")
         changes.emit(initial)
-        val repository = mockk<SettingsRepository>(relaxUnitFun = true) {
+        val repository = mockk<ByeDpiEditorSettingsRepository>(relaxUnitFun = true) {
             every { settings } returns changes
         }
         val model = ByeDpiEngineSettingsViewModel(repository).also { models.add(it) }
@@ -108,8 +113,14 @@ class SettingsDraftAndCacheTransitionsTest {
         assertTrue(content.dirty)
         model.onSave()
         runCurrent()
-        coVerify { repository.setByedpiWinningArgs(null) }
-        coVerify { repository.setByedpiUiSettings(next) }
+        coVerify(exactly = 1) {
+            repository.updateByeDpiEditorSettings(
+                ByeDpiEditorSettingsRepository.Update(
+                    args = null, defaultAccepted = true, dnsServers = listOf("192.0.2.9"),
+                    useUiMode = true, uiSettings = next,
+                ),
+            )
+        }
         changes.emit(
             SettingsModel(byedpiUseUiMode = true, byedpiUiSettings = next, customDnsServers = listOf("192.0.2.9")),
         )

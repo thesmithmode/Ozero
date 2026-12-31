@@ -12,7 +12,9 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import io.mockk.verify
 import io.mockk.verifyOrder
+import io.mockk.every
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,6 +28,24 @@ import ru.ozero.app.R
 @Config(sdk = [34], application = Application::class, qualifiers = "w600dp-h1200dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SavedStrategyComposeTest : StrategyScreenFixture() {
+    @Test
+    fun applyToastWaitsForSuccessfulPersistence() {
+        saved.value = listOf(SavedStrategy("one", "candidate", "Candidate"))
+        render()
+        every { model.onApply(any()) } answers { Unit }
+        ShadowToast.reset()
+        click("saved_strategies_btn")
+        click("saved_apply_one")
+        assertNull(ShadowToast.getTextOfLatestToast())
+
+        update { applySuccess.tryEmit(Unit) }
+        assertEquals(label(R.string.strategy_test_applied_toast), ShadowToast.getTextOfLatestToast())
+
+        ShadowToast.reset()
+        click("saved_apply_one")
+        assertNull(ShadowToast.getTextOfLatestToast())
+    }
+
     @Test
     fun savedAndHistoryExpansionAreIndependentAndRestoredWithTheSheet() {
         renderForRecreation()
@@ -151,20 +171,20 @@ class SavedStrategyComposeTest : StrategyScreenFixture() {
         fields[1].performTextReplacement("   ")
         text(R.string.saved_strategy_save).performClick()
         text(R.string.saved_strategy_command_empty_error).assertIsDisplayed()
-        verify(exactly = 0) { model.onAddManual(any(), any()) }
+        verify(exactly = 0) { model.onAddManual(any(), any(), any()) }
 
         fields[1].performTextReplacement("manual candidate")
         text(R.string.saved_strategy_command_empty_error).assertDoesNotExist()
         text(R.string.saved_strategy_save).performClick()
         text(R.string.saved_strategy_add_title).assertDoesNotExist()
-        verify(exactly = 1) { model.onAddManual("Manual choice", "manual candidate") }
+        verify(exactly = 1) { model.onAddManual("Manual choice", "manual candidate", any()) }
 
         click("add_manual_button")
         fields[1].performTextReplacement("discard")
         text(R.string.saved_strategy_cancel).performClick()
         fields.assertCountEquals(0)
-        verify(exactly = 1) { model.onAddManual(any(), any()) }
-        verify(exactly = 0) { model.onEdit(any(), any(), any()) }
+        verify(exactly = 1) { model.onAddManual(any(), any(), any()) }
+        verify(exactly = 0) { model.onEdit(any(), any(), any(), any()) }
     }
 
     @Test
@@ -181,15 +201,15 @@ class SavedStrategyComposeTest : StrategyScreenFixture() {
         val fields = compose.onAllNodes(hasSetTextAction())
         fields[1].assertTextContains(longCommand)
         text(R.string.saved_strategy_cancel).performClick()
-        verify(exactly = 0) { model.onEdit(any(), any(), any()) }
+        verify(exactly = 0) { model.onEdit(any(), any(), any(), any()) }
 
         click("saved_edit_named")
         fields[0].assertTextContains("Original name").performTextReplacement("Renamed")
         fields[1].assertTextContains("original").performTextReplacement("replacement")
         text(R.string.saved_strategy_save).performClick()
         fields.assertCountEquals(0)
-        verify(exactly = 1) { model.onEdit("named", "Renamed", "replacement") }
-        verify(exactly = 0) { model.onAddManual(any(), any()) }
+        verify(exactly = 1) { model.onEdit("named", "Renamed", "replacement", any()) }
+        verify(exactly = 0) { model.onAddManual(any(), any(), any()) }
     }
 
     private fun section(title: Int, expanded: Boolean) =
