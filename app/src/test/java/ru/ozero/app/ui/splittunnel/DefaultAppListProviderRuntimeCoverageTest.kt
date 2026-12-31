@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.os.TransactionTooLargeException
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineStart
