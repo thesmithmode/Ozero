@@ -140,7 +140,7 @@ class GfVpnV2PortRaceTest {
         Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
     }
 
-    private class SocksReadyProcess(port: Int) : Process() {
+    internal class SocksReadyProcess(port: Int) : Process() {
         private val listener = ServerSocket(port, 1, InetAddress.getByName("127.0.0.1"))
         private val exitFuture = CompletableFuture<Process>()
 
