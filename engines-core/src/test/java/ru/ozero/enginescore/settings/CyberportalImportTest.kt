@@ -33,11 +33,11 @@ class CyberportalImportTest {
     @Test
     fun `default https port identifies the same pack without matching unrelated urls`() {
         val first = CyberportalPack("CP-001", "first", "${CyberportalCatalog.ORIGIN}/CP-001")
-        val withPort = first.copy(url = first.url.replace(".org/", ".org:443/"))
+        val withPort = first.copy(url = "${CyberportalCatalog.ORIGIN}:443/CP-001")
         val second = CyberportalPack("CP-002", "second", "${CyberportalCatalog.ORIGIN}/CP-002")
         val unrelated = listOf(
             "https://example.test/CP-001",
-            first.url.replace(".org/", ".org:444/"),
+            "${CyberportalCatalog.ORIGIN}:444/CP-001",
             first.url + "?other=1",
             first.url.replace("https://", "http://"),
         )
@@ -47,5 +47,20 @@ class CyberportalImportTest {
         assertEquals(listOf(second), planCyberportalImport(listOf(withPort, first, second), emptyList(), listOf(first.url)))
         assertEquals(listOf(first, second), planCyberportalImport(listOf(first, withPort, second), unrelated))
         assertEquals(listOf(withPort, second), planCyberportalImport(listOf(withPort, first, second), unrelated))
+    }
+
+    @Test
+    fun `host and scheme case match but unrelated uri forms do not`() {
+        val pack = CyberportalPack("CP-001", "first", "${CyberportalCatalog.ORIGIN}/CP-001")
+        val uppercase = "${CyberportalCatalog.ORIGIN.uppercase()}/CP-001"
+        val unrelated = listOf(
+            pack.url.replace("https://", "https://user@"),
+            pack.url + "#fragment",
+            "${CyberportalCatalog.ORIGIN}/other/CP-001",
+            "/CP-001",
+            "${CyberportalCatalog.ORIGIN}/bad%/CP-001",
+        )
+        assertEquals(emptyList<CyberportalPack>(), planCyberportalImport(listOf(pack), listOf(uppercase)))
+        assertEquals(listOf(pack), planCyberportalImport(listOf(pack), unrelated))
     }
 }
