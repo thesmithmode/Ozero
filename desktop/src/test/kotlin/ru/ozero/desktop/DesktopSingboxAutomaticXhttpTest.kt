@@ -1,7 +1,9 @@
 package ru.ozero.desktop
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.createDesktopSingboxAutomaticPlan
 import ru.ozero.desktop.engines.singbox.DesktopSingboxAutomaticTarget
@@ -10,6 +12,34 @@ import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.singboxfmt.V2RayFmt
 
 internal class DesktopSingboxAutomaticXhttpTest {
+    @Test
+    fun `automatic plan deduplicates across groups and xhttp segments while preserving distinct runtime settings`() {
+        val firstGroup = autoSubscription("same.example", order = 0)
+        val secondGroup = autoSubscription("same.example", "other.example", order = 1)
+        val bean = V2RayFmt.parseVLESS(
+            "vless://b831381d-6324-4d53-ad4f-8cda48b30811@middle.example:443?type=xhttp&security=tls",
+        )
+        val first = DesktopSubscriptionProfile.importedXhttp(firstGroup.id, "First", bean)
+        val duplicate = DesktopSubscriptionProfile.importedXhttp(secondGroup.id, "Duplicate", bean)
+        val different = DesktopSubscriptionProfile.importedXhttp(secondGroup.id, "Different", bean.apply { path = "/next" })
+        val plan = createDesktopSingboxAutomaticPlan(
+            listOf(
+                firstGroup.copy(profiles = firstGroup.profiles + first),
+                secondGroup.copy(profiles = listOf(secondGroup.profiles[0], duplicate, different, secondGroup.profiles[1])),
+            ),
+            emptyList(), false,
+        )
+        assertEquals(4, plan.candidateCount)
+        assertEquals(4, plan.targets.size)
+        val firstNative = (plan.targets[0] as DesktopSingboxAutomaticTarget.Native).profile.sourceJson
+        assertTrue(firstNative.contains("same.example"))
+        assertEquals(first, (plan.targets[1] as DesktopSingboxAutomaticTarget.Xhttp).profile)
+        assertEquals(different, (plan.targets[2] as DesktopSingboxAutomaticTarget.Xhttp).profile)
+        val lastNative = (plan.targets[3] as DesktopSingboxAutomaticTarget.Native).profile.sourceJson
+        assertTrue(lastNative.contains("other.example"))
+        assertFalse(lastNative.contains("same.example"))
+    }
+
     @Test
     fun `incompatible xhttp is excluded before the candidate budget`() {
         val nativeGroup = autoSubscription("native.example")

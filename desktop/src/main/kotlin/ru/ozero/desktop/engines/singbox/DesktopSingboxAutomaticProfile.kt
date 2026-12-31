@@ -133,23 +133,26 @@ internal fun boundedAutomaticCandidates(
     wrapperCount: Int,
     budgets: LongArray,
     ipv6Enabled: Boolean,
+    seen: MutableSet<String>,
+    limit: Int,
 ): List<String> {
     val admitted = profiles.asSequence()
         .filterNot { it.id in wrapperIds }
         .mapNotNull { runCatching { cachedAutomaticOutbound(it, ipv6Enabled) }.getOrNull() }
-        .filterNot { it.toString() in wrapperKeys }
-        .distinctBy(JSONObject::toString)
     val result = mutableListOf<String>()
     var bytes = 0L
     // A large optional server must not evict smaller healthy servers later in
     // the saved catalogue. Account for exact native JSON including its UTF-8 encoding.
     for (candidate in admitted) {
+        val key = candidate.toString()
+        if (key in wrapperKeys || key in seen) continue
         val json = candidate.tagged("proxy-${result.size}", wrapperCount).toString()
         val nextBytes = bytes + json.toByteArray(Charsets.UTF_8).size
         if (nextBytes <= budgets[result.size + 1]) {
             result += json
+            seen += key
             bytes = nextBytes
-            if (result.size == budgets.lastIndex) break
+            if (result.size == limit || result.size == budgets.lastIndex) break
         }
     }
     return result
