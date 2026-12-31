@@ -147,6 +147,7 @@ class DesktopPsiphonAdapterTest {
     private class Child : Process() {
         val received = ByteArrayOutputStream()
         private val notices = ByteArrayInputStream("PSIPHON 12345\n".toByteArray())
+
         @Volatile
         var running = true
         override fun getOutputStream() = received

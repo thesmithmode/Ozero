@@ -83,10 +83,12 @@ internal abstract class DesktopXhttpAutoControllerFixture : MainDesktopActionFix
         assertEquals(2, attempts.size)
         assertTrue(attempts[0].contains("[${desktopEngineLogLabel("SINGBOX")}]"))
         assertTrue(attempts[1].contains("[${desktopEngineLogLabel("FPTN")}]"))
-        assertTrue(log.any {
-            it.contains("[${desktopEngineLogLabel("SINGBOX")}]") &&
-                "connect phase=ROUTES outcome=failed code=START_FAILED cleanup=true" in it
-        })
+        assertTrue(
+            log.any {
+                it.contains("[${desktopEngineLogLabel("SINGBOX")}]") &&
+                    "connect phase=ROUTES outcome=failed code=START_FAILED cleanup=true" in it
+            },
+        )
     }
 }
 
@@ -107,9 +109,12 @@ internal class DesktopXhttpAutoSuccessTest : DesktopXhttpAutoControllerFixture()
             }
             val clientField = DesktopIpInfoProvider::class.java.getDeclaredField("client")
             clientField.isAccessible = true
-            clientField.set(desktopIpInfoProvider, OkHttpClient.Builder().addInterceptor {
-                throw IOException("Network lookup forbidden in offline test")
-            }.build())
+            clientField.set(
+                desktopIpInfoProvider,
+                OkHttpClient.Builder().addInterceptor {
+                    throw IOException("Network lookup forbidden in offline test")
+                }.build(),
+            )
 
             SwingUtilities.invokeAndWait { connectDesktopEngine() }
             awaitUi { !autoConnectPending && policyRuntime.snapshot().state == DesktopVpnController.State.VERIFIED }

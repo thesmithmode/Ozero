@@ -33,7 +33,7 @@ class DesktopLoopbackPortsAllocationRegressionTest {
 
         val failure = BindException("last collision")
         udpCalls = 0
-        assertSame(failure, assertThrows(BindException::class.java) {
+        val thrown = assertThrows(BindException::class.java) {
             DesktopLoopbackPorts.allocate(
                 tcpProbe = { throw BindException("first collision") },
                 udpProbe = {
@@ -41,7 +41,8 @@ class DesktopLoopbackPortsAllocationRegressionTest {
                     throw failure
                 },
             )
-        })
+        }
+        assertSame(failure, thrown)
         assertEquals(2, udpCalls)
     }
 
@@ -58,7 +59,7 @@ class DesktopLoopbackPortsAllocationRegressionTest {
     fun `other failures and interruption are propagated without retry`() {
         var udpCalls = 0
         val failure = IOException("unexpected")
-        assertSame(failure, assertThrows(IOException::class.java) {
+        val thrown = assertThrows(IOException::class.java) {
             DesktopLoopbackPorts.allocate(
                 tcpProbe = { throw failure },
                 udpProbe = {
@@ -66,7 +67,8 @@ class DesktopLoopbackPortsAllocationRegressionTest {
                     1
                 },
             )
-        })
+        }
+        assertSame(failure, thrown)
         assertEquals(0, udpCalls)
         try {
             assertThrows(InterruptedException::class.java) {
