@@ -414,7 +414,17 @@ def production_dot_check(resolver_uid, guarded_query):
     stage("PRODUCTION_DOT_AND_LOCAL_FORWARDER_BLOCK_OK")
 
 
-def production_guard_cycle(helper, servers, resolver_uid, physical_log, protected_log, prefix):
+def physical_log_change(before, after, known_names):
+    if not after.startswith(before):
+        return "NON_APPEND"
+    categories = set()
+    for line in after[len(before):].splitlines():
+        fields = line.split()
+        categories.add(known_names.get(fields[2], "OTHER") if len(fields) == 3 else "OTHER")
+    return ",".join(sorted(categories)) or "OTHER"
+
+
+def production_guard_cycle(helper, servers, resolver_uid, physical_log, protected_log, prefix, suffix):
     # Actual installed helper DNS component, not a simulated backend. The
     # fixture retains only a DNS component journal; it does not claim the
     # veth pair was a complete application VPN route lease.
@@ -441,7 +451,14 @@ def production_guard_cycle(helper, servers, resolver_uid, physical_log, protecte
             reply = stub_query(name)
             require(has_ipv4_answer(reply, ANSWER), "PRODUCTION_GUARDED_DNS_ANSWER_FAILED")
             require(name in protected_log.read_text(), "PRODUCTION_PROTECTED_DNS_NOT_OBSERVED")
-            require(physical_log.read_text() == before_physical, "PRODUCTION_PHYSICAL_DNS_ESCAPE")
+            after_physical = physical_log.read_text()
+            if after_physical != before_physical:
+                known = {"after-" + suffix + ".ozero.test": "PRIOR_QUERY",
+                         "baseline-" + suffix + ".ozero.test": "BASELINE_QUERY",
+                         "other-uid-" + suffix + ".ozero.test": "OTHER_UID_QUERY",
+                         name: "CURRENT_QUERY"}
+                stage("PRODUCTION_PHYSICAL_DNS_CHANGE_" + physical_log_change(before_physical, after_physical, known))
+            require(after_physical == before_physical, "PRODUCTION_PHYSICAL_DNS_ESCAPE")
             return name
         name = guarded_query(prefix)
         require("UDP " + servers[0] + " " + name in protected_log.read_text(), "PRODUCTION_DNS_FAMILY_NOT_OBSERVED")
@@ -474,8 +491,8 @@ def exercise_production_guard(work, user, physical_log, protected_log, suffix):
     require(helper.systemd_resolved_manages_dns(), "PRODUCTION_STUB_RESOLVER_NOT_CONFIRMED")
     require(helper.verified_resolved_service_uid() == user.pw_uid, "PRODUCTION_RESOLVER_IDENTITY_NOT_CONFIRMED")
     Path(helper.STATE_DIRECTORY).mkdir(mode=0o700, exist_ok=True)
-    production_guard_cycle(helper, [PROTECTED], user.pw_uid, physical_log, protected_log, "prod-v4")
-    production_guard_cycle(helper, [PROTECTED_V6], user.pw_uid, physical_log, protected_log, "prod-v6")
+    production_guard_cycle(helper, [PROTECTED], user.pw_uid, physical_log, protected_log, "prod-v4", suffix)
+    production_guard_cycle(helper, [PROTECTED_V6], user.pw_uid, physical_log, protected_log, "prod-v6", suffix)
     after = "production-after-" + suffix + ".ozero.test"
     stub_query(after)
     wait_for(lambda: after in physical_log.read_text(), "PRODUCTION_PHYSICAL_DNS_DID_NOT_RESUME")

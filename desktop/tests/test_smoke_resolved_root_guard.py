@@ -12,6 +12,18 @@ lab = runpy.run_path(str(Path(__file__).with_name("smoke_resolved_root_guard.py"
 
 
 class ResolvedRootGuardFixtureTest(unittest.TestCase):
+    def test_physical_log_diagnostic_classifies_known_names_without_exposing_data(self):
+        classify = lab["physical_log_change"]
+        baseline = "READY\n"
+        known = {"old.ozero.test": "PRIOR_QUERY", "current.ozero.test": "CURRENT_QUERY"}
+        self.assertEqual(classify(baseline, baseline + "UDP address old.ozero.test\n", known), "PRIOR_QUERY")
+        self.assertEqual(classify(baseline, baseline + "UDP address current.ozero.test\n", known), "CURRENT_QUERY")
+        self.assertEqual(classify(baseline, baseline + "UDP address secret\n", known), "OTHER")
+        self.assertEqual(classify(baseline, "changed secret", known), "NON_APPEND")
+        self.assertEqual(classify(baseline, baseline + "DOT address\n", known), "OTHER")
+        self.assertEqual(classify(baseline, baseline + "UDP address old.ozero.test\nUDP address secret\n", known),
+                         "OTHER,PRIOR_QUERY")
+
     def test_exact_resolver_uid_guard_has_only_protected_dns_exceptions(self):
         rules = lab["resolver_guard"](123)
         self.assertIn("meta skuid 123 jump resolver_egress", rules)
