@@ -7,12 +7,16 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import ru.ozero.app.ui.settings.engines.singbox.SingboxProbeService
+import ru.ozero.enginesingbox.SINGBOX_AUTO_GROUP_KEY
+import ru.ozero.enginesingbox.SingboxEngine
+import ru.ozero.enginesingbox.singboxExcludedCountriesKey
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 
 @RunWith(RobolectricTestRunner::class)
@@ -67,5 +71,42 @@ class SingboxBackupStoreGroupSettingsTest : SingboxBackupStoreTestFixture() {
         val values = prefs.data.first()
         assertEquals(restoredProfile.id, values[SingboxProbeService.SELECTED_PROFILE_KEY])
         assertTrue(restoredProfile.beanBlob.contentEquals(values[SingboxProbeService.BEAN_KEY]))
+    }
+
+    @Test
+    fun deletingAnEmptyRetiredBuiltinKeepsAutomaticModeExportable() = runBlocking {
+        for (selectedIsRetired in listOf(true, false)) {
+            val db = database()
+            val groups = db.subscriptionGroupDao()
+            val removed = groups.insert(
+                SubscriptionGroup(name = "Retired", subscriptionUrl = "https://retired.example", isBuiltin = true),
+            )
+            val kept = groups.insert(SubscriptionGroup(name = "Manual"))
+            val prefs = Prefs()
+            prefs.edit {
+                it[SingboxProbeService.SELECTED_PROFILE_KEY] = SingboxEngine.SELECTED_AUTO
+                it[SINGBOX_AUTO_GROUP_KEY] = if (selectedIsRetired) removed else kept
+                it[singboxExcludedCountriesKey(removed)] = setOf("DE")
+                it[singboxExcludedCountriesKey(kept)] = setOf("US")
+            }
+
+            SingboxModule.provideGroupSeeder(groups, prefs, context).seedPresets(emptyList())
+
+            val backup = JSONObject(requireNotNull(SingboxBackupStore(db, prefs, context).export()).json)
+            val saved = prefs.data.first()
+            if (selectedIsRetired) {
+                assertFalse(backup.has("autoGroup"))
+            } else {
+                assertEquals(kept, backup.getLong("autoGroup"))
+            }
+            val archivedExclusions = backup.getJSONObject("autoExcludedCountries")
+            assertFalse(archivedExclusions.has(removed.toString()))
+            assertEquals("US", archivedExclusions.getJSONArray(kept.toString()).getString(0))
+            assertEquals(if (selectedIsRetired) null else kept, saved[SINGBOX_AUTO_GROUP_KEY])
+            assertEquals(SingboxEngine.SELECTED_AUTO, saved[SingboxProbeService.SELECTED_PROFILE_KEY])
+            assertNull(saved[singboxExcludedCountriesKey(removed)])
+            assertEquals(setOf("US"), saved[singboxExcludedCountriesKey(kept)])
+            assertEquals(listOf(kept), groups.getAll().map { it.id })
+        }
     }
 }

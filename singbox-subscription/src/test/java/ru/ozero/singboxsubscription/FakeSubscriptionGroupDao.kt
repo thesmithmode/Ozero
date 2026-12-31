@@ -104,10 +104,10 @@ class FakeSubscriptionGroupDao : SubscriptionGroupDao {
         groups.removeAll { it.id == group.id }
     }
 
-    override suspend fun deleteBuiltinGroupWithProfiles(group: SubscriptionGroup) {
-        if (!group.isBuiltin) return
-        delete(group)
+    override suspend fun deleteBuiltinGroupWithProfiles(group: SubscriptionGroup): List<Long>? {
+        val deleted = super.deleteBuiltinGroupWithProfiles(group) ?: return null
         profileGroupIds.removeAll { it == group.id }
+        return deleted
     }
 
     override suspend fun count(): Int = groups.size

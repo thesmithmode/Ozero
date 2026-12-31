@@ -91,11 +91,40 @@ class SubscriptionChainRefreshEdgeCasesTest {
         assertEquals("Москва", replacement.single { it.id == 43L }.name)
     }
 
-    private fun profile(id: Long, name: String, address: String = "node.example"): ProxyProfile {
+    @Test
+    fun `invalid endpoint fields and malformed labels are not displayed on unavailable steps`() = runBlocking {
+        members = listOf(
+            profile(42, "https://example.invalid"),
+            profile(43, "Invalid port", port = 65_536),
+            profile(44, "Missing host", address = ""),
+        )
+
+        dao.replaceSubscriptionProfiles(1L, emptyList())
+
+        assertEquals(listOf(42L, 43L, 44L), replacement.map { it.id })
+        assertTrue(replacement.all { it.name.isEmpty() && it.protocolType == UNAVAILABLE_CHAIN_PROTOCOL })
+    }
+
+    @Test
+    fun `a previously unreadable placeholder never supplies an identity`() {
+        val placeholder = profile(42, "Node").copy(
+            protocolType = UNAVAILABLE_CHAIN_PROTOCOL,
+            beanBlob = byteArrayOf(),
+        )
+
+        assertEquals(null, placeholder.chainIdentity())
+    }
+
+    private fun profile(
+        id: Long,
+        name: String,
+        address: String = "node.example",
+        port: Int = 443,
+    ): ProxyProfile {
         val bean = VLESSBean().apply {
             this.name = name
             serverAddress = address
-            serverPort = 443
+            serverPort = port
             uuid = "aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa"
             type = "tcp"
             initializeDefaultValues()

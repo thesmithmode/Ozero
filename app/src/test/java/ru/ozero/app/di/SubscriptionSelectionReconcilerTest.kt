@@ -39,8 +39,7 @@ class SubscriptionSelectionReconcilerTest {
             every { context.assets } returns assets
             every { assets.open("singbox/preset_groups.json") } answers { """{"groups":[]}""".byteInputStream() }
             coEvery { groups.getBuiltins() } returns listOf(stale)
-            coEvery { groups.getProfileIdsByGroupId(stale.id) } returns listOf(42L)
-            coEvery { groups.deleteBuiltinGroupWithProfiles(stale) } returns Unit
+            coEvery { groups.deleteBuiltinGroupWithProfiles(stale) } returns listOf(42L)
             val bean = byteArrayOf(1, 2)
             data.edit {
                 if (selected != null) it[SingboxProbeService.SELECTED_PROFILE_KEY] = selected

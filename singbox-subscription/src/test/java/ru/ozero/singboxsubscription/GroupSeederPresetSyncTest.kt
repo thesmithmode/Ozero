@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.singboxroom.dao.SubscriptionGroupDao
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 
 class GroupSeederPresetSyncTest {
@@ -26,6 +27,61 @@ class GroupSeederPresetSyncTest {
         assertEquals("zeng2", group.name)
         assertEquals(0, group.userOrder)
         assertEquals(false, group.autoUpdate)
+    }
+
+    @Test
+    fun `renaming a preset does not overwrite a refresh committed after the catalog lookup`() = runBlocking {
+        val original = SubscriptionGroup(
+            id = 7L,
+            name = "Previous name",
+            subscriptionUrl = ZENG2_URL,
+            isBuiltin = true,
+            userOrder = 5,
+        )
+        val refreshed = original.copy(
+            refreshGeneration = 1,
+            lastAttemptAt = 101L,
+            lastUpdated = 102L,
+            lastServerCount = 3,
+            bytesUsed = 123L,
+            bytesRemaining = 456L,
+        )
+        val dao = FakeSubscriptionGroupDao().apply { groups.add(original) }
+        val racing = object : SubscriptionGroupDao by dao {
+            override suspend fun getByUrl(url: String): SubscriptionGroup? {
+                val snapshot = dao.getByUrl(url)
+                dao.update(refreshed)
+                return snapshot
+            }
+        }
+
+        GroupSeeder(racing).seedPresets(listOf(GroupSeeder.PresetGroup("New name", ZENG2_URL)))
+
+        assertEquals(refreshed.copy(name = "New name", userOrder = 0), dao.groups.single())
+    }
+
+    @Test
+    fun `a stale catalog lookup cannot rename an already migrated source`() = runBlocking {
+        val original = SubscriptionGroup(
+            id = 7L,
+            name = "Current name",
+            subscriptionUrl = ZENG2_URL,
+            isBuiltin = true,
+            userOrder = 5,
+        )
+        val migrated = original.copy(subscriptionUrl = "https://new.example/sub", refreshGeneration = 1)
+        val dao = FakeSubscriptionGroupDao().apply { groups.add(original) }
+        val racing = object : SubscriptionGroupDao by dao {
+            override suspend fun getByUrl(url: String): SubscriptionGroup? {
+                val snapshot = dao.getByUrl(url)
+                dao.update(migrated)
+                return snapshot
+            }
+        }
+
+        GroupSeeder(racing).seedPresets(listOf(GroupSeeder.PresetGroup("Stale name", ZENG2_URL)))
+
+        assertEquals(migrated, dao.groups.single())
     }
 
     @Test

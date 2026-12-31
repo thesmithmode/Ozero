@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopPaths
@@ -100,6 +101,74 @@ internal class MainSubscriptionActionsTest : MainDesktopActionFixture() {
             assertEquals(true, preferencesStore.load().singboxAutoSelect)
             assertEquals(engine, userPreferences.effectiveManualEngineId())
             assertEquals(State.VERIFIED, connectionSnapshot.state)
+        }
+    }
+
+    @Test
+    fun `removing the active automatic subscription falls back to remaining profiles and forgets only its filter`() {
+        val first = autoSubscription("first.example")
+        val second = autoSubscription("second.example", order = 1)
+        val initial = listOf(first, second)
+        with(desktop) {
+            subscriptionStore.save(initial)
+            subscriptionGroups = initial
+            setSingboxExcludedCountries(first.id, setOf("DE"))
+            setSingboxExcludedCountries(second.id, setOf("JP"))
+            selectAutomaticSingbox(first.id)
+            val selection = userPreferences.singboxSelectionId
+            assertEquals(first.id, preferencesStore.load().singboxAutoGroupId)
+            assertEquals(first.profiles.size, singboxAutomaticPlan.getOrThrow().candidateCount)
+
+            removeSubscription(first.id)
+
+            val saved = preferencesStore.load()
+            assertEquals(listOf(second.copy(userOrder = 0)), subscriptionStore.load())
+            assertEquals(listOf(second.copy(userOrder = 0)), subscriptionGroups)
+            assertEquals(second.profiles.size, singboxAutomaticPlan.getOrThrow().candidateCount)
+            assertTrue(saved.singboxAutoSelect)
+            assertEquals(selection, saved.singboxSelectionId)
+            assertNull(saved.singboxAutoGroupId)
+            assertEquals(mapOf(second.id to setOf("JP")), saved.singboxExcludedCountriesByGroup)
+            assertEquals(saved, userPreferences)
+        }
+    }
+
+    @Test
+    fun `removing unrelated and remembered automatic groups keeps other policy and current manual pin`() {
+        val first = autoSubscription("first.example")
+        val second = autoSubscription("second.example", order = 1)
+        val third = autoSubscription("third.example", order = 2)
+        val initial = listOf(first, second, third)
+        with(desktop) {
+            subscriptionStore.save(initial)
+            subscriptionGroups = initial
+            setSingboxExcludedCountries(first.id, setOf("DE"))
+            setSingboxExcludedCountries(second.id, setOf("JP"))
+            setSingboxExcludedCountries(third.id, setOf("FR"))
+            selectAutomaticSingbox(first.id)
+
+            removeSubscription(second.id)
+            val automatic = preferencesStore.load()
+            assertEquals(first.id, automatic.singboxAutoGroupId)
+            assertEquals(
+                mapOf(first.id to setOf("DE"), third.id to setOf("FR")),
+                automatic.singboxExcludedCountriesByGroup,
+            )
+            assertEquals(first.profiles.size, singboxAutomaticPlan.getOrThrow().candidateCount)
+
+            val current = third.profiles.first()
+            pinSingboxProfile(current, true)
+            assertEquals(first.id, preferencesStore.load().singboxAutoGroupId)
+            removeSubscription(first.id)
+
+            val manual = preferencesStore.load()
+            assertFalse(manual.singboxAutoSelect)
+            assertEquals(current.id, manual.selectedSingboxSubscriptionId())
+            assertEquals(current.id, manual.singboxPinnedProfileId)
+            assertNull(manual.singboxAutoGroupId)
+            assertEquals(mapOf(third.id to setOf("FR")), manual.singboxExcludedCountriesByGroup)
+            assertEquals(listOf(third.copy(userOrder = 0)), subscriptionStore.load())
+            assertEquals(manual, userPreferences)
         }
     }
 

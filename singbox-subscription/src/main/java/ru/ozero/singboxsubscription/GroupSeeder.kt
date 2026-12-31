@@ -16,7 +16,7 @@ interface PresetSeedHistory {
 class GroupSeeder(
     private val dao: SubscriptionGroupDao,
     private val history: PresetSeedHistory? = null,
-    private val onStaleBuiltinProfilesDeleted: suspend (List<Long>) -> Unit = {},
+    private val onStaleBuiltinDeleted: suspend (groupId: Long, profileIds: List<Long>) -> Unit = { _, _ -> },
 ) {
     private val mutex = Mutex()
 
@@ -74,9 +74,8 @@ class GroupSeeder(
         dao.getBuiltins()
             .filterNot { group -> group.subscriptionUrl in activePresetUrls }
             .forEach { group ->
-                val profileIds = dao.getProfileIdsByGroupId(group.id)
-                dao.deleteBuiltinGroupWithProfiles(group)
-                if (profileIds.isNotEmpty()) onStaleBuiltinProfilesDeleted(profileIds)
+                val profileIds = dao.deleteBuiltinGroupWithProfiles(group) ?: return@forEach
+                onStaleBuiltinDeleted(group.id, profileIds)
             }
     }
 
@@ -108,7 +107,9 @@ class GroupSeeder(
             if (!inserted) existing = dao.getByUrl(preset.url)
         } else if (existing?.isBuiltin == true && !migrated) {
             val synced = existing.copy(name = preset.name, userOrder = index)
-            if (synced != existing) dao.update(synced)
+            if (synced != existing) {
+                dao.updateBuiltinPresentation(existing.id, existing.subscriptionUrl, preset.name, index)
+            }
         }
         if (existing != null || inserted) rememberPreset(preset.url, catalog, knownKeys)
     }

@@ -17,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -137,6 +138,44 @@ class SingboxProtectedStorageTest {
         assertTrue(
             backing.data.first()[SingboxProbeService.BEAN_KEY]!!.contentEquals(persisted[SingboxProbeService.BEAN_KEY]),
         )
+    }
+
+    @Test fun presetPresentationMatchesPlainSourceWithoutRewritingItsProtectedUrl() = runBlocking {
+        val rawGroups = db.subscriptionGroupDao()
+        val groups = ProtectedSubscriptionGroupDao(rawGroups, cipher)
+        val url = "https://preset.example/sub"
+        val migratedUrl = "https://mirror.example/sub"
+        val id = groups.insert(SubscriptionGroup(name = "Original", subscriptionUrl = url, isBuiltin = true))
+        val sealed = rawGroups.getById(id)!!.subscriptionUrl
+        assertFalse(sealed == url)
+
+        groups.updateBuiltinPresentation(id, url, "Updated", 4)
+        assertEquals("Updated", groups.getById(id)!!.name)
+        assertEquals(sealed, rawGroups.getById(id)!!.subscriptionUrl)
+        assertEquals(1, groups.migrateBuiltinUrl(id, url, migratedUrl, 0L))
+
+        groups.updateBuiltinPresentation(id, url, "Stale", 0)
+        groups.updateBuiltinPresentation(-1L, url, "Missing", 0)
+        assertEquals("Updated", groups.getById(id)!!.name)
+        assertEquals(4, groups.getById(id)!!.userOrder)
+        assertEquals(migratedUrl, groups.getById(id)!!.subscriptionUrl)
+    }
+
+    @Test fun retiredPresetDeletionChecksTheCurrentProtectedSource() = runBlocking {
+        val rawGroups = db.subscriptionGroupDao()
+        val groups = ProtectedSubscriptionGroupDao(rawGroups, cipher)
+        val original = "https://preset.example/sub"
+        val mirror = "https://mirror.example/sub"
+        val id = groups.insert(SubscriptionGroup(name = "Original", subscriptionUrl = original, isBuiltin = true))
+        val snapshot = groups.getById(id)!!
+        assertEquals(1, groups.migrateBuiltinUrl(id, original, mirror, 0L))
+
+        assertNull(groups.deleteBuiltinGroupWithProfiles(snapshot))
+        assertEquals(mirror, groups.getById(id)!!.subscriptionUrl)
+        assertFalse(rawGroups.getById(id)!!.subscriptionUrl == mirror)
+
+        assertEquals(emptyList<Long>(), groups.deleteBuiltinGroupWithProfiles(groups.getById(id)!!))
+        assertNull(rawGroups.getById(id))
     }
 
     @Test fun oldPreferenceAndEmptyBlobsRemainReadable() = runBlocking {

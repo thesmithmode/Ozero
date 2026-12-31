@@ -26,11 +26,13 @@ import ru.ozero.app.vpn.singboxRuntimeFingerprint
 import ru.ozero.app.vpn.routing.AndroidSingboxRoutingAdapter
 import ru.ozero.commonvpn.RuntimeFailureRouter
 import ru.ozero.commonvpn.TunnelController
+import ru.ozero.enginesingbox.SINGBOX_AUTO_GROUP_KEY
 import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
 import ru.ozero.enginesingbox.SingboxCandidateMemory
 import ru.ozero.enginesingbox.SingboxEngine
 import ru.ozero.enginesingbox.SingboxNetworkSnapshot
 import ru.ozero.enginesingbox.SingboxPrefs
+import ru.ozero.enginesingbox.singboxExcludedCountriesKey
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.EnginePlugin
 import ru.ozero.enginescore.EngineRuntimeConfigProvider
@@ -120,8 +122,10 @@ object SingboxModule {
                 ru.ozero.singboxfmt.BuiltinSubscriptionIdentity.Preset(it.provider, it.id, it.url, it.previousUrls)
             }
         }) { bundledSingboxGroups(context).map { it.url } },
-    ) { deletedProfileIds ->
+    ) { deletedGroupId, deletedProfileIds ->
         dataStore.edit { prefs ->
+            if (prefs[SINGBOX_AUTO_GROUP_KEY] == deletedGroupId) prefs.remove(SINGBOX_AUTO_GROUP_KEY)
+            prefs.remove(singboxExcludedCountriesKey(deletedGroupId))
             val selectedProfileId = prefs[SingboxProbeService.SELECTED_PROFILE_KEY]
             if (selectedProfileId != null && selectedProfileId in deletedProfileIds) {
                 if (prefs[SINGBOX_PINNED_PROFILE_KEY] != selectedProfileId) {

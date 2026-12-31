@@ -81,6 +81,36 @@ class SubscriptionGroupDaoTest {
     }
 
     @Test
+    fun `preset presentation changes only display fields in the latest builtin record`() = runBlocking {
+        val dao = db.subscriptionGroupDao()
+        val preset = SubscriptionGroup(
+            name = "Old title",
+            subscriptionUrl = "https://preset.example/sub",
+            isBuiltin = true,
+            autoUpdate = false,
+            lastUpdated = 102L,
+            lastAttemptAt = 101L,
+            refreshGeneration = 7L,
+            lastServerCount = 3,
+            bytesUsed = 123L,
+            userOrder = 8,
+        )
+        val presetId = dao.insert(preset)
+        val manual = SubscriptionGroup(name = "My group", userOrder = 9)
+        val manualId = dao.insert(manual)
+
+        dao.updateBuiltinPresentation(presetId, preset.subscriptionUrl, "Current title", 1)
+        dao.updateBuiltinPresentation(presetId, preset.subscriptionUrl, "Current title", 1)
+        dao.updateBuiltinPresentation(presetId, "https://previous.example/sub", "Stale title", 0)
+        dao.updateBuiltinPresentation(manualId, manual.subscriptionUrl, "Not applied", 0)
+        dao.updateBuiltinPresentation(-1L, preset.subscriptionUrl, "Not inserted", 0)
+
+        assertEquals(preset.copy(id = presetId, name = "Current title", userOrder = 1), dao.getById(presetId))
+        assertEquals(manual.copy(id = manualId), dao.getById(manualId))
+        assertEquals(2, dao.count())
+    }
+
+    @Test
     fun `should return empty list when no groups exist`() = runBlocking {
         val result = db.subscriptionGroupDao().getAll()
         assertTrue(result.isEmpty())

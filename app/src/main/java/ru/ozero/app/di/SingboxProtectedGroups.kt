@@ -47,12 +47,23 @@ internal class ProtectedSubscriptionGroupDao(
     override suspend fun insertWithProfiles(group: SubscriptionGroup, insertProfiles: suspend (Long) -> Unit) =
         raw.insertWithProfiles(group.sealed(), insertProfiles)
     override suspend fun update(group: SubscriptionGroup) = raw.update(group.sealed())
+    override suspend fun updateBuiltinPresentation(id: Long, expectedUrl: String, name: String, userOrder: Int) {
+        val current = raw.getById(id) ?: return
+        if (urls.open(current.subscriptionUrl) != expectedUrl) return
+        raw.updateBuiltinPresentation(id, current.subscriptionUrl, name, userOrder)
+    }
     override suspend fun migrateBuiltinUrl(id: Long, oldUrl: String, newUrl: String, generation: Long): Int {
         val current = raw.getById(id) ?: return 0
         if (urls.open(current.subscriptionUrl) != oldUrl) return 0
         return raw.migrateBuiltinUrlChecked(id, current.subscriptionUrl, urls.seal(newUrl), generation) {
             hasUrl(newUrl)
         }
+    }
+    override suspend fun deleteBuiltinGroupWithProfiles(group: SubscriptionGroup): List<Long>? {
+        if (!group.isBuiltin) return null
+        val current = raw.getById(group.id) ?: return null
+        if (urls.open(current.subscriptionUrl) != group.subscriptionUrl) return null
+        return raw.deleteBuiltinGroupWithProfiles(current)
     }
     override suspend fun getById(id: Long): SubscriptionGroup? = raw.getById(id)?.opened()
     override suspend fun getAll(): List<SubscriptionGroup> = raw.getAll().opened()

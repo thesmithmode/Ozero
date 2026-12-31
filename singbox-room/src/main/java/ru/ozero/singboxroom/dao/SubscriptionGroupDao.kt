@@ -66,6 +66,14 @@ interface SubscriptionGroupDao : SubscriptionGroupInsertDao {
     suspend fun update(group: SubscriptionGroup)
 
     @Transaction
+    suspend fun updateBuiltinPresentation(id: Long, expectedUrl: String, name: String, userOrder: Int) {
+        val current = getById(id) ?: return
+        if (!current.isBuiltin || current.subscriptionUrl != expectedUrl) return
+        val updated = current.copy(name = name, userOrder = userOrder)
+        if (updated != current) update(updated)
+    }
+
+    @Transaction
     suspend fun migrateBuiltinUrl(id: Long, oldUrl: String, newUrl: String, generation: Long): Int {
         return migrateBuiltinUrlChecked(id, oldUrl, newUrl, generation) { getByUrl(newUrl) != null }
     }
@@ -123,9 +131,15 @@ interface SubscriptionGroupDao : SubscriptionGroupInsertDao {
     @Delete
     suspend fun delete(group: SubscriptionGroup)
 
+    /** Null means the expected builtin was not deleted; an empty list means it had no profiles. */
     @Transaction
-    suspend fun deleteBuiltinGroupWithProfiles(group: SubscriptionGroup) {
-        if (group.isBuiltin) delete(group)
+    suspend fun deleteBuiltinGroupWithProfiles(group: SubscriptionGroup): List<Long>? {
+        if (!group.isBuiltin) return null
+        val current = getById(group.id) ?: return null
+        if (!current.isBuiltin || current.subscriptionUrl != group.subscriptionUrl) return null
+        val deletedProfiles = getProfileIdsByGroupId(current.id)
+        delete(current)
+        return deletedProfiles
     }
 
     @Query("SELECT COUNT(*) FROM subscription_groups")

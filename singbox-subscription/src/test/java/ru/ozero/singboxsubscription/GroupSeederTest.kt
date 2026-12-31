@@ -222,7 +222,7 @@ class GroupSeederTest {
     @Test
     fun `should notify deleted stale builtin profile ids`() = runBlocking {
         val deletedIds = mutableListOf<Long>()
-        seeder = GroupSeeder(fakeDao) { ids -> deletedIds += ids }
+        seeder = GroupSeeder(fakeDao) { _, ids -> deletedIds += ids }
         fakeDao.groups.add(
             SubscriptionGroup(
                 id = 1L,

@@ -114,21 +114,45 @@ class RoomDaoTransactionalEdgeCoverageTest {
         val profiles = db.proxyProfileDao()
         val builtinId = groups.insert(SubscriptionGroup(name = "Builtin", isBuiltin = true))
         val customId = groups.insert(SubscriptionGroup(name = "Custom", isBuiltin = false))
-        profiles.insert(profile(builtinId, "Builtin profile"))
+        val builtinProfile = profiles.insert(profile(builtinId, "Builtin profile"))
         profiles.insert(profile(customId, "Custom profile"))
 
-        groups.deleteBuiltinGroupWithProfiles(groups.getById(customId)!!)
+        assertEquals(null, groups.deleteBuiltinGroupWithProfiles(groups.getById(customId)!!))
 
         assertEquals(2, groups.count())
         assertEquals(1, profiles.countByGroupId(builtinId))
 
-        groups.deleteBuiltinGroupWithProfiles(groups.getById(builtinId)!!)
+        val snapshot = groups.getById(builtinId)!!
+        assertEquals(listOf(builtinProfile), groups.deleteBuiltinGroupWithProfiles(snapshot))
+        assertEquals(null, groups.deleteBuiltinGroupWithProfiles(snapshot))
 
         assertEquals(1, groups.count())
         assertEquals(0, profiles.countByGroupId(builtinId))
         assertEquals(1, profiles.countByGroupId(customId))
         assertTrue(groups.getById(customId) != null)
         assertFalse(groups.getById(builtinId) != null)
+    }
+
+    @Test
+    fun `deleting a stale catalog snapshot preserves a builtin moved to another URL`() = runBlocking {
+        val groups = db.subscriptionGroupDao()
+        val id = groups.insert(
+            SubscriptionGroup(name = "Builtin", subscriptionUrl = "https://old.example", isBuiltin = true),
+        )
+        val old = groups.getById(id)!!
+        val moved = old.copy(subscriptionUrl = "https://new.example")
+        groups.update(moved)
+
+        assertEquals(null, groups.deleteBuiltinGroupWithProfiles(old))
+        assertEquals(moved, groups.getById(id))
+
+        val manual = moved.copy(isBuiltin = false)
+        groups.update(manual)
+        assertEquals(null, groups.deleteBuiltinGroupWithProfiles(moved))
+        assertEquals(manual, groups.getById(id))
+
+        groups.update(moved)
+        assertEquals(emptyList<Long>(), groups.deleteBuiltinGroupWithProfiles(moved))
     }
 
     @Test

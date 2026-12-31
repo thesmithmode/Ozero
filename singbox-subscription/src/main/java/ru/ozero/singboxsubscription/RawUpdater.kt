@@ -140,16 +140,16 @@ class RawUpdater(
     }
 
     private suspend fun updatedGroup(group: SubscriptionGroup, response: SubscriptionResponse): SubscriptionGroup {
-        val info = SubscriptionInfoParser.parse(response.userInfo)
+        val info = SubscriptionInfoParser.parseQuota(response.userInfo)
         val current = groupDao.getById(group.id) ?: group
+        val usedBytes = info?.let { it.uploadBytes + minOf(it.downloadBytes, Long.MAX_VALUE - it.uploadBytes) }
+            ?: current.bytesUsed
         return current.copy(
             lastUpdated = System.currentTimeMillis(),
             lastAttemptAt = group.lastAttemptAt,
             lastRefreshErrorCode = null,
-            bytesUsed = info?.let { it.uploadBytes + it.downloadBytes } ?: current.bytesUsed,
-            bytesRemaining = info?.let {
-                maxOf(0L, it.totalBytes - it.uploadBytes - it.downloadBytes)
-            } ?: current.bytesRemaining,
+            bytesUsed = usedBytes,
+            bytesRemaining = info?.let { maxOf(0L, it.totalBytes - usedBytes) } ?: current.bytesRemaining,
             expiryDate = info?.expiryTimestamp ?: current.expiryDate,
         )
     }
@@ -303,18 +303,19 @@ class RawUpdater(
     ): SubscriptionGroup? {
         repeat(MAX_BEGIN_ATTEMPTS) {
             val current = groupDao.getById(requested.id) ?: return null
-            if (waited && allowInsecureRetry && !current.sameRefreshSource(requested)) return null
+            if (allowInsecureRetry && !current.sameRefreshSource(requested)) return null
             val attemptAt = System.currentTimeMillis()
             if (scheduled && !current.shouldRunSingboxSubscriptionUpdate(attemptAt)) return null
             if (groupDao.tryBeginRefresh(current.id, current.refreshGeneration, attemptAt) == 1) {
-                val checked = if (waited) groupDao.getById(current.id) ?: return null else current
-                if (waited &&
+                val recheckSource = waited || allowInsecureRetry
+                val checked = if (recheckSource) groupDao.getById(current.id) ?: return null else current
+                if (recheckSource &&
                     (!checked.sameRefreshSource(current) || checked.refreshGeneration != current.refreshGeneration + 1)
                 ) {
                     return@repeat
                 }
-                val source = if (scheduled || waited) checked else requested
-                return source.copy(lastAttemptAt = attemptAt, refreshGeneration = current.refreshGeneration + 1)
+                // The claimed generation and download source must come from the same stored state.
+                return checked.copy(lastAttemptAt = attemptAt, refreshGeneration = current.refreshGeneration + 1)
             }
         }
         return null

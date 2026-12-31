@@ -219,6 +219,38 @@ class RawUpdaterTest : RawUpdaterTestFixture() {
     }
 
     @Test
+    fun `should saturate combined usage when separate counters both fit`() = runBlocking {
+        val g = group()
+        server.enqueue(
+            MockResponse().setBody(vless1)
+                .addHeader("Subscription-Userinfo", "upload=${Long.MAX_VALUE}; download=7; total=100"),
+        )
+
+        assertEquals(1, rawUpdater.refresh(g).getOrThrow())
+
+        val updated = groupDao.getById(g.id)!!
+        assertEquals(Long.MAX_VALUE, updated.bytesUsed)
+        assertEquals(0L, updated.bytesRemaining)
+    }
+
+    @Test
+    fun `should preserve traffic metadata when the header has no valid quota fields`() = runBlocking {
+        val g = group().copy(bytesUsed = 11L, bytesRemaining = 22L, expiryDate = 33L)
+        groupDao.update(g)
+        server.enqueue(
+            MockResponse().setBody(vless1)
+                .addHeader("Subscription-Userinfo", "plan=2; download=9223372036854775808"),
+        )
+
+        assertEquals(1, rawUpdater.refresh(g).getOrThrow())
+
+        val updated = groupDao.getById(g.id)!!
+        assertEquals(11L, updated.bytesUsed)
+        assertEquals(22L, updated.bytesRemaining)
+        assertEquals(33L, updated.expiryDate)
+    }
+
+    @Test
     fun `should preserve group traffic metadata when Subscription-Userinfo is absent`() = runBlocking {
         server.enqueue(MockResponse().setBody(vless1))
         val g = group().copy(bytesUsed = 11L, bytesRemaining = 22L, expiryDate = 33L)

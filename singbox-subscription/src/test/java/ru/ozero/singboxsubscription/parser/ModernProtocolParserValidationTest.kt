@@ -105,6 +105,25 @@ class ModernProtocolParserValidationTest {
     }
 
     @Test
+    fun `AnyTLS JSON preserves session options and treats explicit null fields as absent`() {
+        val bean = assertIs<AnyTlsBean>(
+            ModernProtocolParser.json(
+                JSONObject(
+                    """{"type":"anytls","tag":null,"server":"example.org","server_port":443,
+                        "password":"secret","idle_session_check_interval":"12s","idle_session_timeout":"35s",
+                        "min_idle_session":2,"tls":{"enabled":true,"server_name":null,"alpn":["h2"]}}""",
+                ),
+            ),
+        )
+        assertEquals("", bean.name)
+        assertEquals("", bean.sni)
+        assertEquals("h2", bean.alpn)
+        assertEquals("12s", bean.idleSessionCheckInterval)
+        assertEquals("35s", bean.idleSessionTimeout)
+        assertEquals(2, bean.minIdleSession)
+    }
+
+    @Test
     fun `JSON rejects missing disabled or unsupported TLS and ambiguous settings`() {
         val invalid = listOf(
             """{"server":"example.org"}""",

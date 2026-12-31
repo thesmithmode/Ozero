@@ -568,6 +568,8 @@ internal val DesktopAppState.removeSubscription: (String) -> Unit get() = remove
                         it in
                             removedProfileIds
                     },
+                    singboxAutoGroupId = userPreferences.singboxAutoGroupId?.takeUnless { it == id },
+                    singboxExcludedCountriesByGroup = userPreferences.singboxExcludedCountriesByGroup - id,
                 )
                 // The catalog deletion has already committed. A preference write failure must
                 // never leave the removed endpoint usable for a later connection or export.

@@ -107,6 +107,61 @@ class RawUpdaterRefreshRaceTest {
     }
 
     @Test
+    fun `manual refresh uses the migrated URL rather than publishing an old feed`() = runBlocking {
+        val requested = group.copy(isBuiltin = true)
+        groups.update(requested)
+        val migratedUrl = "https://updated.example/list"
+        assertEquals(1, groups.migrateBuiltinUrl(requested.id, requested.subscriptionUrl, migratedUrl, 0L))
+        val transport = client { call, callback -> callback.onResponse(call, response()) }
+        val updater = RawUpdater(transport, groups, profiles)
+
+        assertEquals(1, updater.refresh(requested).getOrThrow())
+        verify(exactly = 1) { transport.newCall(match { it.url.toString() == migratedUrl }) }
+        verify(exactly = 0) { transport.newCall(match { it.url.toString() == requested.subscriptionUrl }) }
+        assertEquals(migratedUrl, groups.groups.single().subscriptionUrl)
+        assertEquals(2L, groups.groups.single().refreshGeneration)
+        assertEquals("Node", profiles.profiles.single().name)
+    }
+
+    @Test
+    fun `insecure retry from a stale source does not start a download or claim a generation`() = runBlocking {
+        val changedSources = listOf(
+            group.copy(subscriptionUrl = "https://updated.example/list"),
+            group.copy(isBuiltin = true),
+            group.copy(allowInsecureTls = true),
+        )
+        val transport = client { _, _ -> error("unexpected download") }
+        val updater = RawUpdater(transport, groups, profiles)
+
+        for (source in changedSources) {
+            val edited = source.copy(refreshGeneration = 7L)
+            groups.update(edited)
+
+            assertTrue(updater.refresh(group, allowInsecureRetry = true).isFailure)
+            assertEquals(edited, groups.groups.single())
+        }
+        verify(exactly = 0) { transport.newCall(any()) }
+        assertTrue(profiles.profiles.isEmpty())
+    }
+
+    @Test
+    fun `insecure retry rechecks its source after claiming a generation`() = runBlocking {
+        val changed = group.copy(allowInsecureTls = true)
+        val competing = object : SubscriptionGroupDao by groups {
+            override suspend fun tryBeginRefresh(id: Long, expectedGeneration: Long, attemptAt: Long): Int {
+                groups.update(changed)
+                return groups.tryBeginRefresh(id, expectedGeneration, attemptAt)
+            }
+        }
+        val transport = client { _, _ -> error("unexpected download") }
+        val updater = RawUpdater(transport, competing, profiles)
+
+        assertTrue(updater.refresh(group, allowInsecureRetry = true).isFailure)
+        verify(exactly = 0) { transport.newCall(any()) }
+        assertTrue(profiles.profiles.isEmpty())
+    }
+
+    @Test
     fun `losing a generation race rechecks the winning attempt before requesting again`() = runBlocking {
         val competing = object : SubscriptionGroupDao by groups {
             override suspend fun tryBeginRefresh(id: Long, expectedGeneration: Long, attemptAt: Long): Int {
