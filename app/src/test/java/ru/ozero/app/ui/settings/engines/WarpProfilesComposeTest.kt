@@ -6,6 +6,7 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -224,6 +225,7 @@ class WarpProfilesComposeTest {
     fun `editing a saved profile preserves unrelated fields and routes save despite prior errors`() {
         val original = draftFromSlot(reserve)
         render(configured.copy(editDraft = original, errorMessage = "invalid endpoint"))
+        tag("warp_edit_back").assertContentDescriptionEquals(app.getString(R.string.settings_back))
         compose.onNodeWithText("invalid endpoint").assertIsDisplayed()
         tag("warp_generate_button").assertDoesNotExist()
         replace("name", "Renamed")

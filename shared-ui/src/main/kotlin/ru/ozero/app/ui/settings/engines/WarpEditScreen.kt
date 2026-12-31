@@ -33,6 +33,7 @@ import ru.ozero.enginewarp.WarpEditDraft
 @Composable
 internal fun WarpEditScreen(
     title: String,
+    backLabel: String,
     saveLabel: String,
     doHLabel: String?,
     presentation: WarpEditorPresentation,
@@ -49,7 +50,7 @@ internal fun WarpEditScreen(
                 title = { Text(title) },
                 navigationIcon = {
                     IconButton(onClick = onCancel, modifier = Modifier.testTag("warp_edit_back")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = backLabel)
                     }
                 },
                 actions = {

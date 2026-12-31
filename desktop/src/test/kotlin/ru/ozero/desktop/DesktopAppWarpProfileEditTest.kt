@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -92,7 +93,8 @@ class DesktopAppWarpProfileEditTest {
                 onNodeWithText("Проверьте значения и сохранение профиля.").assertExists()
                 assertEquals(1280, DesktopWarpProfileStore().load().single().profile.config.mtu)
 
-                onNodeWithTag("warp_edit_back").assertIsDisplayed().performClick()
+                onNodeWithTag("warp_edit_back").assertContentDescriptionEquals("Назад")
+                    .assertIsDisplayed().performClick()
                 settle()
                 onNodeWithText("Проверьте поля профиля WARP и повторите сохранение.").assertExists()
 

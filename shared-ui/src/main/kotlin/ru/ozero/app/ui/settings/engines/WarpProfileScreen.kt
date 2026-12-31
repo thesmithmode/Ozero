@@ -100,6 +100,7 @@ internal fun WarpProfileScreen(state: WarpProfileState, header: WarpTransportSta
     state.editor?.let { edit ->
         WarpEditScreen(
             title = edit.title,
+            backLabel = state.labels.back,
             saveLabel = edit.saveLabel,
             doHLabel = edit.doHLabel,
             presentation = edit.presentation,

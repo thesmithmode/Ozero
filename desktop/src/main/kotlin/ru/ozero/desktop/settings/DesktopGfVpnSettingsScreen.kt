@@ -172,8 +172,12 @@ fun DesktopGfVpnSettingsScreen(
         },
         advancedContent = { gfVpnAdvancedItems(screen.advancedContent) },
     )
-    GfVpnScreenConsent(screen.consentVisible, cyberportalCatalog.loading, actions, screen.onDismissConsent)
+    GfVpnCyberportalConsentOverlay(
+        screen.consentVisible, cyberportalCatalog.loading, screen.onDismissConsent, screen.onConfirmConsent,
+    )
 }
+
+private enum class GfVpnBrowserIntent { CLOSED, CONSENT, PICKER }
 
 private data class GfVpnScreenContentState(
     val showAdvanced: Boolean,
@@ -187,6 +191,7 @@ private data class GfVpnScreenContentState(
     val onBack: () -> Unit,
     val consentVisible: Boolean,
     val onDismissConsent: () -> Unit,
+    val onConfirmConsent: () -> Unit,
 )
 
 @Composable
@@ -202,13 +207,17 @@ private fun rememberGfVpnScreenState(
     val draft = rememberGfVpnSourceDraft(settings)
     var localAdvanced by remember { mutableStateOf(false) }
     val showAdvanced = advanced ?: localAdvanced
+    var browserIntent by remember { mutableStateOf(GfVpnBrowserIntent.CLOSED) }
+    LaunchedEffect(showAdvanced) {
+        if (!showAdvanced) browserIntent = GfVpnBrowserIntent.CLOSED
+    }
     fun setAdvanced(value: Boolean) {
+        if (!value) browserIntent = GfVpnBrowserIntent.CLOSED
         if (advanced == null) localAdvanced = value else onAdvancedChanged(value)
         scrollState.requestScrollToItem(0)
     }
     var sourceFeedback by remember { mutableStateOf(false) }
     var pendingPublicSource by remember { mutableStateOf<GfVpnV2Settings?>(null) }
-    var consentCyberportalVisible by remember { mutableStateOf(false) }
     val feedbackNearSources = sourceFeedback && state == DesktopVpnController.State.STOPPED
     val callbacks = actions.withSourceFeedback { sourceFeedback = it }
     val unsaved = settings.hasSourceEdits(draft.manual, draft.subscriptions, draft.backend, draft.apiKey)
@@ -219,9 +228,11 @@ private fun rememberGfVpnScreenState(
     val presentation = desktopGfVpnPresentation(state, languageTag, feedback.canCancelStart)
     val configured = hasGfVpnStartInput(settings, nodes)
     val enabled = editingEnabled && !unsaved && pendingPublicSource == null && callbacks.onRefresh != null
-    val openCyberportal = rememberGfVpnBrowser(
+    val openCyberportal = gfVpnBrowserAction(
         cyberportalCatalog, settings, enabled && !cyberportalCatalog.loading, actions, runtimeSupported,
-        requestConsent = { consentCyberportalVisible = true },
+        inAdvanced = showAdvanced,
+        intent = browserIntent,
+        onIntentChange = { browserIntent = it },
         onAdd = {
             sourceFeedback = false
             pendingPublicSource = it
@@ -247,8 +258,15 @@ private fun rememberGfVpnScreenState(
     )
     return GfVpnScreenContentState(
         showAdvanced, mainState, mainActions, callbacks, editingEnabled, configured, languageTag,
-        advancedContent, onBack = { setAdvanced(false) }, consentVisible = consentCyberportalVisible,
-        onDismissConsent = { consentCyberportalVisible = false },
+        advancedContent, onBack = { setAdvanced(false) },
+        consentVisible = showAdvanced && browserIntent == GfVpnBrowserIntent.CONSENT,
+        onDismissConsent = { browserIntent = GfVpnBrowserIntent.CLOSED },
+        onConfirmConsent = {
+            if (showAdvanced && browserIntent == GfVpnBrowserIntent.CONSENT) {
+                browserIntent = GfVpnBrowserIntent.PICKER
+                actions.onLoadCyberportalPacks?.invoke()
+            }
+        },
     )
 }
 
@@ -310,19 +328,6 @@ private fun rememberGfVpnSourceDraft(settings: GfVpnV2Settings): GfVpnSourceDraf
     val backend = remember(settings.backendSpec) { mutableStateOf(settings.backendSpec) }
     val apiKey = remember(settings.backendApiKey) { mutableStateOf(settings.backendApiKey) }
     return GfVpnSourceDraft(manual, subscriptions, backend, apiKey)
-}
-
-@Composable
-private fun GfVpnScreenConsent(
-    visible: Boolean,
-    loading: Boolean,
-    actions: DesktopGfVpnActions,
-    onDismiss: () -> Unit,
-) {
-    GfVpnCyberportalConsentOverlay(visible, loading, onDismiss) {
-        onDismiss()
-        actions.onLoadCyberportalPacks?.invoke()
-    }
 }
 
 @Composable
@@ -656,24 +661,26 @@ private fun GfVpnCyberportalCard(
     }
 }
 
-/** The picker survives scrolling and can open when the catalogue arrived before the first frame. */
+/** Only an explicit browse intent owns the picker, even when catalog results arrive later. */
 @Composable
-private fun rememberGfVpnBrowser(
+private fun gfVpnBrowserAction(
     catalog: DesktopGfVpnCatalogState,
     settings: GfVpnV2Settings,
     enabled: Boolean,
     actions: DesktopGfVpnActions,
     runtimeSupported: Boolean,
-    requestConsent: () -> Unit,
+    inAdvanced: Boolean,
+    intent: GfVpnBrowserIntent,
+    onIntentChange: (GfVpnBrowserIntent) -> Unit,
     onAdd: (GfVpnV2Settings) -> Unit,
 ): (() -> Unit)? {
     if (actions.onLoadCyberportalPacks == null) return null
     val packs = catalog.packs.filterNot { it.url in settings.subscriptionUrls }
-    var pickerOpen by remember(catalog.packs) { mutableStateOf(packs.isNotEmpty()) }
-    if (pickerOpen && enabled && packs.isNotEmpty()) {
+    val canShowPicker = inAdvanced && enabled
+    if (intent == GfVpnBrowserIntent.PICKER && canShowPicker && packs.isNotEmpty()) {
         GfVpnCyberportalPicker(
             packs = packs,
-            dismiss = { pickerOpen = false },
+            dismiss = { onIntentChange(GfVpnBrowserIntent.CLOSED) },
             quickStart = actions.onQuickStart.takeIf { runtimeSupported && settings.allowsQuickStart() },
             onSelectPack = { pack ->
                 val retained = settings.withEditedSources(
@@ -683,7 +690,9 @@ private fun rememberGfVpnBrowser(
             },
         )
     }
-    return { if (packs.isEmpty()) requestConsent() else pickerOpen = true }
+    return {
+        onIntentChange(if (packs.isEmpty()) GfVpnBrowserIntent.CONSENT else GfVpnBrowserIntent.PICKER)
+    }
 }
 
 @Composable
