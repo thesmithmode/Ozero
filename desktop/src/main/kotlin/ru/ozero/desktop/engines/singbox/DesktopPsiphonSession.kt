@@ -13,18 +13,23 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.Locale
 
-internal class DesktopPsiphonSession : LocalProxySession by PsiphonSession(
-    stage = ::stagePsiphon,
-    verify = { SingboxHttp204RoutedProbe().probeLatencyMs(it) >= 0 },
+internal class DesktopPsiphonSession(
+    resource: (String) -> InputStream? = { DesktopPsiphonSession::class.java.classLoader.getResourceAsStream(it) },
+    processBuilder: (List<String>) -> ProcessBuilder = { ProcessBuilder(it) },
+    launch: (ProcessBuilder) -> Process = ::startParentBoundProcess,
+    verify: suspend (Int) -> Boolean = { SingboxHttp204RoutedProbe().probeLatencyMs(it) >= 0 },
+) : LocalProxySession by PsiphonSession(
+    stage = { stagePsiphon(resource) },
+    verify = verify,
     launch = {
-        val builder = ProcessBuilder(parentBoundCommand(listOf(it.executable.absolutePath)))
+        val builder = processBuilder(parentBoundCommand(listOf(it.executable.absolutePath)))
             .directory(it.directory).redirectError(ProcessBuilder.Redirect.DISCARD)
         clearPsiphonProxyEnvironment(builder.environment())
-        startParentBoundProcess(builder)
+        launch(builder)
     },
 )
 
-private fun stagePsiphon(): PsiphonWorkspace {
+private fun stagePsiphon(resource: (String) -> InputStream?): PsiphonWorkspace {
     val os = System.getProperty("os.name").lowercase(Locale.ROOT)
     val arch = System.getProperty("os.arch").lowercase(Locale.ROOT)
     require(arch == "amd64" || arch == "x86_64") { "Psiphon is unsupported on this platform" }
@@ -36,7 +41,7 @@ private fun stagePsiphon(): PsiphonWorkspace {
     try {
         val executable = File(folder, name)
         val source = checkNotNull(
-            DesktopPsiphonSession::class.java.classLoader.getResourceAsStream("native/psiphon/$target/$name"),
+            resource("native/psiphon/$target/$name"),
         ) { "Psiphon runtime is unavailable" }
         source.use { input ->
             executable.outputStream().use { output ->
