@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -103,6 +104,12 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
                     }
                     settle()
                     val freshId = DesktopSubscriptionStore().load().single().profiles.single().id
+                    waitUntil(timeoutMillis = 10_000) {
+                        mainClock.advanceTimeBy(50)
+                        val indexForKey = onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG)
+                            .fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
+                        runOnIdle { indexForKey("profile:$groupId:$freshId") >= 0 }
+                    }
                     onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG)
                         .performScrollToKey("profile:$groupId:$freshId")
                     onNodeWithText("FreshPrimary").assertIsDisplayed()

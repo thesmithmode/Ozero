@@ -186,12 +186,13 @@ class SingboxBackupStoreTest : SingboxBackupStoreTestFixture() {
         val profile = source.proxyProfileDao().insert(row(b, "Pinned"))
         val sourcePrefs = Prefs()
         sourcePrefs.edit {
-            it[SingboxProbeService.SELECTED_PROFILE_KEY] = -1L
+            it[SingboxProbeService.SELECTED_PROFILE_KEY] = profile
             it[SINGBOX_AUTO_GROUP_KEY] = b
             it[SINGBOX_PINNED_PROFILE_KEY] = profile
             it[singboxExcludedCountriesKey(a)] = setOf("DE")
             it[singboxExcludedCountriesKey(b)] = setOf("JP")
         }
+        reconcileSubscriptionSelection(sourcePrefs, source.proxyProfileDao())
         val archive = requireNotNull(SingboxBackupStore(source, sourcePrefs, context).export())
         val destination = database()
         val old = destination.subscriptionGroupDao().insert(SubscriptionGroup(id = 100, name = "Old"))
@@ -207,6 +208,7 @@ class SingboxBackupStoreTest : SingboxBackupStoreTestFixture() {
         val restored = prefs.data.first()
         assertEquals(newB, restored[SINGBOX_AUTO_GROUP_KEY])
         assertEquals(newProfile, restored[SINGBOX_PINNED_PROFILE_KEY])
+        assertEquals(newProfile, restored[SingboxProbeService.SELECTED_PROFILE_KEY])
         assertEquals(setOf("DE"), restored[singboxExcludedCountriesKey(newA)])
         assertEquals(setOf("JP"), restored[singboxExcludedCountriesKey(newB)])
         assertNull(restored[singboxExcludedCountriesKey(old)])
