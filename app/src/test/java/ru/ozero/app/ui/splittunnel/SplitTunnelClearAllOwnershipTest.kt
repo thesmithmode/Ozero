@@ -73,7 +73,10 @@ internal class SplitTunnelClearAllOwnershipTest : SplitTunnelViewModelFixture() 
         }
         advanceUntilIdle()
         assertEquals(
-            setOf(AppSplitRule("com.user.bar", true), AppSplitRule("com.user.foo"), AppSplitRule("opposite", true), AppSplitRule("later-same-mode")),
+            setOf(
+                AppSplitRule("com.user.bar", true), AppSplitRule("com.user.foo"),
+                AppSplitRule("opposite", true), AppSplitRule("later-same-mode"),
+            ),
             dao.flow.value.toSet(),
         )
     }

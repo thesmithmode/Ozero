@@ -68,6 +68,7 @@ class DefaultAppListProviderRuntimeCoverageTest {
     fun `loadIcon caches missing result until invalidated and then reloads`() = runTest {
         val context = RuntimeEnvironment.getApplication()
         val shadowPm = packageManager()
+        shadowPm.removePackage("pkg.missing")
         val provider = DefaultAppListProvider(context)
 
         assertNull(provider.loadIcon("pkg.missing"))

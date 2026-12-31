@@ -27,7 +27,10 @@ class AppSplitRuleDaoDeleteTest {
             val rule = AppSplitRule("keep")
             dao.upsert(rule)
             var checked = false
-            dao.clearModeSnapshot(false) { checked = true; false }
+            dao.clearModeSnapshot(false) {
+                checked = true
+                false
+            }
             assertEquals(true, checked)
             assertEquals(listOf(rule), dao.observeAll().first())
             assertFailsWith<CancellationException> {

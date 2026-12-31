@@ -55,13 +55,7 @@ internal class AndroidSingboxBackup private constructor(
                 null
             }
             require(pinned == null || pinned > 0 && pinned == selected)
-            val missingPin = root.has("missingPinnedProfile")
-            if (missingPin) {
-                require(
-                    root.get("missingPinnedProfile") == true && pinned == null && selected == null &&
-                        !root.has("standalone"),
-                ) { "Invalid Android Sing-box missing pin" }
-            }
+            val missingPin = missingPin(root, pinned, selected)
             val chainIds = oldChainIds(root.getJSONArray("chain"))
             val protected = (chainIds + listOfNotNull(selected?.takeIf { it > 0 }, pinned)).toSet()
             val restored = restoreGroups(groupsJson, protected)
@@ -103,6 +97,17 @@ internal class AndroidSingboxBackup private constructor(
                 groups, standalone, active, selectionId, selected == -1L, chain,
                 autoGroup, pinnedProfile, excluded, byeDpi, restored.paused, omitted,
             )
+        }
+
+        private fun missingPin(root: JSONObject, pinned: Long?, selected: Long?): Boolean {
+            val missing = root.has("missingPinnedProfile")
+            if (missing) {
+                require(
+                    root.get("missingPinnedProfile") == true && pinned == null && selected == null &&
+                        !root.has("standalone"),
+                ) { "Invalid Android Sing-box missing pin" }
+            }
+            return missing
         }
 
         private class RestoredGroups(
