@@ -39,6 +39,7 @@ internal class SubscriptionEditorParityTest : MainSubscriptionRefreshFixture() {
     @Test
     fun `form validates without altering saved sources and accepts an unnamed subscription`() = runComposeUiTest {
         val original = cachedSource("Existing")
+        var catalogImports = 0
         desktop.userPreferences = desktop.userPreferences.copy(languageTag = "en")
         desktop.subscriptionGroups = listOf(original)
         desktop.subscriptionStore.save(listOf(original))
@@ -56,6 +57,7 @@ internal class SubscriptionEditorParityTest : MainSubscriptionRefreshFixture() {
                     ),
                     subscriptionActions = SingboxSubscriptionActions(
                         onAddSubscription = desktop.addSubscription,
+                        onImportCyberportalCatalog = { _, _ -> catalogImports++ },
                         onClearAddSubscriptionError = { desktop.addSubscriptionError = null },
                     ),
                     onImport = { false }, onSaveSelection = {},
@@ -85,6 +87,9 @@ internal class SubscriptionEditorParityTest : MainSubscriptionRefreshFixture() {
         runOnIdle {
             assertEquals("Ozero-2", desktop.subscriptionGroups.last().name)
             assertEquals("Ozero-2", desktop.subscriptionStore.load().last().name)
+            assertEquals(2, desktop.subscriptionStore.load().size)
+            assertEquals("https://example.org/sub", desktop.subscriptionStore.load().last().url)
+            assertEquals(0, catalogImports)
         }
     }
 }
