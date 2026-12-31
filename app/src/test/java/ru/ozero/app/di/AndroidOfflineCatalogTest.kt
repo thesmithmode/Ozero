@@ -44,19 +44,44 @@ class AndroidOfflineCatalogTest : SingboxBackupStoreTestFixture() {
         override fun decrypt(bytes: ByteArray) = bytes.reversedArray()
     }
 
+    private fun fixtureBundle(
+        approved: Map<BuiltinSubscriptionIdentity.Preset, String>,
+        supplied: Map<BuiltinSubscriptionIdentity.Preset, String> = approved,
+    ): BundledSubscriptionProfiles {
+        val trusted = approved.mapValues { (_, text) ->
+            val bytes = text.encodeToByteArray()
+            val hash = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+                .joinToString("") { "%02x".format(it.toInt() and 255) }
+            BundledSubscriptionProfiles.Release(7, bytes.size, hash)
+        }
+        return BundledSubscriptionProfiles(trusted, supplied.mapValues { (_, text) ->
+            BundledSubscriptionProfiles.Payload(7, text.encodeToByteArray())
+        })
+    }
+
     // Freeport alive.txt layout, entirely synthetic UUIDs, hosts and labels.
     private val links = listOf(
         "vless://00000000-0000-4000-8000-000000000001@first.example:443?type=tcp&security=none#alive-1",
         "vless://00000000-0000-4000-8000-000000000002@second.example:443?type=tcp&security=none#alive-2",
     )
     private val source = BuiltinSubscriptionIdentity.Preset("fixture", "main", "https://new.example/list")
-    private val approved = BundledSubscriptionProfiles(
+    private val approved = fixtureBundle(
         mapOf(
             source to links.joinToString("\n"),
             source.copy(provider = "other", id = "extra", url = "https://extra.example/list") to
                 "vless://00000000-0000-4000-8000-000000000003@outside.example:443?type=tcp#outside",
         ),
     )
+
+    @Test
+    fun `a substituted valid starter body leaves the builtin empty`() = runBlocking {
+        val db = database()
+        val invalid = fixtureBundle(mapOf(source to links.first()), mapOf(source to links.first().replace("first", "other")))
+        seed(db, Prefs(), SECOND, invalid)
+        val group = checkNotNull(db.subscriptionGroupDao().getByUrl(source.url))
+        assertEquals(0, group.lastServerCount)
+        assertEquals(0, db.proxyProfileDao().countByGroupId(group.id))
+    }
 
     @Test
     fun `first smaller response needs matching confirmation before replacing bundled profiles`() = runBlocking {

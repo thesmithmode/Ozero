@@ -34,11 +34,45 @@ internal class MainSubscriptionCatalogUpgradeTest : MainDesktopActionFixture() {
         return DesktopSubscriptionClient(offline, offline)
     }
 
+    private fun fixtureBundle(
+        approved: Map<BuiltinSubscriptionIdentity.Preset, String>,
+        supplied: Map<BuiltinSubscriptionIdentity.Preset, String> = approved,
+    ): BundledSubscriptionProfiles {
+        val trusted = approved.mapValues { (_, text) ->
+            val bytes = text.encodeToByteArray()
+            val hash = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+                .joinToString("") { "%02x".format(it.toInt() and 255) }
+            BundledSubscriptionProfiles.Release(7, bytes.size, hash)
+        }
+        return BundledSubscriptionProfiles(trusted, supplied.mapValues { (_, text) ->
+            BundledSubscriptionProfiles.Payload(7, text.encodeToByteArray())
+        })
+    }
+
     // Freeport alive.txt layout, entirely synthetic UUIDs, hosts and labels.
     private val links = listOf(
         "vless://00000000-0000-4000-8000-000000000001@first.example:443?type=tcp&security=none#alive-1",
         "vless://00000000-0000-4000-8000-000000000002@second.example:443?type=tcp&security=none#alive-2",
     )
+
+    @Test
+    fun `a substituted valid starter body leaves the builtin empty`() = runBlocking {
+        withContext(Dispatchers.Main) {
+            with(desktop) {
+                onboarding = false
+                val first = DesktopSingboxPresets.groups.first()
+                val source = BuiltinSubscriptionIdentity.Preset(first.provider, first.id, first.url)
+                val invalid = fixtureBundle(
+                    mapOf(source to links.first()), mapOf(source to links.first().replace("first", "other")),
+                )
+                assertTrue(seedBundledSingboxSubscriptions(invalid))
+                val saved = DesktopSubscriptionStore().load().single { it.url == first.url }
+                assertEquals(0, saved.serverCount)
+                assertTrue(saved.profiles.isEmpty())
+                assertEquals(0, requests)
+            }
+        }
+    }
 
     @Test
     fun `first smaller response needs matching confirmation before replacing bundled profiles`() = runBlocking {
@@ -69,7 +103,7 @@ internal class MainSubscriptionCatalogUpgradeTest : MainDesktopActionFixture() {
                 val first = DesktopSingboxPresets.groups.first()
                 val source = BuiltinSubscriptionIdentity.Preset(first.provider, first.id, first.url)
                 val body = (1..51).joinToString("\n") { links.first().replace("first.example", "node$it.example") }
-                val starters = BundledSubscriptionProfiles(mapOf(source to body))
+                val starters = fixtureBundle(mapOf(source to body))
                 val group = subscriptionGroups.first().copy(name = "Chosen", autoUpdate = false)
                 subscriptionGroups = listOf(group) + subscriptionGroups.drop(1)
                 subscriptionStore.save(subscriptionGroups)
@@ -123,7 +157,7 @@ internal class MainSubscriptionCatalogUpgradeTest : MainDesktopActionFixture() {
                 )
                 val (first, second) = presets
                 val source = BuiltinSubscriptionIdentity.Preset(first.provider, first.id, first.url)
-                val starters = BundledSubscriptionProfiles(
+                val starters = fixtureBundle(
                     mapOf(
                         source to links.joinToString("\n"),
                         source.copy(provider = "other", id = second.id, url = second.url) to
