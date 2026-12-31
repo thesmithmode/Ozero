@@ -8,6 +8,7 @@ import ru.ozero.commonvpn.SessionStatsRecorder
 import ru.ozero.corestorage.dao.SessionStatsDao
 import ru.ozero.corestorage.entity.SessionStatsEntity
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 class RoomSessionStatsRecorderTest {
@@ -74,17 +75,19 @@ class RoomSessionStatsRecorderTest {
     }
 
     @Test
-    fun `endSession swallows dao update failure`() = runTest {
+    fun `endSession propagates dao update failure for retry`() = runTest {
         val dao = FakeSessionStatsDao(updateFailure = IllegalStateException("db"))
 
-        RoomSessionStatsRecorder(dao).endSession(
-            id = 1L,
-            endedAt = 2L,
-            rxBytes = 3L,
-            txBytes = 4L,
-            durationMs = 5L,
-            status = SessionStatsRecorder.Status.FAILED,
-        )
+        assertFailsWith<IllegalStateException> {
+            RoomSessionStatsRecorder(dao).endSession(
+                id = 1L,
+                endedAt = 2L,
+                rxBytes = 3L,
+                txBytes = 4L,
+                durationMs = 5L,
+                status = SessionStatsRecorder.Status.FAILED,
+            )
+        }
 
         assertEquals(SessionStatsEntity.STATUS_FAILED, dao.updated?.finalStatus)
     }

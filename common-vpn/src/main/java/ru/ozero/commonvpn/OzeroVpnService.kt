@@ -157,6 +157,7 @@ class OzeroVpnService : android.net.VpnService() {
     private val shutdownCoord: ShutdownCoordinator by lazy {
         ShutdownCoordinator(
             scope = serviceScope,
+            sessionEndWrites = SessionEndWrites.queue,
             deps = ShutdownCollaborators(
                 tunnelController = tunnelController,
                 healthMonitor = healthMonitor,

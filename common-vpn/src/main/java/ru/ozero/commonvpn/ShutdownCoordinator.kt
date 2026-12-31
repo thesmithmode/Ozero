@@ -44,6 +44,7 @@ class ShutdownCoordinator(
     private val latestStartIdProvider: () -> Int,
     private val stopForegroundRequest: () -> Unit,
     private val stopSelfRequest: (Int) -> Unit,
+    private val sessionEndWrites: SessionEndWriteQueue = SessionEndWriteQueue(scope),
 ) {
     private val activeStopGenerationRef = AtomicReference<AtomicInteger?>(null)
 
@@ -104,6 +105,12 @@ class ShutdownCoordinator(
         callStopSelf: Boolean = true,
         stopRequestStartId: Int? = null,
     ) {
+        val status = if (deps.tunnelController.state.value is TunnelState.Failed) {
+            SessionStatsRecorder.Status.FAILED
+        } else {
+            SessionStatsRecorder.Status.DISCONNECTED
+        }
+        recordSessionEnd(status)
         performShutdownWithStartup(callStopSelf, stopRequestStartId, state.startJobRef.getAndSet(null))
     }
 
@@ -193,7 +200,7 @@ class ShutdownCoordinator(
         val record = deps.sessionStatsRecorder.claimSessionEnd(
             state.sessionIdRef, state.sessionStartMsRef, deps.tunnelController, status,
         ) ?: return
-        scope.launch { record() }
+        sessionEndWrites.submit(record)
     }
 
     companion object {

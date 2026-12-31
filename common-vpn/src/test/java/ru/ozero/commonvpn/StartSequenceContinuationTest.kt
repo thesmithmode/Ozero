@@ -20,6 +20,59 @@ import kotlin.test.assertTrue
 class StartSequenceContinuationTest : StartSequenceFixture() {
 
     @Test
+    fun `private cancellation and persistent storage failure do not stop auto continuation`() = runTest {
+        val first = FakeEnginePlugin(EngineId.BYEDPI, capabilities = standaloneProxyCapabilities())
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = standaloneProxyCapabilities())
+        val fixture = startFixture(
+            first, second,
+            settings = SettingsModel(trafficMode = TrafficMode.PROXY, manualEngine = null,
+                engineAutoPriority = listOf(first.id, second.id)),
+            network = { 1 },
+        )
+        var attempts = 0
+        fixture.sessionRecorder.beforeEnd = {
+            attempts++
+            if (attempts == 1) throw kotlinx.coroutines.CancellationException("operation cancelled")
+            error("storage unavailable")
+        }
+        fixture.coordinator.run()
+        checkNotNull(fixture.coordinator.claimConfirmedFailure(first.id)).invoke()
+
+        assertEquals(3, attempts)
+        assertEquals(1, first.stopCalls)
+        assertTrue(second.startedConfigs.isNotEmpty())
+        assertEquals(2L, fixture.state.sessionIdRef.get())
+    }
+
+    @Test
+    fun `storage failure does not prevent cleanup and next auto candidate`() = runTest {
+        val first = FakeEnginePlugin(EngineId.BYEDPI, capabilities = standaloneProxyCapabilities())
+        val second = FakeEnginePlugin(EngineId.WARP, capabilities = standaloneProxyCapabilities())
+        val fixture = startFixture(
+            first, second,
+            settings = SettingsModel(trafficMode = TrafficMode.PROXY, manualEngine = null,
+                engineAutoPriority = listOf(first.id, second.id)),
+            network = { 1 },
+        )
+        var attempts = 0
+        fixture.sessionRecorder.beforeEnd = {
+            attempts++
+            if (attempts == 1) error("storage unavailable")
+        }
+        fixture.coordinator.run()
+        fixture.tunnelController.updateStats(TunnelStats(1, 200, 1, 100, 1))
+        fixture.tunnelController.updateStats(TunnelStats(5, 720, 4, 380, 2))
+
+        checkNotNull(fixture.coordinator.claimConfirmedFailure(first.id)).invoke()
+
+        assertEquals(1, first.stopCalls)
+        assertTrue(second.startedConfigs.isNotEmpty())
+        assertEquals(2L, fixture.state.sessionIdRef.get())
+        assertEquals(2, attempts)
+        assertEquals(listOf(SessionEnd(1L, 280L, 520L, SessionStatsRecorder.Status.FAILED)), fixture.sessionRecorder.ends)
+    }
+
+    @Test
     fun `unconfirmed cleanup never excludes a candidate after timeout or connected failure`() = runTest {
         for (connected in listOf(false, true)) {
             val history = EngineAttemptHistory { 0L }
@@ -52,7 +105,7 @@ class StartSequenceContinuationTest : StartSequenceFixture() {
     }
 
     @Test
-    fun `auto closes the failed session with final counters before starting the next engine`() = runTest {
+    fun `auto captures the failed session with final counters before starting the next engine`() = runTest {
         val history = EngineAttemptHistory { 0L }
         lateinit var fixture: StartFixture
         val first = FakeEnginePlugin(EngineId.BYEDPI, capabilities = standaloneProxyCapabilities())

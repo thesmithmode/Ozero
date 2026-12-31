@@ -61,7 +61,7 @@ class ShutdownCoordinatorExtraTest {
     }
 
     @Test
-    fun `recordSessionEnd swallows recorder failure and still resets shutdown state`() = runTest {
+    fun `recordSessionEnd retries recorder failure and still resets shutdown state`() = runTest {
         val fixture = shutdownFixture(this, sessionId = 9L, sessionStartedAt = 1_000L)
         fixture.tunnelController.onProbing(ru.ozero.enginescore.EngineId.SINGBOX)
         fixture.tunnelController.onConnecting(ru.ozero.enginescore.EngineId.SINGBOX)
@@ -78,12 +78,16 @@ class ShutdownCoordinatorExtraTest {
         fixture.sessionRecorder.throwOnEnd = true
 
         fixture.coordinator.stopVpn()
-        advanceUntilIdle()
+        runCurrent()
 
         assertTrue(fixture.sessionRecorder.ended.isEmpty())
         assertFalse(fixture.state.stopping.get())
         assertFalse(fixture.state.stopSignal.get())
         assertIs<TunnelState.Idle>(fixture.tunnelController.state.value)
+        fixture.sessionRecorder.throwOnEnd = false
+        advanceTimeBy(200)
+        runCurrent()
+        assertEquals(1, fixture.sessionRecorder.ended.size)
     }
 
     @Test
@@ -194,6 +198,17 @@ class ShutdownCoordinatorExtraTest {
         assertEquals(null, fixture.state.lockdownStartupFdRef.get())
         verify(exactly = 0) { fixture.stopSelfRequest.invoke(any()) }
         assertFalse(fixture.state.stopping.get())
+    }
+
+    @Test
+    fun `direct lifecycle shutdown captures the failed session before reset`() = runTest {
+        val fixture = shutdownFixture(this, sessionId = 41L, sessionStartedAt = 1_000L)
+        fixture.tunnelController.onProbing(ru.ozero.enginescore.EngineId.WARP)
+        fixture.tunnelController.onEngineDied(ru.ozero.enginescore.EngineId.WARP, "failed")
+        fixture.coordinator.performShutdown(callStopSelf = false)
+        advanceUntilIdle()
+        assertEquals(41L, fixture.sessionRecorder.ended.single().id)
+        assertEquals(SessionStatsRecorder.Status.FAILED, fixture.sessionRecorder.ended.single().status)
     }
 
     @Test

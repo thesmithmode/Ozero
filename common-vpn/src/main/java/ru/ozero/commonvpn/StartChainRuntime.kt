@@ -48,7 +48,7 @@ internal class StartChainRuntime(
         val record = deps.sessionStatsRecorder.claimSessionEnd(
             state.sessionIdRef, state.sessionStartMsRef, deps.tunnelController, SessionStatsRecorder.Status.FAILED,
         )
-        if (record != null) withContext(NonCancellable) { record() }
+        if (record != null) withContext(NonCancellable) { record.writeWithRetry() }
     }
 
     suspend fun probeExplicitPair(): Boolean {

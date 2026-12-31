@@ -17,10 +17,10 @@ class RoomSessionStatsRecorder @Inject constructor(
             finalStatus = SessionStatsEntity.STATUS_RUNNING,
         )
         val id = runCatching { dao.insertStart(entity) }
-            .onFailure { PersistentLoggers.warn(TAG, "insertStart failed: ${it.message}") }
+            .onFailure { PersistentLoggers.warn(TAG, "insertStart failed: ${it.javaClass.simpleName}") }
             .getOrDefault(-1L)
         if (id < 0) {
-            PersistentLoggers.warn(TAG, "insertStart returned -1 для engineId=$engineId")
+            PersistentLoggers.warn(TAG, "insertStart returned -1")
         }
         return id
     }
@@ -38,16 +38,14 @@ class RoomSessionStatsRecorder @Inject constructor(
             SessionStatsRecorder.Status.DISCONNECTED -> SessionStatsEntity.STATUS_DISCONNECTED
             SessionStatsRecorder.Status.FAILED -> SessionStatsEntity.STATUS_FAILED
         }
-        runCatching {
-            dao.updateEnd(
-                id = id,
-                endedAt = endedAt,
-                rxBytes = rxBytes,
-                txBytes = txBytes,
-                durationMs = durationMs,
-                finalStatus = statusName,
-            )
-        }.onFailure { PersistentLoggers.warn(TAG, "updateEnd failed для id=$id: ${it.message}") }
+        dao.updateEnd(
+            id = id,
+            endedAt = endedAt,
+            rxBytes = rxBytes,
+            txBytes = txBytes,
+            durationMs = durationMs,
+            finalStatus = statusName,
+        )
     }
 
     private companion object {

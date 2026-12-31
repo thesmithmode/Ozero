@@ -453,6 +453,7 @@ abstract class StartSequenceFixture {
     protected class RecordingSessionStatsRecorder : SessionStatsRecorder {
         val startedEngines = mutableListOf<String>()
         val ends = mutableListOf<SessionEnd>()
+        var beforeEnd: suspend () -> Unit = {}
 
         override suspend fun startSession(engineId: String, startedAt: Long): Long {
             startedEngines += engineId
@@ -467,6 +468,7 @@ abstract class StartSequenceFixture {
             durationMs: Long,
             status: SessionStatsRecorder.Status,
         ) {
+            beforeEnd()
             ends += SessionEnd(id, rxBytes, txBytes, status)
         }
     }
