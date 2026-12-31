@@ -2,6 +2,7 @@ package ru.ozero.app.ui
 
 import android.app.Application
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.SemanticsActions
@@ -24,6 +25,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.test.core.app.ApplicationProvider
 import io.mockk.every
 import io.mockk.mockk
@@ -38,13 +43,20 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.R
+import ru.ozero.app.ui.settings.engines.FakeSettingsRepo
+import ru.ozero.app.ui.settings.engines.FakeUrnetworkBridge
 import ru.ozero.app.ui.settings.engines.UrnetworkEngineSettingsScreen
 import ru.ozero.app.ui.settings.engines.UrnetworkEngineSettingsViewModel
 import ru.ozero.app.ui.settings.engines.UrnetworkLocationItem
 import ru.ozero.app.ui.settings.engines.UrnetworkLocationsViewModel
 import ru.ozero.app.ui.settings.engines.UrnetworkSettingsUiState
+import ru.ozero.app.ui.settings.engines.idleTunnel
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.app.urnetwork.UrnetworkBalanceState
+import ru.ozero.engineurnetwork.InMemoryUrnetworkConfigStore
+import ru.ozero.engineurnetwork.UrnetworkCachedLocation
+import ru.ozero.engineurnetwork.UrnetworkConfig
+import ru.ozero.engineurnetwork.UrnetworkLocationSelection
 import ru.ozero.engineurnetwork.UrnetworkProvideNetworkMode
 import ru.ozero.engineurnetwork.UrnetworkSdkBridge
 import ru.ozero.engineurnetwork.UrnetworkWindowType
@@ -54,6 +66,63 @@ import ru.ozero.engineurnetwork.UrnetworkWindowType
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class UrnetworkLocationSelectionComposeTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test
+    fun citySelectionSurvivesReopeningAndBestAvailableClearsIt() {
+        val city = UrnetworkCachedLocation("Munich", "DE", "Bavaria", "Munich", providerCount = 1)
+        val store = InMemoryUrnetworkConfigStore(UrnetworkConfig(cachedCities = listOf(city)))
+        val repository = FakeSettingsRepo()
+        val bridge = FakeUrnetworkBridge()
+        val owner = object : ViewModelStoreOwner {
+            override val viewModelStore = ViewModelStore()
+        }
+        val factory = object : ViewModelProvider.Factory {
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                requireNotNull(modelClass.cast(UrnetworkLocationsViewModel(bridge, repository, store, idleTunnel())))
+        }
+        fun newLocations(): UrnetworkLocationsViewModel {
+            owner.viewModelStore.clear()
+            return ViewModelProvider(owner, factory)[UrnetworkLocationsViewModel::class.java]
+        }
+        try {
+            lateinit var initial: UrnetworkLocationsViewModel
+            rule.runOnUiThread { initial = newLocations() }
+            val locations = mutableStateOf(initial)
+            val settings = settingsViewModel(insufficientBalance = false)
+            rule.setContent { OzeroTheme { UrnetworkEngineSettingsScreen({}, {}, settings, locations.value) } }
+            rule.waitUntil(5_000) { locations.value.uiState.value is UrnetworkSettingsUiState.Ready }
+            val scroll = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+            scroll.performScrollToNode(hasText("Munich"))
+            rule.onNodeWithText("Munich").assertIsNotSelected().performClick().assertIsSelected()
+            val selected = UrnetworkLocationSelection("DE", "Bavaria", "Munich")
+            rule.waitUntil(5_000) { store.snapshot.selectedLocation == selected }
+            rule.runOnIdle {
+                assertEquals("DE", repository.countryCodeUpdates.last())
+                assertEquals(selected, bridge.lastPreferredLocation)
+                locations.value = newLocations()
+            }
+            rule.waitUntil(5_000) { locations.value.uiState.value is UrnetworkSettingsUiState.Ready }
+            scroll.performScrollToNode(hasText("Munich"))
+            rule.onNodeWithText("Munich").assertIsSelected()
+            val best = ApplicationProvider.getApplicationContext<Application>()
+                .getString(R.string.urnetwork_location_best_available)
+            scroll.performScrollToNode(hasText(best))
+            rule.onNodeWithText(best).assertIsNotSelected().performClick().assertIsSelected()
+            rule.waitUntil(5_000) { store.snapshot.selectedLocation == UrnetworkLocationSelection.EMPTY }
+            rule.runOnIdle {
+                assertEquals(null, repository.countryCodeUpdates.last())
+                assertEquals(null, bridge.lastPreferredLocation)
+                locations.value = newLocations()
+            }
+            rule.waitUntil(5_000) { locations.value.uiState.value is UrnetworkSettingsUiState.Ready }
+            scroll.performScrollToNode(hasText(best))
+            rule.onNodeWithText(best).assertIsSelected()
+            scroll.performScrollToNode(hasText("Munich"))
+            rule.onNodeWithText("Munich").assertIsNotSelected()
+        } finally {
+            rule.runOnUiThread { owner.viewModelStore.clear() }
+        }
+    }
 
     @Test
     fun offlineAndConnectedActionsFollowLocationSelection() {

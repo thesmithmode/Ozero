@@ -217,6 +217,46 @@ class BackupDocumentRecoveryComposeTest {
     }
 
     @Test
+    fun pickerFailureNoticeSurvivesScreenReopeningWithoutExposingExceptionPath() {
+        val visible = mutableStateOf(true)
+        val privatePath = "/private/backup.ozero"
+        pickerFailure = SecurityException(privatePath)
+        model = rule.runOnUiThread { BackupViewModel(manager, Dispatchers.Main.immediate) }
+        rule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
+                OzeroTheme {
+                    if (visible.value) BackupScreen(onBack = {}, viewModel = model)
+                }
+            }
+        }
+        text(R.string.backup_import_button).performClick()
+        val message = rule.activity.getString(R.string.error_generic)
+        rule.onNodeWithText(message).assertExists()
+        rule.onNodeWithText(privatePath, substring = true).assertDoesNotExist()
+        val receiptId = rule.runOnIdle { checkNotNull(model.receipt.value).id }
+
+        rule.runOnIdle { visible.value = false }
+        rule.waitForIdle()
+        rule.runOnIdle {
+            assertEquals(receiptId, model.receipt.value?.id)
+            visible.value = true
+        }
+        rule.onNodeWithText(message).assertExists()
+        rule.onNodeWithText(privatePath, substring = true).assertDoesNotExist()
+        rule.mainClock.advanceTimeBy(6_000)
+        rule.runOnIdle {
+            assertNull(model.receipt.value)
+            assertEquals(BackupUiState.Idle, model.uiState.value)
+            visible.value = false
+        }
+        rule.waitForIdle()
+        rule.runOnIdle { visible.value = true }
+        rule.onNodeWithText(message).assertDoesNotExist()
+        text(R.string.backup_import_button).assertIsEnabled()
+        coVerify(exactly = 0) { manager.import(any(), any()) }
+    }
+
+    @Test
     fun cancellingDocumentPickersDoesNotReadOrWriteAndAllowsAnotherAttempt() {
         render()
         text(R.string.backup_export_button).performClick()
