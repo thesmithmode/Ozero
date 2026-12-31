@@ -70,6 +70,7 @@ kotlin {
                 kotlin.exclude("**/InstalledPackageChecks.kt")
             }
             kotlin.srcDir("../shared-ui/src/test/kotlin")
+            kotlin.srcDir("../core-backup/src/contractTest/kotlin")
             kotlin.srcDir("../shared-warp-settings/src/test/kotlin")
             kotlin.srcDir("../singbox-fmt/src/test/java")
             kotlin.srcDir("../singbox-config/src/test/java")

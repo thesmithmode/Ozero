@@ -1,13 +1,11 @@
 package ru.ozero.desktop
 
-import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DesktopUserPreferences
-import ru.ozero.singboxfmt.PortableProfileJson
-import ru.ozero.singboxfmt.V2RayFmt
+import ru.ozero.corebackup.contract.androidXhttpBackupJson
 
 class AndroidXhttpBackupTransferTest {
     @Test
@@ -82,19 +80,4 @@ class AndroidXhttpBackupTransferTest {
             .getJSONObject("profile").getJSONObject("values").put("splithttpMode", "unsupported")
         assertThrows(IllegalArgumentException::class.java) { AndroidSingboxBackup.parse(root) }
     }
-}
-
-internal fun androidXhttpBackupJson(): JSONObject {
-    val bean = V2RayFmt.parseVLESS(
-        "vless://00000000-0000-4000-8000-000000000000@node.example:443" +
-            "?type=xhttp&mode=packet-up&host=front.example&path=%2Fr%3Fx%3D1" +
-            "&extra=%7B%22noSSEHeader%22%3Atrue%7D" +
-            "&security=reality&sni=sni.example&fp=firefox&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=ab",
-    )
-    val row = JSONObject().put("id", 7).put("name", "Node").put("profile", PortableProfileJson.encode(bean))
-    val group = JSONObject().put("id", 42).put("name", "Group").put("url", "https://sub.example/list")
-        .put("builtIn", false).put("autoUpdate", false).put("whenConnected", false)
-        .put("delay", 60).put("profiles", JSONArray().put(row))
-    return JSONObject().put("groups", JSONArray().put(group)).put("chain", JSONArray())
-        .put("selected", 7).put("pinnedProfile", 7).put("autoGroup", 42)
 }

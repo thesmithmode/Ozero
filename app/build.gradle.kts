@@ -63,6 +63,7 @@ android {
     }
     sourceSets.named("test") {
         java.srcDir("../shared-ui/src/test/kotlin")
+        java.srcDir("../core-backup/src/contractTest/kotlin")
         java.srcDir("../shared-routing-ui/src/modelTest/kotlin")
         java.srcDir("../shared-routing-ui/src/commonTest/kotlin")
     }

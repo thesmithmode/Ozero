@@ -3,6 +3,7 @@ package ru.ozero.desktop
 import java.nio.file.Files
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import ru.ozero.corebackup.contract.androidXhttpBackupJson
 import ru.ozero.corebackup.AppBackupData
 import ru.ozero.corebackup.AppBackupSerializer
 import ru.ozero.corebackup.BackupSettings
