@@ -2,6 +2,7 @@
 from pathlib import Path
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
@@ -170,6 +171,9 @@ if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "summary":
         summary(sys.argv[2])
     elif len(sys.argv) == 4 and sys.argv[1] == "stage":
-        stage(sys.argv[2], Path(sys.argv[3]))
+        destination = Path(sys.argv[3])
+        stage(sys.argv[2], destination)
+        scanner = Path(__file__).resolve().parents[1] / "security/check_artifacts.py"
+        raise SystemExit(subprocess.call([sys.executable, scanner, "--diagnostics", destination]))
     else:
         raise SystemExit("Usage: android_shards summary JOB | stage JOB DESTINATION")

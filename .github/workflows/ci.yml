@@ -314,8 +314,13 @@ jobs:
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py buildSrc
 
-      - name: Upload buildSrc test reports
+      - &inspect-reports
+        name: Inspect test reports for credentials
+        id: privacy-tests
         if: always()
+        run: python3 scripts/security/check_artifacts.py --diagnostics --optional "*/build/reports/tests" "*/build/reports/ui-screens"
+      - name: Upload buildSrc test reports
+        if: always() && steps.privacy-tests.outcome == 'success'
         uses: actions/upload-artifact@v6
         continue-on-error: true
         with:
@@ -484,8 +489,12 @@ jobs:
           APK=$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)
           python3 .github/scripts/report-apk-elf-alignment.py "$APK"
 
-      - name: Upload debug APK
+      - name: Inspect debug APK for credentials
+        id: privacy-apk
         if: always()
+        run: python3 scripts/security/check_artifacts.py "app/build/outputs/apk/debug/*.apk"
+      - name: Upload debug APK
+        if: always() && steps.privacy-apk.outcome == 'success'
         uses: actions/upload-artifact@v6
         continue-on-error: true
         with:
@@ -621,8 +630,9 @@ jobs:
           PY
           python3 scripts/verify-junit-nonzero.py app
 
+      - *inspect-reports
       - name: Upload test reports
-        if: always()
+        if: always() && steps.privacy-tests.outcome == 'success'
         uses: actions/upload-artifact@v6
         continue-on-error: true
         with:
@@ -689,8 +699,9 @@ jobs:
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py common-vpn
 
+      - *inspect-reports
       - name: Upload test reports
-        if: always()
+        if: always() && steps.privacy-tests.outcome == 'success'
         uses: actions/upload-artifact@v6
         continue-on-error: true
         with:
@@ -755,8 +766,9 @@ jobs:
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py engine-warp
 
+      - *inspect-reports
       - name: Upload test reports
-        if: always()
+        if: always() && steps.privacy-tests.outcome == 'success'
         uses: actions/upload-artifact@v6
         continue-on-error: true
         with:
@@ -824,8 +836,9 @@ jobs:
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py engine-urnetwork
 
+      - *inspect-reports
       - name: Upload test reports
-        if: always()
+        if: always() && steps.privacy-tests.outcome == 'success'
         uses: actions/upload-artifact@v6
         continue-on-error: true
         with:
@@ -901,8 +914,9 @@ jobs:
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py engine-byedpi
 
+      - *inspect-reports
       - name: Upload test reports
-        if: always()
+        if: always() && steps.privacy-tests.outcome == 'success'
         uses: actions/upload-artifact@v6
         continue-on-error: true
         with:
@@ -967,8 +981,9 @@ jobs:
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py engine-fptn engine-opera engine-gfvpn
 
+      - *inspect-reports
       - name: Upload test reports
-        if: always()
+        if: always() && steps.privacy-tests.outcome == 'success'
         uses: actions/upload-artifact@v6
         continue-on-error: true
         with:
@@ -1085,8 +1100,9 @@ jobs:
           python3 scripts/verify-junit-nonzero.py \
           core-storage core-backup engines-core common-dns common-crypto common-net
 
+      - *inspect-reports
       - name: Upload test reports
-        if: always()
+        if: always() && steps.privacy-tests.outcome == 'success'
         uses: actions/upload-artifact@v6
         continue-on-error: true
         with:
@@ -1195,8 +1211,9 @@ jobs:
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py engine-singbox
 
+      - *inspect-reports
       - name: Upload test reports
-        if: always()
+        if: always() && steps.privacy-tests.outcome == 'success'
         uses: actions/upload-artifact@v6
         continue-on-error: true
         with:
@@ -1299,8 +1316,9 @@ jobs:
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py singbox-process
 
+      - *inspect-reports
       - name: Upload test reports
-        if: always()
+        if: always() && steps.privacy-tests.outcome == 'success'
         uses: actions/upload-artifact@v6
         continue-on-error: true
         with:
@@ -1403,8 +1421,9 @@ jobs:
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py singbox-core
 
+      - *inspect-reports
       - name: Upload test reports
-        if: always()
+        if: always() && steps.privacy-tests.outcome == 'success'
         uses: actions/upload-artifact@v6
         continue-on-error: true
         with:
@@ -1504,8 +1523,9 @@ jobs:
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py singbox-fmt
 
+      - *inspect-reports
       - name: Upload test reports
-        if: always()
+        if: always() && steps.privacy-tests.outcome == 'success'
         uses: actions/upload-artifact@v6
         continue-on-error: true
         with:
@@ -1605,8 +1625,9 @@ jobs:
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py singbox-config
 
+      - *inspect-reports
       - name: Upload test reports
-        if: always()
+        if: always() && steps.privacy-tests.outcome == 'success'
         uses: actions/upload-artifact@v6
         continue-on-error: true
         with:
@@ -1709,8 +1730,9 @@ jobs:
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py singbox-room
 
+      - *inspect-reports
       - name: Upload test reports
-        if: always()
+        if: always() && steps.privacy-tests.outcome == 'success'
         uses: actions/upload-artifact@v6
         continue-on-error: true
         with:
@@ -1810,8 +1832,9 @@ jobs:
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py singbox-subscription
 
+      - *inspect-reports
       - name: Upload test reports
-        if: always()
+        if: always() && steps.privacy-tests.outcome == 'success'
         uses: actions/upload-artifact@v6
         continue-on-error: true
         with:
@@ -1870,8 +1893,9 @@ jobs:
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py shared-warp-settings
 
+      - *inspect-reports
       - name: Upload test reports
-        if: always()
+        if: always() && steps.privacy-tests.outcome == 'success'
         uses: actions/upload-artifact@v6
         continue-on-error: true
         with:
@@ -1923,8 +1947,9 @@ jobs:
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py engine-masque
           python3 scripts/verify-masque-coverage.py
+      - *inspect-reports
       - name: Upload MASQUE test reports
-        if: always()
+        if: always() && steps.privacy-tests.outcome == 'success'
         uses: actions/upload-artifact@v6
         with:
           name: test-reports-engine-masque

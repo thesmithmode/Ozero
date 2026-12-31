@@ -23,8 +23,12 @@ jobs:
         if: always()
         run: |
           printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "coverage-native/coverage-origin.txt"
-      - name: Upload native C gcov JSON reports
+      - name: Inspect native C gcov JSON reports for credentials
+        id: privacy-native
         if: always()
+        run: python3 scripts/security/check_artifacts.py --diagnostics --optional "coverage-native/**/*.gcov.json.gz" coverage-native/coverage-origin.txt
+      - name: Upload native C gcov JSON reports
+        if: always() && steps.privacy-native.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-native
@@ -59,7 +63,12 @@ jobs:
         run: |
           compgen -G "$RUNNER_TEMP/fptn/*.gcov.json.gz" > /dev/null
           printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "$RUNNER_TEMP/fptn/coverage-origin.txt"
+      - name: Inspect FPTN gcov JSON reports for credentials
+        id: privacy-fptn
+        if: success()
+        run: python3 scripts/security/check_artifacts.py --diagnostics "$RUNNER_TEMP/fptn/*.gcov.json.gz" "$RUNNER_TEMP/fptn/coverage-origin.txt"
       - name: Upload FPTN gcov JSON reports
+        if: success() && steps.privacy-fptn.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-fptn-${{ matrix.platform }}
@@ -85,7 +94,12 @@ jobs:
         run: |
           test -s "$RUNNER_TEMP/powershell.json"
           printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "$RUNNER_TEMP/coverage-origin.txt"
+      - name: Inspect PowerShell coverage report for credentials
+        id: privacy-powershell
+        if: success()
+        run: python3 scripts/security/check_artifacts.py --diagnostics "$RUNNER_TEMP/powershell.json" "$RUNNER_TEMP/coverage-origin.txt"
       - name: Upload PowerShell coverage report
+        if: success() && steps.privacy-powershell.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-powershell
@@ -113,8 +127,12 @@ jobs:
         run: |
           test -s go.json
           printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "coverage-origin.txt"
-      - name: Upload Go coverage report
+      - name: Inspect Go coverage report for credentials
+        id: privacy-go
         if: always()
+        run: python scripts/security/check_artifacts.py --diagnostics --optional go.json coverage-origin.txt
+      - name: Upload Go coverage report
+        if: always() && steps.privacy-go.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-go

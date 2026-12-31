@@ -114,8 +114,12 @@ jobs:
       - name: Record Python coverage origin
         if: always()
         run: printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > coverage-origin.txt
-      - name: Upload Python coverage
+      - name: Inspect Python coverage for credentials
+        id: privacy-python-coverage
         if: always() && github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')
+        run: python3 scripts/security/check_artifacts.py --diagnostics --optional .coverage coverage.xml coverage.json coverage-origin.txt
+      - name: Upload Python coverage
+        if: always() && github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot') && steps.privacy-python-coverage.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-python
@@ -300,8 +304,12 @@ jobs:
           tasks=(test :shared-routing-ui:jvmTest)
           timeout --signal=TERM --kill-after=20s 20m bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop "${tasks[@]}" -Pkotlin.daemon.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=768m" --no-daemon --continue --max-workers=3 --console=plain --stacktrace --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle --init-script ../.github/scripts/linux-test-progress.init.gradle 2>&1 \
             | tee "$RUNNER_TEMP/desktop-kotlin-coverage.log"
-      - name: Upload filtered Linux test thread dumps
+      - name: Inspect filtered Linux test thread dumps for credentials
+        id: privacy-dumps
         if: always() && !cancelled()
+        run: python3 scripts/security/check_artifacts.py --diagnostics --optional "$RUNNER_TEMP/ozero-linux-test-progress/*-threads-*.txt"
+      - name: Upload filtered Linux test thread dumps
+        if: always() && !cancelled() && steps.privacy-dumps.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-test-thread-dumps
@@ -422,8 +430,12 @@ jobs:
         env:
           TEST_RESULTS_COMPLETE: ${{ steps.desktop-coverage.outcome == 'success' && steps.linux-test-completeness.outcome == 'success' }}
         run: ./.github/scripts/junit-timings.ps1 -ResultsDirectories @('desktop/build/test-results/test', 'shared-routing-ui/build/test-results/jvmTest') -ResultsComplete:($env:TEST_RESULTS_COMPLETE -ceq 'true')
-      - name: Upload Linux Kotlin test reports
+      - name: Inspect Linux Kotlin test reports for credentials
+        id: privacy-tests
         if: always()
+        run: python3 scripts/security/check_artifacts.py --diagnostics --optional desktop/build/reports/tests desktop/build/reports/ui-screens shared-routing-ui/build/reports/tests
+      - name: Upload Linux Kotlin test reports
+        if: always() && steps.privacy-tests.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: desktop-kotlin-linux-test-reports
@@ -464,6 +476,7 @@ jobs:
             if [[ -f "$path" ]]; then paths+=("$path"); fi
           done
           tar --hard-dereference -cf "$RUNNER_TEMP/desktop-jacoco-linux.tar" "${paths[@]}"
+          python3 scripts/security/check_artifacts.py --diagnostics "$RUNNER_TEMP/desktop-jacoco-linux.tar"
       - name: Upload Linux JaCoCo execution data
         if: ${{ !cancelled() && steps.linux-jacoco-package.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -788,8 +801,12 @@ jobs:
           else:
               print("::warning title=Desktop Kotlin coverage totals::Gradle failed before creating the JaCoCo XML report.")
           PY
-      - name: Upload desktop Kotlin coverage report
+      - name: Inspect desktop Kotlin coverage report for credentials
+        id: privacy-kotlin-coverage
         if: always()
+        run: python3 scripts/security/check_artifacts.py --diagnostics --optional desktop/build/reports/jacoco/test desktop/build/jacoco/test.exec desktop/build/jacoco/windows desktop/build/jacoco/installed-linux shared-routing-ui/build/jacoco/jvmTest.exec desktop/build/reports/tests/test shared-routing-ui/build/reports/tests/jvmTest
+      - name: Upload desktop Kotlin coverage report
+        if: always() && steps.privacy-kotlin-coverage.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: desktop-kotlin-coverage
@@ -808,8 +825,12 @@ jobs:
       - name: Record Desktop coverage origin
         if: always()
         run: printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > coverage-origin.txt
-      - name: Upload repository Desktop coverage
+      - name: Inspect repository Desktop coverage for credentials
+        id: privacy-desktop-coverage
         if: always() && github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')
+        run: python3 scripts/security/check_artifacts.py --diagnostics --optional "desktop/**/build/reports/jacoco" "desktop/**/build/jacoco" "desktop/**/build/classes" shared-routing-ui/build/jacoco shared-routing-ui/build/classes shared-routing-ui/build/test-results "desktop/**/build/test-results" coverage-origin.txt
+      - name: Upload repository Desktop coverage
+        if: always() && github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot') && steps.privacy-desktop-coverage.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-desktop
@@ -1825,8 +1846,12 @@ jobs:
           else
             echo 'Linux engine contract report was not produced.' >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Upload per-engine outcomes and test diagnostics
+      - name: Inspect per-engine outcomes and test diagnostics for credentials
+        id: privacy-engines
         if: ${{ always() && env.REPORT_DIR != '' }}
+        run: python3 scripts/security/check_artifacts.py --diagnostics --optional "$REPORT_DIR"
+      - name: Upload per-engine outcomes and test diagnostics
+        if: always() && env.REPORT_DIR != '' && steps.privacy-engines.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 5
         with:
@@ -2001,6 +2026,7 @@ jobs:
               "$(dpkg-deb -f "${packages[0]}" Architecture)"
           } > "$dir/OZERO-BUILD.txt"
           (cd "$dir" && sha256sum -- *.deb THIRD-PARTY-SOURCE.txt OZERO-BUILD.txt > SHA256SUMS)
+          python3 scripts/security/check_artifacts.py "$dir"
       - name: Upload Linux Debian replay candidate
         id: upload-linux-deb-candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -2118,9 +2144,11 @@ jobs:
           cmp -s desktop/linux/org.ozero.vpn.policy "$policy"
           smoke_log="$RUNNER_TEMP/ozero-deb-package-smoke.log"
           if timeout --signal=TERM --kill-after=10s 180s xvfb-run -a "$launcher" --linux-package-smoke >"$smoke_log" 2>&1; then
+            python3 scripts/security/check_artifacts.py --diagnostics "$smoke_log"
             cat "$smoke_log"
           else
             smoke_status=$?
+            python3 scripts/security/check_artifacts.py --diagnostics "$smoke_log" || exit "$smoke_status"
             if [[ "$smoke_status" -eq 124 || "$smoke_status" -eq 137 ]]; then
               echo "::error title=Linux Debian launcher smoke timed out::--linux-package-smoke exceeded 180 seconds (timeout exit $smoke_status)."
             else
@@ -2865,15 +2893,23 @@ jobs:
               --diagnostic "$RUNNER_TEMP/desktop-installed-coverage-diagnostic" || echo "Installed probe diagnostics unavailable"
             exit "$collect_status"
           fi
-      - name: Upload incomplete installed probe diagnostics (never a coverage gate input)
+      - name: Inspect incomplete installed probe diagnostics (never a coverage gate input) for credentials
+        id: privacy-probes
         if: ${{ !cancelled() && steps.installed-coverage-collect.outcome == 'failure' }}
+        run: python3 scripts/security/check_artifacts.py --diagnostics --optional "$RUNNER_TEMP/desktop-installed-coverage-diagnostic"
+      - name: Upload incomplete installed probe diagnostics (never a coverage gate input)
+        if: ${{ !cancelled() && steps.installed-coverage-collect.outcome == 'failure' && steps.privacy-probes.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: desktop-installed-probe-diagnostic-only
           path: ${{ runner.temp }}/desktop-installed-coverage-diagnostic
           if-no-files-found: ignore
-      - name: Upload installed Linux JaCoCo receipt
+      - name: Inspect installed Linux JaCoCo receipt for credentials
+        id: privacy-installed-receipt
         if: ${{ !cancelled() && steps.installed-coverage-collect.outcome == 'success' }}
+        run: python3 scripts/security/check_artifacts.py --diagnostics "$RUNNER_TEMP/desktop-installed-coverage"
+      - name: Upload installed Linux JaCoCo receipt
+        if: ${{ !cancelled() && steps.installed-coverage-collect.outcome == 'success' && steps.privacy-installed-receipt.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: desktop-jacoco-installed-linux
@@ -2980,8 +3016,12 @@ jobs:
               exit 1
             fi
           done
-      - name: Upload Linux Debian smoke diagnostics
+      - name: Inspect Linux Debian smoke diagnostics for credentials
+        id: privacy-smoke
         if: always()
+        run: python3 scripts/security/check_artifacts.py --diagnostics --optional "$RUNNER_TEMP/ozero-menu-first-launch*.png" "$RUNNER_TEMP/ozero-deb-*.log" "$RUNNER_TEMP/installed-linux-*.log"
+      - name: Upload Linux Debian smoke diagnostics
+        if: always() && steps.privacy-smoke.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 5
         with:
@@ -3126,8 +3166,12 @@ jobs:
           PROVENANCE_OUTCOME: success
           DOWNLOAD_OUTCOME: ${{ steps.download.outcome }}
         run: bash .github/scripts/replay-linux-deb.sh
-      - name: Upload Linux Debian replay diagnostics
+      - name: Inspect Linux Debian replay diagnostics for credentials
+        id: privacy-replay
         if: always()
+        run: python3 scripts/security/check_artifacts.py --diagnostics --optional "$RUNNER_TEMP/ozero-linux-deb-replay"
+      - name: Upload Linux Debian replay diagnostics
+        if: always() && steps.privacy-replay.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 5
         with:
@@ -3576,8 +3620,12 @@ jobs:
         env:
           TEST_RESULTS_COMPLETE: ${{ steps.windows-test-shard.outcome == 'success' }}
         run: ./.github/scripts/junit-timings.ps1 -ResultsDirectories @('desktop/build/test-results/test') -ResultsComplete:($env:TEST_RESULTS_COMPLETE -ceq 'true')
-      - name: Upload Windows test reports
+      - name: Inspect Windows test reports for credentials
+        id: privacy-tests
         if: always()
+        run: python scripts/security/check_artifacts.py --diagnostics --optional desktop/build/reports/tests
+      - name: Upload Windows test reports
+        if: always() && steps.privacy-tests.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 10
         with:
@@ -3585,8 +3633,12 @@ jobs:
           path: desktop/build/reports/tests/test/**
           if-no-files-found: ignore
           retention-days: 7
-      - name: Upload Windows UI screenshots
+      - name: Inspect Windows UI screenshots for credentials
+        id: privacy-screens
         if: always()
+        run: python scripts/security/check_artifacts.py --diagnostics --optional desktop/build/reports/ui-screens
+      - name: Upload Windows UI screenshots
+        if: always() && steps.privacy-screens.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 10
         with:
@@ -3600,8 +3652,12 @@ jobs:
         run: |
           test -s desktop/build/jacoco/test.exec
           printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > desktop/build/jacoco/coverage-origin.txt
-      - name: Upload Windows JaCoCo execution data
+      - name: Inspect Windows JaCoCo execution data for credentials
+        id: privacy-windows-coverage
         if: always()
+        run: python scripts/security/check_artifacts.py --diagnostics --optional desktop/build/jacoco/test.exec desktop/build/jacoco/completed.txt desktop/build/jacoco/coverage-origin.txt
+      - name: Upload Windows JaCoCo execution data
+        if: always() && steps.privacy-windows-coverage.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 10
         with:
@@ -3612,8 +3668,12 @@ jobs:
             desktop/build/jacoco/coverage-origin.txt
           if-no-files-found: error
           retention-days: 7
-      - name: Upload Windows JUnit results
+      - name: Inspect Windows JUnit results for credentials
+        id: privacy-junit
         if: always()
+        run: python scripts/security/check_artifacts.py --diagnostics --optional desktop/build/test-results/test desktop/build/windows-diagnostics
+      - name: Upload Windows JUnit results
+        if: always() && steps.privacy-junit.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 10
         with:
@@ -3924,6 +3984,8 @@ jobs:
                 -not (Test-Path -LiteralPath (Join-Path $installedAppRoot 'app') -PathType Container)) {
               throw 'The generated Windows installer did not install the expected Ozero application image.'
             }
+            python scripts/security/check_artifacts.py $installers[0].FullName $installedAppRoot
+            if ($LASTEXITCODE -ne 0) { throw 'Windows package credential inspection failed.' }
             # The separate setup must refuse a real jpackage MSI without
             # modifying it or creating the network service.
             $msiProducts = @(Get-OzeroMsiProducts)
@@ -4158,8 +4220,12 @@ jobs:
             Write-Host "::error title=Windows installed lifecycle cleanup failure::$cleanupMessage"
             throw $cleanupFailure
           }
-      - name: Upload Windows health RPC diagnostics
+      - name: Inspect Windows health RPC diagnostics for credentials
+        id: privacy-rpc
         if: always()
+        run: python scripts/security/check_artifacts.py --diagnostics --optional "$env:RUNNER_TEMP/ozero-windows-health-rpc-diagnostics"
+      - name: Upload Windows health RPC diagnostics
+        if: always() && steps.privacy-rpc.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 10
         with:
@@ -4167,6 +4233,8 @@ jobs:
           path: ${{ runner.temp }}/ozero-windows-health-rpc-diagnostics/**
           if-no-files-found: ignore
           retention-days: 7
+      - name: Inspect final Windows upload inputs for credentials
+        run: python scripts/security/check_artifacts.py "desktop/build/compose/binaries/main/exe/*.exe" desktop/build/compose/binaries/main/app/Ozero/THIRD-PARTY-SOURCE.txt desktop/build/windows-service-package
       - name: Upload Windows executable
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 10

@@ -126,8 +126,13 @@ jobs:
           DOWNLOAD_OUTCOME: ${{ steps.download.outcome }}
         run: bash .github/scripts/replay-linux-deb.sh
 
-      - name: Upload sanitized replay logs and harness summary
+      - name: Inspect replay diagnostics for private data
+        id: privacy-replay
         if: always()
+        run: python3 scripts/security/check_artifacts.py --diagnostics --optional "$RUNNER_TEMP/ozero-linux-deb-replay"
+
+      - name: Upload sanitized replay logs and harness summary
+        if: always() && steps.privacy-replay.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 5
         with:

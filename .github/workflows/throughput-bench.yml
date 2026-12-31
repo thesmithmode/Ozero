@@ -101,8 +101,13 @@ jobs:
           chmod +x tools/iperf3-runner.sh
           bash tools/iperf3-runner.sh "$BENCH_DURATION" host-throughput-results.json || true
 
-      - name: Write job summary
+      - name: Inspect metrics diagnostics for private data
+        id: privacy-metrics
         if: always()
+        run: python3 scripts/security/check_artifacts.py --diagnostics --optional throughput-results.json host-throughput-results.json
+
+      - name: Write job summary
+        if: always() && steps.privacy-metrics.outcome == 'success'
         run: |
           echo "## Throughput Bench Results" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
@@ -121,7 +126,7 @@ jobs:
 
       - name: Upload throughput results
         uses: actions/upload-artifact@v6
-        if: always()
+        if: always() && steps.privacy-metrics.outcome == 'success'
         with:
           name: throughput-results
           path: |
@@ -129,9 +134,14 @@ jobs:
             host-throughput-results.json
           retention-days: 30
 
+      - name: Inspect iperf diagnostics for private data
+        id: privacy-iperf
+        if: always()
+        run: python3 scripts/security/check_artifacts.py --diagnostics --optional /tmp/iperf3-server.log
+
       - name: Upload iperf3 server log
         uses: actions/upload-artifact@v6
-        if: always()
+        if: always() && steps.privacy-iperf.outcome == 'success'
         with:
           name: iperf3-server-log
           path: /tmp/iperf3-server.log

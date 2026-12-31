@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: python3 -m unittest discover -s scripts/security
+      - run: python3 -m unittest discover -s scripts/security -v
       - run: python3 scripts/security/check_repository.py
       # Detection after publication; the writer must also check before pushing.
       - name: Check new dot commit identities
