@@ -133,6 +133,7 @@ private fun profileBytes(group: DesktopSubscriptionGroup): Long =
 
 /** Select in provider order, reserving the existing cap for the current manual choice and its chain. */
 internal fun DesktopSubscriptionGroup.capSubscriptionProfiles(protectedIds: Set<String>): DesktopSubscriptionGroup {
+    if (local) return this
     val limit = DesktopSubscriptionStore.MAX_PROFILES_PER_GROUP
     if (profiles.size <= limit) return this
     return copy(profiles = ru.ozero.singboxfmt.capSubscriptionCandidates(profiles, limit, protectedIds) { it.id })

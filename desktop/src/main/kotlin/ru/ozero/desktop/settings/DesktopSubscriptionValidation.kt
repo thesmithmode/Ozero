@@ -5,6 +5,7 @@ import ru.ozero.desktop.settings.DesktopSubscriptionStore.Companion.ERROR_CODES
 import ru.ozero.desktop.settings.DesktopSubscriptionStore.Companion.HEX_256
 import ru.ozero.desktop.settings.DesktopSubscriptionStore.Companion.ID
 import ru.ozero.desktop.settings.DesktopSubscriptionStore.Companion.MAX_GROUPS
+import ru.ozero.desktop.settings.DesktopSubscriptionStore.Companion.MAX_LOCAL_PROFILES_PER_GROUP
 import ru.ozero.desktop.settings.DesktopSubscriptionStore.Companion.MAX_NAME_LENGTH
 import ru.ozero.desktop.settings.DesktopSubscriptionStore.Companion.MAX_PROFILE_BYTES
 import ru.ozero.desktop.settings.DesktopSubscriptionStore.Companion.MAX_PROFILE_NAME_LENGTH
@@ -51,7 +52,8 @@ private fun validateGroup(group: DesktopSubscriptionGroup) {
     require(validTraffic && group.bytesRemaining >= 0 && group.expiryDate >= 0) {
         "Subscription metadata is invalid"
     }
-    require(group.profiles.size <= MAX_PROFILES_PER_GROUP) { "Too many profiles in subscription" }
+    val profileLimit = if (group.local) MAX_LOCAL_PROFILES_PER_GROUP else MAX_PROFILES_PER_GROUP
+    require(group.profiles.size <= profileLimit) { "Too many profiles in subscription" }
     require(group.unavailableChainNames.size <= MAX_SINGBOX_CHAIN_PROFILES)
     group.unavailableChainNames.forEach { (id, name) ->
         require(HEX_256.matches(id) && name.isNotBlank() && name.length <= MAX_PROFILE_NAME_LENGTH)
@@ -71,7 +73,14 @@ private fun validateProfile(group: DesktopSubscriptionGroup, profile: DesktopSub
     } else {
         DesktopSubscriptionStore.xhttpProfileId(group.id, content)
     }
-    require(profile.id == expectedId) {
+    val occurrence = profile.localOccurrence
+    val validId = if (occurrence == null) {
+        profile.id == expectedId
+    } else {
+        group.local && occurrence in 1 until MAX_LOCAL_PROFILES_PER_GROUP &&
+            profile.id == DesktopSubscriptionStore.localDuplicateProfileId(expectedId, occurrence)
+    }
+    require(validId) {
         "Subscription profile ID does not match its data"
     }
     require(profile.name.isNotBlank() && profile.name.length <= MAX_PROFILE_NAME_LENGTH) {

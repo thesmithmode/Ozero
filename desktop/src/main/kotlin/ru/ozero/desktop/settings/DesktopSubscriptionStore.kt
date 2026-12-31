@@ -26,6 +26,7 @@ data class DesktopSubscriptionProfile(
     val name: String,
     val profileJson: String,
     val importedXhttpJson: String? = null,
+    val localOccurrence: Int? = null,
 ) {
     internal fun importedXhttpBean(): VLESSBean? = importedXhttpJson?.let(ImportedXhttpProfileCodec::decode)
 
@@ -243,7 +244,10 @@ class DesktopSubscriptionStore internal constructor(
                         .put("id", profile.id)
                         .put("name", profile.name)
                         .put("profileJson", profile.profileJson)
-                        .also { json -> profile.importedXhttpJson?.let { json.put("importedXhttpJson", it) } },
+                        .also { json ->
+                            profile.importedXhttpJson?.let { json.put("importedXhttpJson", it) }
+                            profile.localOccurrence?.let { json.put("localOccurrence", it) }
+                        },
                 )
             }
             groupArray.put(
@@ -323,12 +327,14 @@ class DesktopSubscriptionStore internal constructor(
         }
         val profilesJson = value.optJSONArray("profiles")
             ?: throw IOException("Desktop subscription profiles are invalid")
-        if (profilesJson.length() > MAX_PROFILES_PER_GROUP) throw IOException("Too many profiles in subscription")
+        val profileLimit = if (value.opt("url") == "") MAX_LOCAL_PROFILES_PER_GROUP else MAX_PROFILES_PER_GROUP
+        if (profilesJson.length() > profileLimit) throw IOException("Too many profiles in subscription")
         val profiles = buildList {
             for (index in 0 until profilesJson.length()) {
                 val item = profilesJson.optJSONObject(index) ?: throw IOException("Subscription profile is invalid")
                 val fields = item.keys().asSequence().toSet()
-                val validFields = fields == PROFILE_FIELDS || fields == PROFILE_FIELDS + "importedXhttpJson"
+                val validFields = fields.containsAll(PROFILE_FIELDS) &&
+                    (PROFILE_FIELDS + setOf("importedXhttpJson", "localOccurrence")).containsAll(fields)
                 val invalidRequiredFields = !validFields || PROFILE_FIELDS.any { item.opt(it) !is String }
                 if (
                     invalidRequiredFields ||
@@ -342,6 +348,11 @@ class DesktopSubscriptionStore internal constructor(
                         name = item.optString("name"),
                         profileJson = item.optString("profileJson"),
                         importedXhttpJson = item.opt("importedXhttpJson") as? String,
+                        localOccurrence = if (item.has("localOccurrence")) {
+                            requiredInt(item, "localOccurrence")
+                        } else {
+                            null
+                        },
                     ),
                 )
             }
@@ -388,6 +399,7 @@ class DesktopSubscriptionStore internal constructor(
         private const val MAX_STORED_BYTES = 12 * 1024 * 1024 + DesktopProtectedStoreCodec.OVERHEAD
         const val MAX_GROUPS = 50
         const val MAX_PROFILES_PER_GROUP = 50
+        const val MAX_LOCAL_PROFILES_PER_GROUP = 2_000
         const val MAX_PROFILE_BYTES = 2 * 1024 * 1024
         const val MAX_NAME_LENGTH = 128
         const val MAX_PROFILE_NAME_LENGTH = 256
@@ -422,6 +434,11 @@ class DesktopSubscriptionStore internal constructor(
 
         internal fun xhttpProfileId(groupId: String, encoded: String): String =
             profileId(groupId, "xhttp\n${ImportedXhttpProfileCodec.identity(encoded)}")
+
+        internal fun localDuplicateProfileId(baseId: String, occurrence: Int): String {
+            require(occurrence in 1 until MAX_LOCAL_PROFILES_PER_GROUP)
+            return profileId("local-duplicate", "$baseId\n$occurrence")
+        }
 
         fun newGroupId(): String = UUID.randomUUID().toString().replace("-", "")
     }
