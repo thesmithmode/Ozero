@@ -97,11 +97,7 @@ def selected_test_files(root=TEST_ROOT):
     return selected
 
 
-def parse_junit(report):
-    tree = ET.parse(report)
-    root = tree.getroot()
-    if root.tag != "testsuite":
-        raise ValueError("Invalid JUnit root")
+def filter_junit_structure(root):
     allowed = {
         "testsuite": ({"name", "tests", "failures", "errors", "skipped", "time", "hostname"}, {"properties", "testcase", "system-out", "system-err"}),
         "properties": (set(), {"property"}),
@@ -121,6 +117,9 @@ def parse_junit(report):
         for child in list(element):
             if child.tag not in children:
                 element.remove(child)
+
+
+def validate_junit_counts(root):
     cases = root.findall("testcase")
     if any(not (case.get("classname") or "").strip() for case in cases):
         raise ValueError("Missing JUnit testcase classname")
@@ -134,6 +133,15 @@ def parse_junit(report):
         value = root.get(name)
         if value is not None and (not re.fullmatch(r"[0-9]+", value) or int(value) != actual):
             raise ValueError("Inconsistent JUnit counts")
+
+
+def parse_junit(report):
+    tree = ET.parse(report)
+    root = tree.getroot()
+    if root.tag != "testsuite":
+        raise ValueError("Invalid JUnit root")
+    filter_junit_structure(root)
+    validate_junit_counts(root)
     return tree
 
 

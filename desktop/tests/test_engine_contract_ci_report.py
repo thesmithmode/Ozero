@@ -174,24 +174,25 @@ class EngineContractCiReportTest(unittest.TestCase):
                 self.assertIn("&lt;redacted&gt;", data[0])
                 for private in ("private", "person@example.com", "secret", "sensitive-attribute", "hidden-tag", "hidden.example"):
                     self.assertNotIn(private, "".join(data))
-                for target, name in ((engine_ci, "sanitize_junit"), (engine_ci.shutil, "move")):
-                    with self.subTest(failure=name), patch.object(target, name, side_effect=OSError("failed")):
-                        with redirect_stdout(io.StringIO()):
-                            status = engine_ci.main(["--archive", str(archive), "--output-dir", str(output)])
-                    result = json.loads((output / "results.json").read_text(encoding="utf-8"))
-                    self.assertEqual(status, 1)
-                    self.assertIsNotNone(result["artifact_error"])
-                    self.assertEqual(result["engines"]["WARP"]["classes"][selected_class]["failures"], 1)
-                    self.assertIn("1 failed", (output / "summary.md").read_text(encoding="utf-8"))
-                    self.assertFalse((output / "junit").exists())
-                engine_ci.load_artifact(archive, output)
-                before = {p.name: p.read_bytes() for p in (output / "junit").iterdir()}
-                with patch.object(engine_ci.shutil, "rmtree", side_effect=OSError("/private/person@example.com")):
-                    with self.assertRaises(OSError) as raised:
-                        engine_ci.load_artifact(archive, output)
-                self.assertNotIn("person@example.com", str(raised.exception))
-                self.assertTrue(raised.exception.__suppress_context__)
-                self.assertEqual(before, {p.name: p.read_bytes() for p in (output / "junit").iterdir()})
+                self.assert_junit_failures_closed(archive, output, selected_class)
+
+    def assert_junit_failures_closed(self, archive, output, selected_class):
+        for target, name in ((engine_ci, "sanitize_junit"), (engine_ci.shutil, "move")):
+            with self.subTest(failure=name), patch.object(target, name, side_effect=OSError("failed")), redirect_stdout(io.StringIO()):
+                status = engine_ci.main(["--archive", str(archive), "--output-dir", str(output)])
+            result = json.loads((output / "results.json").read_text(encoding="utf-8"))
+            self.assertEqual(status, 1)
+            self.assertIsNotNone(result["artifact_error"])
+            self.assertEqual(result["engines"]["WARP"]["classes"][selected_class]["failures"], 1)
+            self.assertIn("1 failed", (output / "summary.md").read_text(encoding="utf-8"))
+            self.assertFalse((output / "junit").exists())
+        engine_ci.load_artifact(archive, output)
+        before = {p.name: p.read_bytes() for p in (output / "junit").iterdir()}
+        with patch.object(engine_ci.shutil, "rmtree", side_effect=OSError("/private/person@example.com")), self.assertRaises(OSError) as raised:
+            engine_ci.load_artifact(archive, output)
+        self.assertNotIn("person@example.com", str(raised.exception))
+        self.assertTrue(raised.exception.__suppress_context__)
+        self.assertEqual(before, {p.name: p.read_bytes() for p in (output / "junit").iterdir()})
 
     def test_incomplete_run_reports_each_engine_but_fails_aggregate(self):
         sha = "a" * 40
