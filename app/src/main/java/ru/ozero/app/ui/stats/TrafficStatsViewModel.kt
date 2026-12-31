@@ -38,6 +38,8 @@ class TrafficStatsViewModel internal constructor(
     private val timeframeRef = MutableStateFlow(TrafficTimeframe.WEEK)
     private val historyRequestRef = MutableStateFlow(HistoryRequest(TrafficTimeframe.WEEK, 0L))
     private val historyActiveRef = MutableStateFlow(false)
+    private val visibleCollectorsLock = Any()
+    private var visibleCollectors = 0
     private val engineFilterRef = MutableStateFlow<Set<String>>(emptySet())
     private val sessionsExpandedRef = MutableStateFlow(false)
     private val sessionSortRef = MutableStateFlow(SessionSort.TIME_DESC)
@@ -88,6 +90,22 @@ class TrafficStatsViewModel internal constructor(
         sorted.copy(sessionsExpanded = expanded)
     }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, initialProjection.toScreenState(SessionSort.TIME_DESC))
+
+    internal val visibleScreenState: Flow<TrafficStatsScreenState> = flow {
+        changeVisibleCollectors(1)
+        try {
+            emitAll(screenState)
+        } finally {
+            changeVisibleCollectors(-1)
+        }
+    }
+
+    private fun changeVisibleCollectors(change: Int) {
+        synchronized(visibleCollectorsLock) {
+            visibleCollectors += change
+            setHistoryActive(visibleCollectors > 0)
+        }
+    }
 
     val availableEngines: StateFlow<List<String>> = historyProjection.map { it.availableEngines }
         .distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())

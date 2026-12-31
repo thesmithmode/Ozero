@@ -3,8 +3,9 @@ package ru.ozero.app.ui.stats
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
-import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
@@ -13,6 +14,34 @@ import kotlin.test.assertEquals
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TrafficStatsClockRollbackTest : TrafficStatsViewModelFixture() {
+    @Test
+    fun collectingVisibleStateControlsClockRefreshAcrossMultipleCollectors() = runTest {
+        val start = 1_800_000_000_000L
+        val bucket = TrafficTimeframe.DAY.bucketMs
+        dao.flow.value = listOf(sample(1, startedAt = start - 1_000L))
+        val model = TrafficStatsViewModel(dao) { start + testScheduler.currentTime }
+        model.setTimeframe(TrafficTimeframe.DAY)
+        val first = backgroundScope.launch { model.visibleScreenState.collect {} }
+        val second = backgroundScope.launch { model.visibleScreenState.collect {} }
+        runCurrent()
+        val initialBucket = model.chartData.value.buckets.first()
+        first.cancel()
+        runCurrent()
+        advanceTimeBy(bucket - start % bucket)
+        runCurrent()
+        assertEquals(initialBucket + bucket, model.chartData.value.buckets.first())
+        second.cancel()
+        runCurrent()
+        advanceTimeBy(bucket)
+        runCurrent()
+        assertEquals(initialBucket + bucket, model.chartData.value.buckets.first())
+        val resumed = backgroundScope.launch { model.visibleScreenState.collect {} }
+        runCurrent()
+        assertEquals(initialBucket + 2 * bucket, model.chartData.value.buckets.first())
+        resumed.cancel()
+        runCurrent()
+    }
+
     @Test
     fun emptyWindowFindsOlderRowsAfterClockRollbackWithoutDatabaseEmission() = runTest {
         val start = 1_800_000_000_000L

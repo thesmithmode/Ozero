@@ -11,7 +11,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
 import ru.ozero.app.ui.components.chartAxisLabels
@@ -71,11 +70,7 @@ fun TrafficStatsScreen(
     onBack: () -> Unit,
     viewModel: TrafficStatsViewModel = hiltViewModel(),
 ) {
-    LifecycleStartEffect(viewModel) {
-        viewModel.setHistoryActive(true)
-        onStopOrDispose { viewModel.setHistoryActive(false) }
-    }
-    val state by viewModel.screenState.collectAsStateWithLifecycle()
+    val state by viewModel.visibleScreenState.collectAsStateWithLifecycle(initialValue = viewModel.screenState.value)
     val historyMutationFailure by viewModel.historyMutationFailure.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val historyFailureMessage = stringResource(R.string.stats_history_write_failed)
