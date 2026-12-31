@@ -15,8 +15,15 @@ import org.jacoco.cli.internal.core.internal.data.CRC64;
 import org.jacoco.cli.internal.core.tools.ExecFileLoader;
 
 class MergeJacocoVariants {
-    private static String internalName(String name) {
-        return name.replaceFirst("\\$(singbox_config_debug|Ozero_Desktop)$", "");
+    private static String internalName(String owner, String name) {
+        String module;
+        if (owner.startsWith("ru/ozero/enginescore/")) module = "engines_core_debug";
+        else if (owner.startsWith("ru/ozero/singboxconfig/")) module = "singbox_config_debug";
+        else if (owner.startsWith("ru/ozero/singboxfmt/")) module = "singbox_fmt_debug";
+        else if (owner.startsWith("ru/ozero/singboxsubscription/")) module = "singbox_subscription_debug";
+        else return name;
+        return name.replaceFirst("\\$" + module + "(?=\\$default$|$)",
+                java.util.regex.Matcher.quoteReplacement("$Ozero_Desktop"));
     }
 
     static class Code extends ClassVisitor {
@@ -60,9 +67,9 @@ class MergeJacocoVariants {
 
         @Override public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
             if (extraProbe) nonFinalInitializer = true;
-            return new MethodNode(Opcodes.ASM9, access, internalName(name), desc, signature, exceptions) {
+            return new MethodNode(Opcodes.ASM9, access, internalName(owner, name), desc, signature, exceptions) {
                 @Override public void visitMethodInsn(int opcode, String owner, String method, String type, boolean itf) {
-                    super.visitMethodInsn(opcode, owner, internalName(method), type, itf);
+                    super.visitMethodInsn(opcode, owner, internalName(owner, method), type, itf);
                 }
 
                 @Override public void visitEnd() {

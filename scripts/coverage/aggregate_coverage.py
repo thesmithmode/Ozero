@@ -515,8 +515,18 @@ def production_hits(
 
 
 def method_metrics(cls):
+    modules = {
+        "ru/ozero/enginescore/": "engines_core_debug",
+        "ru/ozero/singboxconfig/": "singbox_config_debug",
+        "ru/ozero/singboxfmt/": "singbox_fmt_debug",
+        "ru/ozero/singboxsubscription/": "singbox_subscription_debug",
+    }
+    owner = cls.attrib["name"]
+    module = next((value for prefix, value in modules.items() if owner.startswith(prefix)), None)
     for method in cls.findall("method"):
-        name = re.sub(r"\$(singbox_config_debug|Ozero_Desktop)$", "", method.attrib["name"])
+        name = method.attrib["name"]
+        if module:
+            name = re.sub(rf"\${module}(?=\$default$|$)", lambda _: "$Ozero_Desktop", name)
         for counter in method.findall("counter"):
             kind = counter.attrib["type"]
             if kind in ("LINE", "BRANCH"):

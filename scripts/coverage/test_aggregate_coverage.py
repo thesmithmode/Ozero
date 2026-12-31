@@ -850,14 +850,47 @@ class AggregateJacocoTest(AggregateFixtures, unittest.TestCase):
             name: (self.root / f"{name}.android", self.root / f"{name}.desktop")
             for name in ("Equivalent", "Reordered", "Changed", "NonFinal")
         }
+        variants.update({
+            f"ru/ozero/singboxconfig/{name}": (self.root / f"{name}.android", self.root / f"{name}.desktop")
+            for name in ("Named", "UnknownSuffix", "WrongModule", "PlainName", "PlainNameNoDefault",
+                         "PlainCall", "PlainCallNoDefault", "DifferentCall", "WrongOwner")
+        })
+        for namespace, name in (("singboxfmt", "NamedFmt"), ("enginescore", "NamedCore"),
+                                ("singboxsubscription/parser", "NamedSubscription")):
+            variants[f"ru/ozero/{namespace}/{name}"] = (self.root / f"{name}.android", self.root / f"{name}.desktop")
         execution = self.root / "variants.exec"
         missing = []
         merged = coverage.merge_jacoco_variants(cli, execution, variants, missing)
         self.assertFalse(missing)
-        self.assertEqual(merged, {"Equivalent"})
+        self.assertEqual(merged, {"Equivalent", "ru/ozero/singboxconfig/Named",
+                                  "ru/ozero/singboxfmt/NamedFmt", "ru/ozero/enginescore/NamedCore",
+                                  "ru/ozero/singboxsubscription/parser/NamedSubscription"})
         info = coverage.run_cli(cli, "execinfo", str(execution))
         self.assertRegex(info, r"2 of\s+2\s+Equivalent")
         self.assertNotRegex(info, r"2 of\s+2\s+(Changed|Reordered|NonFinal)")
+
+    def test_jacoco_method_metrics_match_only_known_module_names(self):
+        def metric(owner, name):
+            cls = ET.fromstring(f'<class name="{owner}"><method name="{name}" desc="()V" line="4">'
+                                '<counter type="LINE" covered="1" missed="0"/></method></class>')
+            return list(coverage.method_metrics(cls))
+
+        for owner, suffix in (("ru/ozero/enginescore/A", "engines_core_debug"),
+                              ("ru/ozero/singboxconfig/A", "singbox_config_debug"),
+                              ("ru/ozero/singboxfmt/A", "singbox_fmt_debug"),
+                              ("ru/ozero/singboxsubscription/parser/A", "singbox_subscription_debug")):
+            for ending in ("", "$default"):
+                self.assertEqual(metric(owner, f"call${suffix}{ending}"),
+                                 metric(owner, f"call$Ozero_Desktop{ending}"))
+            self.assertNotEqual(metric(owner, "call$unknown_debug$default"),
+                                metric(owner, "call$Ozero_Desktop$default"))
+            self.assertNotEqual(metric(owner, "call$other_module_debug$default"),
+                                metric(owner, "call$Ozero_Desktop$default"))
+            for ending in ("", "$default"):
+                self.assertNotEqual(metric(owner, f"call{ending}"),
+                                    metric(owner, f"call$Ozero_Desktop{ending}"))
+        self.assertNotEqual(metric("unrelated/A", "call$engines_core_debug"),
+                            metric("unrelated/A", "call$Ozero_Desktop"))
 
 class AggregateArtifactsTest(AggregateFixtures, unittest.TestCase):
     def test_artifacts_require_matching_run_and_sha_including_original_desktop_inputs(self):
@@ -1093,7 +1126,7 @@ class AggregateArtifactsTest(AggregateFixtures, unittest.TestCase):
 
     def test_method_on_already_covered_line_cannot_disappear_or_change_signature(self):
         source, merged = self.root / "source.xml", self.root / "merged.xml"
-        template = """<report><package name="p"><class name="p/C">
+        template = """<report><package name="p"><class name="ru/ozero/singboxconfig/C">
           <method name="first" desc="()V" line="4"><counter type="LINE" covered="1" missed="0"/></method>
           {method}<counter type="LINE" covered="1" missed="0"/></class>
           <sourcefile name="C.kt"><line nr="4" ci="2" cb="0" mb="0"/></sourcefile></package></report>"""

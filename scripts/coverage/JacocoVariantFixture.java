@@ -32,6 +32,42 @@ class JacocoVariantFixture implements Opcodes {
         loader.getExecutionDataStore().put(new ExecutionData(CRC64.classId(bytes), name, probes));
     }
 
+    static void namedVariant(ExecFileLoader loader, Path root, String fixture, boolean desktop)
+            throws Exception {
+        String namespace = fixture.equals("NamedFmt") ? "singboxfmt"
+                : fixture.equals("NamedCore") ? "enginescore"
+                : fixture.equals("NamedSubscription") ? "singboxsubscription/parser" : "singboxconfig";
+        String module = switch (namespace) {
+            case "singboxfmt" -> "singbox_fmt_debug";
+            case "enginescore" -> "engines_core_debug";
+            case "singboxsubscription/parser" -> "singbox_subscription_debug";
+            default -> "singbox_config_debug";
+        };
+        String owner = "ru/ozero/" + namespace + "/" + fixture;
+        String suffix = "$" + (desktop ? "Ozero_Desktop" : module);
+        String targetSuffix = desktop ? "$Ozero_Desktop" : "$engines_core_debug";
+        if (fixture.equals("UnknownSuffix") && !desktop) suffix = "$other_debug";
+        if (fixture.equals("WrongModule") && !desktop) suffix = "$singbox_fmt_debug";
+        if (fixture.startsWith("PlainName") && !desktop) suffix = "";
+        if (fixture.startsWith("PlainCall") && !desktop) targetSuffix = "";
+        String ending = fixture.endsWith("NoDefault") ? "" : "$default";
+        String method = "entry" + suffix + ending;
+        String target = (fixture.equals("DifferentCall") && desktop ? "other" : "call")
+                + targetSuffix + ending;
+        var writer = new ClassWriter(0);
+        writer.visit(V17, ACC_PUBLIC, owner, null, "java/lang/Object", null);
+        var code = writer.visitMethod(ACC_STATIC, method, "()V", null, null);
+        code.visitCode();
+        String targetOwner = fixture.equals("WrongOwner") ? "unrelated/Target" : "ru/ozero/enginescore/Target";
+        code.visitMethodInsn(INVOKESTATIC, targetOwner, target, "()V", false);
+        code.visitInsn(RETURN);
+        code.visitMaxs(0, 0);
+        code.visitEnd();
+        byte[] bytes = writer.toByteArray();
+        Files.write(root.resolve(fixture + (desktop ? ".desktop" : ".android")), bytes);
+        loader.getExecutionDataStore().put(new ExecutionData(CRC64.classId(bytes), owner, new boolean[]{true}));
+    }
+
     public static void main(String[] args) throws Exception {
         var loader = new ExecFileLoader();
         Path root = Path.of(args[0]);
@@ -43,6 +79,12 @@ class JacocoVariantFixture implements Opcodes {
                 default -> new String[]{"left", "right", "<clinit>"};
             };
             variant(loader, root.resolve(name + ".desktop"), name, true, methods);
+        }
+        for (String name : new String[]{"Named", "NamedFmt", "NamedCore", "NamedSubscription",
+                "UnknownSuffix", "WrongModule", "PlainName", "PlainNameNoDefault",
+                "PlainCall", "PlainCallNoDefault", "DifferentCall", "WrongOwner"}) {
+            namedVariant(loader, root, name, false);
+            namedVariant(loader, root, name, true);
         }
         loader.save(root.resolve("variants.exec").toFile(), false);
     }
