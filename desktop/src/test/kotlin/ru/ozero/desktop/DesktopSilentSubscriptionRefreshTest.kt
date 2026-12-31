@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.ValueSource
+import org.junit.jupiter.params.provider.CsvSource
 import ru.ozero.desktop.settings.DesktopPaths
 
 internal class DesktopSilentSubscriptionRefreshTest : MainSubscriptionRefreshFixture() {
@@ -53,10 +53,13 @@ internal class DesktopSilentSubscriptionRefreshTest : MainSubscriptionRefreshFix
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = [false, true])
-    fun `overlapping manual and scheduled refreshes make one request`(automaticFirst: Boolean) {
+    @CsvSource("false, false", "false, true", "true, false", "true, true")
+    fun `overlapping manual and scheduled refreshes make one request`(automaticFirst: Boolean, fails: Boolean) {
         with(desktop) {
-            val due = source.copy(autoUpdate = true, lastUpdated = 0, lastAttemptAt = 0)
+            val due = source.copy(
+                url = if (fails) "https://source.example/fail" else source.url,
+                autoUpdate = true, lastUpdated = 0, lastAttemptAt = 0,
+            )
             subscriptionGroups = listOf(due)
             subscriptionStore.save(subscriptionGroups)
             val gate = CountDownLatch(1)
@@ -75,6 +78,18 @@ internal class DesktopSilentSubscriptionRefreshTest : MainSubscriptionRefreshFix
             }
             awaitUi { refreshingSubscriptionId == null }
             assertEquals(listOf(due.url), requests.toList())
+            val saved = subscriptionStore.load().single()
+            assertEquals(saved, subscriptionGroups.single())
+            assertTrue(saved.lastAttemptAt > 0)
+            if (fails) {
+                assertEquals("http", saved.lastRefreshErrorCode)
+                assertEquals(due.profiles, saved.profiles)
+                if (automaticFirst) assertNull(subscriptionError) else assertTrue(subscriptionError != null)
+            } else {
+                assertNull(saved.lastRefreshErrorCode)
+                assertEquals("Replacement", saved.profiles.single().name)
+                assertNull(subscriptionError)
+            }
         }
     }
 }

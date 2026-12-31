@@ -298,7 +298,10 @@ internal class MainSubscriptionRefreshActionsTest : MainSubscriptionRefreshFixtu
     }
 
     @ParameterizedTest
-    @CsvSource("false, false, 50", "true, false, 50", "false, true, 50", "true, true, 50", "false, true, 2000")
+    @CsvSource(
+        "false, false, 50", "true, false, 50", "false, true, 50", "true, true, 50",
+        "false, true, 2000", "true, true, 2000",
+    )
     fun `refresh keeps the current manual selection and chain beyond the capped provider order`(
         batch: Boolean,
         pinned: Boolean,
