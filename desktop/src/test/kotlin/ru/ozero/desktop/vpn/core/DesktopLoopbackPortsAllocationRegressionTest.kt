@@ -14,7 +14,7 @@ import java.net.ServerSocket
 
 class DesktopLoopbackPortsAllocationRegressionTest {
     @Test
-    fun `TCP collision switches to UDP candidates and respects the attempt budget`() {
+    fun `TCP collision switches to UDP candidates`() {
         var tcpCalls = 0
         var udpCalls = 0
         val port = DesktopLoopbackPorts.allocate(
@@ -30,9 +30,12 @@ class DesktopLoopbackPortsAllocationRegressionTest {
         assertEquals(43210, port)
         assertEquals(1, tcpCalls)
         assertEquals(2, udpCalls)
+    }
 
+    @Test
+    fun `TCP collision respects the attempt budget`() {
         val failure = BindException("last collision")
-        udpCalls = 0
+        var udpCalls = 0
         val thrown = assertThrows(BindException::class.java) {
             DesktopLoopbackPorts.allocate(
                 tcpProbe = { throw BindException("first collision") },
