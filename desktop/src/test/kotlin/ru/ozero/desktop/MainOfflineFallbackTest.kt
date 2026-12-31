@@ -58,6 +58,7 @@ internal class MainOfflineFallbackTest : MainOrchestrationFixture() {
                 policyRuntime = policy,
             ),
         ) { fixture ->
+            runOnIdle { renderedState.physicalNetwork = { listOf("fixture-network") } }
             val failure = when {
                 System.getProperty("os.name").startsWith("Linux", true) ->
                     "Linux URnetwork requires the privileged TUN lease helper"
