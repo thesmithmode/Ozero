@@ -372,7 +372,9 @@ internal class DataStoreWarpConfigSlotStoreTest : WarpSlotStoreFixture() {
     fun `updateSlot несуществующего id — ничего не меняет`() = runTest {
         val store = newStore()
         store.addSlot("A", sample)
-        store.updateSlot("nonexistent", "X", sample.copy(peerEndpoint = "x:1"))
+        assertThrows<WarpSlotMissingException> {
+            store.updateSlot("nonexistent", "X", sample.copy(peerEndpoint = "x:1"))
+        }
         val slots = store.slots().first()
         assertEquals("A", slots[0].name)
         assertEquals(sample.peerEndpoint, slots[0].config.peerEndpoint)
@@ -673,7 +675,7 @@ internal class WarpSlotDuplicateAndRecoveryTest : WarpSlotStoreFixture() {
         runTest {
             for (mutate in listOf<suspend (DataStoreWarpConfigSlotStore) -> Unit>(
                 { it.rename("absent", "Renamed") },
-                { it.updateSlot("absent", "Updated", sample) },
+                { store -> assertThrows<WarpSlotMissingException> { store.updateSlot("absent", "Updated", sample) } },
                 { it.setActive("absent") },
                 { it.delete("absent") },
             )) {

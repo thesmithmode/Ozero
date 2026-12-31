@@ -5,6 +5,8 @@ import kotlinx.coroutines.flow.Flow
 class WarpConfigDuplicateException(val existingSlotId: String, val existingSlotName: String) :
     IllegalStateException("WARP config duplicate of slot '$existingSlotName'")
 
+class WarpSlotMissingException : IllegalStateException()
+
 interface WarpConfigSlotStore {
     fun slots(): Flow<List<WarpConfigSlot>>
     fun activeSlot(): Flow<WarpConfigSlot?>

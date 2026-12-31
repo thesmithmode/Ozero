@@ -28,8 +28,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,6 +96,7 @@ internal data class WarpProfileState(
 
 @Composable
 internal fun WarpProfileScreen(state: WarpProfileState, header: WarpTransportState? = null) {
+    val importSuccessAlpha = warpImportSuccessAlpha(state.importSuccessCount, state.editor == null)
     state.editor?.let { edit ->
         WarpEditScreen(
             title = edit.title,
@@ -114,7 +117,6 @@ internal fun WarpProfileScreen(state: WarpProfileState, header: WarpTransportSta
         WarpInfoDialog(state.info, { infoDialogVisible = false }, state.onLinkClick)
     }
     with(state) {
-        val importSuccessAlpha = warpImportSuccessAlpha(importSuccessCount)
         Scaffold(
             modifier = modifier.testTag("warp_settings"),
             topBar = { WarpHeader(labels.title, labels.back, labels.info, onBack) { infoDialogVisible = true } },
@@ -173,11 +175,19 @@ internal fun WarpProfileScreen(state: WarpProfileState, header: WarpTransportSta
 }
 
 @Composable
-private fun warpImportSuccessAlpha(importSuccessCount: Int): Float {
+private fun warpImportSuccessAlpha(importSuccessCount: Int, canDisplay: Boolean): Float {
     var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(importSuccessCount) {
-        if (importSuccessCount > 0) {
-            visible = true
+    var lastSeenCount by rememberSaveable { mutableIntStateOf(importSuccessCount) }
+    LaunchedEffect(importSuccessCount, canDisplay) {
+        if (importSuccessCount < lastSeenCount) lastSeenCount = importSuccessCount
+        if (!canDisplay) {
+            visible = false
+            return@LaunchedEffect
+        }
+        val newSuccess = importSuccessCount > lastSeenCount
+        lastSeenCount = importSuccessCount
+        visible = newSuccess
+        if (newSuccess) {
             delay(900L)
             visible = false
         }

@@ -190,7 +190,7 @@ class WarpProfileConnectionRecoveryTest {
             slots.value = listOf(original.copy(isActive = false), original.copy(id = "saved", config = replacement))
         }
         model.onImportFile({ "ini".byteInputStream() }, " Backup ")
-        val saved = model.uiState.first { it.activeSlotId == "saved" }
+        val saved = model.uiState.first { it.activeSlotId == "saved" && it.importSuccessCount == 1 }
         assertEquals(1, saved.importSuccessCount)
         assertNull(saved.errorMessage)
         coVerify(exactly = 1) { store.setActive("saved") }

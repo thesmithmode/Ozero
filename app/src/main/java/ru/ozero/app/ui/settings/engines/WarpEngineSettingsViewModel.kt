@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -22,6 +23,7 @@ import ru.ozero.app.R
 import ru.ozero.enginescore.PersistentLoggers
 import ru.ozero.enginewarp.AwgParams
 import ru.ozero.enginewarp.DoHProvider
+import ru.ozero.enginewarp.ImportedWarpConfig
 import ru.ozero.enginewarp.WarpAutoConfig
 import ru.ozero.enginewarp.WarpConfig
 import ru.ozero.enginewarp.WarpConfigDuplicateException
@@ -31,11 +33,15 @@ import ru.ozero.enginewarp.WarpEditDraft
 import ru.ozero.enginewarp.WarpFileImporter
 import ru.ozero.enginewarp.WarpIniBuilder
 import ru.ozero.enginewarp.WarpSettingsUiState
+import ru.ozero.enginewarp.WarpSlotMissingException
 import ru.ozero.enginewarp.buildNextWarpSlotName
 import ru.ozero.enginewarp.draftFromSlot
 import ru.ozero.enginewarp.hasRequiredFields
 import ru.ozero.enginewarp.toWarpConfig
+import java.io.IOException
 import java.io.InputStream
+import java.security.GeneralSecurityException
+import java.security.ProviderException
 import javax.inject.Inject
 
 @HiltViewModel
@@ -168,31 +174,7 @@ class WarpEngineSettingsViewModel @Inject constructor(
                 return@launch
             }
             result.fold(
-                onSuccess = { imported ->
-                    val name = importedSlotName(displayName, store.slots().first())
-                    runCatching { store.addSlot(name, imported.config, imported.rawIni) }
-                        .onSuccess { id ->
-                            store.setActive(id)
-                            _uiState.value = _uiState.value.copy(
-                                errorMessage = null,
-                                errorMessageRes = null,
-                                importSuccessCount = _uiState.value.importSuccessCount + 1,
-                            )
-                        }
-                        .onFailure { t ->
-                            if (t is WarpConfigDuplicateException) {
-                                _uiState.value = _uiState.value.copy(
-                                    errorMessage = null,
-                                    errorMessageRes = R.string.warp_duplicate_hint,
-                                )
-                            } else {
-                                _uiState.value = _uiState.value.copy(
-                                    errorMessage = t.message ?: "import failed",
-                                    errorMessageRes = null,
-                                )
-                            }
-                        }
-                },
+                onSuccess = { imported -> saveImportedSlot(imported, displayName) },
                 onFailure = { t ->
                     _uiState.value = _uiState.value.copy(
                         errorMessage = t.message ?: "import failed",
@@ -203,21 +185,80 @@ class WarpEngineSettingsViewModel @Inject constructor(
         }
     }
 
+    private suspend fun saveImportedSlot(imported: ImportedWarpConfig, displayName: String?) {
+        val id = try {
+            val name = importedSlotName(displayName, store.slots().first())
+            store.addSlot(name, imported.config, imported.rawIni)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: WarpConfigDuplicateException) {
+            _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.warp_duplicate_hint) }
+            return
+        } catch (failure: Exception) {
+            _uiState.update { it.copy(errorMessage = failure.message ?: "import failed", errorMessageRes = null) }
+            return
+        }
+        if (!activateSlot(id)) return
+        if (!isImportedSlotActive(id)) {
+            _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.settings_write_failed) }
+            return
+        }
+        _uiState.update {
+            it.copy(errorMessage = null, errorMessageRes = null, importSuccessCount = it.importSuccessCount + 1)
+        }
+    }
+
+    private suspend fun isImportedSlotActive(id: String): Boolean =
+        try {
+            store.slots().firstOrNull()?.any { it.id == id && it.isActive } == true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            PersistentLoggers.warn(TAG, "verify imported slot failed: ${failure.javaClass.simpleName}")
+            false
+        }
+
     private fun importedSlotName(displayName: String?, existing: List<WarpConfigSlot>): String =
         displayName?.trim()?.takeIf { it.isNotBlank() } ?: buildNextWarpSlotName(existing)
 
     fun onClashYamlRejected() {
-        _uiState.update { it.copy(errorMessage = "Формат Clash не поддерживается") }
+        _uiState.update {
+            it.copy(errorMessage = "Формат Clash не поддерживается", errorMessageRes = null)
+        }
     }
 
     fun onImportOpenFailed(t: Throwable) {
-        _uiState.update { it.copy(errorMessage = t.message ?: "import failed") }
+        _uiState.update { it.copy(errorMessage = t.message ?: "import failed", errorMessageRes = null) }
     }
 
     fun onSetActive(id: String) {
-        viewModelScope.launch {
+        viewModelScope.launch { activateSlot(id) }
+    }
+
+    private suspend fun activateSlot(id: String): Boolean {
+        val failure = try {
             store.setActive(id)
+            null
+        } catch (io: IOException) {
+            io
+        } catch (security: GeneralSecurityException) {
+            security
+        } catch (provider: ProviderException) {
+            provider
         }
+        if (failure != null) {
+            PersistentLoggers.warn(TAG, "activate slot failed: ${failure.javaClass.simpleName}")
+            _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.settings_write_failed) }
+            return false
+        }
+        _uiState.update {
+            if (it.errorMessageRes == R.string.settings_write_failed) {
+                it.copy(errorMessage = null, errorMessageRes = null)
+            } else {
+                it
+            }
+        }
+        return true
     }
 
     fun onDeleteSlot(id: String) {
@@ -278,10 +319,13 @@ class WarpEngineSettingsViewModel @Inject constructor(
                     )
                 }
                 .onFailure { t ->
-                    _uiState.value = _uiState.value.copy(
-                        errorMessage = t.message ?: "save failed",
-                        errorMessageRes = null,
-                    )
+                    _uiState.update {
+                        if (t is WarpSlotMissingException) {
+                            it.copy(errorMessage = null, errorMessageRes = R.string.settings_write_failed)
+                        } else {
+                            it.copy(errorMessage = t.message ?: "save failed", errorMessageRes = null)
+                        }
+                    }
                 }
         }
     }

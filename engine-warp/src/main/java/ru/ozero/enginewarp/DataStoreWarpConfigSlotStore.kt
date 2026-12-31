@@ -101,6 +101,7 @@ class DataStoreWarpConfigSlotStore(
         dataStore.edit { prefs ->
             prefs.migrateSlotSecretsInPlace()
             val current = parseSlots(prefs[KEY_SLOTS] ?: "[]")
+            if (current.none { it.id == id }) throw WarpSlotMissingException()
             val updated = current.map { slot ->
                 if (slot.id == id) {
                     slot.copy(name = name, config = config, rawIniOverride = rawIni, endpointList = endpointList)

@@ -11,6 +11,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -23,6 +24,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import ru.ozero.app.R
 import ru.ozero.enginewarp.ImportedWarpConfig
 import ru.ozero.enginewarp.RegisteredWarpConfig
 import ru.ozero.enginewarp.WarpAutoConfig
@@ -30,7 +32,10 @@ import ru.ozero.enginewarp.WarpConfig
 import ru.ozero.enginewarp.WarpConfigSlot
 import ru.ozero.enginewarp.WarpConfigSlotStore
 import ru.ozero.enginewarp.WarpFileImporter
+import ru.ozero.enginewarp.WarpSlotMissingException
 import java.io.IOException
+import java.security.GeneralSecurityException
+import java.security.ProviderException
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -116,6 +121,26 @@ class WarpSettingsWriteRecoveryTest {
         assertEquals(newer, state.editDraft)
         assertEquals(validationError, state.errorMessageRes)
         assertNull(state.errorMessage)
+    }
+
+    @Test
+    fun slotDeletedWhileSavingKeepsDraftAndShowsExistingSaveError() = runTest(dispatcher) {
+        val finish = CompletableDeferred<Unit>()
+        coEvery { store.updateSlot(any(), any(), any(), any(), any()) } coAnswers {
+            finish.await()
+            throw WarpSlotMissingException()
+        }
+        advanceUntilIdle()
+        model.onStartEdit(existing.id)
+        val draft = assertNotNull(state.editDraft)
+        model.onSaveEdit()
+        runCurrent()
+        slots.value = emptyList()
+        finish.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(draft, state.editDraft)
+        assertNull(state.errorMessage)
+        assertEquals(R.string.settings_write_failed, state.errorMessageRes)
     }
 
     @Test
@@ -209,9 +234,96 @@ class WarpSettingsWriteRecoveryTest {
         model.onImportFile({ "copy".byteInputStream() }, "local")
         assertEquals(0, model.uiState.first { it.errorMessage == "full" }.importSuccessCount)
         coEvery { store.addSlot("local", config, "ini", any()) } returns "saved"
+        coEvery { store.setActive("saved") } coAnswers {
+            slots.value = listOf(existing.copy(id = "saved", isActive = true))
+        }
         model.onImportFile({ "copy".byteInputStream() }, "local")
         assertNull(model.uiState.first { it.importSuccessCount == 1 }.errorMessage)
         coVerify(exactly = 1) { store.setActive("saved") }
+    }
+
+    @Test
+    fun importedSlotDeletedBeforeSelectionDoesNotReportSuccess() = runTest(dispatcher) {
+        every { importer.import(any()) } returns Result.success(ImportedWarpConfig(config, "ini"))
+        coEvery { store.addSlot("local", config, "ini", any()) } coAnswers {
+            slots.value = listOf(existing, existing.copy(id = "saved", isActive = false))
+            "saved"
+        }
+        coEvery { store.setActive("saved") } coAnswers { slots.value = listOf(existing) }
+        model.onImportFile({ "copy".byteInputStream() }, "local")
+        val failed = model.uiState.first { it.errorMessageRes == R.string.settings_write_failed }
+        assertEquals(0, failed.importSuccessCount)
+        assertEquals(existing.id, failed.activeSlotId)
+        coVerify(exactly = 1) { store.setActive("saved") }
+    }
+
+    @Test
+    fun importedSlotStillInactiveAfterSelectionDoesNotReportSuccess() = runTest(dispatcher) {
+        every { importer.import(any()) } returns Result.success(ImportedWarpConfig(config, "ini"))
+        coEvery { store.addSlot("local", config, "ini", any()) } coAnswers {
+            slots.value = listOf(existing, existing.copy(id = "saved", isActive = false))
+            "saved"
+        }
+        coEvery { store.setActive("saved") } returns Unit
+        model.onImportFile({ "copy".byteInputStream() }, "local")
+        val failed = model.uiState.first { it.errorMessageRes == R.string.settings_write_failed }
+        assertEquals(0, failed.importSuccessCount)
+    }
+
+    @Test
+    fun emptySlotsFlowAfterSelectionDoesNotHangOrReportSuccess() = runTest(dispatcher) {
+        every { importer.import(any()) } returns Result.success(ImportedWarpConfig(config, "ini"))
+        coEvery { store.addSlot("local", config, "ini", any()) } returns "saved"
+        coEvery { store.setActive("saved") } coAnswers { every { store.slots() } returns emptyFlow() }
+        model.onImportFile({ "copy".byteInputStream() }, "local")
+        val failed = model.uiState.first { it.errorMessageRes == R.string.settings_write_failed }
+        assertEquals(0, failed.importSuccessCount)
+    }
+
+    @Test
+    fun importedProfileRemainsAvailableWhenSelectionWriteFailsAndCanBeSelectedAfterRetry() = runTest(dispatcher) {
+        val importedConfig = config.copy(privateKey = "imported fixture", peerPublicKey = "different peer")
+        val saved = WarpConfigSlot("saved", "local", importedConfig, isActive = false)
+        every { importer.import(any()) } returns Result.success(ImportedWarpConfig(importedConfig, "ini"))
+        coEvery { store.addSlot("local", importedConfig, "ini", any()) } coAnswers {
+            slots.value = listOf(existing, saved)
+            saved.id
+        }
+        coEvery { store.setActive(saved.id) } throws IOException("disk full")
+        model.onImportFile({ "copy".byteInputStream() }, "local")
+        model.uiState.first { it.slots.any { slot -> slot.id == saved.id } }
+        runCurrent()
+        val failed = state
+        assertEquals(R.string.settings_write_failed, failed.errorMessageRes)
+        assertEquals(0, failed.importSuccessCount)
+        assertEquals(listOf(existing, saved), failed.slots)
+        assertEquals(existing.id, failed.activeSlotId)
+
+        model.onClashYamlRejected()
+        assertEquals("Формат Clash не поддерживается", state.errorMessage)
+        assertNull(state.errorMessageRes)
+        coEvery { store.setActive(saved.id) } throws GeneralSecurityException("keystore unavailable")
+        model.onSetActive(saved.id)
+        runCurrent()
+        assertEquals(R.string.settings_write_failed, state.errorMessageRes)
+        model.onImportOpenFailed(IOException("permission revoked"))
+        assertEquals("permission revoked", state.errorMessage)
+        assertNull(state.errorMessageRes)
+        coEvery { store.setActive(saved.id) } throws ProviderException("provider unavailable")
+        model.onSetActive(saved.id)
+        runCurrent()
+        assertEquals(R.string.settings_write_failed, state.errorMessageRes)
+        coEvery { store.setActive(saved.id) } coAnswers {
+            slots.value = listOf(existing.copy(isActive = false), saved.copy(isActive = true))
+        }
+        model.onSetActive(saved.id)
+        runCurrent()
+        assertEquals(saved.id, state.activeSlotId)
+        assertNull(state.errorMessageRes)
+        assertNull(state.errorMessage)
+        assertEquals(0, state.importSuccessCount)
+        coVerify(exactly = 1) { store.addSlot("local", importedConfig, "ini", any()) }
+        coVerify(exactly = 4) { store.setActive(saved.id) }
     }
 
     @Test
