@@ -32,6 +32,13 @@ import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 
 internal class DesktopTrayHost(val frame: Frame, val exit: () -> Unit) {
+    fun showMenuItem(label: String = "") = MenuItem(label).apply {
+        addActionListener { this@DesktopTrayHost.show() }
+    }
+
+    fun onNativeEvent(event: String, action: DesktopPowerAction, actions: DesktopHomePageActions) =
+        dispatchNativeTrayEvent(event, action, actions, ::show, exit)
+
     fun show() {
         frame.isVisible = true
         frame.extendedState = frame.extendedState and Frame.ICONIFIED.inv()
@@ -163,7 +170,7 @@ internal fun DesktopTray(host: DesktopTrayHost, action: DesktopPowerAction, acti
             try {
                 while (true) {
                     val event = withContext(Dispatchers.IO) { session.readEvent() } ?: break
-                    dispatchNativeTrayEvent(event, currentAction, currentActions, host::show, host.exit)
+                    host.onNativeEvent(event, currentAction, currentActions)
                 }
             } catch (_: IOException) {
                 // Optional native tray unavailable: retain the existing desktop fallback.
@@ -265,7 +272,7 @@ private fun registerLinuxAwtTray(
     if (!SystemTray.isSupported()) return null
     return try {
         val tray = SystemTray.getSystemTray()
-        val show = MenuItem().apply { addActionListener { host.show() } }
+        val show = host.showMenuItem()
         val power = MenuItem().apply { addActionListener { onPower() } }
         val quit = MenuItem().apply { addActionListener { host.exit() } }
         val menu = PopupMenu().apply {
@@ -336,7 +343,7 @@ private fun AwtDesktopTray(host: DesktopTrayHost, action: DesktopPowerAction, ac
     val language = LocalDesktopLanguageTag.current
     val icon = remember(host, language) {
         val menu = PopupMenu().apply {
-            add(MenuItem(DesktopStrings.get("desktop_tray_show", language)).apply { addActionListener { host.show() } })
+            add(host.showMenuItem(DesktopStrings.get("desktop_tray_show", language)))
             add(power)
             addSeparator()
             add(MenuItem(DesktopStrings.get("desktop_tray_quit", language)).apply { addActionListener { host.exit() } })

@@ -64,7 +64,10 @@ internal class MainDesktopWindowLifecycleTest : MainOrchestrationFixture() {
                     while (logs.readRecent().none { "Desktop запущен:" in it }) delay(50)
                 }
             }
-            SwingUtilities.invokeAndWait { check(frame.width > 0 && frame.height > 0) }
+            SwingUtilities.invokeAndWait {
+                check(frame.width > 0 && frame.height > 0)
+                assertTrayRestoresWindow(frame)
+            }
         } finally {
             SwingUtilities.invokeLater { frame.dispatchEvent(WindowEvent(frame, WindowEvent.WINDOW_CLOSING)) }
             application.get(30, TimeUnit.SECONDS)
