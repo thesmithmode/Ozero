@@ -18,6 +18,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -26,6 +27,7 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import kotlin.test.Test
@@ -166,6 +168,45 @@ class DesktopEngineChipsRowMatrixTest {
         }
         assertEquals(listOf<String?>("WARP"), chosen)
     }
+
+    @Test
+    fun `keyboard scrolls the narrow engine strip without selecting an engine or moving the page`() =
+        checkKeyboardScroll(languageTag = "ru", forward = Key.DirectionRight, backward = Key.DirectionLeft)
+
+    @Test
+    fun `keyboard scrolls the Arabic engine strip from right to left without moving the page`() =
+        checkKeyboardScroll(languageTag = "ar", forward = Key.DirectionLeft, backward = Key.DirectionRight)
+
+    private fun checkKeyboardScroll(languageTag: String, forward: Key, backward: Key) =
+        runComposeUiTest {
+            val chips = ScrollState(0)
+            val page = ScrollState(0)
+            setContent {
+                OzeroDesktopTheme(languageTag = languageTag) {
+                    Column(Modifier.width(220.dp).height(160.dp).verticalScroll(page)) {
+                        DesktopEngineChipsRow(null, emptyList(), { error("Unexpected selection") }, scrollState = chips)
+                        Spacer(Modifier.height(600.dp))
+                    }
+                }
+            }
+            val bar = onNodeWithTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG)
+            bar.performSemanticsAction(SemanticsActions.RequestFocus)
+            bar.assertIsFocused()
+            bar.performKeyInput { pressKey(forward) }
+            waitForIdle()
+            assertTrue(chips.value in 1 until chips.maxValue)
+            bar.performKeyInput { pressKey(Key.MoveEnd) }
+            waitForIdle()
+            assertEquals(chips.maxValue, chips.value)
+            bar.performKeyInput { pressKey(backward) }
+            waitForIdle()
+            assertTrue(chips.value in 1 until chips.maxValue)
+            bar.performKeyInput { pressKey(Key.MoveHome) }
+            waitForIdle()
+            assertEquals(0, chips.value)
+            assertEquals(0, page.value)
+            bar.assertIsFocused()
+        }
 
     @Test
     fun `wheel scrolls chips first and reaches the page at the row boundary`() = runComposeUiTest {

@@ -10,7 +10,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.isDialog
-import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -18,6 +17,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Test
+import ru.ozero.app.ui.settings.engines.openAndCheckSingboxImportMenu
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
@@ -51,9 +51,7 @@ class SingboxImportComparisonScreenshotTest {
         val viewport = onNodeWithTag("singbox_import_screen").assertIsDisplayed()
         onNodeWithTag("singbox_auto_mode_item").assertDoesNotExist()
         saveComparisonScreenshot(viewport, "singbox-empty-360.png")
-        onNodeWithTag("singbox_add_button").performClick()
-        onNodeWithText("Import from file").assertIsDisplayed()
-        saveSingboxStateScreenshot(onNode(isPopup()), "import-menu")
+        saveSingboxStateScreenshot(openAndCheckSingboxImportMenu(), "import-menu")
         onNodeWithText("Add subscription").performClick()
         onNodeWithText("New subscription").assertIsDisplayed()
         onNodeWithTag("singbox_add_group_confirm").assertIsEnabled()

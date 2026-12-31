@@ -3,6 +3,7 @@ package ru.ozero.desktop.settings
 import androidx.compose.foundation.HorizontalScrollbar
 import androidx.compose.foundation.LocalScrollbarStyle
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,24 +22,37 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import ru.ozero.app.ui.components.EngineChip
 
 internal const val DESKTOP_ENGINE_CHIPS_GROUP_TEST_TAG = "desktop-engine-chips-group"
 internal const val DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG = "desktop-engine-chips-row"
 internal const val DESKTOP_ENGINE_SCROLLBAR_TEST_TAG = "desktop-engine-scrollbar"
 internal const val DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX = "desktop-engine-chip-"
+
+private val EngineScrollStep = 40.dp
 
 @Composable
 fun DesktopEngineChipsRow(
@@ -105,12 +119,34 @@ fun DesktopEngineChipsRow(
 
 @Composable
 internal fun DesktopEngineScrollbar(scroll: ScrollState, modifier: Modifier = Modifier, thin: Boolean = false) {
+    val scope = rememberCoroutineScope()
+    val step = with(LocalDensity.current) { EngineScrollStep.roundToPx() }
+    val right = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -step else step
+    var focused by remember { mutableStateOf(false) }
     HorizontalScrollbar(
         adapter = rememberScrollbarAdapter(scroll),
-        modifier = modifier.fillMaxWidth().testTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG),
+        modifier = modifier.fillMaxWidth().testTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG)
+            .onKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                val target = when (event.key) {
+                    Key.DirectionRight -> scroll.value + right
+                    Key.DirectionLeft -> scroll.value - right
+                    Key.MoveHome -> 0
+                    Key.MoveEnd -> scroll.maxValue
+                    else -> return@onKeyEvent false
+                }
+                scope.launch { scroll.scrollTo(target.coerceIn(0, scroll.maxValue)) }
+                true
+            }
+            .onFocusChanged { focused = it.isFocused }
+            .focusable(enabled = scroll.maxValue > 0),
         style = LocalScrollbarStyle.current.copy(
             thickness = if (thin) 4.dp else LocalScrollbarStyle.current.thickness,
-            unhoverColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+            unhoverColor = if (focused) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+            },
             hoverColor = MaterialTheme.colorScheme.primary,
         ),
     )
@@ -125,7 +161,7 @@ internal fun Modifier.horizontalChipScroll(scroll: ScrollState): Modifier = this
                 if (event.type != PointerEventType.Scroll) continue
                 val change = event.changes.firstOrNull() ?: continue
                 val delta = change.scrollDelta
-                if (delta.x == 0f && scroll.dispatchRawDelta(delta.y * 40.dp.toPx()) != 0f) {
+                if (delta.x == 0f && scroll.dispatchRawDelta(delta.y * EngineScrollStep.toPx()) != 0f) {
                     event.changes.forEach { it.consume() }
                 }
             }

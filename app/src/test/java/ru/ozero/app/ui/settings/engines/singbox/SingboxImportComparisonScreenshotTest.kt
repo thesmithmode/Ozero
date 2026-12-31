@@ -21,7 +21,6 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
-import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -49,6 +48,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowDialog
 import ru.ozero.app.ui.saveComparisonScreenshot
+import ru.ozero.app.ui.settings.engines.openAndCheckSingboxImportMenu
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 
@@ -82,9 +82,7 @@ class SingboxImportComparisonScreenshotTest {
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-empty-360.png") }
         phase("import menu")
-        compose.onNodeWithTag("singbox_add_button").performClick()
-        compose.onNodeWithText("Import from file").assertIsDisplayed()
-        saveSingboxStateScreenshot(compose, compose.onNode(isPopup()), "import-menu")
+        saveSingboxStateScreenshot(compose, compose.openAndCheckSingboxImportMenu(), "import-menu")
     }
 
     @Test
