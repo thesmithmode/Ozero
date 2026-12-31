@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DesktopExecutableWorkspace
 import ru.ozero.desktop.settings.parentBoundCommand
 import ru.ozero.singboxfmt.LocalProxyBean
+import ru.ozero.singboxconfig.PsiphonAdapterContract
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -19,6 +20,18 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class DesktopPsiphonAdapterTest {
+    @Test
+    fun followsTheSharedReadinessAndFailureContract() = runBlocking {
+        requireSupportedPlatform()
+        PsiphonAdapterContract.check { child ->
+            DesktopPsiphonSession(
+                resource = { ByteArrayInputStream(byteArrayOf(1)) },
+                launch = { child },
+                verify = { it == 1080 },
+            )
+        }
+    }
+
     @Test
     fun stagesAndOwnsThePlatformProcess() = runBlocking {
         requireSupportedPlatform()

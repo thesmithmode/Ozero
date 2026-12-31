@@ -74,6 +74,7 @@ kotlin {
             kotlin.srcDir("../shared-warp-settings/src/test/kotlin")
             kotlin.srcDir("../singbox-fmt/src/test/java")
             kotlin.srcDir("../singbox-config/src/test/java")
+            kotlin.srcDir("../singbox-config/src/contractTest/kotlin")
             kotlin.srcDir("../singbox-subscription/src/test/java/ru/ozero/singboxsubscription/parser")
             resources.srcDir("../singbox-fmt/src/test/resources")
             // This source-text check locates the repository by settings.gradle.kts from the

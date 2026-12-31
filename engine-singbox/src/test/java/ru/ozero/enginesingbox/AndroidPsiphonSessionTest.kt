@@ -18,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.singboxfmt.LocalProxyBean
+import ru.ozero.singboxconfig.PsiphonAdapterContract
 
 class AndroidPsiphonSessionTest {
     @TempDir
@@ -37,6 +38,21 @@ class AndroidPsiphonSessionTest {
         propagationChannelId = "test"
         sponsorId = "owner"
         targetServerEntry = "ab".repeat(16)
+    }
+
+    @Test
+    fun followsTheSharedReadinessAndFailureContract() = runBlocking {
+        val executable = root.resolve("libozero_psiphon.so")
+        executable.writeText("fixture")
+        assertTrue(executable.setExecutable(true))
+        val context = mockk<Context>()
+        val info = mockk<ApplicationInfo>()
+        every { context.applicationInfo } returns info
+        info.nativeLibraryDir = root.absolutePath
+        every { context.cacheDir } returns root
+        PsiphonAdapterContract.check { child ->
+            AndroidPsiphonSession(context, launch = { child }, verify = { it == 1080 })
+        }
     }
 
     @Test

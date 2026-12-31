@@ -8,7 +8,11 @@ import ru.ozero.singboxconfig.PsiphonSession
 import ru.ozero.singboxconfig.PsiphonWorkspace
 import java.io.File
 
-internal class AndroidPsiphonSession(context: Context) : LocalProxySession by PsiphonSession(
+internal class AndroidPsiphonSession(
+    context: Context,
+    launch: (ProcessBuilder) -> Process = { it.start() },
+    verify: suspend (Int) -> Boolean = { SingboxHttp204RoutedProbe().probeLatencyMs(it) >= 0 },
+) : LocalProxySession by PsiphonSession(
     stage = {
         val executable = File(context.applicationInfo.nativeLibraryDir, "libozero_psiphon.so")
         check(executable.isFile && executable.canExecute()) { "Psiphon is unavailable on this device" }
@@ -16,13 +20,14 @@ internal class AndroidPsiphonSession(context: Context) : LocalProxySession by Ps
         check(folder.delete() && folder.mkdir()) { "Psiphon workspace unavailable" }
         PsiphonWorkspace(folder, executable)
     },
-    verify = { SingboxHttp204RoutedProbe().probeLatencyMs(it) >= 0 },
+    verify = verify,
     forceStop = { forceStopPsiphon(it, Build.VERSION.SDK_INT) },
     launch = {
-        ProcessBuilder(it.executable.absolutePath).directory(it.directory)
+        val builder = ProcessBuilder(it.executable.absolutePath).directory(it.directory)
             .redirectError(File("/dev/null")).apply {
                 clearPsiphonProxyEnvironment(environment())
-            }.start()
+            }
+        launch(builder)
     },
 )
 

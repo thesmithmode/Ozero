@@ -15,6 +15,8 @@ android {
         assets.srcDir(layout.buildDirectory.dir("psiphon-assets"))
     }
 
+    sourceSets["test"].java.srcDir("../singbox-config/src/contractTest/kotlin")
+
     buildFeatures {
         aidl = true
     }
