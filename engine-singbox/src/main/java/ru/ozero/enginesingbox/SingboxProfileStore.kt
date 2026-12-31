@@ -143,6 +143,7 @@ internal class SingboxProfileStore(
         size == other.size &&
             zip(other).all { (left, right) ->
                 left.id == right.id &&
+                    left.groupId == right.groupId &&
                     left.protocolType == right.protocolType &&
                     left.beanBlob.contentEquals(right.beanBlob)
             }
@@ -150,10 +151,13 @@ internal class SingboxProfileStore(
     private fun autoSelectProfileWindow(profiles: List<ProxyProfile>): List<ProxyProfile> {
         val selected = ArrayList<ProxyProfile>(MAX_AUTO_SELECT_OUTBOUNDS)
         val rejected = mutableMapOf<ProfileInputStage, Int>()
+        val groupsByConfig = mutableMapOf<String, Long>()
         val automaticProfiles = profiles.filterNot { isManualProtocol(it.protocolType) }
         for (profile in prioritizeSingboxAutoProfiles(automaticProfiles, MAX_AUTO_PROFILE_SCAN)) {
-            val rejectionStage = autoProfileRejectionStage(profile)
+            val (rejectionStage, configKey) = autoProfileAdmission(profile)
             if (rejectionStage == null) {
+                val firstGroup = configKey?.let { groupsByConfig.putIfAbsent(it, profile.groupId) }
+                if (firstGroup != null && firstGroup != profile.groupId) continue
                 selected += profile
             } else {
                 rejected[rejectionStage] = rejected.getOrDefault(rejectionStage, 0) + 1
@@ -172,16 +176,18 @@ internal class SingboxProfileStore(
         return selected
     }
 
-    private fun autoProfileRejectionStage(profile: ProxyProfile): ProfileInputStage? {
-        if (profile.beanBlob.size > MAX_AUTO_SELECT_BLOB_BYTES) return ProfileInputStage.SIZE
+    private fun autoProfileAdmission(profile: ProxyProfile): Pair<ProfileInputStage?, String?> {
+        if (profile.beanBlob.size > MAX_AUTO_SELECT_BLOB_BYTES) return ProfileInputStage.SIZE to null
         val bean = (PersistedProfileRecovery.recover(profile.beanBlob, profile.protocolType) as? RecoveryResult.Success)
-            ?.bean ?: return ProfileInputStage.DESERIALIZATION
-        if (bean is ManualProfileBean) return ProfileInputStage.VALIDATION
+            ?.bean ?: return ProfileInputStage.DESERIALIZATION to null
+        if (bean is ManualProfileBean) return ProfileInputStage.VALIDATION to null
         val canonical = runCatching { ConfigBuilder.canonicalBean(bean) }
-            .getOrElse { return ProfileInputStage.CANONICALIZATION }
+            .getOrElse { return ProfileInputStage.CANONICALIZATION to null }
         return when (ConfigBuilder.supportDecisionCanonical(canonical)) {
-            BeanSupportDecision.Supported -> null
-            is BeanSupportDecision.Unsupported -> ProfileInputStage.VALIDATION
+            BeanSupportDecision.Supported -> null to runCatching {
+                ConfigBuilder.buildSingboxConfigFromCanonical(canonical)
+            }.getOrNull()
+            is BeanSupportDecision.Unsupported -> ProfileInputStage.VALIDATION to null
         }
     }
 
