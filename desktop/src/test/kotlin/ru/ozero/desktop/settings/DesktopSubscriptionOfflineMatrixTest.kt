@@ -1,5 +1,7 @@
 package ru.ozero.desktop.settings
 
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.runComposeUiTest
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -23,8 +25,40 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.singbox.DesktopServerProbeResult
 
 class DesktopSubscriptionOfflineMatrixTest {
+    @Test
+    @OptIn(ExperimentalTestApi::class)
+    fun `subscription candidates remain untested until a probe result exists`() = runComposeUiTest {
+        val body = listOf("First", "Available").mapIndexed { index, name ->
+            "vless://00000000-0000-4000-8000-00000000000$index@node$index.example:443" +
+                "?type=tcp&security=none#$name"
+        }.joinToString("\n")
+        val client = DesktopSubscriptionClient(
+            secureClient = fakeClient { request ->
+                response(request, body = body.toResponseBody())
+            },
+        )
+        val profiles = client.refresh(group()).profiles
+
+        assertEquals(listOf("First", "Available"), profiles.map { it.name })
+        val untested = SingboxProbePresentation()
+        val tested = SingboxProbePresentation(
+            results = mapOf(profiles[1].id to DesktopServerProbeResult(latencyMs = 42)),
+        )
+        var untestedLabels = emptyList<String>()
+        var testedLabels = emptyList<String>()
+        setContent {
+            untestedLabels = profiles.map { singboxProbeLabel(it.id, untested) }
+            testedLabels = profiles.map { singboxProbeLabel(it.id, tested) }
+        }
+        runOnIdle {
+            assertEquals(listOf("Не проверен", "Не проверен"), untestedLabels)
+            assertEquals(listOf("Не проверен", "42 ms"), testedLabels)
+        }
+    }
+
     @Test
     fun `secure and insecure TLS settings select only their injected fake HTTP client`() {
         val selected = mutableListOf<String>()
