@@ -1,19 +1,17 @@
 package ru.ozero.app.ui
 
-import ru.ozero.app.ui.settings.engines.MasqueSettingsUiState
-import ru.ozero.app.ui.settings.engines.MasqueSettingsViewModel
-import ru.ozero.app.ui.settings.engines.OperaEngineSettingsViewModel
-import ru.ozero.app.ui.settings.engines.UrnetworkSharedTrafficTestTags
-import ru.ozero.app.ui.settings.engines.UrnetworkSharedTrafficViewModel
-import ru.ozero.app.ui.settings.engines.WarpEngineSettingsViewModel
-import ru.ozero.app.urnetwork.DayBytes
-import ru.ozero.enginewarp.WarpSettingsUiState
-import androidx.compose.runtime.mutableStateOf
-import ru.ozero.app.ui.servers.ServersTestTags
-import ru.ozero.app.ui.servers.ServersUiState
-import ru.ozero.app.ui.servers.ServersViewModel
+import android.app.Activity
 import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
@@ -24,40 +22,65 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.core.app.ActivityOptionsCompat
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import java.io.ByteArrayInputStream
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.R
+import ru.ozero.app.ui.backup.BackupTestTags
+import ru.ozero.app.ui.backup.BackupUiState
+import ru.ozero.app.ui.backup.BackupViewModel
 import ru.ozero.app.ui.components.BOTTOM_DOCK_TAB_TEST_TAG_PREFIX
 import ru.ozero.app.ui.components.PowerDiscState
+import ru.ozero.app.ui.servers.ServersTestTags
+import ru.ozero.app.ui.servers.ServersUiState
+import ru.ozero.app.ui.servers.ServersViewModel
 import ru.ozero.app.ui.settings.SettingsTestTags
 import ru.ozero.app.ui.settings.SettingsUiState
 import ru.ozero.app.ui.settings.SettingsViewModel
 import ru.ozero.app.ui.settings.engines.ByeDpiEngineSettingsViewModel
 import ru.ozero.app.ui.settings.engines.ByeDpiSettingsUiState
 import ru.ozero.app.ui.settings.engines.GfVpnSettingsViewModel
+import ru.ozero.app.ui.settings.engines.MasqueSettingsUiState
+import ru.ozero.app.ui.settings.engines.MasqueSettingsViewModel
+import ru.ozero.app.ui.settings.engines.OperaEngineSettingsViewModel
+import ru.ozero.app.ui.settings.engines.UrnetworkSharedTrafficTestTags
+import ru.ozero.app.ui.settings.engines.UrnetworkSharedTrafficViewModel
+import ru.ozero.app.ui.settings.engines.WarpEngineSettingsViewModel
 import ru.ozero.app.ui.settings.engines.singbox.SingboxEngineSettingsViewModel
 import ru.ozero.app.ui.settings.engines.singbox.SingboxSettingsUiState
 import ru.ozero.app.ui.settings.engines.singboxChainTestViewModel
 import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.app.urnetwork.DayBytes
 import ru.ozero.commonvpn.HealthMonitor
 import ru.ozero.commonvpn.SwitchingTransition
 import ru.ozero.commonvpn.TunnelState
 import ru.ozero.commonvpn.TunnelStats
+import ru.ozero.corebackup.AppBackupManager
+import ru.ozero.corebackup.AppBackupSerializer
+import ru.ozero.corebackup.BackupCategory
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.settings.AppMode
 import ru.ozero.enginescore.settings.ByeDpiUiSettings
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.TrafficMode
+import ru.ozero.enginewarp.WarpSettingsUiState
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w480dp-h1100dp-mdpi")
@@ -231,6 +254,74 @@ class RootNavigationScreensFlowTest {
     }
 
     @Test
+    fun backupReturnsThroughSettingsAfterPickerCancelAndRetainsAnUnreadableDocumentReceipt() {
+        registerExpertSettings()
+        val main = idleMain()
+        val manager = mockk<AppBackupManager>(relaxed = true)
+        val model = rule.runOnUiThread { BackupViewModel(manager, Dispatchers.Main.immediate) }
+        fixture.register(model)
+        val picker = RootBackupPicker(rule.activity)
+        val resolver = shadowOf(rule.activity.contentResolver)
+        val denied = Uri.parse("content://example.invalid/unreadable-backup")
+        val reason = "local document unavailable"
+        resolver.registerInputStreamSupplier(denied) { throw IOException(reason) }
+        val valid = Uri.parse("content://example.invalid/valid-backup")
+        val payload = """{"version":1,"settings":{"autoStart":true}}"""
+        resolver.registerInputStreamSupplier(valid) { ByteArrayInputStream(payload.toByteArray()) }
+        val selected = setOf(BackupCategory.GENERAL_SETTINGS)
+        val expected = AppBackupSerializer.deserialize(payload)
+        val notice = rule.activity.getString(R.string.backup_error, reason)
+        val importLabel = rule.activity.getString(R.string.backup_import_button)
+        try {
+            rule.setContent {
+                CompositionLocalProvider(
+                    LocalViewModelStoreOwner provides fixture.owner,
+                    LocalActivityResultRegistryOwner provides picker,
+                ) {
+                    OzeroTheme { RootNavigation(main) { error("Unexpected connect") } }
+                }
+            }
+            rule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "settings").performClick()
+            openBackupFromSettings()
+            rule.onNodeWithText(importLabel).performClick()
+            rule.runOnIdle { picker.respond(Activity.RESULT_CANCELED, null) }
+            rule.waitForIdle()
+            rule.runOnIdle { assertEquals(BackupUiState.Idle, model.uiState.value) }
+            coVerify(exactly = 0) { manager.import(any(), any()) }
+            back()
+            openBackupFromSettings()
+            rule.onNodeWithText(importLabel).performClick()
+            rule.runOnIdle { picker.respond(Activity.RESULT_OK, denied) }
+            rule.waitForIdle()
+            rule.onNodeWithText(notice).assertExists()
+            val receipt = rule.runOnIdle { checkNotNull(model.receipt.value) }
+            assertEquals(BackupUiState.Error(reason), receipt.state)
+            rule.onNodeWithContentDescription(rule.activity.getString(R.string.settings_back)).performClick()
+            openBackupFromSettings()
+            rule.onNodeWithText(notice).assertExists()
+            rule.runOnIdle { assertEquals(receipt.id, model.receipt.value?.id) }
+            coVerify(exactly = 0) { manager.import(any(), any()) }
+            rule.mainClock.advanceTimeBy(6_000)
+            rule.onNodeWithText(notice).assertDoesNotExist()
+            rule.onNodeWithText(importLabel).assertIsEnabled().performClick()
+            rule.runOnIdle { picker.respond(Activity.RESULT_OK, valid) }
+            rule.waitForIdle()
+            rule.onNodeWithTag(BackupTestTags.CATEGORY_CONFIRM).assertIsEnabled().performClick()
+            rule.waitForIdle()
+            coVerify(exactly = 1) { manager.import(expected, selected) }
+            rule.onNodeWithText(rule.activity.getString(R.string.backup_import_success)).assertExists()
+        } finally {
+            rule.runOnUiThread { model.viewModelScope.cancel() }
+        }
+    }
+
+    private fun openBackupFromSettings() {
+        rule.onNodeWithTag(SettingsTestTags.BACK).assertExists()
+        fixture.scroll(hasTestTag("settings_backup_row"))
+        rule.onNodeWithTag("settings_backup_row").performScrollTo().performClick()
+    }
+
+    @Test
     fun settingsShortcutsOpenTheirOwnTopLevelDestination() {
         registerExpertSettings()
         fixture.render(TopScreen.Settings)
@@ -313,5 +404,28 @@ class RootNavigationScreensFlowTest {
         )
         shortcut.performScrollTo().performClick()
         rule.runOnIdle { assertEquals(listOf(TopScreen.StrategyTest), fixture.events) }
+    }
+}
+
+private class RootBackupPicker(activity: ComponentActivity) : ActivityResultRegistryOwner {
+    private var request: Int? = null
+    override val activityResultRegistry = object : ActivityResultRegistry() {
+        override fun <I, O> onLaunch(
+            requestCode: Int,
+            contract: ActivityResultContract<I, O>,
+            input: I,
+            options: ActivityOptionsCompat?,
+        ) {
+            check(request == null)
+            check(contract.createIntent(activity, input).action == Intent.ACTION_OPEN_DOCUMENT)
+            request = requestCode
+        }
+    }
+
+    fun respond(resultCode: Int, uri: Uri?) {
+        val code = checkNotNull(request)
+        request = null
+        val result = uri?.let { Intent().setData(it) }
+        check(activityResultRegistry.dispatchResult(code, resultCode, result))
     }
 }
