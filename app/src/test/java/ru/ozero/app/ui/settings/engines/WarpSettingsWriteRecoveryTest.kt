@@ -140,7 +140,7 @@ class WarpSettingsWriteRecoveryTest {
         advanceUntilIdle()
         assertEquals(draft, state.editDraft)
         assertNull(state.errorMessage)
-        assertEquals(R.string.settings_write_failed, state.errorMessageRes)
+        assertEquals(R.string.error_generic, state.errorMessageRes)
     }
 
     @Test
@@ -251,7 +251,7 @@ class WarpSettingsWriteRecoveryTest {
         }
         coEvery { store.setActive("saved") } coAnswers { slots.value = listOf(existing) }
         model.onImportFile({ "copy".byteInputStream() }, "local")
-        val failed = model.uiState.first { it.errorMessageRes == R.string.settings_write_failed }
+        val failed = model.uiState.first { it.errorMessageRes == R.string.error_generic }
         assertEquals(0, failed.importSuccessCount)
         assertEquals(existing.id, failed.activeSlotId)
         coVerify(exactly = 1) { store.setActive("saved") }
@@ -266,7 +266,7 @@ class WarpSettingsWriteRecoveryTest {
         }
         coEvery { store.setActive("saved") } returns Unit
         model.onImportFile({ "copy".byteInputStream() }, "local")
-        val failed = model.uiState.first { it.errorMessageRes == R.string.settings_write_failed }
+        val failed = model.uiState.first { it.errorMessageRes == R.string.error_generic }
         assertEquals(0, failed.importSuccessCount)
     }
 
@@ -276,7 +276,7 @@ class WarpSettingsWriteRecoveryTest {
         coEvery { store.addSlot("local", config, "ini", any()) } returns "saved"
         coEvery { store.setActive("saved") } coAnswers { every { store.slots() } returns emptyFlow() }
         model.onImportFile({ "copy".byteInputStream() }, "local")
-        val failed = model.uiState.first { it.errorMessageRes == R.string.settings_write_failed }
+        val failed = model.uiState.first { it.errorMessageRes == R.string.error_generic }
         assertEquals(0, failed.importSuccessCount)
     }
 
@@ -294,7 +294,7 @@ class WarpSettingsWriteRecoveryTest {
         model.uiState.first { it.slots.any { slot -> slot.id == saved.id } }
         runCurrent()
         val failed = state
-        assertEquals(R.string.settings_write_failed, failed.errorMessageRes)
+        assertEquals(R.string.error_generic, failed.errorMessageRes)
         assertEquals(0, failed.importSuccessCount)
         assertEquals(listOf(existing, saved), failed.slots)
         assertEquals(existing.id, failed.activeSlotId)
@@ -305,14 +305,14 @@ class WarpSettingsWriteRecoveryTest {
         coEvery { store.setActive(saved.id) } throws GeneralSecurityException("keystore unavailable")
         model.onSetActive(saved.id)
         runCurrent()
-        assertEquals(R.string.settings_write_failed, state.errorMessageRes)
+        assertEquals(R.string.error_generic, state.errorMessageRes)
         model.onImportOpenFailed(IOException("permission revoked"))
         assertEquals("permission revoked", state.errorMessage)
         assertNull(state.errorMessageRes)
         coEvery { store.setActive(saved.id) } throws ProviderException("provider unavailable")
         model.onSetActive(saved.id)
         runCurrent()
-        assertEquals(R.string.settings_write_failed, state.errorMessageRes)
+        assertEquals(R.string.error_generic, state.errorMessageRes)
         coEvery { store.setActive(saved.id) } coAnswers {
             slots.value = listOf(existing.copy(isActive = false), saved.copy(isActive = true))
         }

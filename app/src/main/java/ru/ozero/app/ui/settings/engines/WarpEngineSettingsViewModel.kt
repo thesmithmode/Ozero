@@ -200,7 +200,7 @@ class WarpEngineSettingsViewModel @Inject constructor(
         }
         if (!activateSlot(id)) return
         if (!isImportedSlotActive(id)) {
-            _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.settings_write_failed) }
+            _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.error_generic) }
             return
         }
         _uiState.update {
@@ -248,11 +248,11 @@ class WarpEngineSettingsViewModel @Inject constructor(
         }
         if (failure != null) {
             PersistentLoggers.warn(TAG, "activate slot failed: ${failure.javaClass.simpleName}")
-            _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.settings_write_failed) }
+            _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.error_generic) }
             return false
         }
         _uiState.update {
-            if (it.errorMessageRes == R.string.settings_write_failed) {
+            if (it.errorMessageRes == R.string.error_generic) {
                 it.copy(errorMessage = null, errorMessageRes = null)
             } else {
                 it
@@ -321,7 +321,7 @@ class WarpEngineSettingsViewModel @Inject constructor(
                 .onFailure { t ->
                     _uiState.update {
                         if (t is WarpSlotMissingException) {
-                            it.copy(errorMessage = null, errorMessageRes = R.string.settings_write_failed)
+                            it.copy(errorMessage = null, errorMessageRes = R.string.error_generic)
                         } else {
                             it.copy(errorMessage = t.message ?: "save failed", errorMessageRes = null)
                         }

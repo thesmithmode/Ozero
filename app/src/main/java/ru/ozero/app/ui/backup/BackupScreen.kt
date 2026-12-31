@@ -188,7 +188,8 @@ private fun BackupResultEffects(
         val message = when (val state = result.state) {
             is BackupUiState.ExportSuccess -> exportSuccessMsg
             is BackupUiState.ImportSuccess -> importSuccessMsg
-            is BackupUiState.Error -> if (state.message == genericError) genericError else "$errorPrefix${state.message}"
+            is BackupUiState.Error ->
+                if (state.message == genericError) genericError else "$errorPrefix${state.message}"
             else -> return@LaunchedEffect
         }
         snackbar.showSnackbar(message)
