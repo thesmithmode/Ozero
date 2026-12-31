@@ -34,6 +34,7 @@ class TunnelController(
     private val _switching = MutableStateFlow<SwitchingTransition?>(null)
     val switching: StateFlow<SwitchingTransition?> = _switching.asStateFlow()
     private val lock = Any()
+    private var failureAttemptEpoch = 0L
     private var socksRoute: TunnelSocksRoute? = null
     private var switchingWatchdogJob: Job? = null
     private var sessionStartMs: Long = 0L
@@ -43,6 +44,30 @@ class TunnelController(
     private var sessionBaseline: TunnelStats? = null
     private var smoothedBpsIn: Double = 0.0
     private var smoothedBpsOut: Double = 0.0
+
+    internal val failureOwnership = FailureOwnership()
+
+    internal class FailureAttempt(val epoch: Long, val state: TunnelState)
+
+    internal inner class FailureOwnership {
+        fun capture(): FailureAttempt = synchronized(lock) { FailureAttempt(failureAttemptEpoch, _state.value) }
+
+        fun record(expected: FailureAttempt, engineId: EngineId, reason: String): TunnelState.Failed? =
+            synchronized(lock) {
+                val current = _state.value
+                if (expected.epoch != failureAttemptEpoch || isStaleEngineSignal(engineId)) return@synchronized null
+                if (current is TunnelState.Failed) return@synchronized current.takeIf { it.engineId == engineId }
+                val failure = TunnelState.Failed(engineId, reason)
+                transition(failure, markError = true)
+                failure.takeIf { _state.value === it }
+            }
+
+        fun claimStop(expected: TunnelState.Failed, claim: () -> Boolean): Boolean = synchronized(lock) {
+            if (_state.value !== expected || !claim()) return@synchronized false
+            transition(TunnelState.Disconnecting)
+            true
+        }
+    }
 
     fun activeSocksRoute(): TunnelSocksRoute? = synchronized(lock) {
         val connected = _state.value as? TunnelState.Connected ?: return@synchronized null
@@ -125,6 +150,7 @@ class TunnelController(
 
     fun reset() {
         synchronized(lock) {
+            ++failureAttemptEpoch
             invalidateSocksRoute()
             _stats.value = null
             _rawStats.value = null
@@ -217,6 +243,7 @@ class TunnelController(
                 )
                 return
             }
+            if (target is TunnelState.Probing) ++failureAttemptEpoch
             if (markError) {
                 PersistentLoggers.error(TAG, "${name(current)} → ${name(target)}")
             } else {

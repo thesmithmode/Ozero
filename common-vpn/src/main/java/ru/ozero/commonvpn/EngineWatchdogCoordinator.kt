@@ -33,7 +33,7 @@ class EngineWatchdogCoordinator(
     private val stopping: AtomicBoolean,
     private val starting: AtomicBoolean,
     private val killswitchProvider: () -> Boolean,
-    private val stopVpnRequest: () -> Unit,
+    private val stopVpnRequest: (TunnelState.Failed) -> Unit,
     private val retryConfirmedFailure: (EngineId) -> Boolean = { false },
 ) {
     private val watcherGeneration = AtomicLong()
@@ -261,7 +261,8 @@ class EngineWatchdogCoordinator(
     fun handleEngineFailure(engineId: EngineId, reason: String): Boolean {
         if (stopping.get()) return false
         if (engineId == EngineId.SINGBOX && reason == "binder-died" && retryOnce(engineId)) return true
-        if (!isActiveEngine(engineId)) {
+        val failureOwner = tunnelController.failureOwnership.capture()
+        if (!isActiveEngine(engineId, failureOwner.state)) {
             PersistentLoggers.warn(TAG, "ignore inactive engine failure: engine=$engineId reason=$reason")
             return false
         }
@@ -269,8 +270,8 @@ class EngineWatchdogCoordinator(
             enterKillswitchMode(engineId, reason)
             return true
         } else {
-            tunnelController.onEngineDied(engineId, reason)
-            stopVpnRequest()
+            val failure = tunnelController.failureOwnership.record(failureOwner, engineId, reason) ?: return false
+            stopVpnRequest(failure)
             return false
         }
     }
@@ -292,7 +293,7 @@ class EngineWatchdogCoordinator(
 
     private fun hasBlockingTunForKillswitch(): Boolean = hasBlockingTun()
 
-    private fun isActiveEngine(engineId: EngineId): Boolean = when (val state = tunnelController.state.value) {
+    private fun isActiveEngine(engineId: EngineId, state: TunnelState): Boolean = when (state) {
         is TunnelState.Probing -> state.engineId == null || state.engineId == engineId
         is TunnelState.Connecting -> state.engineId == engineId
         is TunnelState.Connected -> state.engineId == engineId

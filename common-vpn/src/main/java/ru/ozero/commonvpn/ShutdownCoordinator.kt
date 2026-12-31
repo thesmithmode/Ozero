@@ -62,13 +62,28 @@ class ShutdownCoordinator(
             return
         }
 
+        beginShutdown(callStopSelf, stopRequestStartId)
+    }
+
+    @Synchronized
+    internal fun stopVpnForFailure(expected: TunnelState.Failed, onAccepted: () -> Unit = {}) {
+        val stopRequestStartId = latestStartIdProvider()
+        val accepted = deps.tunnelController.failureOwnership.claimStop(expected) {
+            state.stopping.compareAndSet(false, true)
+        }
+        if (!accepted) return
+        onAccepted()
+        beginShutdown(callStopSelf = true, stopRequestStartId = stopRequestStartId, failure = expected)
+    }
+
+    private fun beginShutdown(callStopSelf: Boolean, stopRequestStartId: Int, failure: TunnelState.Failed? = null) {
         val stopGeneration = AtomicInteger(if (callStopSelf) stopRequestStartId else NO_START_ID)
         activeStopGenerationRef.set(stopGeneration)
         state.stopSignal.set(true)
         PersistentLoggers.info(TAG, "stopVpn entry")
         runCatching { deps.tunnelController.onKillswitchReleased() }
-        val priorState = deps.tunnelController.state.value
-        deps.tunnelController.onDisconnecting()
+        val priorState = failure ?: deps.tunnelController.state.value
+        if (failure == null) deps.tunnelController.onDisconnecting()
         val interruptedStartup = state.startJobRef.getAndSet(null)
         interruptedStartup?.cancel()
         deps.statsLogger.cancel()

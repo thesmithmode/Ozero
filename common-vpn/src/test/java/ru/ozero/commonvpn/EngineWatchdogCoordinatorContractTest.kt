@@ -29,7 +29,8 @@ class EngineWatchdogCoordinatorContractTest {
             "True-branch РѕР±СЏР·Р°РЅ С‚СЂРµР±РѕРІР°С‚СЊ killswitch=on Рё РѕР±С‰РёР№ blocking TUN check С‡РµСЂРµР· hasBlockingTunForKillswitch(). Body:\n$body",
         )
         assertTrue(
-            body.contains("tunnelController.onEngineDied(engineId, reason)") && body.contains("stopVpnRequest()"),
+            body.contains("tunnelController.failureOwnership.record(failureOwner, engineId, reason) ?: return false") &&
+                body.contains("stopVpnRequest(failure)"),
             "False-branch РѕР±СЏР·Р°РЅ РѕСЃС‚Р°РІРёС‚СЊ graceful stop С‡РµСЂРµР· onEngineDied + stopVpnRequest. Body:\n$body",
         )
     }
@@ -142,7 +143,7 @@ class EngineWatchdogCoordinatorContractTest {
         assertTrue(
             classDecl.contains("scope: CoroutineScope") &&
                 classDecl.contains("killswitchProvider: () -> Boolean") &&
-                classDecl.contains("stopVpnRequest: () -> Unit"),
+                classDecl.contains("stopVpnRequest: (TunnelState.Failed) -> Unit"),
             "Coordinator Р·Р°РІРёСЃРёС‚ РѕС‚ scope + callbacks, РЅРµ РѕС‚ service РЅР°РїСЂСЏРјСѓСЋ.",
         )
     }
@@ -153,12 +154,14 @@ class EngineWatchdogCoordinatorContractTest {
             .substringBefore("private fun enterKillswitchMode")
         val elseBlock = body.substringAfter("else {").substringBefore("}")
         assertTrue(
-            elseBlock.contains("tunnelController.onEngineDied(engineId"),
+            elseBlock.contains(
+                "tunnelController.failureOwnership.record(failureOwner, engineId, reason) ?: return false",
+            ),
             "false-branch (killswitch=off РР›Р fdAlive=false) РѕР±СЏР·Р°РЅ РІС‹Р·РІР°С‚СЊ " +
                 "tunnelController.onEngineDied вЂ” РёРЅР°С‡Рµ UI РЅРµ Р·РЅР°РµС‚ С‡С‚Рѕ РґРІРёР¶РѕРє СѓРјРµСЂ. Body:\n$elseBlock",
         )
         assertTrue(
-            elseBlock.contains("stopVpnRequest()"),
+            elseBlock.contains("stopVpnRequest(failure)"),
             "false-branch РѕР±СЏР·Р°РЅ Р·РІР°С‚СЊ stopVpnRequest вЂ” graceful shutdown VPN, РЅРµ lockdown. Body:\n$elseBlock",
         )
         assertTrue(

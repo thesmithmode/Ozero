@@ -1,7 +1,10 @@
 package ru.ozero.desktop
 
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -17,6 +20,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
@@ -46,7 +50,7 @@ internal class MainEngineSwitchLifecycleTest : MainOrchestrationFixture() {
                 DesktopWarpConnection.StartupAttemptResult.Active,
                 warp.connect(slot.profile, slot.name).get(5, TimeUnit.SECONDS),
             )
-            awaitState { fixture.logStore.readRecent().any { "WARP" in it && "ACTIVE_UNVERIFIED" in it } }
+            awaitActiveWarp(warp, fixture.logStore)
             click(onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}FPTN"))
             var connectButtonCount = -1
             try {
@@ -88,6 +92,30 @@ internal class MainEngineSwitchLifecycleTest : MainOrchestrationFixture() {
             assertFalse(warp.snapshot().sessionPresent)
         }
     }
+
+    private fun ComposeUiTest.awaitActiveWarp(warp: DesktopWarpConnection, logStore: DesktopLogStore) {
+        awaitState {
+            val actual = warp.snapshot()
+            val observed = renderedState.warpConnectionSnapshot
+            actual.isActiveSession() &&
+                observed.isActiveSession() &&
+                actual.errorMessage == observed.errorMessage &&
+                onAllNodes(hasContentDescription("Отключить VPN") and isEnabled()).fetchSemanticsNodes().size == 1
+        }
+        awaitState {
+            val observed = renderedState.warpConnectionSnapshot
+            val message = observed.errorMessage ?: if (observed.diagnosticFailure != null) {
+                "WARP connection failed"
+            } else {
+                observed.state.name
+            }
+            val expected = DesktopLogStore.sanitizeForDisplay(message)
+            logStore.readRecent().any { it.endsWith("[WARP] $expected") }
+        }
+    }
+
+    private fun DesktopWarpConnection.Snapshot.isActiveSession(): Boolean =
+        state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED && sessionPresent && !operationPending
 
     @Test
     fun `home cancellation releases pending FPTN startup and a new attempt has independent errors`() {

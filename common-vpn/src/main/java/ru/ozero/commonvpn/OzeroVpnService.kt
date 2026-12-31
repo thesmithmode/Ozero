@@ -129,7 +129,7 @@ class OzeroVpnService : android.net.VpnService() {
             stopping = stopping,
             starting = starting,
             killswitchProvider = { killswitchCached },
-            stopVpnRequest = { stopVpn() },
+            stopVpnRequest = ::stopVpnForFailure,
             retryConfirmedFailure = ::retryConfirmedFailure,
         )
     }
@@ -406,6 +406,21 @@ class OzeroVpnService : android.net.VpnService() {
                 if (runtimeConfigRestartInProgress.get()) runtimeConfigRestartCancelled.set(true)
             }
             coordinator.stopVpn()
+        }
+    }
+
+    private fun stopVpnForFailure(expected: TunnelState.Failed) {
+        if (destroyed.get() || !ownsRuntime.get()) return
+        val coordinator = shutdownCoord
+        synchronized(coordinator) {
+            synchronized(ownershipLock) {
+                if (destroyed.get() || !ownsRuntime.get()) return
+            }
+            coordinator.stopVpnForFailure(expected) {
+                synchronized(ownershipLock) {
+                    if (runtimeConfigRestartInProgress.get()) runtimeConfigRestartCancelled.set(true)
+                }
+            }
         }
     }
 
