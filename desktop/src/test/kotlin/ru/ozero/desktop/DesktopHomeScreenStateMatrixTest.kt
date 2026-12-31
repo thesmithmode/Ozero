@@ -178,6 +178,37 @@ class DesktopHomeScreenStateMatrixTest {
     }
 
     @Test
+    fun `failed home reveals the selected engine in Arabic`() = checkFailedSelection("ar", 360)
+
+    @Test
+    fun `failed home keeps the selected engine visible as the window narrows`() =
+        checkFailedSelection("ru", 540, 360)
+
+    private fun checkFailedSelection(language: String, vararg widths: Int) = runComposeUiTest {
+        var width by mutableStateOf(widths.first().dp)
+        val failed = comparisonModel(connected = false, metadata = null)
+        setContent {
+            OzeroDesktopTheme(languageTag = language) {
+                Box(Modifier.size(width, 720.dp)) {
+                    HomePage(
+                        model = failed,
+                        actions = actions(),
+                        dock = desktopHomeDock(DesktopTab.Home) {},
+                    )
+                }
+            }
+        }
+        for (target in widths) {
+            runOnIdle { width = target.dp }
+            waitForIdle()
+            val row = onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).getUnclippedBoundsInRoot()
+            val selected = onNodeWithTag(DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX + "SINGBOX")
+                .assertIsSelected().assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue(selected.left >= row.left && selected.right <= row.right, "$selected outside $row")
+        }
+    }
+
+    @Test
     fun `connected regular home keeps dock visible at 460 by 763 dp`() = runComposeUiTest {
         setContent {
             OzeroDesktopTheme {

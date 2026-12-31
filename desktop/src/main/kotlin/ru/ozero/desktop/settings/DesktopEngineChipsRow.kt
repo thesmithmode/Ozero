@@ -70,23 +70,19 @@ fun DesktopEngineChipsRow(
     var viewport by remember { mutableStateOf<LayoutCoordinates?>(null) }
     // Coordinates from the previous order may still be attached before the next layout pass.
     val chipCoordinates = remember(engines) { mutableStateMapOf<String?, LayoutCoordinates>() }
-    LaunchedEffect(selectedChoice, engines, scroll) {
-        if (selectedChoice == null) {
-            scroll.scrollTo(0)
-            return@LaunchedEffect
+    if (selectedChoice == null) {
+        LaunchedEffect(engines, scroll) { scroll.scrollTo(0) }
+    } else {
+        val direction = LocalLayoutDirection.current
+        val width = scroll.viewportSize
+        LaunchedEffect(selectedChoice, engines, scroll, direction, width) {
+            if (width == 0 || engines.none { it.name == selectedChoice }) return@LaunchedEffect
+            val (visible, chip) = snapshotFlow { viewport to chipCoordinates[selectedChoice] }
+                .first { (visible, chip) -> visible?.isAttached == true && chip?.isAttached == true }
+            if (visible == null || chip == null) return@LaunchedEffect
+            val delta = chipRevealDelta(visible, chip, direction)
+            if (delta != 0) scroll.scrollTo((scroll.value + delta).coerceIn(0, scroll.maxValue))
         }
-        if (engines.none { it.name == selectedChoice }) return@LaunchedEffect
-        val (visible, chip) = snapshotFlow { viewport to chipCoordinates[selectedChoice] }
-            .first { (visible, chip) -> visible?.isAttached == true && chip?.isAttached == true }
-        if (visible == null || chip == null) return@LaunchedEffect
-        val left = chip.positionInRoot().x - visible.positionInRoot().x
-        val right = left + chip.size.width
-        val delta = when {
-            left < 0f -> left
-            right > visible.size.width -> right - visible.size.width
-            else -> 0f
-        }
-        if (delta != 0f) scroll.scrollTo((scroll.value + delta.toInt()).coerceIn(0, scroll.maxValue))
     }
     Column(modifier.testTag(DESKTOP_ENGINE_CHIPS_GROUP_TEST_TAG)) {
         Box(
@@ -115,6 +111,17 @@ fun DesktopEngineChipsRow(
             DesktopEngineScrollbar(scroll, thin = thinScrollbar)
         }
     }
+}
+
+private fun chipRevealDelta(viewport: LayoutCoordinates, chip: LayoutCoordinates, direction: LayoutDirection): Int {
+    val left = chip.positionInRoot().x - viewport.positionInRoot().x
+    val right = left + chip.size.width
+    val offset = when {
+        left < 0f -> left
+        right > viewport.size.width -> right - viewport.size.width
+        else -> 0f
+    }
+    return if (direction == LayoutDirection.Rtl) -offset.toInt() else offset.toInt()
 }
 
 @Composable
