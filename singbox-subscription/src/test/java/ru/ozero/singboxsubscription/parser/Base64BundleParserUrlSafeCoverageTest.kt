@@ -18,14 +18,18 @@ class Base64BundleParserUrlSafeCoverageTest {
                 .encodeToString(link.toByteArray(Charsets.UTF_8))
             assertTrue(alphabetCharacter in urlEncoded)
             listOf(Base64.getEncoder(), Base64.getUrlEncoder()).forEach { encoder ->
-                val encoded = encoder.withoutPadding().encodeToString(link.toByteArray(Charsets.UTF_8))
-                val withInnerBom = encoder.withoutPadding()
-                    .encodeToString("\uFEFF$link".toByteArray(Charsets.UTF_8))
-                listOf(encoded, withInnerBom).forEach { payload ->
-                    listOf("\uFEFF", " \t\uFEFF", "\uFEFF \t").forEach { prefix ->
-                        assertEquals(name, Base64BundleParser.parse(prefix + payload).single().name)
-                    }
-                }
+                assertBomCombinations(encoder, link, name)
+            }
+        }
+    }
+
+    private fun assertBomCombinations(encoder: Base64.Encoder, link: String, name: String) {
+        val encoded = encoder.withoutPadding().encodeToString(link.toByteArray(Charsets.UTF_8))
+        val withInnerBom = encoder.withoutPadding()
+            .encodeToString("\uFEFF$link".toByteArray(Charsets.UTF_8))
+        listOf(encoded, withInnerBom).forEach { payload ->
+            listOf("\uFEFF", " \t\uFEFF", "\uFEFF \t").forEach { prefix ->
+                assertEquals(name, Base64BundleParser.parse(prefix + payload).single().name)
             }
         }
     }
