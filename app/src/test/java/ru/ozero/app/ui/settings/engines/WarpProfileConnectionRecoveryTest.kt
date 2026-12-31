@@ -227,6 +227,33 @@ class WarpProfileConnectionRecoveryTest {
     }
 
     @Test
+    fun clearingModelDuringGenerationCancelsPendingWriteAndKeepsSelectionOnReopen() = runTest {
+        val generated = original.copy(id = "generated", config = replacement, isActive = false)
+        coEvery { store.addSlot(any(), replacement, "generated", any()) } coAnswers {
+            delay(1_000)
+            slots.value = listOf(original, generated)
+            generated.id
+        }
+        runCurrent()
+        model.onGenerate()
+        runCurrent()
+        coVerify(exactly = 1) { store.addSlot(any(), replacement, "generated", any()) }
+        assertTrue(model.uiState.value.isRegistering)
+
+        model.viewModelScope.cancel()
+        model = WarpEngineSettingsViewModel(store, registration, importer)
+        advanceTimeBy(1_000)
+        runCurrent()
+        val reopened = model.uiState.value
+        assertEquals(listOf(original), reopened.slots)
+        assertEquals(original.id, reopened.activeSlotId)
+        assertFalse(reopened.isRegistering)
+        assertNull(reopened.errorMessageRes)
+        assertNull(reopened.errorMessage)
+        coVerify(exactly = 0) { store.setActive(any()) }
+    }
+
+    @Test
     fun failedRegistrationWriteLeavesActiveProfileUntouchedAndAllowsFreshAttempt() = runTest {
         runCurrent()
         coEvery { store.addSlot(any(), replacement, "generated", any()) } throws IOException("disk full")

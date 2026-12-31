@@ -40,6 +40,39 @@ class FptnEngineAuthenticationTest : FptnEngineTestFixture() {
     }
 
     @Test
+    fun `manual reconnect after rejection keeps saved server and clears previous exit node`() = runTest {
+        val saved = FptnConfig(
+            token = "fptn:${multiServerTokenB64()}",
+            autoSelect = false,
+            selectedServerName = "S2",
+            sniDomain = "custom.example.org",
+            resetServerOnDisconnect = false,
+        )
+        store.inject { saved }
+        val success = FptnNativeResponse(200, """{"access_token":"access"}""", "")
+        val https = FakeHttpsClient(
+            postResponses = ArrayDeque(listOf(success, FptnNativeResponse(401, "", "unauthorized"), success)),
+        )
+        engine = FptnEngine(store, wsClient = FakeWebSocketClient(), httpsClient = https)
+
+        suspend fun connect() = engine.start(requireNotNull(engine.buildManualConfig(null)), Upstream.None)
+
+        assertIs<StartResult.Success>(connect())
+        assertIs<ExitNodeStrategy.ProviderLabel>(engine.exitNodeStrategy(0))
+        engine.stop()
+        assertIs<ExitNodeStrategy.Unavailable>(engine.exitNodeStrategy(0))
+        assertEquals(FptnEngine.FPTN_TOKEN_REJECTED, assertIs<StartResult.Failure>(connect()).reason)
+        assertIs<ExitNodeStrategy.Unavailable>(engine.exitNodeStrategy(0))
+        assertEquals(saved, store.snapshot)
+
+        assertIs<StartResult.Success>(connect())
+        assertEquals("127.0.0.1", assertIs<ExitNodeStrategy.ProviderLabel>(engine.exitNodeStrategy(0)).ip)
+        assertEquals(List(3) { "127.0.0.1" }, https.createdHosts)
+        assertEquals(listOf(1L, 2L, 3L), https.destroyedHandles)
+        engine.stop()
+    }
+
+    @Test
     fun `start returns token rejected on terminal auth response`() = runTest {
         engine = FptnEngine(
             store,
