@@ -1,8 +1,12 @@
 package ru.ozero.app.ui.settings.engines.singbox
 
 import android.app.Application
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import io.mockk.verify
@@ -96,5 +100,23 @@ class SingboxMainStaleDialogsComposeTest : SingboxProfilesComposeFixture() {
         compose.onNodeWithTag("singbox_chain_choice_${remaining.id}").performClick()
         verify(exactly = 0) { model.onChainProfileAdd(removed) }
         verify(exactly = 1) { model.onChainProfileAdd(remaining) }
+    }
+
+    @Test
+    fun deleteConfirmationUsesUpdatedGroupNameAndObject() {
+        render()
+        compose.onNodeWithTag("singbox_delete_group_${group.id}").performClick()
+        val renamed = group.copy(name = "Renamed routes")
+        update { copy(groups = listOf(renamed)) }
+
+        compose.onNode(
+            hasText(app.getString(R.string.singbox_group_delete_confirm_message, renamed.name)) and
+                hasAnyAncestor(isDialog()),
+        ).assertIsDisplayed()
+        compose.onNode(
+            hasText(app.getString(R.string.singbox_group_delete)) and hasAnyAncestor(isDialog()),
+        ).performClick()
+        verify(exactly = 1) { model.onDeleteGroup(renamed) }
+        verify(exactly = 0) { model.onDeleteGroup(group) }
     }
 }
