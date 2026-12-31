@@ -15,16 +15,30 @@ internal object DesktopLoopbackPorts {
     const val DEFAULT_ATTEMPTS = 3
     private val startingPorts = ConcurrentHashMap.newKeySet<Int>()
 
-    fun allocate(): Int {
-        // The OS selects a TCP port without consulting the UDP bind table.
+    fun allocate(): Int = allocate(tcpProbe = { probeLoopback(0) })
+
+    internal fun allocate(tcpProbe: () -> Int, udpProbe: () -> Int = { probeUdpFirst(0) }): Int {
+        var probe = tcpProbe
         repeat(DEFAULT_ATTEMPTS - 1) {
             try {
-                return probeLoopback(0)
+                return probe()
             } catch (_: BindException) {
                 checkInterrupted()
+                probe = udpProbe
             }
         }
-        return probeLoopback(0)
+        return probe()
+    }
+
+    internal fun probeUdpFirst(port: Int): Int = DatagramSocket(null).use { udp ->
+        val address = InetAddress.getByName(LOOPBACK)
+        udp.reuseAddress = false
+        udp.bind(InetSocketAddress(address, port))
+        ServerSocket().use { tcp ->
+            tcp.reuseAddress = false
+            tcp.bind(InetSocketAddress(address, udp.localPort), 1)
+            udp.localPort
+        }
     }
 
     private fun probeLoopback(port: Int): Int = ServerSocket().use { tcp ->
