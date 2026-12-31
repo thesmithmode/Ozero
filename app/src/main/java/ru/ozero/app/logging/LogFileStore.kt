@@ -2,6 +2,7 @@ package ru.ozero.app.logging
 
 import android.content.Context
 import java.io.File
+import java.io.RandomAccessFile
 import java.util.concurrent.atomic.AtomicReference
 
 internal object LogFileStore {
@@ -47,11 +48,14 @@ internal object LogFileStore {
 
     fun rotateIfTooLarge(file: File) {
         if (!file.exists() || file.length() <= MAX_BYTES) return
-        val prev = File(file.parentFile, PREV)
         runCatching {
-            if (prev.exists()) prev.delete()
-            file.renameTo(prev)
-            file.createNewFile()
+            RandomAccessFile(File(file.parentFile, ".$FILE.lock"), "rw").use { lockFile ->
+                lockFile.channel.tryLock()?.use {
+                    if (file.exists() && file.length() > MAX_BYTES && file.renameTo(File(file.parentFile, PREV))) {
+                        file.createNewFile()
+                    }
+                }
+            }
         }
     }
 
