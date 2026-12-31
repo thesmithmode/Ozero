@@ -6,11 +6,9 @@ import java.net.InetAddress
 import java.net.Proxy
 import java.net.URI
 import java.net.UnknownHostException
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
@@ -188,7 +186,7 @@ private val ruleSetHttpClient = OkHttpClient.Builder()
     .build()
 
 private const val MAX_RULE_SET_REDIRECTS = 5
-private const val MAX_RULE_SET_REQUEST_MILLIS = 60_000L
+internal const val MAX_RULE_SET_REQUEST_MILLIS = 60_000L
 private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
 
 private data class PackagedRegionRuleSet(val path: String?, val classpathResource: Boolean)
@@ -251,6 +249,7 @@ class DesktopRuleSetStore(
     },
     private val startupPrepareBudgetMillis: Long = STARTUP_PREPARE_BUDGET_MS,
     private val monotonicNanos: () -> Long = System::nanoTime,
+    private val ruleSetMove: (Path, Path) -> Unit = ::moveRuleSetFile,
     private val clock: () -> Instant = Instant::now,
 ) : RoutingRuleSetFiles, DesktopRuleSetPreparation {
     init {
@@ -264,30 +263,58 @@ class DesktopRuleSetStore(
 
     private val stateFile = cacheDirectory.resolve(STATE_FILE)
 
-    override fun catalogPath(entry: RuleSetEntry): String? =
-        catalogCachePath(entry.cacheFileName, readState().optJSONObject(FILES)?.optJSONObject(entry.cacheFileName))
+    override fun catalogPath(entry: RuleSetEntry): String? = withCatalogReadLock {
+        val replacements = CatalogRuleSetReplacement(ruleSetMove)
+        val target = cacheDirectory.resolve(entry.cacheFileName)
+        val state = if (replacements.hasPending(target)) readStateForRecovery() else readState()
+        val metadata = state.optJSONObject(FILES)?.optJSONObject(entry.cacheFileName)
+        replacements.recover(target, metadata)
+        catalogCachePath(entry.cacheFileName, metadata)
             ?: bundledDirectory?.takeIf { entry.bundled }?.let { validFile(it.resolve(entry.fileName)) }
             ?: entry.takeIf(RuleSetEntry::bundled)?.let(::materializeBundledResource)
+    }
 
-    override fun remotePath(remote: RemoteRuleSet): String? {
+    override fun remotePath(remote: RemoteRuleSet): String? = withCatalogReadLock {
         val fileName = remoteFileName(remote)
         val metadata = readState().optJSONObject(FILES)?.optJSONObject(fileName)
         val cached = metadata?.takeIf { it.optString("url") == remote.url }?.let { remoteCachePath(fileName, it) }
-        return cached
-            ?: packagedRegionRuleSet(remote, materializeClasspath = true)?.path
+        cached ?: packagedRegionRuleSet(remote, materializeClasspath = true)?.path
     }
 
     /** Time of the last refresh that downloaded at least one list, or null if none did (a failed refresh is retried). */
     @Synchronized
-    fun lastUpdate(): Instant? = parseInstant(readState().optString(LAST_UPDATE))
+    fun lastUpdate(): Instant? = withCatalogReadLock { parseInstant(readState().optString(LAST_UPDATE)) }
 
     @Synchronized
     fun isUpdateDue(): Boolean = lastUpdate()?.let { Duration.between(it, clock()) >= UPDATE_INTERVAL } ?: true
 
+    private fun <T> withCatalogReadLock(waitMillis: Long = STARTUP_CACHE_LOCK_WAIT_MS, action: () -> T): T {
+        val acquired = try {
+            PUBLICATION_LOCK.tryLock(waitMillis, TimeUnit.MILLISECONDS)
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw IOException("Routing rule-set cache access was cancelled.", interrupted)
+        }
+        if (!acquired) throw IOException("Routing rule-set cache is busy; retry the operation.")
+        return try {
+            action()
+        } finally {
+            PUBLICATION_LOCK.unlock()
+        }
+    }
+
     /** Ensure every enabled list has a validated file before policy startup can acquire routes. */
     override fun prepare(config: RoutingConfig) {
+        if (config.enabledGroups.none { it.sources.ruleSets.isNotEmpty() || it.sources.remoteRuleSets.isNotEmpty() }) return
         val deadlineNanos = monotonicNanos() + TimeUnit.MILLISECONDS.toNanos(startupPrepareBudgetMillis)
-        if (missingCatalogRuleSets(config).isEmpty() && missingRemote(config).isEmpty()) return
+        fun missing() = withCatalogReadLock(
+            minOf(
+                STARTUP_CACHE_LOCK_WAIT_MS,
+                TimeUnit.NANOSECONDS.toMillis(deadlineNanos - monotonicNanos()).coerceAtLeast(1),
+            ),
+        ) { missingCatalogRuleSets(config) to missingRemote(config) }
+        var (catalog, remote) = missing()
+        if (catalog.isEmpty() && remote.isEmpty()) return
         val lockWaitMillis = minOf(
             STARTUP_CACHE_LOCK_WAIT_MS,
             TimeUnit.NANOSECONDS.toMillis(deadlineNanos - monotonicNanos()).coerceAtLeast(1),
@@ -300,26 +327,24 @@ class DesktopRuleSetStore(
         }
         if (!acquired) throw IOException("Routing rule-set preparation is busy; retry the connection.")
         try {
-            if (Thread.currentThread().isInterrupted) {
-                throw IOException("Routing rule-set preparation was cancelled.")
-            }
-            // Another update may have filled the cache while startup waited for the lock.
-            val catalog = missingCatalogRuleSets(config)
-            val remote = missingRemote(config)
-            val toFetch = catalog.size + remote.size
-            if (toFetch > MAX_STARTUP_RULESET_DOWNLOADS) {
+            if (Thread.currentThread().isInterrupted) throw IOException("Routing rule-set preparation was cancelled.")
+            val current = missing()
+            catalog = current.first
+            remote = current.second
+            if (catalog.size + remote.size > MAX_STARTUP_RULESET_DOWNLOADS) {
                 throw IOException("Too many missing routing rule-sets to prepare before connection.")
             }
-            if (toFetch > 0) {
-                val wanted = catalog.map { it.cacheFileName to it.url } +
-                    remote.map { remoteFileName(it) to it.url }
+            if (catalog.isNotEmpty() || remote.isNotEmpty()) {
+                val wanted = catalog.map { it.cacheFileName to it.url } + remote.map { remoteFileName(it) to it.url }
                 updateFiles(wanted, advanceSchedule = false, deadlineNanos = deadlineNanos)
+                if (monotonicNanos() >= deadlineNanos) {
+                    throw IOException("Rule-set preparation deadline expired.")
+                }
             }
-            val unavailableCatalog = missingCatalogRuleSets(config).map(RuleSetEntry::id)
-            val unavailableRemote = missingRemote(config).map(RemoteRuleSet::id)
-            if (unavailableCatalog.isNotEmpty() || unavailableRemote.isNotEmpty()) {
-                val unavailable = (unavailableCatalog + unavailableRemote).joinToString(", ")
-                throw IOException("Required routing rule-sets could not be prepared: $unavailable")
+            val remaining = missing()
+            val unavailable = remaining.first.map(RuleSetEntry::id) + remaining.second.map(RemoteRuleSet::id)
+            if (unavailable.isNotEmpty()) {
+                throw IOException("Required routing rule-sets could not be prepared: ${unavailable.joinToString(", ")}")
             }
         } finally {
             REMOTE_CACHE_LOCK.unlock()
@@ -353,115 +378,97 @@ class DesktopRuleSetStore(
         deadlineNanos: Long? = null,
     ): RuleSetUpdateReport {
         Files.createDirectories(cacheDirectory)
-        val state = readState()
-        val files = state.optJSONObject(FILES) ?: JSONObject()
-        val updated = mutableListOf<String>()
-        val failed = linkedMapOf<String, String>()
-        validatorFactory().use { validator ->
-            wanted.forEach { (fileName, url) ->
-                updateWantedFile(fileName, url, files, validator, updated, failed, deadlineNanos)
+        val replacements = CatalogRuleSetReplacement(ruleSetMove)
+        val state = withCatalogReadLock {
+            val pending = RuleSetCatalog.entries.any { replacements.hasPending(cacheDirectory.resolve(it.cacheFileName)) }
+            val current = if (pending) readStateForRecovery() else readState()
+            val files = current.optJSONObject(FILES) ?: JSONObject()
+            RuleSetCatalog.entries.forEach { entry ->
+                replacements.recover(cacheDirectory.resolve(entry.cacheFileName), files.optJSONObject(entry.cacheFileName))
             }
+            current
         }
-        if (updated.isEmpty()) return RuleSetUpdateReport(updated, failed)
-        state.put(FILES, files)
-        if (advanceSchedule) state.put(LAST_UPDATE, clock().toString())
-        writeAtomically(stateFile, state.toString(2).toByteArray(Charsets.UTF_8))
-        return RuleSetUpdateReport(updated, failed)
+        val staged = mutableListOf<StagedRuleSet>()
+        val loader = CatalogRuleSetLoader(cacheDirectory, fetcher, monotonicNanos)
+        val failed = linkedMapOf<String, String>()
+        try {
+            loader.stageAll(wanted, deadlineNanos, validatorFactory, staged, failed) { name, hash, bytes ->
+                val wait = deadlineNanos?.let {
+                    TimeUnit.NANOSECONDS.toMillis(it - monotonicNanos()).coerceAtLeast(1)
+                        .coerceAtMost(STARTUP_CACHE_LOCK_WAIT_MS)
+                } ?: STARTUP_CACHE_LOCK_WAIT_MS
+                withCatalogReadLock(wait) {
+                    matchesValidatedCache(name, hash, bytes, state.optJSONObject(FILES))
+                }
+            }
+            if (Thread.currentThread().isInterrupted) throw IOException("Rule-set preparation was cancelled.")
+            val publicationWait = deadlineNanos?.let {
+                TimeUnit.NANOSECONDS.toMillis(it - monotonicNanos()).coerceAtLeast(1)
+                    .coerceAtMost(STARTUP_CACHE_LOCK_WAIT_MS)
+            } ?: STARTUP_CACHE_LOCK_WAIT_MS
+            val updated = withCatalogReadLock(publicationWait) {
+                val files = state.optJSONObject(FILES) ?: JSONObject()
+                RuleSetBatchPublication(replacements).publish(staged, files, failed, ::publishStaged) {
+                    state.put(FILES, it)
+                    if (advanceSchedule) state.put(LAST_UPDATE, clock().toString())
+                    writeAtomically(stateFile, state.toString(2).toByteArray(Charsets.UTF_8))
+                }
+            }
+            return RuleSetUpdateReport(updated, failed)
+        } finally {
+            staged.forEach { Files.deleteIfExists(it.path) }
+        }
     }
 
-    private fun updateWantedFile(
-        fileName: String,
-        url: String,
+    private fun publishStaged(
+        item: StagedRuleSet,
         files: JSONObject,
-        validator: RuleSetValidator,
-        updated: MutableList<String>,
-        failed: MutableMap<String, String>,
-        deadlineNanos: Long?,
+        replacements: CatalogRuleSetReplacement,
+        remotePublication: RemoteRuleSetPublication,
     ) {
-        if (Thread.currentThread().isInterrupted) {
-            failed[fileName] = "Rule-set preparation was cancelled."
-            return
+        val previous = files.optJSONObject(item.fileName)
+        val isRemote = item.fileName.startsWith("remote-")
+        val targetName = if (isRemote) versionedRemoteName(item.fileName, item.hash) else item.fileName
+        val target = cacheDirectory.resolve(targetName)
+        val unchanged = previous?.optBoolean("validated", false) == true &&
+            previous.optString("sha256") == item.hash && validFile(target) != null &&
+            Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS).use { existing ->
+                Files.newInputStream(item.path, LinkOption.NOFOLLOW_LINKS).use { staged ->
+                    existing.readNBytes(MAX_BYTES + 1).contentEquals(staged.readNBytes(MAX_BYTES + 1))
+                }
+            }
+        if (!unchanged) {
+            if (isRemote) {
+                checkRemoteCacheCapacity(item.size)
+                remotePublication.publish(item.path, target)
+            } else {
+                replacements.replace(item.path, target, catalogCachePath(item.fileName, previous) != null)
+            }
         }
-        val remainingMillis = deadlineNanos?.let {
-            TimeUnit.NANOSECONDS.toMillis(it - monotonicNanos())
-        } ?: MAX_RULE_SET_REQUEST_MILLIS
-        if (remainingMillis <= 0) {
-            failed[fileName] = "Rule-set preparation deadline expired."
-            return
-        }
-        updateFile(
-            fileName, url, files, validator, updated, failed,
-            remainingMillis.coerceAtMost(MAX_RULE_SET_REQUEST_MILLIS),
-            deadlineNanos,
+        files.put(
+            item.fileName,
+            JSONObject().put("sha256", item.hash).put("size", item.size)
+                .put("url", item.url).put("validated", true).put("updatedAt", clock().toString()),
         )
     }
 
-    private fun updateFile(
-        fileName: String,
-        url: String,
-        files: JSONObject,
-        validator: RuleSetValidator,
-        updated: MutableList<String>,
-        failed: MutableMap<String, String>,
-        timeoutMillis: Long,
-        deadlineNanos: Long?,
-    ) {
-        try {
-            val bytes = fetcher.fetchWithTimeout(url, MAX_BYTES, timeoutMillis)
-            if (bytes.size > MAX_BYTES) ruleSetFailure("список больше ${MAX_BYTES / 1024 / 1024} МБ")
-            if (!isRuleSet(bytes)) ruleSetFailure("файл не является списком правил sing-box")
-            val sha256 = sha256(bytes)
-            val targetName = if (fileName.startsWith("remote-")) {
-                versionedRemoteName(fileName, sha256)
-            } else {
-                fileName
-            }
-            val target = cacheDirectory.resolve(targetName)
-            val previous = files.optJSONObject(fileName)
-            val unchanged = previous?.optBoolean("validated", false) == true &&
-                previous.optString("sha256") == sha256 &&
-                validFile(target) != null &&
-                Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS).use {
-                    it.readNBytes(MAX_BYTES + 1).contentEquals(bytes)
-                }
-            if (!unchanged) {
-                if (fileName.startsWith("remote-")) {
-                    checkRemoteCacheCapacity(bytes.size)
-                }
-                writeAtomically(target, bytes) { staged ->
-                    val validationBudget = deadlineNanos?.let {
-                        TimeUnit.NANOSECONDS.toMillis(it - monotonicNanos())
-                    } ?: MAX_RULE_SET_VALIDATION_MILLIS
-                    if (validationBudget <= 0) ruleSetFailure("Rule-set preparation deadline expired.")
-                    validator.validateWithTimeout(
-                        staged,
-                        validationBudget.coerceAtMost(MAX_RULE_SET_VALIDATION_MILLIS),
-                    )
-                    if (deadlineNanos != null && monotonicNanos() >= deadlineNanos) {
-                        ruleSetFailure("Rule-set preparation deadline expired.")
-                    }
-                }
-            }
-            files.put(
-                fileName,
-                JSONObject().put(
-                    "sha256",
-                    sha256,
-                ).put("size", bytes.size).put("url", url)
-                    .put("validated", true).put("updatedAt", clock().toString()),
-            )
-            updated += fileName
-        } catch (failure: IOException) {
-            failed[fileName] = failure.message ?: failure.javaClass.simpleName
-        } catch (failure: IllegalArgumentException) {
-            failed[fileName] = failure.message ?: failure.javaClass.simpleName
+    private fun matchesValidatedCache(fileName: String, hash: String, bytes: ByteArray, files: JSONObject?): Boolean {
+        val previous = files?.optJSONObject(fileName) ?: return false
+        if (!previous.optBoolean("validated", false) || previous.optString("sha256") != hash) return false
+        val targetName = if (fileName.startsWith("remote-")) versionedRemoteName(fileName, hash) else fileName
+        val target = cacheDirectory.resolve(targetName)
+        if (validFile(target) == null) return false
+        return Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS).use {
+            it.readNBytes(MAX_BYTES + 1).contentEquals(bytes)
         }
     }
 
     /** Status rows for every catalog list in use or packaged, and every remote list in [config]. */
-    @Synchronized
-    fun status(config: RoutingConfig): List<RuleSetStatus> {
-        val files = readState().optJSONObject(FILES) ?: JSONObject()
+    fun status(config: RoutingConfig): List<RuleSetStatus> = withCatalogReadLock {
+        val replacements = CatalogRuleSetReplacement(ruleSetMove)
+        val pending = RuleSetCatalog.entries.any { replacements.hasPending(cacheDirectory.resolve(it.cacheFileName)) }
+        val state = if (pending) readStateForRecovery() else readState()
+        val files = state.optJSONObject(FILES) ?: JSONObject()
         val used = config.groups.flatMap { it.sources.ruleSets }.toSet()
         fun row(
             fileName: String,
@@ -487,6 +494,7 @@ class DesktopRuleSetStore(
 
         val catalog = RuleSetCatalog.entries.filter { it.bundled || it.id in used }.map { entry ->
             val metadata = files.optJSONObject(entry.cacheFileName)
+            replacements.recover(cacheDirectory.resolve(entry.cacheFileName), metadata)
             row(
                 entry.cacheFileName,
                 entry.title,
@@ -516,7 +524,7 @@ class DesktopRuleSetStore(
                 packaged?.classpathResource == true,
             )
         }
-        return catalog + remote
+        catalog + remote
     }
 
     private fun materializeBundledResource(entry: RuleSetEntry): String? {
@@ -589,6 +597,26 @@ class DesktopRuleSetStore(
         }
     }
 
+    private fun readStateForRecovery(): JSONObject {
+        if (Files.notExists(stateFile, LinkOption.NOFOLLOW_LINKS)) return JSONObject()
+        if (!Files.isRegularFile(stateFile, LinkOption.NOFOLLOW_LINKS)) throw IOException("Rule-set metadata is unavailable")
+        return try {
+            JSONObject(Files.readString(stateFile)).also { state ->
+                if (state.has(FILES) && state.optJSONObject(FILES) == null) {
+                    throw IOException("Invalid rule-set metadata")
+                }
+                val files = state.optJSONObject(FILES)
+                RuleSetCatalog.entries.forEach { entry ->
+                    if (files?.has(entry.cacheFileName) == true && files.optJSONObject(entry.cacheFileName) == null) {
+                        throw IOException("Invalid rule-set metadata")
+                    }
+                }
+            }
+        } catch (failure: Exception) {
+            throw IOException("Rule-set metadata is unavailable", failure)
+        }
+    }
+
     private fun readState(): JSONObject = try {
         if (Files.isRegularFile(stateFile, LinkOption.NOFOLLOW_LINKS)) {
             JSONObject(Files.readString(stateFile))
@@ -599,16 +627,17 @@ class DesktopRuleSetStore(
         JSONObject()
     }
 
-    private fun writeAtomically(target: Path, bytes: ByteArray, validate: (Path) -> Unit = {}) {
+    private fun writeAtomically(
+        target: Path,
+        bytes: ByteArray,
+        replace: (Path, Path) -> Unit = ::moveRuleSetFile,
+        validate: (Path) -> Unit = {},
+    ) {
         val temporary = Files.createTempFile(cacheDirectory, ".rule-set-", ".srs")
         try {
             Files.write(temporary, bytes)
             validate(temporary)
-            try {
-                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING)
-            }
+            replace(temporary, target)
         } finally {
             Files.deleteIfExists(temporary)
         }
@@ -618,11 +647,12 @@ class DesktopRuleSetStore(
         const val MAX_BYTES = 32 * 1024 * 1024
         internal const val MAX_REMOTE_CACHE_BYTES = 512L * 1024 * 1024
         private val REMOTE_CACHE_LOCK = ReentrantLock()
+        private val PUBLICATION_LOCK = ReentrantLock()
         private const val STARTUP_CACHE_LOCK_WAIT_MS = 5_000L
         const val REMOTE_CACHE_FULL_MESSAGE = "Кэш удалённых списков заполнен; обновление отложено."
         private const val MAX_STARTUP_RULESET_DOWNLOADS = 8
         private const val STARTUP_PREPARE_BUDGET_MS = 90_000L
-        private const val MAX_RULE_SET_VALIDATION_MILLIS = 30_000L
+        internal const val MAX_RULE_SET_VALIDATION_MILLIS = 30_000L
         val UPDATE_INTERVAL: Duration = Duration.ofHours(24)
         const val LINUX_BUNDLED_DIRECTORY = "/usr/lib/ozero/rulesets"
         private const val STATE_FILE = "state.json"
