@@ -89,8 +89,10 @@ internal class AndroidSingboxBackup private constructor(
                 null
             }
             val excluded = excludedCountries(root, groupIds)
-            val pinnedProfile = if (missingPin) MISSING_ANDROID_PIN else pinned?.let {
-                requireNotNull(idMap[it]) { "Missing Android pinned profile" }.id
+            val pinnedProfile = if (missingPin) {
+                MISSING_ANDROID_PIN
+            } else {
+                pinned?.let { requireNotNull(idMap[it]) { "Missing Android pinned profile" }.id }
             }
             val byeDpi = if (root.has("byeDpiUpstream")) root.getBoolean("byeDpiUpstream") else false
             return AndroidSingboxBackup(
@@ -103,7 +105,9 @@ internal class AndroidSingboxBackup private constructor(
             val missing = root.has("missingPinnedProfile")
             if (missing) {
                 require(
-                    root.get("missingPinnedProfile") == true && pinned == null && selected == null &&
+                    root.get("missingPinnedProfile") == true &&
+                        pinned == null &&
+                        selected == null &&
                         !root.has("standalone"),
                 ) { "Invalid Android Sing-box missing pin" }
             }

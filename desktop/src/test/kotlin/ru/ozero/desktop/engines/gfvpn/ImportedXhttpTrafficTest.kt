@@ -201,8 +201,10 @@ class ImportedXhttpTrafficTest {
         val outbounds = config.getJSONArray("outbounds")
         check(outbounds.length() == 1)
         val outbound = outbounds.getJSONObject(0)
-        check(outbound.getJSONObject("settings").getJSONArray("vnext").getJSONObject(0)
-            .getString("address") == "127.0.0.1")
+        check(
+            outbound.getJSONObject("settings").getJSONArray("vnext").getJSONObject(0)
+                .getString("address") == "127.0.0.1",
+        )
         val stream = outbound.getJSONObject("streamSettings")
         check(stream.getString("network") == "xhttp")
         check(stream.getString("security") == "tls")
@@ -211,9 +213,12 @@ class ImportedXhttpTrafficTest {
         check(!tls.has("certificates") && !tls.has("allowInsecure"))
         check(!tls.has("verifyPeerCertByName") && !tls.has("pinnedPeerCertSha256"))
         tls.put("disableSystemRoot", true)
-        tls.put("certificates", JSONArray().put(
-            JSONObject().put("usage", "verify").put("certificateFile", certificate.toString()),
-        ))
+        tls.put(
+            "certificates",
+            JSONArray().put(
+                JSONObject().put("usage", "verify").put("certificateFile", certificate.toString()),
+            ),
+        )
         Files.writeString(file, config.toString())
     }
 
