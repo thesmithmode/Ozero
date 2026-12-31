@@ -91,7 +91,7 @@ class DesktopAppOperaSettingsPersistenceTest {
                     Files.move(displacedSettingsFile, settingsFile)
                     clickOperaChip(operaScroll, "Азия")
                     assertEquals("AS", preferencesStore.load().operaRegion)
-                    assertEquals("old.example,192.0.2.7:443", preferencesStore.load().operaServerAddress)
+                    assertNull(preferencesStore.load().operaServerAddress)
                     clickOperaChip(operaScroll, "Автоматически")
                     assertNull(preferencesStore.load().operaServerAddress)
                     clickOperaChip(operaScroll, "Случайный")

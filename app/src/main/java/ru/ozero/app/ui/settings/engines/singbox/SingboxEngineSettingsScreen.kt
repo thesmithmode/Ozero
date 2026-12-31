@@ -1,5 +1,6 @@
 package ru.ozero.app.ui.settings.engines.singbox
 
+import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.database.sqlite.SQLiteException
 import android.net.Uri
@@ -66,10 +67,11 @@ fun SingboxEngineSettingsScreen(
         byeDpiChainEditable = byeDpiChain.idle,
     )
     val labels = singboxMainLabels()
+    val countryScope = rememberCoroutineScope()
     SingboxMainScreen(
         state = mainState,
         labels = labels,
-        actions = singboxMainActions(state, viewModel, chainViewModel, onBack, onOpenAdvanced, importFile),
+        actions = singboxMainActions(state, viewModel, chainViewModel, onBack, onOpenAdvanced, importFile, countryScope),
     )
 }
 
@@ -118,7 +120,21 @@ private fun rememberSingboxFileImporter(viewModel: SingboxEngineSettingsViewMode
         )
     }
 
-    return { filePickerLauncher.launch(arrayOf("text/*", "application/octet-stream")) }
+    return {
+        launchSingboxDocumentPicker({ filePickerLauncher.launch(it) }) {
+            fileError = R.string.singbox_file_import_failed
+        }
+    }
+}
+
+private fun launchSingboxDocumentPicker(launch: (Array<String>) -> Unit, onUnavailable: () -> Unit) {
+    try {
+        launch(arrayOf("text/*", "application/octet-stream"))
+    } catch (_: ActivityNotFoundException) {
+        onUnavailable()
+    } catch (_: SecurityException) {
+        onUnavailable()
+    }
 }
 
 private fun singboxMainActions(
@@ -128,6 +144,7 @@ private fun singboxMainActions(
     onBack: () -> Unit,
     onOpenAdvanced: () -> Unit,
     importFile: () -> Unit,
+    countryScope: kotlinx.coroutines.CoroutineScope,
 ): SingboxMainActions {
     return SingboxMainActions(
         back = onBack,
@@ -138,8 +155,17 @@ private fun singboxMainActions(
                 .firstOrNull { it.id.toString() == id }?.let(viewModel::onProfileSelect)
         },
         selectAutoGroup = { viewModel.onSelectAutoGroup(it.toLong()) },
-        setExcludedCountries = { group, countries ->
-            viewModel.onSetExcludedCountries(group.toLong(), countries)
+        setExcludedCountries = { group, countries, done ->
+            val result = viewModel.onSetExcludedCountries(group.toLong(), countries)
+            countryScope.launch {
+                val saved = try {
+                    result.await()
+                } catch (cancelled: CancellationException) {
+                    if (isActive) done(false)
+                    throw cancelled
+                }
+                done(saved)
+            }
         },
         pinProfile = { id, pinned ->
             val profileId = id.toLong()
@@ -215,6 +241,7 @@ private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
         canRefreshAll = state.groups.any(SubscriptionGroup::hasRefreshSource),
         showAddMenu = state.showAddMenu, showAddGroup = state.showAddGroupDialog,
         addGroupName = state.addGroupName, addGroupUrl = state.addGroupUrl,
+        addGroupConfirmEnabled = !state.savingAddGroup,
         addGroupError = state.addGroupError?.let {
             stringResource(
                 when (it) {
@@ -238,6 +265,7 @@ private fun singboxMainState(state: SingboxSettingsUiState): SingboxMainState {
             )
         },
         savingManual = state.savingManualLinks, showInsecureConfirmation = state.pendingInsecureRefreshGroupId != null,
+        virtualizeProfiles = true,
     )
 }
 
@@ -302,6 +330,7 @@ private fun singboxMainLabels(): SingboxMainLabels {
         refresh = stringResource(R.string.singbox_group_refresh),
         delete = stringResource(R.string.singbox_group_delete),
         noProfiles = stringResource(R.string.singbox_no_profiles_hint),
+        addMenu = stringResource(R.string.saved_strategy_add_button),
         addSubscription = stringResource(R.string.singbox_add_menu_subscription),
         addManual = stringResource(R.string.singbox_add_menu_manual),
         addFile = stringResource(R.string.singbox_add_menu_file),

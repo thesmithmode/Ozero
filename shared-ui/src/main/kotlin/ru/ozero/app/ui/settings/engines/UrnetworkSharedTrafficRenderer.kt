@@ -43,7 +43,7 @@ import java.util.Locale
 data class SharedTrafficDay(val date: LocalDate, val bytes: Long)
 data class SharedTrafficState(val unpaidBytes: Long, val isLoading: Boolean, val dailyBytes: List<SharedTrafficDay>)
 data class SharedTrafficLabels(
-    val title: String, val chartTitle: String, val chartEmpty: String, val provided: String,
+    val title: String, val back: String, val chartTitle: String, val chartEmpty: String, val provided: String,
     val formatBytes: (Long) -> String, val peak: (String) -> String,
 )
 
@@ -62,7 +62,7 @@ fun UrnetworkSharedTrafficRenderer(
                 title = { Text(labels.title) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = labels.back)
                     }
                 },
             )

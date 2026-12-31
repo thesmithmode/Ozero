@@ -34,4 +34,6 @@
     <string name="desktop_action_engine_save">選択したエンジンをデスクトップ設定に保存できませんでした。</string>
     <string name="desktop_action_ipv6_save">IPv6 設定を保存できませんでした。</string>
     <string name="desktop_action_autoconnect_unavailable">自動接続に失敗しました。選択したエンジンとプロファイルを設定してください。</string>
+    <string name="desktop_action_dns_save_failed">DNSサーバーを保存できませんでした。</string>
+    <string name="desktop_action_saved_preview_read_failed">保存されたローカルプロファイルを安全に読み取れませんでした。</string>
 </resources>

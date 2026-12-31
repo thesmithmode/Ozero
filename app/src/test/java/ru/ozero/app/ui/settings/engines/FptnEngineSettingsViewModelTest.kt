@@ -19,6 +19,7 @@ import org.junit.Before
 import org.junit.Test
 import ru.ozero.enginefptn.FptnBypassMethod
 import ru.ozero.enginefptn.FptnConfig
+import ru.ozero.enginefptn.FptnConfigStore
 import ru.ozero.enginefptn.InMemoryFptnConfigStore
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -27,6 +28,24 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class FptnEngineSettingsViewModelTest {
+    @Test
+    fun `experimental form is committed in one update`() = runTest {
+        val backing = InMemoryFptnConfigStore()
+        val snapshots = mutableListOf<FptnConfig>()
+        val store = object : FptnConfigStore by backing {
+            override suspend fun update(transform: (FptnConfig) -> FptnConfig) {
+                backing.update(transform)
+                snapshots += backing.snapshot
+            }
+        }
+        val viewModel = FptnEngineSettingsViewModel(store)
+        viewModel.onExperimentalSave(false, true, 12, 7, false)
+        advanceUntilIdle()
+        assertEquals(1, snapshots.size)
+        assertEquals(FptnConfig(reconnectOnNetworkChange = false, reconnectOnIpChange = true,
+            maxReconnectAttempts = 12, reconnectPauseSeconds = 7, resetServerOnDisconnect = false), snapshots.single())
+    }
+
     private val dispatcher = StandardTestDispatcher()
 
     @Before
@@ -156,7 +175,7 @@ class FptnEngineSettingsViewModelTest {
 
     @Test
     fun `server selection toggles auto select`() = runTest {
-        val store = InMemoryFptnConfigStore()
+        val store = InMemoryFptnConfigStore(FptnConfig(token = validToken()))
         val viewModel = FptnEngineSettingsViewModel(store)
 
         viewModel.onServerSelect("Exit A")
@@ -170,6 +189,22 @@ class FptnEngineSettingsViewModelTest {
 
         assertNull(store.snapshot.selectedServerName)
         assertTrue(store.snapshot.autoSelect)
+    }
+
+    @Test
+    fun `stale server selection does not overwrite replacement token`() = runTest {
+        val store = InMemoryFptnConfigStore(FptnConfig(token = validToken("Removed exit")))
+        val viewModel = FptnEngineSettingsViewModel(store)
+        viewModel.onServerSelect("Removed exit")
+        store.update { it.copy(token = validToken()) }
+        advanceUntilIdle()
+        assertEquals(validToken(), store.snapshot.token)
+        assertNull(store.snapshot.selectedServerName)
+        assertTrue(store.snapshot.autoSelect)
+        viewModel.onServerSelect("Exit A")
+        advanceUntilIdle()
+        assertEquals("Exit A", store.snapshot.selectedServerName)
+        assertFalse(store.snapshot.autoSelect)
     }
 
     @Test
@@ -230,10 +265,10 @@ class FptnEngineSettingsViewModelTest {
         advanceUntilIdle()
     }
 
-    private fun validToken(): String {
+    private fun validToken(firstName: String = "Exit A"): String {
         val json = """{"version":1,"username":"user","password":"pass",
             "servers":[
-                {"name":"Exit A","host":"a.example","port":443,"country_code":"nl"},
+                {"name":"$firstName","host":"a.example","port":443,"country_code":"nl"},
                 {"name":"Exit B","host":"b.example","port":8443,"country_code":"de"}
             ]}"""
         return "fptn:${java.util.Base64.getEncoder().encodeToString(json.toByteArray())}"

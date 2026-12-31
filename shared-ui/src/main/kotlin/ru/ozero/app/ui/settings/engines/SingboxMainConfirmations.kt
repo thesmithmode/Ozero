@@ -45,13 +45,16 @@ internal fun SingboxProbeDialog(
 
 @Composable
 internal fun SingboxCountryDialog(
-    state: SingboxMainState, labels: SingboxMainLabels, actions: SingboxMainActions,
-    countryGroup: String?, countryDraft: () -> Set<String>, onDismiss: () -> Unit, onDraftChange: (Set<String>) -> Unit,
+    state: SingboxMainState, labels: SingboxMainLabels,
+    countryGroup: String?, countryDraft: () -> Set<String>, onDismiss: () -> Unit,
+    saving: Boolean, onSave: (String, Set<String>) -> Unit, onDraftChange: (Set<String>) -> Unit,
 ) {
     countryGroup?.let { id ->
         val group = state.groups.firstOrNull { it.id == id }
         if (group != null) {
-            val countries = gfVpnCountryItems((group.countryCodes + group.excludedCountries).map { it to emptyList() })
+            val countries = gfVpnCountryItems(
+                (group.countryCodes + group.excludedCountries + countryDraft()).map { it to emptyList() },
+            )
             AlertDialog(
                 modifier = LocalSingboxDialogPresentation.current.modifier,
                 properties = LocalSingboxDialogPresentation.current.properties,
@@ -60,10 +63,10 @@ internal fun SingboxCountryDialog(
                     SingboxCountryList(countries, countryDraft, onDraftChange)
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        actions.setExcludedCountries(id, countryDraft())
-                        onDismiss()
-                    }) { Text(labels.save) }
+                    TextButton(
+                        enabled = group.policyEnabled && !saving,
+                        onClick = { onSave(id, countryDraft()) },
+                    ) { Text(labels.save) }
                 },
                 dismissButton = { TextButton(onClick = { onDismiss() }) { Text(labels.cancel) } },
             )
@@ -115,11 +118,9 @@ internal fun SingboxDeleteGroupDialog(
 ) {
     deleting?.let { group ->
         val current = state.groups.firstOrNull { it.id == group.id }
-        val message = if (labels.missingGroupMessage != null) {
-            current?.let { labels.deleteMessage(it.title) } ?: labels.missingGroupMessage
-        } else {
-            labels.deleteMessage(group.title)
-        }
+        val message = current?.let { labels.deleteMessage(it.title) }
+            ?: labels.missingGroupMessage
+            ?: labels.deleteMessage(group.title)
         SingboxConfirmDialog(
             labels.deleteTitle, message, labels.delete, labels.cancel,
             onConfirm = {

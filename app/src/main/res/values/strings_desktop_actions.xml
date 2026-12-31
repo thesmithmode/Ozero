@@ -34,4 +34,6 @@
     <string name="desktop_action_engine_save">Не удалось сохранить выбранный движок в настройках ПК.</string>
     <string name="desktop_action_ipv6_save">Не удалось сохранить настройку IPv6.</string>
     <string name="desktop_action_autoconnect_unavailable">Автоподключение не выполнено: настройте выбранный движок и его профиль.</string>
+    <string name="desktop_action_dns_save_failed">Не удалось сохранить DNS-сервер.</string>
+    <string name="desktop_action_saved_preview_read_failed">Не удалось безопасно прочитать сохранённый локальный профиль.</string>
 </resources>

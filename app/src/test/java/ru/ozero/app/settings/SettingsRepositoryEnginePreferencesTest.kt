@@ -13,6 +13,22 @@ import kotlin.test.assertTrue
 
 class SettingsRepositoryEnginePreferencesTest : SettingsRepositoryFixture() {
     @Test
+    fun `Opera address selection from an outdated region preserves current address`() = runTest {
+        repository.setOperaRegion("AS")
+        repository.setOperaServerAddress("new.example,192.0.2.9:443")
+
+        assertFalse(repository.setOperaServerAddressForRegion("EU", "old.example,192.0.2.1:443"))
+        assertFalse(repository.setOperaServerAddressForRegion("EU", null))
+        assertEquals("AS", repository.settings.first().operaRegion)
+        assertEquals("new.example,192.0.2.9:443", repository.settings.first().operaServerAddress)
+
+        assertTrue(repository.setOperaServerAddressForRegion("AS", "current.example,192.0.2.2:443"))
+        assertEquals("current.example,192.0.2.2:443", repository.settings.first().operaServerAddress)
+        assertTrue(repository.setOperaServerAddressForRegion("AS", null))
+        assertNull(repository.settings.first().operaServerAddress)
+    }
+
+    @Test
     fun `Opera settings persist and invalid stored values use defaults`() = runTest {
         repository.setOperaRegion("AS")
         repository.setOperaSelection("random")

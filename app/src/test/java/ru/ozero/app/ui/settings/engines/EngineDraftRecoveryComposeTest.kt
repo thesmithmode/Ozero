@@ -80,6 +80,13 @@ class EngineDraftRecoveryComposeTest {
         tag("fptn_server_Sample").assertDoesNotExist()
         text(R.string.fptn_no_token).assertExists()
         verify(exactly = 0) { model.onAutoSelect() }
+        rule.runOnIdle { state.value = initial }
+        tag("fptn_server_auto").assertDoesNotExist()
+        tag("fptn_server_Sample").assertDoesNotExist()
+        click("fptn_server_list")
+        tag("fptn_server_auto").assertIsSelected().performClick()
+        verify(exactly = 1) { model.onAutoSelect() }
+        tag("fptn_server_auto").assertDoesNotExist()
     }
 
     @Test

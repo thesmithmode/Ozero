@@ -50,6 +50,26 @@ class DesktopLocalizedMessageStateTest {
     }
 
     @Test
+    fun `dns save and saved preview errors have translations and follow language changes`() {
+        val errors = mapOf(
+            "desktop_action_dns_save_failed" to "Не удалось сохранить DNS-сервер.",
+            "desktop_action_saved_preview_read_failed" to "Не удалось безопасно прочитать сохранённый локальный профиль.",
+        )
+        var language = "ru"
+        val message = DesktopLocalizedMessageState { language }
+        errors.forEach { (key, source) ->
+            language = "ru"
+            message.setResource(key)
+            assertEquals(source, message.value)
+            DesktopStrings.SUPPORTED_TAGS.filter(String::isNotEmpty).forEach { tag ->
+                language = tag
+                assertEquals(DesktopStrings.getExact(key, tag), message.value, "$tag: $key")
+                if (tag != "ru") assertTrue(message.value != source, "$tag: $key")
+            }
+        }
+    }
+
+    @Test
     fun `warp registration reports only the known limit and never an arbitrary exception message`() {
         assertEquals("desktop_operation_warp_limit", warpRegistrationErrorKey(WarpProfileLimitException(), false))
         assertEquals(

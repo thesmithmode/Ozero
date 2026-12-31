@@ -34,4 +34,6 @@
     <string name="desktop_action_engine_save">تعذر حفظ المحرك المحدد في إعدادات سطح المكتب.</string>
     <string name="desktop_action_ipv6_save">تعذر حفظ إعداد IPv6.</string>
     <string name="desktop_action_autoconnect_unavailable">فشل الاتصال التلقائي. اضبط المحرك المحدد وملفه.</string>
+    <string name="desktop_action_dns_save_failed">تعذّر حفظ خادم DNS.</string>
+    <string name="desktop_action_saved_preview_read_failed">تعذّرت قراءة الملف المحلي المحفوظ بأمان.</string>
 </resources>

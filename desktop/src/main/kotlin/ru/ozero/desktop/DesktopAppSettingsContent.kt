@@ -83,7 +83,7 @@ internal fun DesktopAppState.AppSettings(
         SettingsDestination.Dns -> DesktopDnsSettingsScreen(
             modifier = modifier,
             settings = desktopDnsSettings,
-            preferencesError = profileSaveError,
+            preferencesError = dnsSaveError,
         )
         SettingsDestination.Fptn -> AppSettingsFptn(modifier)
         SettingsDestination.ByeDpi -> AppSettingsByeDpi(modifier)
@@ -166,17 +166,19 @@ private fun DesktopAppState.AppSettingsSingbox(
     modifier: Modifier, advanced: Boolean, onAdvancedBack: () -> Unit, onBack: () -> Unit, onAdvancedOpen: () -> Unit,
 ) {
     var savedPreview by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
+    var previewReadError by remember { mutableStateOf(false) }
     val hasSubscriptionSelection = hasSelectedSingboxSubscription
     LaunchedEffect(
         profile, userPreferences.singboxSelectionId, hasSubscriptionSelection,
     ) {
+        previewReadError = false
         savedPreview = if (
             profile == null &&
             userPreferences.singboxSelectionId == null &&
             !hasSubscriptionSelection
         ) {
             runCatching { singboxProfileStore.load()?.takeIf { canPreviewSavedSingbox(it) } }
-                .onFailure { singboxImportError = "Не удалось безопасно прочитать сохранённый локальный профиль." }
+                .onFailure { previewReadError = true }
                 .getOrNull()
         } else {
             null
@@ -193,7 +195,9 @@ private fun DesktopAppState.AppSettingsSingbox(
             onBack = onBack,
             onOpenAdvanced = onAdvancedOpen,
         ),
-        dns = SingboxDnsSelection(userPreferences.dnsPresetId, desktopDnsSettings.onPresetSelected),
+        dns = SingboxDnsSelection(
+            userPreferences.dnsPresetId, desktopDnsSettings(profileSaveErrorMessage).onPresetSelected,
+        ),
         scrollState = singboxSettingsScrollState,
         importInputs = SingboxImportInputs(
             profile = profile ?: savedPreview,
@@ -203,8 +207,13 @@ private fun DesktopAppState.AppSettingsSingbox(
                     profile != null &&
                     profile?.sourceJson != persistedLocalSingboxProfile?.sourceJson
             },
-            importError = singboxImportError,
+            importError = singboxImportError ?: if (previewReadError) {
+                desktopString("desktop_action_saved_preview_read_failed")
+            } else {
+                null
+            },
             preferencesError = profileSaveError,
+            preferencesErrorEvent = profileSaveErrorMessage.eventSequence,
             hasLocalProfile = savedPreview != null ||
                 (profile != null && (!hasSubscriptionSelection || profile === importedSingboxProfile?.get())),
         ),
@@ -280,7 +289,7 @@ private fun DesktopAppState.singboxSubscriptionSelection(automaticUnavailable: B
         excludedCountriesByGroup = userPreferences.singboxExcludedCountriesByGroup,
         pinnedProfileId = userPreferences.singboxPinnedProfileId,
         onSelectAutoGroup = { selectAutomaticSingbox(it) },
-        onSetExcludedCountries = ::setSingboxExcludedCountries,
+        onSetExcludedCountries = { id, countries, done -> done(setSingboxExcludedCountries(id, countries)) },
         onPinProfile = ::pinSingboxProfile,
         onUnpinMissingProfile = ::unpinSingboxProfile,
         automaticSelected = singboxAutomaticSelected,
@@ -496,7 +505,7 @@ private fun DesktopAppState.AppSettingsOpera(modifier: Modifier) {
         serverAddress = userPreferences.operaServerAddress,
         serverList = operaServerList,
         autoEnabled = DesktopEngineOption.OPERA.name in userPreferences.engineAutoPriority,
-        saveError = profileSaveError,
+        saveError = operaSaveErrorMessage.value ?: operaAutoSaveErrorMessage.value,
         onCheckServers = checkOperaServers,
         onAutoEnabledChange = { enabled ->
             val priority = if (enabled) {
@@ -507,9 +516,10 @@ private fun DesktopAppState.AppSettingsOpera(modifier: Modifier) {
                     .ifEmpty { DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY }
             }
             val updated = userPreferences.copy(engineAutoPriority = priority)
-            saveLocalizedPreferenceChange(updated, "desktop_pref_opera_auto")
+            saveLocalizedPreferenceChange(updated, "desktop_pref_opera_auto", operaAutoSaveErrorMessage)
         },
         onSave = { region, selection, address -> saveOperaSettings(region, selection, address) },
+        onSelectAddress = { region, address -> selectOperaServerAddress(region, address) },
     )
 }
 
@@ -652,6 +662,7 @@ private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
             ),
             labels = SharedTrafficLabels(
                 title = desktopString("urnetwork_shared_traffic_title"),
+                back = desktopString("settings_back"),
                 chartTitle = desktopString("urnetwork_shared_traffic_chart_title"),
                 chartEmpty = desktopString("urnetwork_shared_traffic_chart_empty"),
                 provided = desktopString("urnetwork_shared_traffic_provided"),

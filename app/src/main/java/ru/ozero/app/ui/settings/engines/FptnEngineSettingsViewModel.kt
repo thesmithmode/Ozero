@@ -39,6 +39,8 @@ class FptnEngineSettingsViewModel @Inject constructor(
     private val configStore: FptnConfigStore,
 ) : ViewModel() {
 
+    private class StaleServerSelectionException : Exception()
+
     val uiState: StateFlow<FptnSettingsUiState> = configStore.config().map { cfg ->
         val tokenData = if (cfg.token.isNotBlank()) FptnToken.parse(cfg.token) else null
         FptnSettingsUiState(
@@ -75,7 +77,16 @@ class FptnEngineSettingsViewModel @Inject constructor(
 
     fun onServerSelect(name: String?) {
         viewModelScope.launch {
-            configStore.update { it.copy(selectedServerName = name, autoSelect = name == null) }
+            try {
+                configStore.update { current ->
+                    if (name != null && FptnToken.parse(current.token)?.servers?.none { it.name == name } != false) {
+                        throw StaleServerSelectionException()
+                    }
+                    current.copy(selectedServerName = name, autoSelect = name == null)
+                }
+            } catch (_: StaleServerSelectionException) {
+                return@launch
+            }
         }
     }
 
@@ -95,6 +106,15 @@ class FptnEngineSettingsViewModel @Inject constructor(
         val trimmed = domain.trim()
         if (trimmed.isNotBlank()) {
             viewModelScope.launch { configStore.update { it.copy(sniDomain = trimmed) } }
+        }
+    }
+
+    fun onExperimentalSave(network: Boolean, ip: Boolean, attempts: Int, pause: Int, reset: Boolean) {
+        viewModelScope.launch {
+            configStore.update {
+                it.copy(reconnectOnNetworkChange = network, reconnectOnIpChange = ip,
+                    maxReconnectAttempts = attempts, reconnectPauseSeconds = pause, resetServerOnDisconnect = reset)
+            }
         }
     }
 

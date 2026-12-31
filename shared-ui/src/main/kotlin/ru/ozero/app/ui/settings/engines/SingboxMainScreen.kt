@@ -60,9 +60,33 @@ internal fun SingboxMainScreen(
     var deleting by remember { mutableStateOf<SingboxMainGroup?>(null) }
     var countryGroup by remember { mutableStateOf<String?>(null) }
     var countryDraft by remember { mutableStateOf<Set<String>>(emptySet()) }
-    SingboxCountryDialog(state, labels, actions, countryGroup, { countryDraft }, { countryGroup = null }) {
-        countryDraft = it
-    }
+    var countryGeneration by remember { mutableStateOf(0L) }
+    var countrySaving by remember { mutableStateOf(false) }
+    SingboxCountryDialog(
+        state, labels, countryGroup, { countryDraft },
+        onDismiss = {
+            countryGeneration++
+            countryGroup = null
+            countryDraft = emptySet()
+        },
+        saving = countrySaving,
+        onSave = { id, draft ->
+            if (!countrySaving) {
+                val generation = countryGeneration
+                countrySaving = true
+                actions.setExcludedCountries(id, draft) { saved ->
+                    countrySaving = false
+                    if (generation == countryGeneration && countryGroup == id) {
+                        if (saved && countryDraft == draft) {
+                            countryGeneration++
+                            countryGroup = null
+                            countryDraft = emptySet()
+                        }
+                    }
+                }
+            }
+        },
+    ) { countryDraft = it }
     var confirmProbe by remember { mutableStateOf(false) }
     var addChain by remember { mutableStateOf(false) }
     SingboxInsecureDialog(state, labels, actions)
@@ -95,8 +119,11 @@ internal fun SingboxMainScreen(
                                 group, labels, actions, state.canCancelRefresh,
                                 renderProfiles = !state.virtualizeProfiles, onDelete = { deleting = group },
                                 onCountries = {
-                                    countryDraft = group.excludedCountries
-                                    countryGroup = group.id
+                                    if (!countrySaving) {
+                                        countryGeneration++
+                                        countryDraft = group.excludedCountries
+                                        countryGroup = group.id
+                                    }
                                 },
                             )
                             if (!state.virtualizeProfiles || !group.expanded || group.profiles.isEmpty()) {

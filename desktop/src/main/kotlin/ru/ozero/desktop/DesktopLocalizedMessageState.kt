@@ -32,13 +32,16 @@ internal class DesktopLocalizedMessageState(
 ) : ReadWriteProperty<Any?, String?> {
     private sealed interface Message {
         data class Plain(val text: String?) : Message
-        data class Resource(val key: String, val render: (String) -> String) : Message
+        data class Resource(val key: String, val owner: Any? = null, val render: (String) -> String) : Message
         data class SubscriptionError(val code: String) : Message
         data class Parts(val content: DesktopMessageParts) : Message
         data class Startup(val notice: DesktopStartupNotice) : Message
     }
 
     private var message: Message by mutableStateOf(Message.Plain(initialValue))
+
+    var eventSequence: Long by mutableStateOf(0L)
+        private set
 
     var value: String?
         get() = when (val current = message) {
@@ -57,6 +60,16 @@ internal class DesktopLocalizedMessageState(
 
     fun setResource(key: String, vararg arguments: Any) {
         message = Message.Resource(key) { tag -> DesktopStrings.get(key, tag, *arguments) }
+        eventSequence++
+    }
+
+    fun setOwnedResource(owner: Any, key: String) {
+        message = Message.Resource(key, owner) { tag -> DesktopStrings.get(key, tag) }
+        eventSequence++
+    }
+
+    fun clearOwnedResource(owner: Any) {
+        if ((message as? Message.Resource)?.owner == owner) value = null
     }
 
     fun setStartup(notice: DesktopStartupNotice?) {

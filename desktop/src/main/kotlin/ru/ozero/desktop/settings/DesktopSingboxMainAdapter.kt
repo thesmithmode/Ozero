@@ -234,8 +234,8 @@ private fun desktopSingboxActions(
         selectAuto = { if (access.canSelectAutomatic) selection.onSelectAutomatic() },
         selectProfile = { id -> selectDesktopSingboxProfile(id, profiles, groups, access, selection) },
         selectAutoGroup = { id -> if (access.canSelectCached(id)) selection.onSelectAutoGroup(id) },
-        setExcludedCountries = { id, countries ->
-            if (access.canSelectCached(id)) selection.onSetExcludedCountries(id, countries)
+        setExcludedCountries = { id, countries, done ->
+            if (access.canSelectCached(id)) selection.onSetExcludedCountries(id, countries, done) else done(false)
         },
         pinProfile = { id, pin -> pinDesktopSingboxProfile(id, pin, groups, profiles, access, selection) },
         toggleGroup = toggleGroup,
@@ -516,6 +516,7 @@ private fun desktopSingboxMainLabels(): SingboxMainLabels {
         refresh = desktopString("singbox_group_refresh"),
         delete = desktopString("singbox_group_delete"),
         noProfiles = desktopString("singbox_no_profiles_hint"),
+        addMenu = desktopString("saved_strategy_add_button"),
         addSubscription = desktopString("singbox_add_menu_subscription"),
         addManual = desktopString("singbox_add_menu_manual"),
         addFile = desktopString("singbox_add_menu_file"),

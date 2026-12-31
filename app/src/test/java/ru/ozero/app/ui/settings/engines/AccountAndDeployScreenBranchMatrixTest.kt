@@ -94,8 +94,7 @@ class AccountAndDeployScreenBranchMatrixTest {
         network.assertIsOff()
         reset.assertIsOff()
         composeRule.onNodeWithTag("fptn_exp_cancel").performClick()
-        verify(exactly = 0) { viewModel.onReconnectNetworkChange(any()) }
-        verify(exactly = 0) { viewModel.onResetServerChange(any()) }
+        verify(exactly = 0) { viewModel.onExperimentalSave(any(), any(), any(), any(), any()) }
 
         experimental.performClick()
         network.assertIsOn()
@@ -103,11 +102,7 @@ class AccountAndDeployScreenBranchMatrixTest {
         ip.assertIsOff().performClick()
         ip.assertIsOn()
         composeRule.onNodeWithTag("fptn_exp_save").performClick()
-        verify { viewModel.onReconnectIpChange(true) }
-        verify { viewModel.onReconnectNetworkChange(true) }
-        verify { viewModel.onMaxAttemptsChange(5) }
-        verify { viewModel.onPauseSecondsChange(2) }
-        verify { viewModel.onResetServerChange(true) }
+        verify(exactly = 1) { viewModel.onExperimentalSave(true, true, 5, 2, true) }
 
         composeRule.runOnIdle { state.value = FptnSettingsUiState() }
         composeRule.waitForIdle()

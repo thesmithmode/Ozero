@@ -110,8 +110,7 @@ class EngineOptionInteractionsComposeTest {
         text(R.string.fptn_max_attempts, 10).assertExists()
         text(R.string.fptn_pause_seconds, 1).assertExists()
         tag("fptn_exp_cancel").performClick()
-        verify(exactly = 0) { model.onMaxAttemptsChange(any()) }
-        verify(exactly = 0) { model.onPauseSecondsChange(any()) }
+        verify(exactly = 0) { model.onExperimentalSave(any(), any(), any(), any(), any()) }
 
         tag("fptn_experimental_button").performScrollTo().performClick()
         text(R.string.fptn_max_attempts, 6).assertExists()
@@ -120,8 +119,7 @@ class EngineOptionInteractionsComposeTest {
         changeSlider("fptn_exp_pause_seconds", 10f)
         tag("fptn_exp_save").performClick()
         tag("fptn_exp_cancel").assertDoesNotExist()
-        verify(exactly = 1) { model.onMaxAttemptsChange(1) }
-        verify(exactly = 1) { model.onPauseSecondsChange(10) }
+        verify(exactly = 1) { model.onExperimentalSave(true, false, 1, 10, true) }
     }
 
     @Test
@@ -253,7 +251,7 @@ class EngineOptionInteractionsComposeTest {
         text(R.string.opera_servers_load_error).assertDoesNotExist()
         text(R.string.opera_server_ping, 0L).assertExists()
         text(R.string.opera_auto_selection).performScrollTo().performClick()
-        verify(exactly = 1) { model.selectServerAddress(null) }
+        verify(exactly = 1) { model.selectServerAddress(null, "EU") }
         rule.runOnIdle { settings.value = settings.value.copy(operaServerAddress = null) }
         text(R.string.opera_selected_server, server.address).assertDoesNotExist()
         for ((label, selection) in listOf(
@@ -267,7 +265,7 @@ class EngineOptionInteractionsComposeTest {
             text(label).assertIsSelected()
         }
         rule.onNodeWithText(server.address).performScrollTo().performClick()
-        verify(exactly = 1) { model.selectServerAddress(server.selection) }
+        verify(exactly = 1) { model.selectServerAddress(server.selection, "EU") }
     }
 
     @Test
@@ -288,7 +286,7 @@ class EngineOptionInteractionsComposeTest {
         toggle.assertIsOn().performClick()
         verify(exactly = 1) { model.setAutoEnabled(false) }
         verify(exactly = 0) { model.selectServer(any()) }
-        verify(exactly = 0) { model.selectServerAddress(any()) }
+        verify(exactly = 0) { model.selectServerAddress(any(), any()) }
         verify(exactly = 0) { model.checkServers(any()) }
     }
 

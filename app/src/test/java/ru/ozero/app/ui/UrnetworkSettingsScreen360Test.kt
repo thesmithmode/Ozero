@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -211,7 +212,7 @@ class UrnetworkSettingsScreen360Test {
         scroll.performScrollToNode(hasText("Germany"))
         rule.onNodeWithText("Germany").performClick()
         verify(exactly = 1) { locations.selectLocation(germany) }
-        rule.onNodeWithTag("urnetwork_back").performClick()
+        rule.onNodeWithTag("urnetwork_back").assertContentDescriptionEquals(app.getString(R.string.settings_back)).performClick()
         rule.runOnIdle { assertEquals(1, backs()) }
     }
 }

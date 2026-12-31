@@ -11,9 +11,10 @@ internal fun rememberDesktopSingboxSnackbar(
     preferencesError: String?,
     subscriptionError: String?,
     dialogOpen: Boolean,
+    preferencesErrorEvent: Long,
 ): SnackbarHostState {
     val snackbar = remember { SnackbarHostState() }
-    LaunchedEffect(preferencesError, dialogOpen) {
+    LaunchedEffect(preferencesError, dialogOpen, preferencesErrorEvent) {
         if (preferencesError != null && !dialogOpen) {
             snackbar.showSnackbar(preferencesError, duration = SnackbarDuration.Long)
         }

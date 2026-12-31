@@ -34,4 +34,6 @@
     <string name="desktop_action_engine_save">Die ausgewählte Engine konnte nicht in den Desktop-Einstellungen gespeichert werden.</string>
     <string name="desktop_action_ipv6_save">Die IPv6-Einstellung konnte nicht gespeichert werden.</string>
     <string name="desktop_action_autoconnect_unavailable">Automatische Verbindung fehlgeschlagen: Konfiguriere die ausgewählte Engine und ihr Profil.</string>
+    <string name="desktop_action_dns_save_failed">Der DNS-Server konnte nicht gespeichert werden.</string>
+    <string name="desktop_action_saved_preview_read_failed">Das gespeicherte lokale Profil konnte nicht sicher gelesen werden.</string>
 </resources>

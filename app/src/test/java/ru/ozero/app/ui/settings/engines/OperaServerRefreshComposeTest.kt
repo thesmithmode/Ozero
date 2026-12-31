@@ -40,14 +40,14 @@ class OperaServerRefreshComposeTest {
         every { viewModel.servers } returns servers
         compose.setContent { OzeroTheme { OperaEngineSettingsScreen(onBack = {}, viewModel = viewModel) } }
         compose.onNodeWithText(first.host).performScrollTo().performClick()
-        verify(exactly = 1) { viewModel.selectServerAddress(first.selection) }
+        verify(exactly = 1) { viewModel.selectServerAddress(first.selection, "EU") }
         compose.runOnIdle {
             settings.value = settings.value.copy(operaServerAddress = first.selection)
             servers.value = servers.value.copy(servers = listOf(replacement))
         }
         compose.onNodeWithText(first.host).assertDoesNotExist()
         compose.onNodeWithText(replacement.host).performScrollTo().performClick()
-        verify(exactly = 1) { viewModel.selectServerAddress(replacement.selection) }
+        verify(exactly = 1) { viewModel.selectServerAddress(replacement.selection, "EU") }
         compose.runOnIdle { settings.value = settings.value.copy(operaServerAddress = replacement.selection) }
         val context = ApplicationProvider.getApplicationContext<Application>()
         compose.onNodeWithText(context.getString(R.string.opera_selected_server, replacement.address)).assertExists()

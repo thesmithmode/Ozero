@@ -19,6 +19,8 @@ interface EngineSettingsRepository {
 
     suspend fun setOperaServerAddress(address: String?) = Unit
 
+    suspend fun setOperaServerAddressForRegion(expectedRegion: String, address: String?): Boolean = false
+
     suspend fun updateGfVpnOptions(transform: (GfVpnOptions) -> GfVpnOptions) = Unit
 
     suspend fun setUrnetworkEnabled(enabled: Boolean)

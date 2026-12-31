@@ -328,6 +328,9 @@ private fun DesktopAppState.applyCoreRestore(restored: PreparedDesktopRestore) {
     profile = restored.activeProfile
     profileError = null
     profileSaveError = null
+    operaSaveErrorMessage.value = null
+    operaAutoSaveErrorMessage.value = null
+    dnsSaveError = null
     // Candidate IDs were validated against the restored catalog before the first store write.
     selectedDesktopServerId = preferences.selectedServerId.takeIf { preferences.lastEngineId == GFVPN_ENGINE_ID }
     preferredWarpProfileId = preferences.warpSlotId() ?: backup.warpProfiles.firstOrNull()?.id

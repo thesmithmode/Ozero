@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -28,6 +29,7 @@ internal class UrnetworkSharedTrafficNavigationTest : MainAppContentFixture() {
             click(onNode(hasText(entry) and hasClickAction()))
             awaitMessage("Пиковый день: 2 КБ")
             val back = onNode(hasClickAction() and hasAnySibling(hasText(entry)))
+            back.assertContentDescriptionEquals("Назад")
             click(back)
             onNodeWithTag("urnetwork_settings").assertExists()
             assertEquals(SettingsDestination.Urnetwork, state.settingsDestination)
@@ -37,7 +39,7 @@ internal class UrnetworkSharedTrafficNavigationTest : MainAppContentFixture() {
             awaitMessage("Пиковый день: 5 КБ")
             onNodeWithText("Пиковый день: 2 КБ").assertDoesNotExist()
             click(back)
-            click(onNodeWithTag("urnetwork_back"))
+            click(onNodeWithTag("urnetwork_back").assertContentDescriptionEquals("Назад"))
             assertNull(state.settingsDestination)
             assertEquals(DesktopTab.Settings, state.selectedTab)
         }

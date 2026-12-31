@@ -34,4 +34,6 @@
     <string name="desktop_action_engine_save">No se pudo guardar el motor seleccionado en la configuración del equipo.</string>
     <string name="desktop_action_ipv6_save">No se pudo guardar la configuración de IPv6.</string>
     <string name="desktop_action_autoconnect_unavailable">Falló la conexión automática: configura el motor seleccionado y su perfil.</string>
+    <string name="desktop_action_dns_save_failed">No se pudo guardar el servidor DNS.</string>
+    <string name="desktop_action_saved_preview_read_failed">No se pudo leer de forma segura el perfil local guardado.</string>
 </resources>

@@ -2,6 +2,7 @@ package ru.ozero.app.ui.settings.engines
 
 import android.app.Activity
 import android.app.Application
+import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.ContextWrapper
 import android.content.Intent
@@ -65,6 +66,7 @@ class WarpAndSingboxImportComposeTest {
     private val app get() = ApplicationProvider.getApplicationContext<Application>()
     private val resolver get() = shadowOf(app.contentResolver)
     private var pendingRequest: Int? = null
+    private var pickerLaunchFailure: RuntimeException? = null
     private lateinit var request: Intent
 
     private val picker = object : ActivityResultRegistryOwner {
@@ -75,6 +77,7 @@ class WarpAndSingboxImportComposeTest {
                 input: I,
                 options: ActivityOptionsCompat?,
             ) {
+                pickerLaunchFailure?.let { throw it }
                 check(pendingRequest == null)
                 pendingRequest = requestCode
                 request = contract.createIntent(app, input)
@@ -101,10 +104,14 @@ class WarpAndSingboxImportComposeTest {
         respond(uri)
     }
 
-    private fun chooseSingbox(uri: Uri?) {
+    private fun openSingboxPicker() {
         compose.onNodeWithTag("singbox_add_button").performClick()
         compose.onNodeWithText(app.getString(R.string.singbox_add_menu_file)).performClick()
         compose.waitForIdle()
+    }
+
+    private fun chooseSingbox(uri: Uri?) {
+        openSingboxPicker()
         assertEquals(Intent.ACTION_OPEN_DOCUMENT, request.action)
         assertArrayEquals(
             arrayOf("text/*", "application/octet-stream"),
@@ -268,6 +275,49 @@ class WarpAndSingboxImportComposeTest {
         }
         assertEquals(listOf("Profile.conf" to "profile 0", "import" to "profile 1"), imports)
         verify(exactly = 0) { model.onDeleteSlot(any()) }
+    }
+
+    @Test
+    fun unavailableSingboxDocumentPickerReportsErrorAndCanBeRetried() {
+        val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
+        val state = MutableStateFlow(SingboxSettingsUiState())
+        val imports = AtomicInteger()
+        every { model.state } returns state
+        every { model.onShowAddMenu(any()) } answers {
+            state.value = state.value.copy(showAddMenu = firstArg())
+        }
+        coEvery { model.onImportFromFile(any(), any()) } answers {
+            imports.incrementAndGet()
+            Unit
+        }
+        compose.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
+                OzeroTheme {
+                    SingboxEngineSettingsScreen(onBack = {}, viewModel = model, chainViewModel = chainModel)
+                }
+            }
+        }
+
+        for (failure in listOf(ActivityNotFoundException(), SecurityException("picker denied"))) {
+            compose.runOnIdle { pickerLaunchFailure = failure }
+            openSingboxPicker()
+            dismissImportError(R.string.singbox_file_import_failed)
+            compose.runOnIdle { assertEquals(null, pendingRequest) }
+            coVerify(exactly = 0) { model.onImportFromFile(any(), any()) }
+        }
+
+        compose.runOnIdle { pickerLaunchFailure = null }
+        chooseSingbox(null)
+        coVerify(exactly = 0) { model.onImportFromFile(any(), any()) }
+        val valid = document("picker-retry")
+        val content = "fixture://example.invalid/#Recovered"
+        val cursor = displayName(valid, "recovered.txt")
+        resolver.registerInputStreamSupplier(valid) { ByteArrayInputStream(content.toByteArray()) }
+        chooseSingbox(valid)
+        compose.waitUntil { imports.get() == 1 }
+        coVerify(exactly = 1) { model.onImportFromFile(content, "recovered.txt") }
+        assertTrue(cursor.getCloseWasCalled())
+        compose.onNodeWithText(app.getString(R.string.singbox_file_import_failed)).assertDoesNotExist()
     }
 
     @Test

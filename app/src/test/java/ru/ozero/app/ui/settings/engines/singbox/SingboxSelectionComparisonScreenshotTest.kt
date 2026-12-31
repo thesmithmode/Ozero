@@ -148,6 +148,7 @@ class SingboxSelectionComparisonScreenshotTest {
         val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
         val screenState = MutableStateFlow(state)
         every { model.state } returns screenState
+        every { model.onSetExcludedCountries(any(), any()) } answers { kotlinx.coroutines.CompletableDeferred(true) }
         val chainModel = mockk<ByeDpiChainViewModel>(relaxed = true)
         val chainState = MutableStateFlow(ByeDpiChainState(available = true, idle = true))
         val advanced = mutableStateOf(false)

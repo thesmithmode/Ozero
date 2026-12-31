@@ -6,8 +6,10 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -36,6 +38,7 @@ import ru.ozero.engineurnetwork.setFixedIpSize
 import ru.ozero.engineurnetwork.setProvideNetworkMode
 import ru.ozero.engineurnetwork.setWindowType
 import ru.ozero.engineurnetwork.windowType
+import java.io.IOException
 import javax.inject.Inject
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -46,6 +49,12 @@ class UrnetworkEngineSettingsViewModel @Inject constructor(
     private val tunnelController: TunnelController,
     private val balanceRepository: UrnetworkBalanceRepository,
 ) : ViewModel() {
+
+    private enum class Setting { PROVIDE_NETWORK, WINDOW_TYPE, FIXED_IP, DIRECT }
+
+    private val failedSettings = mutableSetOf<Setting>()
+    private val _saveFailed = MutableStateFlow(false)
+    val saveFailed = _saveFailed.asStateFlow()
 
     private fun usesUrnetwork(state: TunnelState): Boolean = when (state) {
         is TunnelState.Connecting -> state.engineId == EngineId.URNETWORK
@@ -109,8 +118,7 @@ class UrnetworkEngineSettingsViewModel @Inject constructor(
         )
 
     fun selectProvideNetworkMode(value: UrnetworkProvideNetworkMode) {
-        viewModelScope.launch {
-            configStore.setProvideNetworkMode(value)
+        saveSetting(Setting.PROVIDE_NETWORK, { configStore.setProvideNetworkMode(value) }) {
             if (usesUrnetwork(tunnelController.state.value)) {
                 runCatching { bridge.setProvideNetworkMode(value) }
             }
@@ -118,23 +126,29 @@ class UrnetworkEngineSettingsViewModel @Inject constructor(
     }
 
     fun selectWindowType(value: UrnetworkWindowType) {
-        viewModelScope.launch {
-            configStore.setWindowType(value)
-            applyCurrentProfile()
-        }
+        saveSetting(Setting.WINDOW_TYPE, { configStore.setWindowType(value) }, ::applyCurrentProfile)
     }
 
     fun toggleFixedIpSize(value: Boolean) {
-        viewModelScope.launch {
-            configStore.setFixedIpSize(value)
-            applyCurrentProfile()
-        }
+        saveSetting(Setting.FIXED_IP, { configStore.setFixedIpSize(value) }, ::applyCurrentProfile)
     }
 
     fun toggleAllowDirect(value: Boolean) {
+        saveSetting(Setting.DIRECT, { configStore.setAllowDirect(value) }, ::applyCurrentProfile)
+    }
+
+    private fun saveSetting(setting: Setting, write: suspend () -> Unit, onSaved: suspend () -> Unit) {
         viewModelScope.launch {
-            configStore.setAllowDirect(value)
-            applyCurrentProfile()
+            try {
+                write()
+            } catch (_: IOException) {
+                failedSettings.add(setting)
+                _saveFailed.value = true
+                return@launch
+            }
+            failedSettings.remove(setting)
+            _saveFailed.value = failedSettings.isNotEmpty()
+            onSaved()
         }
     }
 

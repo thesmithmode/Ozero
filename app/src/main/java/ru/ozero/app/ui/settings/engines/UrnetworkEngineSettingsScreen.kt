@@ -27,6 +27,7 @@ fun UrnetworkEngineSettingsScreen(
     UrnetworkSettingsScreen(
         title = stringResource(R.string.urnetwork_settings_title),
         connectFirst = stringResource(R.string.urnetwork_location_connect_first),
+        backLabel = stringResource(R.string.settings_back),
         onBack = onBack,
         data = if (state == UrnetworkSettingsUiState.Loading) {
             null

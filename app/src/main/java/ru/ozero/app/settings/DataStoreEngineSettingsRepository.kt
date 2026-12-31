@@ -1,6 +1,7 @@
 package ru.ozero.app.settings
 
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import ru.ozero.enginescore.EngineId
@@ -42,13 +43,24 @@ internal class DataStoreEngineSettingsRepository(
     }
 
     override suspend fun setOperaServerAddress(address: String?) {
-        dataStore.edit { prefs ->
-            if (address == null) {
-                prefs.remove(SettingsKeys.OPERA_SERVER_ADDRESS)
-            } else {
-                require(OperaServerAddress.isValid(address))
-                prefs[SettingsKeys.OPERA_SERVER_ADDRESS] = address
-            }
+        dataStore.edit { it.writeOperaAddress(address) }
+    }
+
+    override suspend fun setOperaServerAddressForRegion(expectedRegion: String, address: String?): Boolean {
+        var accepted = false
+        dataStore.updateData { prefs ->
+            accepted = prefs.readOperaRegion() == expectedRegion
+            if (accepted) prefs.toMutablePreferences().apply { writeOperaAddress(address) } else prefs
+        }
+        return accepted
+    }
+
+    private fun MutablePreferences.writeOperaAddress(address: String?) {
+        if (address == null) {
+            remove(SettingsKeys.OPERA_SERVER_ADDRESS)
+        } else {
+            require(OperaServerAddress.isValid(address))
+            this[SettingsKeys.OPERA_SERVER_ADDRESS] = address
         }
     }
 

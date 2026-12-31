@@ -33,6 +33,9 @@ fun DesktopOperaSettingsScreen(
     modifier: Modifier = Modifier,
     scrollState: ScrollState = rememberScrollState(),
     onBack: () -> Unit = {},
+    onSelectAddress: (String, String?) -> Unit = { expectedRegion, address ->
+        onSave(expectedRegion, selection, address)
+    },
 ) {
     LaunchedEffect(region, serverList.region) {
         if (serverList.region != region) onCheckServers(region)
@@ -56,9 +59,9 @@ fun DesktopOperaSettingsScreen(
             )
         },
         onAuto = onAutoEnabledChange,
-        onRegion = { if (region != it) onSave(it, selection, serverAddress) },
+        onRegion = { if (region != it) onSave(it, selection, null) },
         onSelection = { onSave(region, it, null) },
-        onAddress = { onSave(region, selection, it) },
+        onAddress = { onSelectAddress(region, it) },
         onRetry = { onCheckServers(region) },
         modifier = modifier.testTag(DESKTOP_OPERA_SCROLL_CONTAINER_TAG),
         saveError = saveError,

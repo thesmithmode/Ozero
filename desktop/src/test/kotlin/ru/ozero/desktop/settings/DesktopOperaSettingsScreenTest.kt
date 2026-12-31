@@ -103,6 +103,27 @@ class DesktopOperaSettingsScreenTest {
         }
 
     @Test
+    fun `changing region clears the pinned address while selecting the current region leaves it alone`() =
+        runComposeUiTest {
+            val saved = mutableListOf<Saved>()
+            setContent {
+                Screen(
+                    region = "EU",
+                    selection = "FIRST",
+                    serverAddress = "old.example,192.0.2.7:443",
+                    onSave = { region, selection, address ->
+                        saved += Saved(region, selection, address)
+                        true
+                    },
+                )
+            }
+            onNodeWithText("Европа").performClick()
+            assertTrue(saved.isEmpty())
+            onNodeWithText("Азия").performClick()
+            assertEquals(listOf(Saved("AS", "FIRST", null)), saved)
+        }
+
+    @Test
     fun `a region without a fresh catalog is checked automatically like Android`() = runComposeUiTest {
         val checks = mutableListOf<String>()
         var region by mutableStateOf("EU")

@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 internal class MainSubscriptionActionsTest : MainDesktopActionFixture() {
@@ -169,6 +170,33 @@ internal class MainSubscriptionActionsTest : MainDesktopActionFixture() {
             assertEquals(mapOf(third.id to setOf("FR")), manual.singboxExcludedCountriesByGroup)
             assertEquals(listOf(third.copy(userOrder = 0)), subscriptionStore.load())
             assertEquals(manual, userPreferences)
+        }
+    }
+
+    @Test
+    fun `unpin write failure keeps selection without a new message and permits retry`() {
+        with(desktop) {
+            userPreferences = userPreferences.copy(languageTag = "ru")
+            subscriptionGroups = groups
+            val selected = first.profiles.first()
+            pinSingboxProfile(selected, true)
+            val before = userPreferences
+            blockWrites(DesktopPaths.current.preferences()) {
+                unpinSingboxProfile(selected.id)
+                assertEquals(before, userPreferences)
+                assertNull(profileSaveError)
+            }
+            assertEquals(before, preferencesStore.load())
+            unpinSingboxProfile(selected.id)
+            assertNull(profileSaveError)
+            assertEquals(before.copy(singboxPinnedProfileId = null), userPreferences)
+            assertEquals(userPreferences, preferencesStore.load())
+
+            pinSingboxProfile(selected, true)
+            profileSaveErrorMessage.setResource("desktop_action_chain_save")
+            unpinSingboxProfile(selected.id)
+            assertEquals(DesktopStrings.get("desktop_action_chain_save", "ru"), profileSaveError)
+            assertEquals(before.copy(singboxPinnedProfileId = null), preferencesStore.load())
         }
     }
 

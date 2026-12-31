@@ -104,7 +104,7 @@ internal data class SingboxSubscriptionSelection(
     val excludedCountriesByGroup: Map<String, Set<String>> = emptyMap(),
     val pinnedProfileId: String? = null,
     val onSelectAutoGroup: (String) -> Unit = {},
-    val onSetExcludedCountries: (String, Set<String>) -> Unit = { _, _ -> },
+    val onSetExcludedCountries: (String, Set<String>, (Boolean) -> Unit) -> Unit = { _, _, done -> done(false) },
     val onPinProfile: (DesktopSubscriptionProfile, Boolean) -> Unit = { _, _ -> },
     val onUnpinMissingProfile: (String) -> Unit = {},
     val automaticSelected: Boolean = false,
@@ -212,6 +212,7 @@ internal fun SingboxProfileSettingsScreen(
         importInputs.preferencesError,
         subscriptionState.subscriptionError,
         dialogOpen,
+        importInputs.preferencesErrorEvent,
     )
     if (advanced) {
         val missingPin = selection.pinnedProfileId?.takeIf { id ->
@@ -576,6 +577,7 @@ internal data class SingboxImportInputs(
     val importError: String?,
     val preferencesError: String?,
     val hasLocalProfile: Boolean = profile != null,
+    val preferencesErrorEvent: Long = 0L,
 )
 
 internal fun isMissingSelectedProfile(

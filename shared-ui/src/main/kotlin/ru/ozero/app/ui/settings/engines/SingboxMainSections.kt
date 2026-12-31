@@ -45,7 +45,7 @@ internal fun SingboxMainTopActions(
             onClick = { actions.showAddMenu(true) }, enabled = state.addEnabled,
             modifier = Modifier.size(40.dp).testTag("singbox_add_button"),
         ) {
-            Icon(Icons.Default.Add, contentDescription = null)
+            Icon(Icons.Default.Add, contentDescription = labels.addMenu)
         }
         DropdownMenu(expanded = state.showAddMenu, onDismissRequest = { actions.showAddMenu(false) }) {
             DropdownMenuItem(

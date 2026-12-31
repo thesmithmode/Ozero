@@ -44,6 +44,7 @@ internal fun UrnetworkSharedTrafficContent(state: UrnetworkSharedTrafficUiState,
         ),
         labels = SharedTrafficLabels(
             title = stringResource(R.string.urnetwork_shared_traffic_title),
+            back = stringResource(R.string.settings_back),
             chartTitle = stringResource(R.string.urnetwork_shared_traffic_chart_title),
             chartEmpty = stringResource(R.string.urnetwork_shared_traffic_chart_empty),
             provided = stringResource(R.string.urnetwork_shared_traffic_provided),

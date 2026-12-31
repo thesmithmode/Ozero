@@ -94,6 +94,7 @@ data class SingboxSettingsUiState(
     val addGroupName: String = "",
     val addGroupUrl: String = "",
     val addGroupError: String? = null,
+    val savingAddGroup: Boolean = false,
     val showAddMenu: Boolean = false,
     val showAddManualLinksDialog: Boolean = false,
     val manualLinksInput: String = "",
@@ -137,6 +138,9 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     }
     private var refreshJob: Job? = null
     private val catalogImport = SingboxCyberportalImport(viewModelScope, _uiState, cyberportalCatalog)
+    private val regularGroupSave = SingboxRegularGroupSave(viewModelScope, _uiState) { name, url ->
+        groupDao.insert(SubscriptionGroup(name = name, subscriptionUrl = url, userOrder = nextGroupOrder()))
+    }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val preferencesWithPin = dataStore.data.flatMapLatest { prefs ->
@@ -331,16 +335,25 @@ class SingboxEngineSettingsViewModel @Inject constructor(
         }
     }
 
-    fun onSetExcludedCountries(groupId: Long, countries: Set<String>) {
-        val normalized = countries.map { ru.ozero.singboxfmt.normalizeSingboxCountry(it) ?: return }.toSet()
-        viewModelScope.launch {
+    fun onSetExcludedCountries(groupId: Long, countries: Set<String>) = viewModelScope.async {
+        val normalized = countries.map {
+            ru.ozero.singboxfmt.normalizeSingboxCountry(it) ?: return@async false
+        }.toSet()
+        try {
             withSingboxStorageCoordination {
+                var saved = false
                 dataStore.edit { prefs ->
                     if (groupDao.getById(groupId) == null) return@edit
                     val key = singboxExcludedCountriesKey(groupId)
                     if (normalized.isEmpty()) prefs.remove(key) else prefs[key] = normalized
+                    saved = true
                 }
+                saved
             }
+        } catch (_: java.io.IOException) {
+            false
+        } catch (_: android.database.sqlite.SQLiteException) {
+            false
         }
     }
 
@@ -484,11 +497,14 @@ class SingboxEngineSettingsViewModel @Inject constructor(
 
     fun onAddGroupDialog(show: Boolean) {
         catalogImport.invalidate()
+        regularGroupSave.invalidate()
         _uiState.update {
             if (show) {
                 it.copy(showAddGroupDialog = true)
             } else {
-                it.copy(showAddGroupDialog = false, addGroupName = "", addGroupUrl = "", addGroupError = null)
+                it.copy(
+                    showAddGroupDialog = false, addGroupName = "", addGroupUrl = "", addGroupError = null,
+                )
             }
         }
     }
@@ -497,8 +513,10 @@ class SingboxEngineSettingsViewModel @Inject constructor(
         val current = _uiState.value
         val nameChanged = name != null && name != current.addGroupName
         val urlChanged = url != null && url != current.addGroupUrl
-        if (nameChanged || urlChanged) {
+        val changed = nameChanged || urlChanged
+        if (changed) {
             catalogImport.invalidate()
+            regularGroupSave.invalidate()
         }
         _uiState.update {
             it.copy(
@@ -510,7 +528,9 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     }
 
     fun onAddGroupConfirm() {
-        val url = _uiState.value.addGroupUrl.trim()
+        val draft = _uiState.value
+        if (draft.savingAddGroup) return
+        val url = draft.addGroupUrl.trim()
         if (url.isEmpty()) {
             _uiState.update { it.copy(addGroupError = "empty") }
             return
@@ -523,16 +543,8 @@ class SingboxEngineSettingsViewModel @Inject constructor(
             catalogImport.start()
             return
         }
-        val rawName = _uiState.value.addGroupName.trim()
-        val name = rawName.ifEmpty { "Ozero-${state.value.groups.size + 1}" }
-        viewModelScope.launch {
-            groupDao.insert(
-                SubscriptionGroup(name = name, subscriptionUrl = url, userOrder = nextGroupOrder()),
-            )
-            _uiState.update {
-                it.copy(showAddGroupDialog = false, addGroupName = "", addGroupUrl = "", addGroupError = null)
-            }
-        }
+        val name = draft.addGroupName.trim().ifEmpty { "Ozero-${state.value.groups.size + 1}" }
+        regularGroupSave.start(name, url)
     }
 
     fun onDeleteGroup(group: SubscriptionGroup) {

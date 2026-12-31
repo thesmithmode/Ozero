@@ -38,7 +38,7 @@ internal fun DesktopAppState.operaAttemptChanged(guard: OperaAttemptGuard): Bool
 
 internal fun DesktopAppState.saveOperaSettings(region: String, selection: String, address: String?): Boolean {
     if (synchronized(operaAttemptLock) { operaAttemptInputsByOwner.isNotEmpty() }) {
-        profileSaveError = if (DesktopStrings.resolveTag(userPreferences.languageTag).startsWith("ru")) {
+        operaSaveErrorMessage.value = if (DesktopStrings.resolveTag(userPreferences.languageTag).startsWith("ru")) {
             "Дождитесь завершения подключения Opera, затем измените настройки."
         } else {
             "Wait for the Opera connection attempt to finish before changing settings."
@@ -46,7 +46,12 @@ internal fun DesktopAppState.saveOperaSettings(region: String, selection: String
         return false
     }
     val updated = userPreferences.copy(operaRegion = region, operaSelection = selection, operaServerAddress = address)
-    return saveLocalizedPreferenceChange(updated, "desktop_pref_opera")
+    return saveLocalizedPreferenceChange(updated, "desktop_pref_opera", operaSaveErrorMessage)
+}
+
+internal fun DesktopAppState.selectOperaServerAddress(expectedRegion: String, address: String?): Boolean {
+    if (userPreferences.operaRegion != expectedRegion) return false
+    return saveOperaSettings(expectedRegion, userPreferences.operaSelection, address)
 }
 
 internal fun DesktopAppState.operaInputsForOwner(

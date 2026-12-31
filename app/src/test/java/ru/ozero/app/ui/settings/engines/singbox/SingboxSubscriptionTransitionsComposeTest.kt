@@ -63,8 +63,13 @@ class SingboxSubscriptionTransitionsComposeTest : SingboxProfilesComposeFixture(
     fun deleteConfirmationUsesTheUpdatedSubscription() {
         render()
         compose.onNodeWithTag("singbox_delete_group_${group.id}").performClick()
+        val oldMessage = app.getString(R.string.singbox_group_delete_confirm_message, group.name)
+        compose.onNodeWithText(oldMessage).assertExists()
         val renamed = group.copy(name = "Renamed")
         update { copy(groups = listOf(renamed)) }
+        val newMessage = app.getString(R.string.singbox_group_delete_confirm_message, renamed.name)
+        compose.onNodeWithText(oldMessage).assertDoesNotExist()
+        compose.onNodeWithText(newMessage).assertExists()
         compose.onNode(
             hasText(app.getString(R.string.singbox_group_delete)) and hasAnyAncestor(isDialog()),
         ).performClick()

@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -57,7 +58,8 @@ class SingboxSharedScreenComposeTest {
     private val labels = SingboxMainLabels(
         title = "Servers", autoTitle = "Auto", chainTitle = "Chain", chainSummary = "Summary",
         chainEmpty = "Empty chain", chainAdd = "Add step", chainRemove = "Remove step", ping = "Ping",
-        refresh = "Refresh", delete = "Delete", noProfiles = "No profiles", addSubscription = "Add subscription",
+        refresh = "Refresh", delete = "Delete", noProfiles = "No profiles",
+        addMenu = "Add", addSubscription = "Add subscription",
         addManual = "Add manual", addFile = "Add file", pingAll = "Ping all", refreshAll = "Refresh all",
         cancel = "Cancel", save = "Save", deleteTitle = "Delete subscription", deleteMessage = { "Delete $it?" },
         insecureTitle = "Insecure", insecureMessage = "Retry insecurely?", insecureConfirm = "Retry",
@@ -66,6 +68,8 @@ class SingboxSharedScreenComposeTest {
         manualName = "Manual", missingGroupMessage = "Subscription unavailable", groupAuto = "Group auto",
         excluded = "Excluded countries", pin = "Pin", unpin = "Unpin", groupSettings = "Settings",
     )
+    private var countryCompletion: ((Boolean) -> Unit)? = null
+    private var delayCountrySave = false
     private val actions = SingboxMainActions(
         back = {}, openAdvanced = {}, selectAuto = {}, selectProfile = { events += "select:$it" },
         toggleGroup = {}, refreshGroup = {}, pingGroup = {}, deleteGroup = { events += "delete:$it" },
@@ -73,12 +77,42 @@ class SingboxSharedScreenComposeTest {
         chainAdd = {}, chainRemove = {}, chainMove = { _, _ -> }, showAddMenu = {}, showAddGroup = {},
         addGroupName = {}, addGroupUrl = {}, confirmAddGroup = {}, showManualLinks = {}, manualInput = {},
         manualGroupName = {}, confirmManual = {}, importFile = {}, confirmInsecure = {},
-        setExcludedCountries = { id, countries -> events += "countries:$id:${countries.sorted()}" },
+        setExcludedCountries = { id, countries, complete ->
+            events += "countries:$id:${countries.sorted()}"
+            if (delayCountrySave) countryCompletion = complete else complete(true)
+        },
         groupExtra = { id, action -> events += "extra:$id:$action" },
     )
 
     private fun render() {
         compose.setContent { OzeroTheme { SingboxMainScreen(state, labels, actions) } }
+    }
+
+    @Test
+    fun failedSaveKeepsDraftAndPendingSavePreventsReopening() {
+        delayCountrySave = true
+        render()
+        compose.onNodeWithTag("group-menu").performClick()
+        compose.onNodeWithText("Excluded countries").performClick()
+        compose.onNodeWithTag("singbox-country-DE").performClick().assertIsOff()
+        compose.onNodeWithText("Save").performClick()
+        compose.runOnIdle { countryCompletion!!(false) }
+        compose.onNodeWithTag("singbox-country-DE").assertIsOff()
+        compose.onNodeWithText("Save").performClick()
+        val old = countryCompletion!!
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithTag("group-menu").performClick()
+        compose.onNodeWithText("Excluded countries").performClick()
+        compose.onNodeWithText("Save").assertDoesNotExist()
+        compose.onNodeWithTag("singbox-country-DE").assertDoesNotExist()
+        compose.runOnIdle {
+            state = state.copy(groups = listOf(group.copy(excludedCountries = emptySet())))
+            old(true)
+        }
+        compose.onNodeWithTag("group-menu").performClick()
+        compose.onNodeWithText("Excluded countries").performClick()
+        compose.onNodeWithTag("singbox-country-DE").assertIsOff()
+        compose.onNodeWithText("Save").assertIsEnabled()
     }
 
     @Test

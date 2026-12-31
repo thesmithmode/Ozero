@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -91,7 +92,7 @@ class UrnetworkSharedTrafficRecoveryTest {
         rule.onNodeWithText(formatBytes(8192L)).assertIsDisplayed()
         assertEquals(listOf(8192L), history.records)
         assertEquals(2, bridge.fetchTransferStatsCalls)
-        rule.onAllNodes(hasClickAction()).onFirst().performClick()
+        rule.onAllNodes(hasClickAction()).onFirst().assertContentDescriptionEquals(app.getString(R.string.settings_back)).performClick()
         rule.runOnIdle { assertEquals(1, backs) }
     }
 

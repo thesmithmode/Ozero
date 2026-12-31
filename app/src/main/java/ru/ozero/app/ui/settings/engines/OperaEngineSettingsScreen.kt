@@ -45,7 +45,7 @@ fun OperaEngineSettingsScreen(
         onAuto = viewModel::setAutoEnabled,
         onRegion = viewModel::selectRegion,
         onSelection = viewModel::selectServer,
-        onAddress = viewModel::selectServerAddress,
+        onAddress = { address -> viewModel.selectServerAddress(address, model.operaRegion) },
         onRetry = { viewModel.checkServers(model.operaRegion) },
     )
 }

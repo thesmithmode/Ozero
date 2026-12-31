@@ -34,4 +34,6 @@
     <string name="desktop_action_engine_save">Não foi possível salvar o mecanismo selecionado nas configurações do computador.</string>
     <string name="desktop_action_ipv6_save">Não foi possível salvar a configuração de IPv6.</string>
     <string name="desktop_action_autoconnect_unavailable">A conexão automática falhou: configure o mecanismo selecionado e seu perfil.</string>
+    <string name="desktop_action_dns_save_failed">Não foi possível salvar o servidor DNS.</string>
+    <string name="desktop_action_saved_preview_read_failed">Não foi possível ler com segurança o perfil local salvo.</string>
 </resources>

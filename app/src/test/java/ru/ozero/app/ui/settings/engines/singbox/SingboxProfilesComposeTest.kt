@@ -60,6 +60,7 @@ abstract class SingboxProfilesComposeFixture {
     protected fun render(initial: SingboxSettingsUiState = state.value) {
         state.value = initial
         every { model.state } returns state
+        every { model.onSetExcludedCountries(any(), any()) } answers { kotlinx.coroutines.CompletableDeferred(true) }
         compose.setContent {
             OzeroTheme {
                 SingboxEngineSettingsScreen(onBack = {}, viewModel = model, chainViewModel = chainModel)
@@ -682,8 +683,14 @@ class SingboxProfilesFormsComposeTest : SingboxProfilesComposeFixture() {
         verify { model.onAddGroupFieldChanged(url = group.subscriptionUrl) }
         update { copy(addGroupError = null, addGroupName = "Weekly", addGroupUrl = group.subscriptionUrl) }
         text(R.string.singbox_add_error_empty_fields).assertDoesNotExist()
-        compose.onNodeWithTag("singbox_add_group_confirm").performClick()
-        verify { model.onAddGroupConfirm() }
+        update { copy(savingAddGroup = true) }
+        compose.onNodeWithTag("singbox_add_group_confirm").assertIsNotEnabled()
+        text(R.string.singbox_cancel).assertIsEnabled()
+        verify(exactly = 0) { model.onAddGroupConfirm() }
+        update { copy(savingAddGroup = false, addGroupError = "storage") }
+        text(R.string.singbox_manual_links_error_storage).assertExists()
+        compose.onNodeWithTag("singbox_add_group_confirm").assertIsEnabled().performClick()
+        verify(exactly = 1) { model.onAddGroupConfirm() }
     }
 
     @Test

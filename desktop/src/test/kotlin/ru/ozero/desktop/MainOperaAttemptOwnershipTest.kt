@@ -201,7 +201,7 @@ internal class MainOperaAttemptOwnershipTest : MainDesktopActionFixture() {
                 try {
                     assertFalse(saveOperaSettings("AS", "FIRST", null))
                     assertEquals(before, userPreferences)
-                    assertTrue(profileSaveError.orEmpty().contains("Дождитесь"))
+                    assertTrue(operaSaveErrorMessage.value.orEmpty().contains("Дождитесь"))
                 } finally {
                     operaAttemptInputsByOwner.remove(owner)
                     engineSwitch.releaseCancellation(owner)
@@ -209,8 +209,48 @@ internal class MainOperaAttemptOwnershipTest : MainDesktopActionFixture() {
                 assertTrue(saveOperaSettings("AS", "FIRST", null))
                 assertEquals("AS", userPreferences.operaRegion)
                 assertEquals("FIRST", userPreferences.operaSelection)
-                assertNull(profileSaveError)
+                assertNull(operaSaveErrorMessage.value)
             }
         }
     }
+    @Test
+    fun `Opera failure remains owned by Opera until its own retry`() {
+        with(desktop) {
+            SwingUtilities.invokeAndWait {
+                userPreferences = userPreferences.copy(languageTag = "ru")
+                val owner = checkNotNull(engineSwitch.registerCancellation("OPERA"))
+                operaAttemptInputsByOwner[owner] = userPreferences.operaAttemptInputs()
+                try {
+                    assertFalse(saveOperaSettings("AS", "FIRST", null))
+                    assertTrue(operaSaveErrorMessage.value.orEmpty().contains("Дождитесь"))
+                    assertTrue(saveLocalizedPreferenceChange(userPreferences, "desktop_pref_language"))
+                    assertTrue(operaSaveErrorMessage.value.orEmpty().contains("Дождитесь"))
+                } finally {
+                    operaAttemptInputsByOwner.remove(owner)
+                    engineSwitch.releaseCancellation(owner)
+                }
+                assertTrue(saveOperaSettings("AS", "FIRST", null))
+                assertNull(operaSaveErrorMessage.value)
+            }
+        }
+    }
+
+    @Test
+    fun `stale Opera catalogue cannot replace restored region and address`() {
+        with(desktop) {
+            SwingUtilities.invokeAndWait {
+                val restored = userPreferences.copy(
+                    operaRegion = "AS", operaSelection = "FIRST", operaServerAddress = "new.example,192.0.2.9:443",
+                )
+                userPreferences = restored
+                preferencesStore.save(restored)
+                assertFalse(selectOperaServerAddress("EU", "old.example,192.0.2.1:443"))
+                assertEquals(restored, userPreferences)
+                assertEquals(restored, preferencesStore.load())
+                assertTrue(selectOperaServerAddress("AS", "valid.example,192.0.2.2:443"))
+                assertEquals("valid.example,192.0.2.2:443", preferencesStore.load().operaServerAddress)
+            }
+        }
+    }
+
 }

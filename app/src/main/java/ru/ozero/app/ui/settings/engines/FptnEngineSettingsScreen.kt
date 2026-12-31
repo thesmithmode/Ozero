@@ -51,6 +51,7 @@ fun FptnEngineSettingsScreen(
         modifier = Modifier.testTag("fptn_settings"),
         title = stringResource(R.string.fptn_settings_title), onBack = onBack, snackbar = snackbarHostState,
         scrollState = rememberScrollState(),
+        serverPickerKey = state.hasToken,
         state = fptnScreenState(state, viewModel, tokenDraft, tokenEditing, tokenSaving, invalid),
         actions = FptnScreenActions(
             onTokenChange = {
@@ -230,11 +231,5 @@ private fun fptnExperimental(
     cancelLabel = stringResource(R.string.fptn_experimental_cancel),
     network = state.reconnectOnNetworkChange, ip = state.reconnectOnIpChange,
     attempts = state.maxReconnectAttempts, pause = state.reconnectPauseSeconds, reset = state.resetServerOnDisconnect,
-    save = { network, ip, attempts, pause, reset ->
-        viewModel.onReconnectNetworkChange(network)
-        viewModel.onReconnectIpChange(ip)
-        viewModel.onMaxAttemptsChange(attempts)
-        viewModel.onPauseSecondsChange(pause)
-        viewModel.onResetServerChange(reset)
-    },
+    save = viewModel::onExperimentalSave,
 )

@@ -34,4 +34,6 @@
     <string name="desktop_action_engine_save">无法将所选引擎保存到桌面设置。</string>
     <string name="desktop_action_ipv6_save">无法保存 IPv6 设置。</string>
     <string name="desktop_action_autoconnect_unavailable">自动连接失败：请配置所选引擎及其配置文件。</string>
+    <string name="desktop_action_dns_save_failed">无法保存 DNS 服务器。</string>
+    <string name="desktop_action_saved_preview_read_failed">无法安全读取已保存的本地配置文件。</string>
 </resources>

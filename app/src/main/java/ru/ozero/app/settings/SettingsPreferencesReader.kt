@@ -26,7 +26,7 @@ internal fun Preferences.toSettingsModel(): SettingsModel = SettingsModel(
         EngineId.WARP.name -> EngineId.WARP
         else -> if (readManualEngine() == EngineId.MASQUE) EngineId.MASQUE else EngineId.WARP
     },
-    operaRegion = this[SettingsKeys.OPERA_REGION]?.takeIf { it in setOf("EU", "AS", "AM") } ?: "EU",
+    operaRegion = readOperaRegion(),
     operaSelection = this[SettingsKeys.OPERA_SELECTION]
         ?.takeIf { it in setOf("first", "random", "fastest") } ?: "fastest",
     operaServerAddress = this[SettingsKeys.OPERA_SERVER_ADDRESS]
@@ -88,6 +88,9 @@ private fun Preferences.readTrafficMode(): TrafficMode {
     return runCatching { TrafficMode.valueOf(raw) }
         .getOrDefault(SettingsModel.DEFAULT_TRAFFIC_MODE)
 }
+
+internal fun Preferences.readOperaRegion(): String =
+    this[SettingsKeys.OPERA_REGION]?.takeIf { it in setOf("EU", "AS", "AM") } ?: "EU"
 
 internal fun Preferences.readManualEngine(): EngineId? {
     val raw = this[SettingsKeys.MANUAL_ENGINE] ?: return null

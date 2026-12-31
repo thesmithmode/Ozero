@@ -18,6 +18,7 @@ import ru.ozero.engineopera.OperaProxyServerCatalog
 import ru.ozero.engineopera.OperaRegion
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.SettingsRepository
+import java.io.IOException
 import javax.inject.Inject
 
 @HiltViewModel
@@ -36,34 +37,44 @@ class OperaEngineSettingsViewModel @Inject constructor(
     private val _servers = MutableStateFlow(ServerListState())
     val servers = _servers.asStateFlow()
     private var serverListJob: Job? = null
-    private val regionWrites = Mutex()
+    private val settingsWrites = Mutex()
 
     fun setAutoEnabled(enabled: Boolean) {
-        viewModelScope.launch { repository.setOperaAutoEnabled(enabled) }
+        saveSetting { repository.setOperaAutoEnabled(enabled) }
     }
 
     fun selectRegion(region: String) {
-        viewModelScope.launch {
+        saveSetting {
             // Check the committed region after any earlier tap has finished writing.
-            regionWrites.withLock {
-                val current = repository.settings.first().operaRegion
-                val listed = _servers.value.region ?: current
-                if (region == current && region == listed) return@withLock
-                repository.setOperaRegion(region)
-                if (_servers.value.region != region) {
-                    serverListJob?.cancel()
-                    _servers.value = ServerListState()
-                }
+            val current = repository.settings.first().operaRegion
+            val listed = _servers.value.region ?: current
+            if (region == current && region == listed) return@saveSetting
+            repository.setOperaRegion(region)
+            if (_servers.value.region != region) {
+                serverListJob?.cancel()
+                _servers.value = ServerListState()
             }
         }
     }
 
     fun selectServer(selection: String) {
-        viewModelScope.launch { repository.setOperaSelection(selection) }
+        saveSetting { repository.setOperaSelection(selection) }
     }
 
-    fun selectServerAddress(address: String?) {
-        viewModelScope.launch { repository.setOperaServerAddress(address) }
+    fun selectServerAddress(address: String?, displayedRegion: String) {
+        saveSetting { repository.setOperaServerAddressForRegion(displayedRegion, address) }
+    }
+
+    private fun saveSetting(write: suspend () -> Unit) {
+        viewModelScope.launch {
+            settingsWrites.withLock {
+                try {
+                    write()
+                } catch (_: IOException) {
+                    // The committed settings remain available for a retry.
+                }
+            }
+        }
     }
 
     fun checkServers(region: String) {

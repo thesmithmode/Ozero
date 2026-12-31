@@ -1635,8 +1635,9 @@ private fun ComposeUiTest.render(
                         excludedCountriesByGroup = model.excluded,
                         pinnedProfileId = model.pinned,
                         onUnpinMissingProfile = { events += "unpin:$it" },
-                        onSetExcludedCountries = { group, codes ->
+                        onSetExcludedCountries = { group, codes, done ->
                             events += "countries:$group:${codes.sorted().joinToString(",")}"
+                            done(true)
                         },
                         onPinProfile = { profile, enabled -> events += "pin:${profile.id}:$enabled" },
                         automaticSelected = model.automaticSelected,

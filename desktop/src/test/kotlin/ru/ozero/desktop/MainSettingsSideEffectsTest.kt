@@ -63,6 +63,45 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
         navigationState.openTab(DesktopTab.Settings)
     }
 
+    @Test
+    fun `singbox shows the latest dns or profile failure and does not restore an older error`() {
+        val initial = DesktopUserPreferences(languageTag = "ru", dnsPresetId = "quad9", autoConnect = false)
+        DesktopPreferencesStore().save(initial)
+        content(SettingsDestination.Singbox) { state ->
+            click(onNode(androidx.compose.ui.test.hasTestTag("singbox_advanced_settings_button")))
+            blockWrites(DesktopPaths.current.preferences()) {
+                click(singboxText("Google"))
+                awaitMessage("Не удалось сохранить DNS-сервер.")
+                assertNull(state.dnsSaveError)
+                assertEquals(initial.dnsPresetId, state.userPreferences.dnsPresetId)
+                val firstEvent = state.profileSaveErrorMessage.eventSequence
+                click(singboxText("Google"))
+                assertTrue(state.profileSaveErrorMessage.eventSequence > firstEvent)
+                runOnIdle {
+                    state.desktopBackupRestoring = true
+                    state.singboxProfileChangeBlocked()
+                }
+                awaitMessage("Дождитесь завершения операции и отключите VPN перед сменой профиля sing-box.")
+                val profileEvent = state.profileSaveErrorMessage.eventSequence
+                runOnIdle { state.singboxProfileChangeBlocked() }
+                assertTrue(state.profileSaveErrorMessage.eventSequence > profileEvent)
+                runOnIdle { state.desktopBackupRestoring = false }
+            }
+            click(singboxText("Google"))
+            assertEquals("google", state.preferencesStore.load().dnsPresetId)
+            assertEquals("Дождитесь завершения операции и отключите VPN перед сменой профиля sing-box.", state.profileSaveError)
+            blockWrites(DesktopPaths.current.preferences()) {
+                click(singboxText("Quad9"))
+                awaitMessage("Не удалось сохранить DNS-сервер.")
+                assertEquals("Не удалось сохранить DNS-сервер.", state.profileSaveError)
+            }
+            click(singboxText("Quad9"))
+            assertEquals("quad9", state.preferencesStore.load().dnsPresetId)
+            assertNull(state.profileSaveError)
+            assertNull(state.dnsSaveError)
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
     fun `a failed settings write reverses the registry change before the next toggle`(initial: Boolean) {

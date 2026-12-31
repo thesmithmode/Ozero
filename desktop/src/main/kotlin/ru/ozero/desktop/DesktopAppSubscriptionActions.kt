@@ -132,14 +132,18 @@ internal fun DesktopAppState.selectAutomaticSingbox(groupId: String? = null) {
     }
 }
 
-internal fun DesktopAppState.setSingboxExcludedCountries(groupId: String, countries: Set<String>) {
-    if (!subscriptionStoreAvailable || singboxProfileChangeBlocked(cachedSelection = true)) return
-    if (subscriptionGroups.none { it.id == groupId }) return
-    val updated = countries.map { ru.ozero.singboxfmt.normalizeSingboxCountry(it) ?: return }.toSet()
+internal fun DesktopAppState.setSingboxExcludedCountries(groupId: String, countries: Set<String>): Boolean {
+    if (!subscriptionStoreAvailable || singboxProfileChangeBlocked(cachedSelection = true)) return false
+    if (subscriptionGroups.none { it.id == groupId }) return false
+    val updated = countries.map { ru.ozero.singboxfmt.normalizeSingboxCountry(it) ?: return false }.toSet()
     val all = userPreferences.singboxExcludedCountriesByGroup.toMutableMap()
     if (updated.isEmpty()) all.remove(groupId) else all[groupId] = updated
     val preferences = userPreferences.copy(singboxExcludedCountriesByGroup = all)
-    runCatching { preferencesStore.save(preferences) }.onSuccess { userPreferences = preferences }
+    return runCatching { preferencesStore.save(preferences) }
+        .onSuccess {
+            userPreferences = preferences
+        }
+        .isSuccess
 }
 
 internal fun DesktopAppState.pinSingboxProfile(selected: DesktopSubscriptionProfile, pin: Boolean) {
@@ -153,7 +157,10 @@ internal fun DesktopAppState.unpinSingboxProfile(profileId: String) {
         return
     }
     val preferences = userPreferences.copy(singboxPinnedProfileId = null)
-    runCatching { preferencesStore.save(preferences) }.onSuccess { userPreferences = preferences }
+    runCatching { preferencesStore.save(preferences) }
+        .onSuccess {
+            userPreferences = preferences
+        }
 }
 
 internal val DesktopAppState.setSubscriptionProfileSortByName: (Boolean) -> Unit get() = sort@{ enabled ->

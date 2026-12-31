@@ -67,6 +67,7 @@ internal fun UrnetworkDesktopSettingsScreen(
         contentModifier = Modifier.testTag("urnetwork_desktop_settings"),
         title = desktopString("urnetwork_settings_title"),
         connectFirst = desktopString("urnetwork_location_connect_first"),
+        backLabel = desktopString("settings_back"),
         onBack = onBack,
         data = if (connection.state == UrnetworkDesktopConnection.State.STARTING) {
             null

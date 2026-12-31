@@ -42,16 +42,19 @@ internal val DesktopAppState.selectedWarpProfile get() = resolveDesktopWarpProfi
 
 internal val DesktopAppState.selectedWarpProfileId get() = selectedWarpProfile?.id
 
-internal val DesktopAppState.desktopDnsSettings get() = DesktopDnsSettings(
+internal val DesktopAppState.desktopDnsSettings get() = desktopDnsSettings(dnsSaveErrorMessage)
+
+internal fun DesktopAppState.desktopDnsSettings(error: DesktopLocalizedMessageState) = DesktopDnsSettings(
     selectedPresetId = userPreferences.dnsPresetId,
     onPresetSelected = { presetId ->
         val updated = userPreferences.copy(dnsPresetId = presetId)
         runCatching { preferencesStore.save(updated) }
             .onSuccess {
                 userPreferences = updated
-                profileSaveError = null
+                dnsSaveError = null
+                profileSaveErrorMessage.clearOwnedResource("dns")
             }
-            .onFailure { profileSaveError = "Не удалось сохранить DNS-сервер." }
+            .onFailure { error.setOwnedResource("dns", "desktop_action_dns_save_failed") }
     },
 )
 

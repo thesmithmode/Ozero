@@ -1,5 +1,7 @@
 package ru.ozero.app.ui.servers
 
+import android.database.sqlite.SQLiteDiskIOException
+import android.database.sqlite.SQLiteFullException
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -10,6 +12,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import ru.ozero.app.logging.AppLogger
 import ru.ozero.corestorage.dao.ServerDao
 import javax.inject.Inject
 
@@ -45,22 +48,23 @@ class ServersViewModel @Inject constructor(
         exitId.value = id
     }
 
-    fun onSavePair() {
-        val state = _uiState.value as? ServersUiState.Content ?: return
-        if (!state.canSave) return
-        val entry = state.entry ?: return
-        val exit = state.exit ?: return
-        viewModelScope.launch {
-            dao.updateSelectedPair(entry.id, exit.id, clear = false)
-        }
-    }
+    fun onSavePair() = updateSelectedPair(clear = false)
 
-    fun onClearPair() {
+    fun onClearPair() = updateSelectedPair(clear = true)
+
+    private fun updateSelectedPair(clear: Boolean) {
         val state = _uiState.value as? ServersUiState.Content ?: return
+        if (!clear && !state.canSave) return
         val entry = state.entry ?: return
         val exit = state.exit ?: return
         viewModelScope.launch {
-            dao.updateSelectedPair(entry.id, exit.id, clear = true)
+            try {
+                dao.updateSelectedPair(entry.id, exit.id, clear)
+            } catch (failure: SQLiteDiskIOException) {
+                AppLogger.w("Servers", "Could not save server pair: ${failure.javaClass.simpleName}")
+            } catch (failure: SQLiteFullException) {
+                AppLogger.w("Servers", "Could not save server pair: ${failure.javaClass.simpleName}")
+            }
         }
     }
 }

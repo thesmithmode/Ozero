@@ -34,4 +34,6 @@
     <string name="desktop_action_engine_save">Impossible de sauvegarder le moteur sélectionné dans les paramètres du PC.</string>
     <string name="desktop_action_ipv6_save">Impossible de sauvegarder le paramètre IPv6.</string>
     <string name="desktop_action_autoconnect_unavailable">Connexion automatique impossible : configurez le moteur sélectionné et son profil.</string>
+    <string name="desktop_action_dns_save_failed">Impossible d’enregistrer le serveur DNS.</string>
+    <string name="desktop_action_saved_preview_read_failed">Impossible de lire en toute sécurité le profil local enregistré.</string>
 </resources>

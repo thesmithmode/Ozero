@@ -43,6 +43,7 @@ data class UrnetworkLocationCatalog(
 fun UrnetworkSettingsScreen(
     title: String,
     connectFirst: String,
+    backLabel: String,
     data: UrnetworkScreenData?,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -55,7 +56,7 @@ fun UrnetworkSettingsScreen(
                 title = { Text(title) },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("urnetwork_back")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = backLabel)
                     }
                 },
             )

@@ -400,6 +400,10 @@ internal class DesktopAppState(
     val warpFirstConnectRegistration = run { AtomicReference<Job?>(null) }
     val profileSaveErrorMessage = DesktopLocalizedMessageState { userPreferences.languageTag }
     var profileSaveError by profileSaveErrorMessage
+    val operaSaveErrorMessage = DesktopLocalizedMessageState { userPreferences.languageTag }
+    val operaAutoSaveErrorMessage = DesktopLocalizedMessageState { userPreferences.languageTag }
+    val dnsSaveErrorMessage = DesktopLocalizedMessageState { userPreferences.languageTag }
+    var dnsSaveError by dnsSaveErrorMessage
     val ipv6SaveErrorMessage = DesktopLocalizedMessageState { userPreferences.languageTag }
     var ipv6SaveError by ipv6SaveErrorMessage
     var operaServerList by run { mutableStateOf(OperaDesktopServerListState()) }

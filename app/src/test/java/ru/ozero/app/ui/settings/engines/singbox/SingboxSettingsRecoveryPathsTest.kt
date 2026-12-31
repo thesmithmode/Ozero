@@ -48,6 +48,7 @@ import ru.ozero.singboxsubscription.PresetSeedHistory
 import ru.ozero.singboxsubscription.RawUpdater
 import ru.ozero.singboxsubscription.SubscriptionRefreshErrorCode
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -64,10 +65,11 @@ class SingboxSettingsRecoveryPathsTest {
     private val probe = mockk<SingboxProbeService>()
     private val catalog = mockk<AndroidCyberportalCatalog>()
     private val dnsKey = stringSetPreferencesKey("singbox_dns_servers")
+    private var failCountryWrite = false
     private val store = object : DataStore<Preferences> {
         override val data = MutableStateFlow<Preferences>(emptyPreferences())
         override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
-            transform(data.value).also { data.value = it }
+            if (failCountryWrite) throw java.io.IOException("fixture") else transform(data.value).also { data.value = it }
     }
     private lateinit var vm: SingboxEngineSettingsViewModel
 
@@ -126,6 +128,7 @@ class SingboxSettingsRecoveryPathsTest {
         advanceUntilIdle()
 
         assertEquals(false, vm.state.value.showAddGroupDialog)
+        assertFalse(vm.state.value.savingAddGroup)
         assertTrue(vm.state.value.addGroupName.isEmpty())
         assertTrue(vm.state.value.addGroupUrl.isEmpty())
     }
@@ -168,6 +171,7 @@ class SingboxSettingsRecoveryPathsTest {
         runCurrent()
 
         assertTrue(vm.state.value.showAddGroupDialog)
+        assertTrue(vm.state.value.savingAddGroup)
         assertEquals("Local", vm.state.value.addGroupName)
         coVerify(exactly = 1) { groups.insert(match { it.name == "Local" }) }
         pending.complete(8L)
@@ -175,6 +179,192 @@ class SingboxSettingsRecoveryPathsTest {
 
         assertEquals(false, vm.state.value.showAddGroupDialog)
         assertTrue(vm.state.value.addGroupName.isEmpty())
+    }
+
+    @Test
+    fun pendingRegularSubscriptionConfirmDoesNotInsertTwice() = runTest(dispatcher) {
+        val pending = CompletableDeferred<Long>()
+        coEvery { groups.getAll() } returns listOf(group)
+        coEvery { groups.insert(any()) } coAnswers { pending.await() }
+        vm.onAddGroupDialog(true)
+        vm.onAddGroupFieldChanged(name = "First", url = "https://example.test/first")
+        vm.onAddGroupConfirm()
+        runCurrent()
+        assertTrue(vm.state.value.savingAddGroup)
+        vm.onAddGroupConfirm()
+        runCurrent()
+        pending.complete(8L)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { groups.insert(match { it.name == "First" }) }
+        assertFalse(vm.state.value.showAddGroupDialog)
+        assertFalse(vm.state.value.savingAddGroup)
+    }
+
+    @Test
+    fun regularSubscriptionCompletionDoesNotClearReopenedDraft() = runTest(dispatcher) {
+        val pending = CompletableDeferred<Long>()
+        coEvery { groups.getAll() } returns listOf(group)
+        coEvery { groups.insert(any()) } coAnswers { withContext(NonCancellable) { pending.await() } }
+        vm.onAddGroupDialog(true)
+        vm.onAddGroupFieldChanged(name = "First", url = "https://example.test/first")
+        vm.onAddGroupConfirm()
+        runCurrent()
+        vm.onAddGroupDialog(false)
+        vm.onAddGroupDialog(true)
+        vm.onAddGroupFieldChanged(name = "Second", url = "https://example.test/second")
+        pending.complete(8L)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { groups.insert(match { it.name == "First" }) }
+        assertTrue(vm.state.value.showAddGroupDialog)
+        assertEquals("Second", vm.state.value.addGroupName)
+        assertEquals("https://example.test/second", vm.state.value.addGroupUrl)
+        assertFalse(vm.state.value.savingAddGroup)
+        assertNull(vm.state.value.addGroupError)
+    }
+
+    @Test
+    fun failedRegularSubscriptionWritePreservesDraftAndAllowsRetry() = runTest(dispatcher) {
+        coEvery { groups.getAll() } returns listOf(group)
+        coEvery { groups.insert(any()) } throws java.io.IOException("fixture")
+        vm.onAddGroupDialog(true)
+        vm.onAddGroupFieldChanged(name = "Local", url = "https://example.test/local")
+        vm.onAddGroupConfirm()
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.showAddGroupDialog)
+        assertEquals("Local", vm.state.value.addGroupName)
+        assertEquals("https://example.test/local", vm.state.value.addGroupUrl)
+        assertEquals("storage", vm.state.value.addGroupError)
+        assertFalse(vm.state.value.savingAddGroup)
+        coEvery { groups.insert(any()) } returns 9L
+        vm.onAddGroupConfirm()
+        advanceUntilIdle()
+        assertFalse(vm.state.value.showAddGroupDialog)
+        assertNull(vm.state.value.addGroupError)
+        coVerify(exactly = 2) { groups.insert(match { it.name == "Local" }) }
+    }
+
+    @Test
+    fun regularSubscriptionRoomFailureUsesExistingStorageFeedback() = runTest(dispatcher) {
+        coEvery { groups.getAll() } returns listOf(group)
+        coEvery { groups.insert(any()) } throws SQLiteException("fixture database write failed")
+        vm.onAddGroupDialog(true)
+        vm.onAddGroupFieldChanged(name = "Local", url = "https://example.test/local")
+        vm.onAddGroupConfirm()
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.showAddGroupDialog)
+        assertEquals("storage", vm.state.value.addGroupError)
+        assertFalse(vm.state.value.savingAddGroup)
+        assertEquals("Local", vm.state.value.addGroupName)
+    }
+
+    @Test
+    fun newRegularSubscriptionWaitsUntilPreviousSaveFinishes() = runTest(dispatcher) {
+        val first = CompletableDeferred<Long>()
+        val second = CompletableDeferred<Long>()
+        coEvery { groups.getAll() } returns listOf(group)
+        coEvery { groups.insert(match { it.name == "First" }) } coAnswers { first.await() }
+        coEvery { groups.insert(match { it.name == "Second" }) } coAnswers { second.await() }
+        vm.onAddGroupDialog(true)
+        vm.onAddGroupFieldChanged(name = "First", url = "https://example.test/first")
+        vm.onAddGroupConfirm()
+        runCurrent()
+        vm.onAddGroupDialog(false)
+        vm.onAddGroupDialog(true)
+        vm.onAddGroupFieldChanged(name = "Second", url = "https://example.test/second")
+        vm.onAddGroupConfirm()
+        runCurrent()
+        coVerify(exactly = 0) { groups.insert(match { it.name == "Second" }) }
+        assertTrue(vm.state.value.savingAddGroup)
+        first.complete(8L)
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.showAddGroupDialog)
+        assertFalse(vm.state.value.savingAddGroup)
+        assertEquals("Second", vm.state.value.addGroupName)
+        vm.onAddGroupConfirm()
+        runCurrent()
+        assertTrue(vm.state.value.savingAddGroup)
+        second.complete(9L)
+        advanceUntilIdle()
+        assertFalse(vm.state.value.showAddGroupDialog)
+        assertFalse(vm.state.value.savingAddGroup)
+        coVerify(exactly = 1) { groups.insert(match { it.name == "First" }) }
+        coVerify(exactly = 1) { groups.insert(match { it.name == "Second" }) }
+        coVerify(exactly = 0) { groups.delete(any()) }
+    }
+
+    @Test
+    fun oldRegularSubscriptionFailureDoesNotAlterEditedDraft() = runTest(dispatcher) {
+        val pending = CompletableDeferred<Long>()
+        coEvery { groups.getAll() } returns listOf(group)
+        coEvery { groups.insert(any()) } coAnswers { pending.await() }
+        vm.onAddGroupDialog(true)
+        vm.onAddGroupFieldChanged(name = "First", url = "https://example.test/first")
+        vm.onAddGroupConfirm()
+        runCurrent()
+        vm.onAddGroupFieldChanged(name = "Revised")
+        pending.completeExceptionally(java.io.IOException("fixture"))
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.showAddGroupDialog)
+        assertEquals("Revised", vm.state.value.addGroupName)
+        assertFalse(vm.state.value.savingAddGroup)
+        assertNull(vm.state.value.addGroupError)
+        coEvery { groups.insert(any()) } returns 10L
+        vm.onAddGroupConfirm()
+        advanceUntilIdle()
+        assertFalse(vm.state.value.showAddGroupDialog)
+        coVerify(exactly = 1) { groups.insert(match { it.name == "Revised" }) }
+    }
+
+    @Test
+    fun closedRegularSubscriptionFailureDoesNotReachReopenedDialog() = runTest(dispatcher) {
+        val pending = CompletableDeferred<Long>()
+        coEvery { groups.getAll() } returns listOf(group)
+        coEvery { groups.insert(any()) } coAnswers { pending.await() }
+        vm.onAddGroupDialog(true)
+        vm.onAddGroupFieldChanged(name = "First", url = "https://example.test/first")
+        vm.onAddGroupConfirm()
+        runCurrent()
+        vm.onAddGroupDialog(false)
+        vm.onAddGroupDialog(true)
+        vm.onAddGroupFieldChanged(name = "Second", url = "https://example.test/second")
+        vm.onAddGroupConfirm()
+        runCurrent()
+        coVerify(exactly = 1) { groups.insert(any()) }
+        pending.completeExceptionally(java.io.IOException("fixture"))
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.showAddGroupDialog)
+        assertEquals("Second", vm.state.value.addGroupName)
+        assertEquals("https://example.test/second", vm.state.value.addGroupUrl)
+        assertNull(vm.state.value.addGroupError)
+        assertFalse(vm.state.value.savingAddGroup)
+    }
+
+    @Test
+    fun editedDraftCannotStartAnotherWriteWhilePreviousWriteIsPending() = runTest(dispatcher) {
+        val pending = CompletableDeferred<Long>()
+        coEvery { groups.getAll() } returns listOf(group)
+        coEvery { groups.insert(any()) } coAnswers { pending.await() }
+        vm.onAddGroupDialog(true)
+        vm.onAddGroupFieldChanged(name = "First", url = "https://example.test/first")
+        vm.onAddGroupConfirm()
+        runCurrent()
+        vm.onAddGroupFieldChanged(name = "Revised")
+        vm.onAddGroupConfirm()
+        runCurrent()
+
+        coVerify(exactly = 1) { groups.insert(any()) }
+        assertTrue(vm.state.value.savingAddGroup)
+        pending.complete(8L)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.showAddGroupDialog)
+        assertEquals("Revised", vm.state.value.addGroupName)
     }
 
     @Test
@@ -247,6 +437,41 @@ class SingboxSettingsRecoveryPathsTest {
         assertNull(store.data.value[ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY])
         assertNull(store.data.value[SingboxProbeService.SELECTED_PROFILE_KEY])
         assertNull(store.data.value[SingboxProbeService.BEAN_KEY])
+    }
+
+    @Test
+    fun failedCountryWriteReturnsFailureAndCanBeRetried() = runTest(dispatcher) {
+        failCountryWrite = true
+        val failed = vm.onSetExcludedCountries(group.id, setOf("FR"))
+        advanceUntilIdle()
+        assertFalse(failed.await())
+        failCountryWrite = false
+        val retry = vm.onSetExcludedCountries(group.id, setOf("FR"))
+        advanceUntilIdle()
+        assertTrue(retry.await())
+        assertEquals(setOf("FR"), store.data.value[ru.ozero.enginesingbox.singboxExcludedCountriesKey(group.id)])
+    }
+
+    @Test
+    fun failedCountryLookupReturnsFailureAndCanBeRetried() = runTest(dispatcher) {
+        coEvery { groups.getById(group.id) } throws android.database.sqlite.SQLiteException("fixture")
+        val failed = vm.onSetExcludedCountries(group.id, setOf("FR"))
+        advanceUntilIdle()
+        assertFalse(failed.await())
+        assertNull(store.data.value[ru.ozero.enginesingbox.singboxExcludedCountriesKey(group.id)])
+        coEvery { groups.getById(group.id) } returns group
+        val retry = vm.onSetExcludedCountries(group.id, setOf("FR"))
+        advanceUntilIdle()
+        assertTrue(retry.await())
+        assertEquals(setOf("FR"), store.data.value[ru.ozero.enginesingbox.singboxExcludedCountriesKey(group.id)])
+    }
+
+    @Test
+    fun cancelledCountryLookupDoesNotReportFailure() = runTest(dispatcher) {
+        coEvery { groups.getById(group.id) } throws kotlinx.coroutines.CancellationException("fixture")
+        val result = vm.onSetExcludedCountries(group.id, setOf("FR"))
+        advanceUntilIdle()
+        kotlin.test.assertFailsWith<kotlinx.coroutines.CancellationException> { result.await() }
     }
 
     @Test
