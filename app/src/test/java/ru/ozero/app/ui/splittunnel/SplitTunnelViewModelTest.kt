@@ -74,7 +74,7 @@ internal class SplitTunnelViewModelTest : SplitTunnelViewModelFixture() {
                 AppSplitRule("com.user.bar", isExcluded = true),
             ),
         )
-        val vm = SplitTunnelViewModel(apps, dao, settings, tunnelController)
+        val vm = createViewModel(apps, dao)
         advanceUntilIdle()
 
         val state = vm.uiState.value as SplitTunnelUiState.Content
@@ -93,7 +93,7 @@ internal class SplitTunnelViewModelTest : SplitTunnelViewModelFixture() {
                 AppSplitRule("com.user.bar", isExcluded = true),
             ),
         )
-        val vm = SplitTunnelViewModel(apps, dao, settings, tunnelController)
+        val vm = createViewModel(apps, dao)
         advanceUntilIdle()
 
         val state = vm.uiState.value as SplitTunnelUiState.Content
@@ -112,7 +112,7 @@ internal class SplitTunnelViewModelTest : SplitTunnelViewModelFixture() {
                 AppSplitRule("com.user.bar", isExcluded = true),
             ),
         )
-        val vm = SplitTunnelViewModel(apps, dao, settings, tunnelController)
+        val vm = createViewModel(apps, dao)
         advanceUntilIdle()
 
         val allowlistState = vm.uiState.value as SplitTunnelUiState.Content
@@ -183,7 +183,7 @@ internal class SplitTunnelViewModelTest : SplitTunnelViewModelFixture() {
                 AppSplitRule("com.user.bar", isExcluded = true),
             ),
         )
-        val vm = SplitTunnelViewModel(apps, dao, settings, tunnelController)
+        val vm = createViewModel(apps, dao)
         advanceUntilIdle()
 
         vm.onClearAll()
@@ -242,7 +242,7 @@ internal class SplitTunnelViewModelTest : SplitTunnelViewModelFixture() {
     fun `BYPASS_LAN persisted мигрирует в ALL — UI не показывает 4й таб`() = runTest {
         settings.modeUpdates.clear()
         settings.setSplitMode(SplitTunnelMode.BYPASS_LAN)
-        val vm = SplitTunnelViewModel(apps, dao, settings, tunnelController)
+        val vm = createViewModel(apps, dao)
         advanceUntilIdle()
 
         val state = vm.uiState.value as SplitTunnelUiState.Content

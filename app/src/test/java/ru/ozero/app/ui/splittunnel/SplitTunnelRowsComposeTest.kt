@@ -45,6 +45,9 @@ class SplitTunnelRowsComposeTest {
     private val loads = mutableListOf<String>()
     private var backCount = 0
 
+    private fun routingLabel() = ApplicationProvider.getApplicationContext<Application>()
+        .getString(R.string.split_tunnel_open_routing)
+
     private fun render() {
         rule.setContent {
             OzeroTheme {
@@ -114,7 +117,7 @@ class SplitTunnelRowsComposeTest {
                 )
             }
         }
-        rule.onNodeWithText("Правила маршрутизации и DNS").assertDoesNotExist()
+        rule.onNodeWithText(routingLabel()).assertDoesNotExist()
         checkbox(second).performClick()
         rule.runOnIdle { state.value = state.value.copy(editable = false) }
         checkbox(second).assertIsNotEnabled()
@@ -145,7 +148,7 @@ class SplitTunnelRowsComposeTest {
         }
         rule.onNodeWithTag(SplitTunnelTestTags.CLEAR_ALL).assertIsNotEnabled()
         checkbox(first).assertIsOn().assertIsNotEnabled()
-        rule.onNodeWithText("Правила маршрутизации и DNS").performClick()
+        rule.onNodeWithText(routingLabel()).performClick()
         rule.runOnIdle { assertEquals(1, routingOpens) }
         rule.runOnIdle { state.value = state.value.copy(editable = true) }
         rule.onNodeWithTag(SplitTunnelTestTags.CLEAR_ALL).performClick()

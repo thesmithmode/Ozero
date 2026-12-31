@@ -100,6 +100,7 @@
     <string name="split_tunnel_back">Voltar</string>
     <string name="split_tunnel_search_hint">Buscar apps…</string>
     <string name="split_tunnel_no_apps">Nenhum app</string>
+    <string name="split_tunnel_open_routing">Regras de roteamento e DNS</string>
     <string name="split_tunnel_system_app">Sistema</string>
     <string name="split_tunnel_short_all">Tudo</string>
     <string name="split_tunnel_short_bypass_lan">Sem LAN</string>

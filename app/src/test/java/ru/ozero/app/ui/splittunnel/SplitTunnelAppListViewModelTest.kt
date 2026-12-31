@@ -26,7 +26,7 @@ internal class SplitTunnelAppListViewModelTest : SplitTunnelViewModelFixture() {
     @Test
     fun `state остаётся Loading пока loadApps не завершён даже после combine pass`() = runTest {
         val gated = GatedAppListProvider()
-        val gatedVm = SplitTunnelViewModel(gated, dao, settings, tunnelController)
+        val gatedVm = createViewModel(gated, dao)
 
         advanceUntilIdle()
 
@@ -82,7 +82,7 @@ internal class SplitTunnelAppListViewModelTest : SplitTunnelViewModelFixture() {
     @Test
     fun `refreshApps keeps content query and selected rules while refresh is in flight`() = runTest {
         val refreshProvider = RefreshGatedAppListProvider(sample)
-        val vm = SplitTunnelViewModel(refreshProvider, dao, settings, tunnelController)
+        val vm = createViewModel(refreshProvider, dao)
         advanceUntilIdle()
         vm.onQuery("foo")
         dao.emit(listOf(AppSplitRule("com.user.foo", isExcluded = false)))
@@ -113,7 +113,7 @@ internal class SplitTunnelAppListViewModelTest : SplitTunnelViewModelFixture() {
     @Test
     fun `onResume triggers refreshApps`() = runTest {
         val refreshProvider = RefreshCountingAppListProvider(sample)
-        val vm = SplitTunnelViewModel(refreshProvider, dao, settings, tunnelController)
+        val vm = createViewModel(refreshProvider, dao)
         advanceUntilIdle()
 
         vm.onResume()
@@ -126,7 +126,7 @@ internal class SplitTunnelAppListViewModelTest : SplitTunnelViewModelFixture() {
     fun `loadIcon delegates to provider`() = runTest {
         val icon = mockk<ImageBitmap>()
         val provider = IconProvidingAppListProvider(sample, icon)
-        val vm = SplitTunnelViewModel(provider, dao, settings, tunnelController)
+        val vm = createViewModel(provider, dao)
         advanceUntilIdle()
 
         assertEquals(icon, vm.loadIcon("com.user.foo"))
@@ -159,7 +159,7 @@ internal class SplitTunnelAppListViewModelTest : SplitTunnelViewModelFixture() {
     @Test
     fun `packageChanges triggers refreshApps without resetting current content`() = runTest {
         val refreshProvider = RefreshGatedAppListProvider(sample)
-        val vm = SplitTunnelViewModel(refreshProvider, dao, settings, tunnelController)
+        val vm = createViewModel(refreshProvider, dao)
         advanceUntilIdle()
         vm.onQuery("bar")
         advanceUntilIdle()
@@ -186,9 +186,34 @@ internal class SplitTunnelAppListViewModelTest : SplitTunnelViewModelFixture() {
     }
 
     @Test
+    fun `package icon revision reaches a selected row even when its metadata is unchanged`() = runTest {
+        val refreshProvider = RefreshGatedAppListProvider(sample)
+        val vm = createViewModel(refreshProvider, dao)
+        advanceUntilIdle()
+        vm.onQuery("foo")
+        dao.emit(listOf(AppSplitRule("com.user.foo", isExcluded = false)))
+        advanceUntilIdle()
+        val before = assertIs<SplitTunnelUiState.Content>(vm.uiState.value)
+        val original = before.apps.single()
+        assertTrue(original.included)
+
+        refreshProvider.emitPackageChange()
+        advanceUntilIdle()
+        refreshProvider.completeRefresh(
+            sample.map {
+                if (it.packageName == original.packageName) it.copy(iconRevision = 7) else it
+            },
+        )
+        advanceUntilIdle()
+
+        val refreshed = assertIs<SplitTunnelUiState.Content>(vm.uiState.value)
+        assertEquals(before.copy(apps = listOf(original.copy(iconRevision = 7))), refreshed)
+    }
+
+    @Test
     fun `stale slower refresh result не перетирает более свежий refresh`() = runTest {
         val refreshProvider = MultiRefreshGatedAppListProvider(sample)
-        val vm = SplitTunnelViewModel(refreshProvider, dao, settings, tunnelController)
+        val vm = createViewModel(refreshProvider, dao)
         advanceUntilIdle()
 
         vm.refreshApps()

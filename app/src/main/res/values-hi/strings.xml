@@ -96,6 +96,7 @@
     <string name="split_tunnel_back">वापस</string>
     <string name="split_tunnel_search_hint">ऐप खोजें…</string>
     <string name="split_tunnel_no_apps">कोई ऐप नहीं</string>
+    <string name="split_tunnel_open_routing">रूटिंग नियम और DNS</string>
     <string name="split_tunnel_system_app">सिस्टम</string>
     <string name="split_tunnel_short_all">सभी</string>
     <string name="split_tunnel_short_bypass_lan">LAN बायपास</string>

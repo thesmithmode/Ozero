@@ -1,22 +1,31 @@
 package ru.ozero.shared.routingui
 
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -119,6 +128,71 @@ abstract class SplitTunnelContentControlEdgeMatrixTest {
         onNodeWithTag(SplitTunnelContentTags.APP_ROW_PREFIX + "browser").assertExists()
         onNodeWithText("System app").assertDoesNotExist()
         assertEquals(listOf("browser"), loadedIds)
+    }
+
+    @Test
+    fun visibleAppIconRefreshesWithoutResettingSelectionOrScroll() = runComposeUiTest {
+        val target = "app-10"
+        val neighbour = "app-11"
+        var rows by mutableStateOf(
+            (0..19).map { i ->
+                RoutingAppRow("app-$i", "App $i", "package.$i", false, i == 10)
+            },
+        )
+        val otherIcon = ImageBitmap(width = 1, height = 1)
+        var targetIcon: ImageBitmap? = null
+        val calls = mutableMapOf<String, Int>()
+        setContent {
+            MaterialTheme {
+                SplitTunnelContent(
+                    options = listOf(RoutingModeOption("allowlist", "Allowlist", "Selected apps only")),
+                    selectedModeId = "allowlist",
+                    query = "",
+                    apps = rows,
+                    selectedCount = 1,
+                    editable = true,
+                    labels = SplitTunnelContentLabels("Search", "No apps", "System", "Disabled", "", "", "", ""),
+                    onModeChange = {},
+                    onQueryChange = {},
+                    onToggleApp = { _, _ -> error("Refreshing an icon must not change app selection") },
+                    iconLoader = { id ->
+                        calls[id] = (calls[id] ?: 0) + 1
+                        if (id == target) targetIcon else otherIcon
+                    },
+                    modifier = Modifier.height(420.dp),
+                )
+            }
+        }
+        onNodeWithTag(SplitTunnelContentTags.APPS_LIST).performScrollToIndex(10)
+        val targetTag = SplitTunnelContentTags.APP_ROW_PREFIX + target
+        val row = onNodeWithTag(targetTag)
+        row.assertIsDisplayed()
+        onNodeWithTag(SplitTunnelContentTags.APP_ROW_PREFIX + neighbour).assertIsDisplayed()
+        onNodeWithText("?").assertIsDisplayed()
+        val originalBounds = row.fetchSemanticsNode().boundsInRoot
+        val initialCalls = runOnIdle { calls.toMap() }
+        runOnIdle {
+            targetIcon = ImageBitmap(width = 2, height = 2)
+            rows = rows.map { if (it.id == target) it.copy(iconRevision = 1) else it }
+        }
+        onNodeWithText("?").assertDoesNotExist()
+        runOnIdle {
+            assertEquals(initialCalls.getValue(target) + 1, calls[target])
+            assertEquals(initialCalls.getValue(neighbour), calls[neighbour])
+        }
+        assertEquals(originalBounds, row.fetchSemanticsNode().boundsInRoot)
+        onNode(isToggleable() and hasAnyAncestor(hasTestTag(targetTag)), useUnmergedTree = true).assertIsOn()
+        runOnIdle {
+            targetIcon = null
+            rows = rows.map { if (it.id == target) it.copy(iconRevision = 2) else it }
+        }
+        onNodeWithText("?").assertIsDisplayed()
+        runOnIdle {
+            assertEquals(initialCalls.getValue(target) + 2, calls[target])
+            assertEquals(initialCalls.getValue(neighbour), calls[neighbour])
+        }
+        assertEquals(originalBounds, row.fetchSemanticsNode().boundsInRoot)
+        onNode(isToggleable() and hasAnyAncestor(hasTestTag(targetTag)), useUnmergedTree = true).assertIsOn()
     }
 
     @Composable

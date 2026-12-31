@@ -2,9 +2,14 @@ package ru.ozero.app.ui.splittunnel
 
 import android.database.sqlite.SQLiteDiskIOException
 import android.database.sqlite.SQLiteFullException
+import android.os.DeadObjectException
+import android.os.RemoteException
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,6 +56,7 @@ class SplitTunnelViewModel @Inject constructor(
     private var pendingRoutingWrite: PendingRoutingWrite? = null
     private var observedRoutingJson: String? = null
     private val appLoadGeneration = AtomicInteger()
+    private var appRetryJob: Job? = null
     private val modeWrites = Mutex()
 
     init {
@@ -93,6 +99,7 @@ class SplitTunnelViewModel @Inject constructor(
                     isSystem = app.isSystem,
                     included = app.packageName in included,
                     icon = app.icon,
+                    iconRevision = app.iconRevision,
                 )
             }.sortedWith(
                 compareByDescending<AppRow> { it.included }
@@ -241,14 +248,37 @@ class SplitTunnelViewModel @Inject constructor(
 
     private fun loadApps(refresh: Boolean) {
         val generation = appLoadGeneration.incrementAndGet()
+        appRetryJob?.cancel()
+        appRetryJob = null
         viewModelScope.launch {
-            val loaded = if (refresh) {
-                appListProvider.refreshApps()
-            } else {
-                appListProvider.loadApps()
-            }
-            if (generation == appLoadGeneration.get()) {
-                apps.value = loaded
+            var immediateRetry = true
+            var retryDelayMillis = 5_000L
+            var partialRetryAvailable = true
+            while (true) {
+                val loaded = try {
+                    appListProvider.loadAppsSnapshot(refresh)
+                } catch (failure: RuntimeException) {
+                    if (!failure.isRecoverableAppListFailure()) throw failure
+                    if (generation != appLoadGeneration.get()) return@launch
+                    if (immediateRetry) {
+                        immediateRetry = false
+                        continue
+                    }
+                    AppLogger.w("SplitTunnel", "Could not read installed apps: ${failure.javaClass.simpleName}")
+                    appRetryJob = currentCoroutineContext()[Job]
+                    delay(retryDelayMillis)
+                    retryDelayMillis = (retryDelayMillis * 2).coerceAtMost(60_000L)
+                    continue
+                }
+                if (generation != appLoadGeneration.get()) return@launch
+                apps.value = loaded.apps
+                if (!loaded.complete && partialRetryAvailable) {
+                    partialRetryAvailable = false
+                    appRetryJob = currentCoroutineContext()[Job]
+                    delay(5_000L)
+                    continue
+                }
+                return@launch
             }
         }
     }
@@ -256,6 +286,24 @@ class SplitTunnelViewModel @Inject constructor(
     private fun InstalledApp.matches(q: String): Boolean {
         val needle = q.lowercase()
         return label.lowercase().contains(needle) || packageName.lowercase().contains(needle)
+    }
+}
+
+internal fun RuntimeException.isRecoverableAppListFailure(): Boolean {
+    if (this is CancellationException) return false
+    val androidCause = appListFailureCause()
+    return androidCause is RemoteException && androidCause !is DeadObjectException
+}
+
+internal fun RuntimeException.isOversizedAppListFailure(): Boolean =
+    appListFailureCause() is android.os.TransactionTooLargeException
+
+private fun RuntimeException.appListFailureCause(): Throwable? {
+    val wrapper = cause
+    return if (wrapper is RuntimeException && wrapper.javaClass == javaClass) {
+        if (message == wrapper.message || message == wrapper.toString()) wrapper.cause else wrapper
+    } else {
+        wrapper
     }
 }
 

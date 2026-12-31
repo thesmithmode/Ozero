@@ -11,6 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.TransactionTooLargeException
+import android.os.RemoteException
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineStart
@@ -36,6 +37,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -372,6 +374,104 @@ class DefaultAppListProviderRuntimeCoverageTest {
 
         assertEquals(listOf("pkg.known", "pkg.extra"), apps.map { it.packageName })
         assertEquals(listOf("Known", "pkg.extra"), apps.map { it.label })
+    }
+
+    @Test
+    fun `launcher binder failure is propagated and does not cache incomplete metadata`() = runTest {
+        val pm = mockk<PackageManager>()
+        val launcher = mockk<LauncherApps>()
+        val context = mockk<Context>()
+        val user = android.os.Process.myUserHandle()
+        val activity = mockk<LauncherActivityInfo>()
+        every { context.packageName } returns "pkg.self"
+        every { context.packageManager } returns pm
+        every { context.getSystemService(Context.LAUNCHER_APPS_SERVICE) } returns launcher
+        every { pm.getPackagesHoldingPermissions(any(), 0) } returns emptyList()
+        every { launcher.profiles } returns listOf(user)
+        var reads = 0
+        every { launcher.getActivityList(null, user) } answers {
+            if (++reads == 1) throw RuntimeException(RemoteException("fixture"))
+            listOf(activity)
+        }
+        every { activity.applicationInfo } returns
+            requireNotNull(packageInfo("pkg.profile", "Profile", system = false).applicationInfo)
+        val provider = DefaultAppListProvider(context)
+
+        assertFailsWith<RuntimeException> { provider.loadApps() }
+        assertEquals(listOf("pkg.profile"), provider.loadApps().map { it.packageName })
+        assertEquals(2, reads)
+    }
+
+    @Test
+    fun `oversized launcher profile returns uncached partial results and continues other profiles`() = runTest {
+        val pm = mockk<PackageManager>()
+        val launcher = mockk<LauncherApps>()
+        val context = mockk<Context>()
+        val oversized = mockk<android.os.UserHandle>()
+        val available = android.os.Process.myUserHandle()
+        val activity = mockk<LauncherActivityInfo>()
+        every { context.packageName } returns "pkg.self"
+        every { context.packageManager } returns pm
+        every { context.getSystemService(Context.LAUNCHER_APPS_SERVICE) } returns launcher
+        every { pm.getPackagesHoldingPermissions(any(), 0) } returns
+            listOf(packageInfo("pkg.base", "Base", system = false))
+        every { launcher.profiles } returns listOf(oversized, available)
+        var reads = 0
+        every { launcher.getActivityList(null, oversized) } answers {
+            reads++
+            throw RuntimeException(TransactionTooLargeException("fixture"))
+        }
+        every { launcher.getActivityList(null, available) } returns listOf(activity)
+        every { activity.applicationInfo } returns
+            requireNotNull(packageInfo("pkg.profile", "Profile", system = false).applicationInfo)
+        val provider = DefaultAppListProvider(context)
+
+        assertEquals(listOf("pkg.base", "pkg.profile"), provider.loadApps().map { it.packageName })
+        assertEquals(listOf("pkg.base", "pkg.profile"), provider.loadApps().map { it.packageName })
+        assertEquals(listOf("pkg.base", "pkg.profile"), provider.refreshApps().map { it.packageName })
+        assertEquals(3, reads)
+    }
+
+    @Test
+    fun `oversized base query propagates and next load can recover`() = runTest {
+        val pm = mockk<PackageManager>()
+        val context = mockk<Context>()
+        every { context.packageName } returns "pkg.self"
+        every { context.packageManager } returns pm
+        every { context.getSystemService(Context.LAUNCHER_APPS_SERVICE) } returns null
+        var reads = 0
+        every { pm.getPackagesHoldingPermissions(any(), 0) } answers {
+            if (++reads == 1) throw RuntimeException(TransactionTooLargeException("fixture"))
+            listOf(packageInfo("pkg.base", "Base", system = false))
+        }
+        val provider = DefaultAppListProvider(context)
+
+        assertFailsWith<RuntimeException> { provider.loadApps() }
+        assertEquals(listOf("pkg.base"), provider.loadApps().map { it.packageName })
+        assertEquals(2, reads)
+    }
+
+    @Test
+    fun `unavailable launcher profile does not prevent reading another profile`() = runTest {
+        val pm = mockk<PackageManager>()
+        val launcher = mockk<LauncherApps>()
+        val context = mockk<Context>()
+        val unavailable = mockk<android.os.UserHandle>()
+        val available = android.os.Process.myUserHandle()
+        val activity = mockk<LauncherActivityInfo>()
+        every { context.packageName } returns "pkg.self"
+        every { context.packageManager } returns pm
+        every { context.getSystemService(Context.LAUNCHER_APPS_SERVICE) } returns launcher
+        every { pm.getPackagesHoldingPermissions(any(), 0) } returns emptyList()
+        every { launcher.profiles } returns listOf(unavailable, available)
+        every { launcher.getActivityList(null, unavailable) } throws SecurityException("locked")
+        every { launcher.getActivityList(null, available) } returns listOf(activity)
+        every { activity.applicationInfo } returns
+            requireNotNull(packageInfo("pkg.profile", "Profile", system = false).applicationInfo)
+
+        val apps = DefaultAppListProvider(context).loadApps()
+
+        assertEquals(listOf("pkg.profile"), apps.map { it.packageName })
     }
 
     @Test

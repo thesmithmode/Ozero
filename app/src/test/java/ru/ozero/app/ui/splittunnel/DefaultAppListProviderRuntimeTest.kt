@@ -221,18 +221,22 @@ class DefaultAppListProviderRuntimeTest {
         val context = RuntimeEnvironment.getApplication()
         val shadowPm = packageManager()
         shadowPm.installPackage(packageInfo("pkg.broadcast", "Broadcast App", system = false))
+        shadowPm.installPackage(packageInfo("pkg.one", "Other App", system = false))
         val bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
         shadowPm.setApplicationIcon("pkg.broadcast", BitmapDrawable(context.resources, bitmap))
+        shadowPm.setApplicationIcon("pkg.one", BitmapDrawable(context.resources, bitmap))
         val provider = DefaultAppListProvider(context)
         val collector = launch { provider.packageChanges.collect { } }
         advanceUntilIdle()
         shadowOf(Looper.getMainLooper()).idle()
 
         try {
-            val firstApps = provider.loadApps()
+            val firstApps = provider.loadApps().associateBy { it.packageName }
             val firstIcon = provider.loadIcon("pkg.broadcast")
-            assertEquals(listOf("pkg.broadcast"), firstApps.map { it.packageName })
+            val otherIcon = provider.loadIcon("pkg.one")
+            assertEquals(setOf("pkg.broadcast", "pkg.one"), firstApps.keys)
             assertNotNull(firstIcon)
+            assertNotNull(otherIcon)
 
             shadowPm.installPackage(packageInfo("pkg.added", "Added App", system = false))
             shadowPm.setApplicationIcon(
@@ -247,8 +251,15 @@ class DefaultAppListProviderRuntimeTest {
             shadowOf(Looper.getMainLooper()).idle()
             advanceUntilIdle()
 
-            assertTrue(provider.loadApps().any { it.packageName == "pkg.added" })
+            val refreshed = provider.loadApps().associateBy { it.packageName }
+            val changed = refreshed.getValue("pkg.broadcast")
+            assertTrue("pkg.added" in refreshed)
+            assertTrue(changed.iconRevision > firstApps.getValue("pkg.broadcast").iconRevision)
+            assertEquals(firstApps.getValue("pkg.broadcast"), changed.copy(iconRevision = 0))
+            assertEquals(firstApps.getValue("pkg.one"), refreshed.getValue("pkg.one"))
+            assertEquals(changed, provider.refreshApps().single { it.packageName == "pkg.broadcast" })
             assertTrue(provider.loadIcon("pkg.broadcast") !== firstIcon)
+            assertTrue(provider.loadIcon("pkg.one") === otherIcon)
         } finally {
             collector.cancel()
         }

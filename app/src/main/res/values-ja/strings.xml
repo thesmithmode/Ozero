@@ -96,6 +96,7 @@
     <string name="split_tunnel_back">戻る</string>
     <string name="split_tunnel_search_hint">アプリ検索…</string>
     <string name="split_tunnel_no_apps">アプリなし</string>
+    <string name="split_tunnel_open_routing">ルーティングルールと DNS</string>
     <string name="split_tunnel_system_app">システム</string>
     <string name="split_tunnel_short_all">全</string>
     <string name="split_tunnel_short_bypass_lan">LAN除外</string>

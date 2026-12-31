@@ -135,6 +135,7 @@
     <string name="split_tunnel_back">Назад</string>
     <string name="split_tunnel_search_hint">Поиск приложения…</string>
     <string name="split_tunnel_no_apps">Ничего не найдено</string>
+    <string name="split_tunnel_open_routing">Правила маршрутизации и DNS</string>
     <string name="split_tunnel_system_app">Системное</string>
     <string name="split_tunnel_short_all">Все</string>
     <string name="split_tunnel_short_bypass_lan">Без LAN</string>

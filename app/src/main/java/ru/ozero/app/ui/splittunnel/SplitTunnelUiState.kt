@@ -21,4 +21,5 @@ data class AppRow(
     val isSystem: Boolean,
     val included: Boolean,
     val icon: ImageBitmap? = null,
+    val iconRevision: Int = 0,
 )

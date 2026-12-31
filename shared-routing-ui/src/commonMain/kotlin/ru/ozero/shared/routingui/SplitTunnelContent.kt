@@ -58,6 +58,7 @@ data class RoutingAppRow(
     val isSystem: Boolean,
     val selected: Boolean,
     val icon: ImageBitmap? = null,
+    val iconRevision: Int = 0,
 )
 
 data class RoutingPlatformField(
@@ -278,8 +279,8 @@ private fun AppRowView(
     onToggleApp: (String, Boolean) -> Unit,
     iconLoader: suspend (String) -> ImageBitmap?,
 ) {
-    val loadedIcon = remember(app.id, app.icon) { mutableStateOf<ImageBitmap?>(app.icon) }
-    LaunchedEffect(app.id, app.icon) {
+    val loadedIcon = remember(app.id, app.icon, app.iconRevision) { mutableStateOf<ImageBitmap?>(app.icon) }
+    LaunchedEffect(app.id, app.icon, app.iconRevision) {
         if (app.icon == null) loadedIcon.value = iconLoader(app.id)
     }
     Row(

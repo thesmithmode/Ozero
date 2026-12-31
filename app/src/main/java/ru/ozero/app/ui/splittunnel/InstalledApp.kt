@@ -7,4 +7,5 @@ data class InstalledApp(
     val label: String,
     val isSystem: Boolean,
     val icon: ImageBitmap? = null,
+    val iconRevision: Int = 0,
 )

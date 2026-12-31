@@ -167,7 +167,7 @@ private fun ContentBody(
     Column(modifier = Modifier.fillMaxSize().padding(padding)) {
         if (onOpenRouting != null) {
             TextButton(onClick = onOpenRouting, modifier = Modifier.padding(horizontal = 16.dp)) {
-                Text("Правила маршрутизации и DNS")
+                Text(stringResource(R.string.split_tunnel_open_routing))
             }
         }
         SplitTunnelContent(
@@ -175,7 +175,10 @@ private fun ContentBody(
             selectedModeId = state.mode.name,
             query = state.query,
             apps = state.apps.map { app ->
-                RoutingAppRow(app.packageName, app.label, app.packageName, app.isSystem, app.included, app.icon)
+                RoutingAppRow(
+                    app.packageName, app.label, app.packageName, app.isSystem, app.included, app.icon,
+                    iconRevision = app.iconRevision,
+                )
             },
             selectedCount = state.selectedCount,
             editable = state.editable,

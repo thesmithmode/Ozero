@@ -100,6 +100,7 @@
     <string name="split_tunnel_back">Atrás</string>
     <string name="split_tunnel_search_hint">Buscar apps…</string>
     <string name="split_tunnel_no_apps">No hay apps</string>
+    <string name="split_tunnel_open_routing">Reglas de enrutamiento y DNS</string>
     <string name="split_tunnel_system_app">Sistema</string>
     <string name="split_tunnel_short_all">Todas</string>
     <string name="split_tunnel_short_bypass_lan">Sin LAN</string>

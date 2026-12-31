@@ -31,6 +31,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import ru.ozero.app.R
 import ru.ozero.app.ui.splittunnel.AppRow
 import ru.ozero.app.ui.splittunnel.SplitTunnelScreenContent
 import ru.ozero.app.ui.splittunnel.SplitTunnelTestTags
@@ -153,7 +154,7 @@ class SplitTunnelInteractionComposeTest {
     fun lockedConfigurationStillOpensRoutingForInspection() {
         state.value = state.value.copy(editable = false)
         render()
-        compose.onNodeWithText("Правила маршрутизации и DNS").performClick()
+        compose.onNodeWithText(compose.activity.getString(R.string.split_tunnel_open_routing)).performClick()
         compose.runOnIdle { assertEquals(listOf("routing"), events) }
         checkbox().assertIsNotEnabled()
     }

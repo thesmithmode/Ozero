@@ -96,6 +96,7 @@
     <string name="split_tunnel_back">رجوع</string>
     <string name="split_tunnel_search_hint">بحث في التطبيقات…</string>
     <string name="split_tunnel_no_apps">لا توجد تطبيقات</string>
+    <string name="split_tunnel_open_routing">قواعد التوجيه وDNS</string>
     <string name="split_tunnel_system_app">نظام</string>
     <string name="split_tunnel_short_all">الكل</string>
     <string name="split_tunnel_short_bypass_lan">بدون LAN</string>

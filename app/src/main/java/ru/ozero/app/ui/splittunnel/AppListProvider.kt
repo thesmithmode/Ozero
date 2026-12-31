@@ -33,8 +33,12 @@ interface AppListProvider {
     val packageChanges: Flow<Unit>
     suspend fun loadApps(): List<InstalledApp>
     suspend fun refreshApps(): List<InstalledApp>
+    suspend fun loadAppsSnapshot(refresh: Boolean): AppListSnapshot =
+        AppListSnapshot(if (refresh) refreshApps() else loadApps(), complete = true)
     suspend fun loadIcon(packageName: String): ImageBitmap?
 }
+
+data class AppListSnapshot(val apps: List<InstalledApp>, val complete: Boolean)
 
 @Singleton
 class DefaultAppListProvider @Inject constructor(
@@ -51,6 +55,7 @@ class DefaultAppListProvider @Inject constructor(
     @Volatile private var listCache: List<InstalledApp>? = null
     private val listCacheLock = Any()
     private var cacheGeneration = 0
+    private val iconRevisions = mutableMapOf<String, Int>()
     private val listMutex = Mutex()
     private val iconCacheLock = Any()
     private var iconGeneration = 0
@@ -67,6 +72,8 @@ class DefaultAppListProvider @Inject constructor(
     private class PublishedIcon(val bitmap: ImageBitmap?)
 
     private class IconLoad(val bitmap: ImageBitmap?, val knownMissing: Boolean = false)
+
+    private class Metadata(val apps: List<InstalledApp>, val complete: Boolean)
 
     override val packageChanges: Flow<Unit> = callbackFlow {
         val receiver = object : BroadcastReceiver() {
@@ -104,32 +111,42 @@ class DefaultAppListProvider @Inject constructor(
             addAction(Intent.ACTION_PACKAGE_REPLACED)
         }
 
-    override suspend fun loadApps(): List<InstalledApp> {
-        listCache?.let { return it }
+    override suspend fun loadApps(): List<InstalledApp> = loadAppsSnapshot(refresh = false).apps
+
+    override suspend fun refreshApps(): List<InstalledApp> = loadAppsSnapshot(refresh = true).apps
+
+    override suspend fun loadAppsSnapshot(refresh: Boolean): AppListSnapshot {
+        if (!refresh) listCache?.let { return AppListSnapshot(it, complete = true) }
         return listMutex.withLock {
-            listCache?.let { return@withLock it }
-            val generation = synchronized(listCacheLock) { cacheGeneration }
-            val loaded = withContext(Dispatchers.IO) { loadMetadata() }
-            synchronized(listCacheLock) {
-                if (generation == cacheGeneration) listCache = loaded
+            if (!refresh) listCache?.let { return@withLock AppListSnapshot(it, complete = true) }
+            val generation = synchronized(listCacheLock) {
+                if (refresh) {
+                    listCache = null
+                    ++cacheGeneration
+                } else {
+                    cacheGeneration
+                }
             }
-            loaded
+            val loaded = withContext(Dispatchers.IO) { loadMetadata() }
+            AppListSnapshot(publishMetadata(loaded, generation), loaded.complete)
         }
     }
 
-    override suspend fun refreshApps(): List<InstalledApp> {
-        return listMutex.withLock {
-            val generation = synchronized(listCacheLock) {
-                listCache = null
-                ++cacheGeneration
+    private fun publishMetadata(loaded: Metadata, generation: Int): List<InstalledApp> =
+        synchronized(listCacheLock) {
+            val apps = if (iconRevisions.isEmpty()) {
+                loaded.apps
+            } else {
+                loaded.apps.map { app ->
+                    iconRevisions[app.packageName]?.let { app.copy(iconRevision = it) } ?: app
+                }
             }
-            val loaded = withContext(Dispatchers.IO) { loadMetadata() }
-            synchronized(listCacheLock) {
-                if (generation == cacheGeneration) listCache = loaded
+            if (loaded.complete && generation == cacheGeneration) {
+                iconRevisions.keys.retainAll(apps.mapTo(mutableSetOf()) { it.packageName })
+                listCache = apps
             }
-            loaded
+            apps
         }
-    }
 
     override suspend fun loadIcon(packageName: String): ImageBitmap? {
         while (true) {
@@ -190,10 +207,11 @@ class DefaultAppListProvider @Inject constructor(
         }
     }
 
-    private fun loadMetadata(): List<InstalledApp> {
+    private fun loadMetadata(): Metadata {
         val pm = context.packageManager
         val ownPackage = context.packageName
         val infos = mutableMapOf<String, ApplicationInfo>()
+        var complete = true
 
         pm.getPackagesHoldingPermissions(arrayOf(Manifest.permission.INTERNET), 0)
             .forEach { pi ->
@@ -211,11 +229,20 @@ class DefaultAppListProvider @Inject constructor(
                             infos[info.packageName] = info
                         }
                     }
+                }.onFailure { failure ->
+                    if (failure is CancellationException) throw failure
+                    if (failure is RuntimeException) {
+                        if (failure.isOversizedAppListFailure()) {
+                            complete = false
+                        } else if (failure.isRecoverableAppListFailure()) {
+                            throw failure
+                        }
+                    }
                 }
             }
         }
 
-        return infos.values.asSequence()
+        val apps = infos.values.asSequence()
             .filter { it.packageName != ownPackage }
             .map { info ->
                 val label = runCatching { info.loadLabel(pm).toString() }
@@ -231,18 +258,21 @@ class DefaultAppListProvider @Inject constructor(
             }
             .sortedWith(compareBy({ it.isSystem }, { it.label.lowercase() }))
             .toList()
+        return Metadata(apps, complete)
     }
 
     private fun invalidatePackage(packageName: String?) {
         synchronized(listCacheLock) {
             ++cacheGeneration
             listCache = null
-        }
-        if (packageName.isNullOrBlank()) return
-        synchronized(iconCacheLock) {
-            ++iconGeneration
-            iconCache.remove(packageName)
-            missingIcons.remove(packageName)
+            if (!packageName.isNullOrBlank()) {
+                synchronized(iconCacheLock) {
+                    ++iconGeneration
+                    iconCache.remove(packageName)
+                    missingIcons.remove(packageName)
+                }
+                iconRevisions[packageName] = cacheGeneration
+            }
         }
     }
 

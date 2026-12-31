@@ -128,6 +128,7 @@
     <string name="split_tunnel_back">Back</string>
     <string name="split_tunnel_search_hint">Search apps…</string>
     <string name="split_tunnel_no_apps">No apps found</string>
+    <string name="split_tunnel_open_routing">Routing rules and DNS</string>
     <string name="split_tunnel_system_app">System</string>
     <string name="split_tunnel_short_all">All</string>
     <string name="split_tunnel_short_bypass_lan">Bypass LAN</string>

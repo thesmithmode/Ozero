@@ -96,6 +96,7 @@
     <string name="split_tunnel_back">Zurück</string>
     <string name="split_tunnel_search_hint">Apps suchen…</string>
     <string name="split_tunnel_no_apps">Keine Apps</string>
+    <string name="split_tunnel_open_routing">Routingregeln und DNS</string>
     <string name="split_tunnel_system_app">System</string>
     <string name="split_tunnel_short_all">Alle</string>
     <string name="split_tunnel_short_bypass_lan">Ohne LAN</string>

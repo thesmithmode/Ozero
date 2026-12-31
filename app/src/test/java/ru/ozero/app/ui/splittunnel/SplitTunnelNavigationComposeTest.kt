@@ -29,6 +29,7 @@ class SplitTunnelNavigationComposeTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
+    @Config(qualifiers = "en-rUS-w360dp-h800dp-mdpi")
     fun routingNavigationTracksLoadingAndEditabilityAndBackReturnsToApps() {
         val content = SplitTunnelUiState.Content(SplitTunnelMode.ALL, "", emptyList(), 0)
         val state = MutableStateFlow<SplitTunnelUiState>(content)
@@ -43,7 +44,7 @@ class SplitTunnelNavigationComposeTest {
             OzeroTheme { SplitTunnelScreen(onBack = { backs++ }, viewModel = viewModel) }
         }
 
-        compose.onNodeWithText("Правила маршрутизации и DNS").performClick()
+        compose.onNodeWithText("Routing rules and DNS").performClick()
         compose.onNodeWithTag("android_routing_policy").assertExists()
         compose.runOnIdle { state.value = SplitTunnelUiState.Loading }
         compose.onNodeWithTag("android_routing_add").assertIsNotEnabled()
