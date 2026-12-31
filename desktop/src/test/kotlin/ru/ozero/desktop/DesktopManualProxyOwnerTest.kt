@@ -1,6 +1,8 @@
 package ru.ozero.desktop
 
 import java.net.SocketException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 import kotlin.test.assertFailsWith
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -14,6 +16,8 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okhttp3.Call
+import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
@@ -26,6 +30,53 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 class DesktopManualProxyOwnerTest {
     private val profile get() =
         DesktopSingboxShareLinkImporter.parse("""{"type":"tor","port":9050}""").profiles.single().profile
+
+    @Test
+    fun `app retries a network failure once through the verified proxy and stops on session loss`() {
+        val owner = DesktopManualProxyOwner { FakeRuntime() }
+        assertTrue(owner.start(profile))
+        val group = DesktopSubscriptionGroup("sub", "Test", "https://fixture.invalid/list")
+        val direct = mutableListOf<Call>()
+        val attempts = mutableListOf<Call>()
+        val transport = OkHttpClient.Builder().eventListener(object : EventListener() {
+            override fun callStart(call: Call) {
+                direct += call
+            }
+        }).addInterceptor { chain ->
+            attempts += chain.call()
+            if (attempts.size == 2) owner.networkChanged()
+            throw UnknownHostException()
+        }.build()
+        val client = DesktopAppFactories().createSubscriptionClient(owner) { transport }
+        assertFailsWith<DesktopSubscriptionRefreshException> { client.refresh(group) }
+        assertEquals(2, attempts.size)
+        assertEquals(listOf(attempts.first()), direct)
+        assertTrue(attempts.last().isCanceled())
+        assertFailsWith<DesktopSubscriptionRefreshException> {
+            client.refresh(group.copy(updateWhenConnectedOnly = true))
+        }
+        assertEquals(2, attempts.size)
+        assertTrue(owner.stop())
+    }
+
+    @Test
+    fun `app never switches to the active proxy after cancellation or a nested TLS failure`() {
+        val owner = DesktopManualProxyOwner { FakeRuntime() }
+        assertTrue(owner.start(profile))
+        val group = DesktopSubscriptionGroup("sub", "Test", "https://fixture.invalid/list")
+        var attempts = 0
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            attempts++
+            if (attempts == 1) chain.call().cancel()
+            throw SocketException().apply { if (attempts > 1) initCause(SSLException("tls")) }
+        }.build()
+        val client = DesktopAppFactories().createSubscriptionClient(owner) { transport }
+        repeat(2) { index ->
+            assertFailsWith<DesktopSubscriptionRefreshException> { client.refresh(group) }
+            assertEquals(index + 1, attempts)
+        }
+        assertTrue(owner.stop())
+    }
 
     @Test fun `connected only refresh loses its active call and never switches to direct`() {
         val owner = DesktopManualProxyOwner { FakeRuntime() }
@@ -136,7 +187,8 @@ class DesktopManualProxyOwnerTest {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    @Test fun `wake and network callbacks withdraw immediately and verify only the final route`() = runTest {
+    @Test
+    fun `wake and network callbacks withdraw immediately and verify only the final route`() = runTest {
         val runtime = FakeRuntime()
         val owner = DesktopManualProxyOwner { runtime }
         assertTrue(owner.start(profile))
@@ -167,7 +219,8 @@ class DesktopManualProxyOwnerTest {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    @Test fun `changes during verification retry once without a queued third check`() = runTest {
+    @Test
+    fun `changes during verification retry once without a queued third check`() = runTest {
         val runtime = FakeRuntime()
         val owner = DesktopManualProxyOwner { runtime }
         assertTrue(owner.start(profile))
@@ -187,7 +240,8 @@ class DesktopManualProxyOwnerTest {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    @Test fun `a periodic check cannot retry on the intermediate network before the burst settles`() = runTest {
+    @Test
+    fun `a periodic check cannot retry on the intermediate network before the burst settles`() = runTest {
         val runtime = FakeRuntime()
         val owner = DesktopManualProxyOwner { runtime }
         assertTrue(owner.start(profile))
@@ -221,7 +275,8 @@ class DesktopManualProxyOwnerTest {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    @Test fun `a batch that expires during a periodic check is delivered after it releases ownership`() = runTest {
+    @Test
+    fun `a batch that expires during a periodic check is delivered after it releases ownership`() = runTest {
         val runtime = FakeRuntime()
         val owner = DesktopManualProxyOwner { runtime }
         assertTrue(owner.start(profile))
@@ -256,7 +311,8 @@ class DesktopManualProxyOwnerTest {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    @Test fun `new listener picks up a pending check after the previous scope is cancelled`() = runTest {
+    @Test
+    fun `new listener picks up a pending check after the previous scope is cancelled`() = runTest {
         val runtime = FakeRuntime()
         val owner = DesktopManualProxyOwner { runtime }
         assertTrue(owner.start(profile))

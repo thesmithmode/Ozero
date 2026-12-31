@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopCapabilities
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopSupport
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
@@ -73,6 +74,7 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.defaultKaringHandover
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
+import ru.ozero.singboxfmt.SubscriptionRoutePolicy
 
 internal typealias DesktopEngineStarter =
     (String, Boolean, DesktopWarpProfileSlot?) -> CompletableFuture<DesktopEngineStartOutcome>
@@ -80,8 +82,17 @@ internal typealias DesktopEngineAttemptStarter = (String, Boolean) -> Completabl
 
 internal class DesktopAppFactories(
     val gfVpnController: (DesktopGfVpnSettingsStore) -> DesktopGfVpnController = { DesktopGfVpnController(it) },
-    val subscriptionClient: (() -> DesktopSubscriptionClient)? = null,
-)
+    private val subscriptionClient: (() -> DesktopSubscriptionClient)? = null,
+) {
+    fun createSubscriptionClient(
+        owner: DesktopManualProxyOwner,
+        secureClient: () -> OkHttpClient = { DesktopSubscriptionClient.buildSecureClient() },
+    ): DesktopSubscriptionClient = subscriptionClient?.invoke() ?: DesktopSubscriptionClient(
+        secureClient = secureClient(),
+        routePolicy = { SubscriptionRoutePolicy.DIRECT_THEN_PROXY },
+        proxySession = owner::subscriptionSession,
+    )
+}
 
 internal class DesktopAppSetup(
     val byeDpiCapabilities: ByeDpiDesktopCapabilities = ByeDpiDesktopSupport.currentCapabilities(),
@@ -116,7 +127,9 @@ internal class DesktopAppState(
         private set
     var byeDpiStrategyScan = ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyScan()
         private set
-    val byeDpiStrategyOptions by lazy { DesktopStrategyOptions(ru.ozero.desktop.settings.DesktopPaths.current.byeDpiStrategySettings()) }
+    val byeDpiStrategyOptions by lazy {
+        DesktopStrategyOptions(ru.ozero.desktop.settings.DesktopPaths.current.byeDpiStrategySettings())
+    }
     var byeDpiStrategyState by mutableStateOf(DesktopByeDpiStrategyState())
     val byeDpiStrategyHistoryStore by lazy {
         ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyHistoryStore()
@@ -291,8 +304,7 @@ internal class DesktopAppState(
     var singboxManualFileImportErrorKey by mutableStateOf<String?>(null)
     var singboxManualImportSuccess by mutableStateOf<Pair<String, String>?>(null)
     var singboxManualImportInProgress by mutableStateOf(false)
-    val subscriptionClient = factories.subscriptionClient?.invoke()
-        ?: DesktopSubscriptionClient(proxySession = manualProxyOwner::subscriptionSession)
+    val subscriptionClient = factories.createSubscriptionClient(manualProxyOwner)
     var singboxProbeJob: Job? = null
     var singboxProbeReservation: AutoCloseable? = null
     var singboxProbeRunning by mutableStateOf(false)
