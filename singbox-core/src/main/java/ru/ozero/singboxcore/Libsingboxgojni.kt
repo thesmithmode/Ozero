@@ -14,12 +14,10 @@ object Libsingboxgojni {
     var loadError: String? = null
         private set
 
-    @Volatile
     private var loadAttempted: Boolean = false
     private val loadLock = Any()
 
     fun loadOnce() {
-        if (loadAttempted) return
         synchronized(loadLock) {
             if (loadAttempted) return
             loadAttempted = true
