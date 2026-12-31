@@ -122,10 +122,7 @@ class TrafficStatsHistoryViewModelTest : TrafficStatsViewModelFixture() {
     fun `setSessionSort TIME_ASC orders oldest first`() = runTest {
         val vm = vm()
         advanceUntilIdle()
-        dao.flow.value = listOf(
-            sample(1L, startedAt = 100L),
-            sample(2L, startedAt = 300L),
-        )
+        dao.flow.value = listOf(sample(1L), sample(2L))
         vm.setSessionSort(SessionSort.TIME_ASC)
         advanceUntilIdle()
         assertEquals(listOf(1L, 2L), vm.sessions.value.map { it.id })
@@ -184,7 +181,7 @@ class TrafficStatsHistoryViewModelTest : TrafficStatsViewModelFixture() {
         advanceUntilIdle()
         val total = TrafficStatsViewModel.DRILLDOWN_SESSION_LIMIT + 25
         dao.flow.value = (1..total).map { id ->
-            sample(id = id.toLong(), startedAt = id.toLong())
+            sample(id = id.toLong())
         }
         advanceUntilIdle()
 

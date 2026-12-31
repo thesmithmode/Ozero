@@ -32,10 +32,12 @@ abstract class TrafficStatsViewModelFixture {
 
     protected fun vm() = TrafficStatsViewModel(dao)
 
+    private val sampleOrigin = System.currentTimeMillis() - 86_400_000L
+
     protected fun sample(
         id: Long,
         engineId: String = "byedpi",
-        startedAt: Long = id * 1_000L,
+        startedAt: Long = sampleOrigin + id * 1_000L,
         durationMs: Long = 5_000L,
         rxBytes: Long = 100L,
         txBytes: Long = 200L,

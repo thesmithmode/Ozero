@@ -119,7 +119,7 @@ internal object DesktopTrafficStatsModel {
             ?: floorBucket(sessions.minOf(DesktopTrafficSession::startedAt), timeframe.bucketMs)
         val last = timeframe.periodMs?.let { floorBucket(nowMs, timeframe.bucketMs) }
             ?: floorBucket(sessions.maxOf(DesktopTrafficSession::startedAt), timeframe.bucketMs)
-        val count = ((last - first) / timeframe.bucketMs + 1L).coerceIn(1L, MAX_CHART_BUCKETS.toLong()).toInt()
+        val count = ((last - first) / timeframe.bucketMs + 1L).coerceIn(2L, MAX_CHART_BUCKETS.toLong()).toInt()
         val start = if (count == MAX_CHART_BUCKETS && last - first >= timeframe.bucketMs * count) {
             last - timeframe.bucketMs * (count - 1)
         } else {

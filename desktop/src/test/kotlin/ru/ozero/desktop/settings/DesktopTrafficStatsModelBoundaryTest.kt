@@ -57,12 +57,10 @@ class DesktopTrafficStatsModelBoundaryTest {
         )
 
         val stats = build(sessions, DesktopSessionSort.TRAFFIC_DESC)
-        val bucket = stats.chartLines.getValue(DesktopTrafficStatsModel.ALL_ENGINES).lastIndex
-
         assertEquals(Long.MAX_VALUE, stats.totalRxBytes)
         assertEquals(Long.MAX_VALUE, stats.totalTxBytes)
-        assertEquals(Long.MAX_VALUE, stats.chartLines.getValue(DesktopTrafficStatsModel.ALL_ENGINES)[bucket])
-        assertEquals(Long.MAX_VALUE, stats.chartLines.getValue("test-engine")[bucket])
+        assertEquals(listOf(Long.MAX_VALUE, 0L), stats.chartLines.getValue(DesktopTrafficStatsModel.ALL_ENGINES))
+        assertEquals(listOf(Long.MAX_VALUE, 0L), stats.chartLines.getValue("test-engine"))
     }
 
     private fun build(sessions: List<DesktopTrafficSession>, sort: DesktopSessionSort) =

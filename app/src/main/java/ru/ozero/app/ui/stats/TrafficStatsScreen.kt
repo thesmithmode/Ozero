@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
 import ru.ozero.app.ui.components.chartAxisLabels
@@ -43,6 +44,8 @@ internal data class TrafficStatsScreenState(
     val sessions: List<SessionStatsEntity>,
     val sessionsExpanded: Boolean,
     val sessionSort: SessionSort,
+    val historyReady: Boolean = true,
+    val historyRequestId: Long? = null,
 )
 
 internal data class TrafficStatsScreenCallbacks(
@@ -68,15 +71,11 @@ fun TrafficStatsScreen(
     onBack: () -> Unit,
     viewModel: TrafficStatsViewModel = hiltViewModel(),
 ) {
-    val timeframe by viewModel.timeframe.collectAsStateWithLifecycle()
-    val engineFilter by viewModel.engineFilter.collectAsStateWithLifecycle()
-    val availableEngines by viewModel.availableEngines.collectAsStateWithLifecycle()
-    val summary by viewModel.summary.collectAsStateWithLifecycle()
-    val engineSummaries by viewModel.engineSummaries.collectAsStateWithLifecycle()
-    val chartData by viewModel.chartData.collectAsStateWithLifecycle()
-    val sessions by viewModel.sessions.collectAsStateWithLifecycle()
-    val sessionsExpanded by viewModel.sessionsExpanded.collectAsStateWithLifecycle()
-    val sessionSort by viewModel.sessionSort.collectAsStateWithLifecycle()
+    LifecycleStartEffect(viewModel) {
+        viewModel.setHistoryActive(true)
+        onStopOrDispose { viewModel.setHistoryActive(false) }
+    }
+    val state by viewModel.screenState.collectAsStateWithLifecycle()
     val historyMutationFailure by viewModel.historyMutationFailure.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val historyFailureMessage = stringResource(R.string.stats_history_write_failed)
@@ -86,18 +85,9 @@ fun TrafficStatsScreen(
         viewModel.dismissHistoryMutationFailure(failure.id)
     }
 
+    val rendered = state
     TrafficStatsScreenContent(
-        state = TrafficStatsScreenState(
-            timeframe = timeframe,
-            engineFilter = engineFilter,
-            availableEngines = availableEngines,
-            summary = summary,
-            engineSummaries = engineSummaries,
-            chartData = chartData,
-            sessions = sessions,
-            sessionsExpanded = sessionsExpanded,
-            sessionSort = sessionSort,
-        ),
+        state = rendered,
         callbacks = TrafficStatsScreenCallbacks(
             onBack = onBack,
             onTimeframeSelect = viewModel::setTimeframe,
@@ -106,7 +96,7 @@ fun TrafficStatsScreen(
             onSessionsExpandedChange = viewModel::setSessionsExpanded,
             onSessionSortSelect = viewModel::setSessionSort,
             onClearSessions = viewModel::clearSessions,
-            onDeleteSession = viewModel::deleteSession,
+            onDeleteSession = { viewModel.deleteDisplayedSession(rendered, it) },
         ),
         snackbarHostState = snackbar,
     )

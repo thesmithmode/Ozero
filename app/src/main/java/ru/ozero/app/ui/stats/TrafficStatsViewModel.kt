@@ -5,15 +5,20 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ru.ozero.corestorage.dao.SessionStatsDao
@@ -22,11 +27,17 @@ import ru.ozero.enginescore.settings.LegacyEngineMigration
 import javax.inject.Inject
 
 @HiltViewModel
-class TrafficStatsViewModel @Inject constructor(
+class TrafficStatsViewModel internal constructor(
     private val dao: SessionStatsDao,
+    private val nowMs: () -> Long,
 ) : ViewModel() {
 
+    @Inject
+    constructor(dao: SessionStatsDao) : this(dao, System::currentTimeMillis)
+
     private val timeframeRef = MutableStateFlow(TrafficTimeframe.WEEK)
+    private val historyRequestRef = MutableStateFlow(HistoryRequest(TrafficTimeframe.WEEK, 0L))
+    private val historyActiveRef = MutableStateFlow(false)
     private val engineFilterRef = MutableStateFlow<Set<String>>(emptySet())
     private val sessionsExpandedRef = MutableStateFlow(false)
     private val sessionSortRef = MutableStateFlow(SessionSort.TIME_DESC)
@@ -39,102 +50,101 @@ class TrafficStatsViewModel @Inject constructor(
     val sessionSort: StateFlow<SessionSort> = sessionSortRef.asStateFlow()
     internal val historyMutationFailure = historyMutationFailureRef.asStateFlow()
 
+    private val emptyWindow = HistoryWindow(emptyList(), TrafficTimeframe.WEEK, 0L, requestId = null)
+
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val rawSessions: StateFlow<List<SessionStatsEntity>> =
-        timeframeRef.flatMapLatest { tf ->
-            val since = tf.periodMs?.let { System.currentTimeMillis() - it }
-            if (since != null) dao.observeFrom(since) else dao.observeAll()
-        }.map { sessions ->
+    private val rawSessions: StateFlow<HistoryWindow> =
+        historyRequestRef.flatMapLatest { request ->
+            request.timeframe.periodMs?.let { period -> observeWindow(request, period) }
+                ?: dao.observeAll().map { rows -> HistoryWindow(rows, request.timeframe, 0L, request.id) }
+        }.map { window ->
             // Keep historical totals and row ids without offering a retired engine as a filter.
-            sessions.map { row ->
+            val projectedRows = window.rows.map { row ->
                 if (LegacyEngineMigration.isRemoved(row.engineId.substringBefore(':'))) {
                     row.copy(engineId = "—")
                 } else {
                     row
                 }
             }
+            window.copy(rows = projectedRows)
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.Eagerly,
-            initialValue = emptyList(),
+            initialValue = emptyWindow,
         )
 
-    val availableEngines: StateFlow<List<String>> =
-        rawSessions.map { list ->
-            list.map { it.engineId }.distinct().sorted()
-        }.distinctUntilChanged()
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.Eagerly,
-                initialValue = emptyList(),
-            )
+    private val initialProjection = projectHistory(emptyWindow, emptySet())
 
-    private val filteredSessions: StateFlow<List<SessionStatsEntity>> =
-        combine(rawSessions, engineFilterRef) { sessions, engines ->
-            if (engines.isEmpty()) sessions else sessions.filter { it.engineId in engines }
-        }.distinctUntilChanged()
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.Eagerly,
-                initialValue = emptyList(),
-            )
+    private val historyProjection = combine(rawSessions, engineFilterRef, ::projectHistory)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, initialProjection)
 
-    val summary: StateFlow<TrafficSummary> =
-        filteredSessions.map { sessions ->
-            TrafficSummary(
-                totalRx = sessions.sumOf { it.rxBytes },
-                totalTx = sessions.sumOf { it.txBytes },
-                sessionCount = sessions.size,
-                totalDurationMs = sessions.sumOf { it.durationMs },
-            )
-        }.distinctUntilChanged()
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.Eagerly,
-                initialValue = TrafficSummary(0L, 0L, 0, 0L),
-            )
+    private val sortedHistory = combine(historyProjection, sessionSortRef) { projection, sort ->
+        projection.toScreenState(sort)
+    }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, initialProjection.toScreenState(SessionSort.TIME_DESC))
 
-    val engineSummaries: StateFlow<List<EngineSummary>> =
-        filteredSessions.map { sessions ->
-            sessions.groupBy { it.engineId }
-                .map { (engineId, group) ->
-                    EngineSummary(
-                        engineId = engineId,
-                        rx = group.sumOf { it.rxBytes },
-                        tx = group.sumOf { it.txBytes },
-                        sessionCount = group.size,
-                    )
-                }
-                .sortedByDescending { it.rx + it.tx }
-        }.distinctUntilChanged()
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.Eagerly,
-                initialValue = emptyList(),
-            )
+    internal val screenState = combine(sortedHistory, sessionsExpandedRef) { sorted, expanded ->
+        sorted.copy(sessionsExpanded = expanded)
+    }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, initialProjection.toScreenState(SessionSort.TIME_DESC))
 
-    val chartData: StateFlow<TrafficChartData> =
-        combine(filteredSessions, timeframeRef) { sessions, tf ->
-            buildChartData(sessions, tf, System.currentTimeMillis())
-        }.distinctUntilChanged()
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.Eagerly,
-                initialValue = TrafficChartData.Empty,
-            )
+    val availableEngines: StateFlow<List<String>> = historyProjection.map { it.availableEngines }
+        .distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    val sessions: StateFlow<List<SessionStatsEntity>> =
-        combine(filteredSessions, sessionSortRef) { sessions, sort ->
-            applySortForDrillDown(sessions, sort).take(DRILLDOWN_SESSION_LIMIT)
-        }.distinctUntilChanged()
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.Eagerly,
-                initialValue = emptyList(),
+    val summary: StateFlow<TrafficSummary> = historyProjection.map { it.summary }
+        .distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, initialProjection.summary)
+
+    val engineSummaries: StateFlow<List<EngineSummary>> = historyProjection.map { it.engineSummaries }
+        .distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val chartData: StateFlow<TrafficChartData> = historyProjection.map { it.chartData }
+        .distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, TrafficChartData.Empty)
+
+    val sessions: StateFlow<List<SessionStatsEntity>> = sortedHistory.map { it.sessions }
+        .distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun observeWindow(request: HistoryRequest, period: Long): Flow<HistoryWindow> = flow {
+        var since = nowMs() - period
+        do {
+            val queriedSince = since
+            var earlierWindow = false
+            emitAll(
+                combine(dao.observeFrom(queriedSince), historyActiveRef) { rows, active -> rows to active }
+                    .flatMapLatest { (rows, active) ->
+                        historyClockRows(rows, active, period, request.timeframe.bucketMs, nowMs)
+                    }
+                    .transformWhile { rows ->
+                        val now = nowMs()
+                        since = now - period
+                        earlierWindow = since < queriedSince
+                        if (!earlierWindow) {
+                            emit(
+                                HistoryWindow(
+                                    rows.filter { it.startedAt in since..now },
+                                    request.timeframe,
+                                    now,
+                                    request.id,
+                                ),
+                            )
+                        }
+                        !earlierWindow
+                    },
             )
+        } while (earlierWindow)
+    }
+
+    internal fun setHistoryActive(active: Boolean) {
+        historyActiveRef.value = active
+    }
 
     fun setTimeframe(tf: TrafficTimeframe) {
-        timeframeRef.value = tf
+        val current = historyRequestRef.value
+        if (tf != current.timeframe) {
+            historyRequestRef.value = HistoryRequest(tf, current.id + 1)
+            timeframeRef.value = tf
+        }
         engineFilterRef.value = emptySet()
     }
 
@@ -162,6 +172,10 @@ class TrafficStatsViewModel @Inject constructor(
 
     fun clearSessions() {
         launchHistoryMutation(HistoryMutationAction.CLEAR) { dao.deleteCompleted() }
+    }
+
+    internal fun deleteDisplayedSession(displayed: TrafficStatsScreenState, id: Long) {
+        if (displayed.historyReady && displayed.sessions.any { it.id == id }) deleteSession(id)
     }
 
     private fun launchHistoryMutation(
@@ -236,6 +250,91 @@ class TrafficStatsViewModel @Inject constructor(
             SessionSort.DURATION_DESC -> sessions.sortedByDescending { it.durationMs }
         }
     }
+}
+
+private fun historyClockRows(
+    rows: List<SessionStatsEntity>,
+    active: Boolean,
+    period: Long,
+    segment: Long,
+    nowMs: () -> Long,
+): Flow<List<SessionStatsEntity>> = flow {
+    emit(rows)
+    if (active) {
+        var now = nowMs()
+        while (true) {
+            val next = nextHistoryBoundary(rows, now, period, segment)
+            delay(next - now)
+            val updated = nowMs()
+            if (updated == now) break
+            now = updated
+            emit(rows)
+        }
+    }
+}
+
+private fun nextHistoryBoundary(rows: List<SessionStatsEntity>, now: Long, period: Long, segment: Long): Long {
+    val nextSegment = now + segment - Math.floorMod(now, segment)
+    val nextRow = rows.mapNotNull { row ->
+        when {
+            row.startedAt > now -> row.startedAt
+            row.startedAt >= now - period && row.startedAt < Long.MAX_VALUE - period -> row.startedAt + period + 1
+            else -> null
+        }
+    }.minOrNull()
+    return if (nextRow == null) nextSegment else minOf(nextRow, nextSegment)
+}
+
+// The grid and totals use the same completed-query clock even if the hour changes before UI delivery.
+private data class HistoryRequest(val timeframe: TrafficTimeframe, val id: Long)
+
+private data class HistoryWindow(
+    val rows: List<SessionStatsEntity>,
+    val timeframe: TrafficTimeframe,
+    val asOfMs: Long,
+    val requestId: Long?,
+)
+
+private data class HistoryProjection(
+    val window: HistoryWindow,
+    val engineFilter: Set<String>,
+    val rows: List<SessionStatsEntity>,
+    val availableEngines: List<String>,
+    val summary: TrafficSummary,
+    val engineSummaries: List<EngineSummary>,
+    val chartData: TrafficChartData,
+) {
+    fun toScreenState(sort: SessionSort) = TrafficStatsScreenState(
+        timeframe = window.timeframe,
+        engineFilter = engineFilter,
+        availableEngines = availableEngines,
+        summary = summary,
+        engineSummaries = engineSummaries,
+        chartData = chartData,
+        sessions = TrafficStatsViewModel.applySortForDrillDown(rows, sort)
+            .take(TrafficStatsViewModel.DRILLDOWN_SESSION_LIMIT),
+        sessionsExpanded = false,
+        sessionSort = sort,
+        historyReady = window.requestId != null,
+        historyRequestId = window.requestId,
+    )
+}
+
+private fun projectHistory(window: HistoryWindow, engines: Set<String>): HistoryProjection {
+    val rows = if (engines.isEmpty()) window.rows else window.rows.filter { it.engineId in engines }
+    return HistoryProjection(
+        window = window,
+        engineFilter = engines,
+        rows = rows,
+        availableEngines = window.rows.map { it.engineId }.distinct().sorted(),
+        summary = TrafficSummary(
+            rows.sumOf { it.rxBytes }, rows.sumOf { it.txBytes }, rows.size, rows.sumOf { it.durationMs },
+        ),
+        engineSummaries = rows.groupBy { it.engineId }.map { (engineId, group) ->
+            EngineSummary(engineId, group.sumOf { it.rxBytes }, group.sumOf { it.txBytes }, group.size)
+        }.sortedByDescending { it.rx + it.tx },
+        chartData = TrafficStatsViewModel.buildChartData(rows, window.timeframe, window.asOfMs),
+    )
 }
 
 internal enum class HistoryMutationAction { DELETE, CLEAR }

@@ -99,6 +99,17 @@ class TrafficStatsLiveUpdatesTest {
             .fetchSemanticsNodes().flatMap { node -> node.config[SemanticsProperties.Text].map { it.text } }
 
     @Test
+    fun periodChangeClosesConfirmationForPreviousHistory() {
+        state.value = initial.copy(historyRequestId = 1L)
+        render()
+        tag("clear_sessions").performClick()
+        text(R.string.stats_history_clear_title).assertIsDisplayed()
+        rule.runOnIdle { state.value = state.value.copy(historyRequestId = 2L) }
+        text(R.string.stats_history_clear_title).assertDoesNotExist()
+        rule.runOnIdle { assertEquals(emptyList<String>(), events) }
+    }
+
+    @Test
     fun confirmationAndExistingRowsDispatchToTheHostThatOwnsTheScreenAtClickTime() {
         val host = mutableStateOf("old")
         rule.setContent {

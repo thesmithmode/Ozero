@@ -84,6 +84,19 @@ class TrafficStatsScreenInteractionTest {
     }
 
     @Test
+    fun clearConfirmationRemainsAvailableWhenPeriodChanges() {
+        render(rows)
+        expand(2)
+        rule.onNodeWithTag("clear_sessions").performClick()
+        rule.runOnUiThread { model.setTimeframe(TrafficTimeframe.DAY) }
+        rule.waitForIdle()
+        rule.onNodeWithText(label(R.string.stats_history_clear_message)).assertIsDisplayed()
+        rule.onNodeWithText(label(R.string.stats_history_clear_confirm)).performClick()
+        rule.waitForIdle()
+        assertEquals(1, dao.clearCompletedCalls)
+    }
+
+    @Test
     fun emptyHistoryCanExpandAndCollapseWithoutOfferingDestructiveActions() {
         render(emptyList())
         rule.onNodeWithTag(TrafficStatsTestTags.CHART).assertDoesNotExist()
