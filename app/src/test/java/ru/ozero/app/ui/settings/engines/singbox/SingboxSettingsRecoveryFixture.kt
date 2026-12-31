@@ -47,12 +47,18 @@ abstract class SingboxSettingsRecoveryFixture {
         var failCountryWrite = false
         override val data = MutableStateFlow<Preferences>(emptyPreferences())
         override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
-            if (failCountryWrite) throw java.io.IOException("fixture") else transform(data.value).also { data.value = it }
+            if (failCountryWrite) {
+                throw java.io.IOException("fixture")
+            } else {
+                transform(data.value).also { data.value = it }
+            }
     }
     protected val store = TestStore()
     protected var failCountryWrite: Boolean
         get() = store.failCountryWrite
-        set(value) { store.failCountryWrite = value }
+        set(value) {
+            store.failCountryWrite = value
+        }
     protected lateinit var vm: SingboxEngineSettingsViewModel
 
     @BeforeEach

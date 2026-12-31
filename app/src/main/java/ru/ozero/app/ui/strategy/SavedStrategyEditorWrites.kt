@@ -36,9 +36,10 @@ internal class SavedStrategyEditorWrites(
         val storedName = name.takeIf { it.isNotBlank() }
         var duplicateConfirmed = false
         val success = mutate(dispatcher, { committed ->
-            accepted && committed.any {
-                it.id == targetId && it.command == storedCommand && it.name == storedName
-            }
+            accepted &&
+                committed.any {
+                    it.id == targetId && it.command == storedCommand && it.name == storedName
+                }
         }) {
             var duplicate = false
             val committed = store.update { current ->

@@ -145,5 +145,4 @@ class LogsViewModelClearTest : LogsViewModelFixture() {
             job.cancel()
         }
     }
-
 }

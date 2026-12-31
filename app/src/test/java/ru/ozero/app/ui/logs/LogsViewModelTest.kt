@@ -312,5 +312,4 @@ class LogsViewModelTest : LogsViewModelFixture() {
         pid = 1,
         message = "m",
     )
-
 }

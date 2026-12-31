@@ -92,7 +92,8 @@ class UrnetworkSharedTrafficRecoveryTest {
         rule.onNodeWithText(formatBytes(8192L)).assertIsDisplayed()
         assertEquals(listOf(8192L), history.records)
         assertEquals(2, bridge.fetchTransferStatsCalls)
-        rule.onAllNodes(hasClickAction()).onFirst().assertContentDescriptionEquals(app.getString(R.string.settings_back)).performClick()
+        rule.onAllNodes(hasClickAction()).onFirst()
+            .assertContentDescriptionEquals(app.getString(R.string.settings_back)).performClick()
         rule.runOnIdle { assertEquals(1, backs) }
     }
 

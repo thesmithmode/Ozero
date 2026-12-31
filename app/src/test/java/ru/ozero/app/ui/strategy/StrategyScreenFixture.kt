@@ -46,7 +46,10 @@ abstract class StrategyScreenFixture {
         every { target.usageHistory } returns history
         every { target.currentNetworkId } returns network
         every { target.applySuccess } returns applySuccess
-        every { target.onApply(any()) } answers { applySuccess.tryEmit(Unit); Unit }
+        every { target.onApply(any()) } answers {
+            applySuccess.tryEmit(Unit)
+            Unit
+        }
         every { target.onSettingsChange(any()) } answers { options.value = firstArg() }
         every { target.onEdit(any(), any(), any(), any()) } answers { lastArg<(Boolean) -> Unit>()(true) }
         every { target.onAddManual(any(), any(), any()) } answers {

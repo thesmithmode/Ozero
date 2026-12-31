@@ -71,7 +71,9 @@ fun SingboxEngineSettingsScreen(
     SingboxMainScreen(
         state = mainState,
         labels = labels,
-        actions = singboxMainActions(state, viewModel, chainViewModel, onBack, onOpenAdvanced, importFile, countryScope),
+        actions = singboxMainActions(
+            state, viewModel, chainViewModel, onBack, onOpenAdvanced, importFile, countryScope,
+        ),
     )
 }
 

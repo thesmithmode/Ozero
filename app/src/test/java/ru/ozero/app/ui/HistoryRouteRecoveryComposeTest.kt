@@ -31,6 +31,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -275,6 +276,7 @@ class HistoryRouteRecoveryComposeTest {
         every { model.settings } returns MutableStateFlow(StrategyTestSettings(evolutionMode = true))
         every { model.usageHistory } returns MutableStateFlow(emptyList())
         every { model.currentNetworkId } returns MutableStateFlow("")
+        every { model.applySuccess } returns MutableSharedFlow()
         every { model.onStop() } answers { running.value = false }
         every { model.onErrorDismiss() } answers { error.value = null }
         val restoration = render(TopScreen.StrategyTest, model)
@@ -299,7 +301,7 @@ class HistoryRouteRecoveryComposeTest {
         rule.onNodeWithText(label(R.string.saved_strategy_cancel)).performClick()
         tag("saved_edit_a").performClick()
         rule.onAllNodes(hasSetTextAction())[0].assertTextContains("saved")
-        verify(exactly = 0) { model.onEdit(any(), any(), any()) }
+        verify(exactly = 0) { model.onEdit(any(), any(), any(), any()) }
         verify(exactly = 0) { model.onStart() }
     }
 }

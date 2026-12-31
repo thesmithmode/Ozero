@@ -69,15 +69,7 @@ internal class SavedStrategyMutationOrderingTest : StrategyViewModelFixture() {
                 // We hold only a post-return receipt; FileSavedStrategyStore's owning write has completed.
                 assertEquals(edited, disk.load().single { it.id == first.id })
                 assertFalse(disk.load().single { it.id == second.id }.isPinned)
-                if (overlap) {
-                    // An actual UI Cancel dismisses editState only; then Pin is an ordinary enabled card action.
-                    if (delete) vm.onDeleteSaved(second.id) else vm.onPinSaved(second.id, true)
-                    runCurrent()
-                    // One worker is blocked after the first commit. Drain any independently dispatched pin.
-                    // A correctly ordered pin may instead be waiting for the editor's owner.
-                    fence(pool, 1)
-                    assertTrue(receipts.isEmpty())
-                }
+                if (overlap) exerciseOverlap(vm, second.id, delete, pool, receipts)
                 boundary.releaseFirst.countDown()
                 awaitReal("first edit receipt returned to Main") { receipts.isNotEmpty() }
                 assertEquals(listOf(true), receipts)
@@ -99,6 +91,22 @@ internal class SavedStrategyMutationOrderingTest : StrategyViewModelFixture() {
                 boundary.releaseFirst.countDown()
             }
         }
+    }
+
+    private fun TestScope.exerciseOverlap(
+        vm: StrategyTestViewModel,
+        secondId: String,
+        delete: Boolean,
+        pool: ExecutorService,
+        receipts: List<Boolean>,
+    ) {
+        // An actual UI Cancel dismisses editState only; then Pin is an ordinary enabled card action.
+        if (delete) vm.onDeleteSaved(secondId) else vm.onPinSaved(secondId, true)
+        runCurrent()
+        // One worker is blocked after the first commit. Drain any independently dispatched pin.
+        // A correctly ordered pin may instead be waiting for the editor's owner.
+        fence(pool, 1)
+        assertTrue(receipts.isEmpty())
     }
 
     private fun fence(pool: ExecutorService, workers: Int) {

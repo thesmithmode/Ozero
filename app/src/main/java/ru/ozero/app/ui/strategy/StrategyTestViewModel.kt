@@ -295,11 +295,13 @@ class StrategyTestViewModel @Inject constructor(
         viewModelScope.launch {
             var duplicate = false
             val saved = savedEditor.write(null, name, command, ioDispatcher) { duplicate = it }
-            onFinished(when {
-                saved -> SavedStrategyAddResult.SAVED
-                duplicate -> SavedStrategyAddResult.DUPLICATE
-                else -> SavedStrategyAddResult.FAILED
-            })
+            onFinished(
+                when {
+                    saved -> SavedStrategyAddResult.SAVED
+                    duplicate -> SavedStrategyAddResult.DUPLICATE
+                    else -> SavedStrategyAddResult.FAILED
+                },
+            )
         }
     }
 

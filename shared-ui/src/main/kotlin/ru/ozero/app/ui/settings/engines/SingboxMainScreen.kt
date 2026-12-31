@@ -150,19 +150,21 @@ private fun SingboxMainDialogs(
         SingboxManualLinksDialog(state, labels, actions)
     }
     extraDialogs()
-    content(SingboxMainDialogActions(
-        delete = { deleting = it },
-        countries = { group ->
-            if (!countrySaving) {
-                countryGeneration++
-                countryDraft = group.excludedCountries
-                countryGroup = group.id
-            }
-        },
-        probe = { confirmProbe = true },
-        addChain = addChain,
-        setAddChain = { addChain = it },
-    ))
+    content(
+        SingboxMainDialogActions(
+            delete = { deleting = it },
+            countries = { group ->
+                if (!countrySaving) {
+                    countryGeneration++
+                    countryDraft = group.excludedCountries
+                    countryGroup = group.id
+                }
+            },
+            probe = { confirmProbe = true },
+            addChain = addChain,
+            setAddChain = { addChain = it },
+        ),
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

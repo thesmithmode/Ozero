@@ -212,7 +212,8 @@ class UrnetworkSettingsScreen360Test {
         scroll.performScrollToNode(hasText("Germany"))
         rule.onNodeWithText("Germany").performClick()
         verify(exactly = 1) { locations.selectLocation(germany) }
-        rule.onNodeWithTag("urnetwork_back").assertContentDescriptionEquals(app.getString(R.string.settings_back)).performClick()
+        rule.onNodeWithTag("urnetwork_back")
+            .assertContentDescriptionEquals(app.getString(R.string.settings_back)).performClick()
         rule.runOnIdle { assertEquals(1, backs()) }
     }
 }

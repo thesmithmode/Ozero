@@ -53,7 +53,8 @@ class DesktopLocalizedMessageStateTest {
     fun `dns save and saved preview errors have translations and follow language changes`() {
         val errors = mapOf(
             "desktop_action_dns_save_failed" to "Не удалось сохранить DNS-сервер.",
-            "desktop_action_saved_preview_read_failed" to "Не удалось безопасно прочитать сохранённый локальный профиль.",
+            "desktop_action_saved_preview_read_failed" to
+                "Не удалось безопасно прочитать сохранённый локальный профиль.",
         )
         var language = "ru"
         val message = DesktopLocalizedMessageState { language }

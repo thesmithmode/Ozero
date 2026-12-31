@@ -116,5 +116,4 @@ class ByeDpiEditorWriteFeedbackComposeTest {
         assertEquals(2, commits)
         assertEquals(notices, ShadowToast.shownToastCount())
     }
-
 }

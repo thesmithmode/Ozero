@@ -213,6 +213,7 @@ internal class MainOperaAttemptOwnershipTest : MainDesktopActionFixture() {
             }
         }
     }
+
     @Test
     fun `Opera failure remains owned by Opera until its own retry`() {
         with(desktop) {
@@ -252,5 +253,4 @@ internal class MainOperaAttemptOwnershipTest : MainDesktopActionFixture() {
             }
         }
     }
-
 }

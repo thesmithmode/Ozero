@@ -42,8 +42,13 @@ class FptnEngineSettingsViewModelTest {
         viewModel.onExperimentalSave(false, true, 12, 7, false)
         advanceUntilIdle()
         assertEquals(1, snapshots.size)
-        assertEquals(FptnConfig(reconnectOnNetworkChange = false, reconnectOnIpChange = true,
-            maxReconnectAttempts = 12, reconnectPauseSeconds = 7, resetServerOnDisconnect = false), snapshots.single())
+        assertEquals(
+            FptnConfig(
+                reconnectOnNetworkChange = false, reconnectOnIpChange = true,
+                maxReconnectAttempts = 12, reconnectPauseSeconds = 7, resetServerOnDisconnect = false,
+            ),
+            snapshots.single(),
+        )
     }
 
     private val dispatcher = StandardTestDispatcher()

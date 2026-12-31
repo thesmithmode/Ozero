@@ -112,8 +112,10 @@ class FptnEngineSettingsViewModel @Inject constructor(
     fun onExperimentalSave(network: Boolean, ip: Boolean, attempts: Int, pause: Int, reset: Boolean) {
         viewModelScope.launch {
             configStore.update {
-                it.copy(reconnectOnNetworkChange = network, reconnectOnIpChange = ip,
-                    maxReconnectAttempts = attempts, reconnectPauseSeconds = pause, resetServerOnDisconnect = reset)
+                it.copy(
+                    reconnectOnNetworkChange = network, reconnectOnIpChange = ip,
+                    maxReconnectAttempts = attempts, reconnectPauseSeconds = pause, resetServerOnDisconnect = reset,
+                )
             }
         }
     }

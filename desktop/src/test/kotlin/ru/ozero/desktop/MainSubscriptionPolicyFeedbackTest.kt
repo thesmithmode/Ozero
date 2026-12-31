@@ -32,7 +32,10 @@ internal class MainSubscriptionPolicyFeedbackTest : MainAppContentFixture() {
                 click(onNodeWithTag("singbox-country-DE"))
                 click("Сохранить")
                 assertNull(state.profileSaveError)
-                assertEquals(0, onAllNodesWithText("Не удалось сохранить настройку. Попробуйте ещё раз.").fetchSemanticsNodes().size)
+                assertEquals(
+                    0,
+                    onAllNodesWithText("Не удалось сохранить настройку. Попробуйте ещё раз.").fetchSemanticsNodes().size,
+                )
                 assertEquals(before, state.userPreferences)
             }
             assertEquals(before, state.preferencesStore.load())
@@ -62,7 +65,10 @@ internal class MainSubscriptionPolicyFeedbackTest : MainAppContentFixture() {
                 click(onNodeWithTag("singbox-profile-menu-${profile.id}"))
                 click(onNodeWithText("Открепить"))
                 assertNull(state.profileSaveError)
-                assertEquals(0, onAllNodesWithText("Не удалось сохранить настройку. Попробуйте ещё раз.").fetchSemanticsNodes().size)
+                assertEquals(
+                    0,
+                    onAllNodesWithText("Не удалось сохранить настройку. Попробуйте ещё раз.").fetchSemanticsNodes().size,
+                )
                 assertEquals(before, state.userPreferences)
             }
             assertEquals(before, state.preferencesStore.load())

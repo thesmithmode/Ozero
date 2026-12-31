@@ -113,13 +113,26 @@ private class StrategyEditorState {
         saved.entries.singleOrNull { it.args == command }?.let { actionFailed = !saved.apply(it.id) }
     }
 
-    fun edit(saved: DesktopSavedByeDpiPanel, id: String, name: String, args: String, clearError: () -> Unit, receipt: (Boolean) -> Unit) {
+    fun edit(
+        saved: DesktopSavedByeDpiPanel,
+        id: String,
+        name: String,
+        args: String,
+        clearError: () -> Unit,
+        receipt: (Boolean) -> Unit,
+    ) {
         val success = saved.edit(id, name, args)
         edited(success, clearError)
         receipt(success)
     }
 
-    fun add(saved: DesktopSavedByeDpiPanel, name: String, args: String, clearError: () -> Unit, receipt: (SavedStrategyAddResult) -> Unit) {
+    fun add(
+        saved: DesktopSavedByeDpiPanel,
+        name: String,
+        args: String,
+        clearError: () -> Unit,
+        receipt: (SavedStrategyAddResult) -> Unit,
+    ) {
         val success = saved.edit(null, name, args)
         edited(success, clearError)
         receipt(if (success) SavedStrategyAddResult.SAVED else SavedStrategyAddResult.FAILED)

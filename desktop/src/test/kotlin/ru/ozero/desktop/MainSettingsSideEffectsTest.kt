@@ -89,7 +89,10 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
             }
             click(singboxText("Google"))
             assertEquals("google", state.preferencesStore.load().dnsPresetId)
-            assertEquals("Дождитесь завершения операции и отключите VPN перед сменой профиля sing-box.", state.profileSaveError)
+            assertEquals(
+                "Дождитесь завершения операции и отключите VPN перед сменой профиля sing-box.",
+                state.profileSaveError,
+            )
             blockWrites(DesktopPaths.current.preferences()) {
                 click(singboxText("Quad9"))
                 awaitMessage("Не удалось сохранить DNS-сервер.")

@@ -40,7 +40,12 @@ class DesktopByeDpiSettingsScreenUiTest {
                     failure = null, operationPending = false, settings = current,
                     settingsError = saveError, settingsEditable = true,
                     onSaveSettings = {
-                        if (fail) saveError = "save failed" else { current = it; saveError = null }
+                        if (fail) {
+                            saveError = "save failed"
+                        } else {
+                            current = it
+                            saveError = null
+                        }
                     },
                     onConnect = {}, onDisconnect = {}, onOpenStrategy = {},
                 )

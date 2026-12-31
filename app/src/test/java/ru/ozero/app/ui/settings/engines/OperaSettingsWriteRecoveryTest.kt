@@ -22,7 +22,9 @@ class OperaSettingsWriteRecoveryTest {
     fun `failed region write keeps committed settings and can be retried`() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
-            val settings = MutableStateFlow(SettingsModel.DEFAULT.copy(operaServerAddress = "old.example,192.0.2.1:443"))
+            val settings = MutableStateFlow(
+                SettingsModel.DEFAULT.copy(operaServerAddress = "old.example,192.0.2.1:443"),
+            )
             val repository = mockk<SettingsRepository>()
             every { repository.settings } returns settings
             var fail = true

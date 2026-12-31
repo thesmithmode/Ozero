@@ -20,14 +20,20 @@ class SingboxChainAddDialogSentinelTest {
         ).readText(Charsets.UTF_8)
 
         val screen = source.substringAfter("internal fun SingboxMainScreen(")
-            .substringBefore("internal fun SingboxMainGroupItem(")
+            .substringBefore("private class SingboxMainDialogActions(")
+        val dialogs = source.substringAfter("private fun SingboxMainDialogs(")
+            .substringBefore("private fun SingboxMainTopBar(")
         val chain = sections.substringAfter("internal fun SingboxMainChain(")
             .substringBefore("private fun SingboxChainAddDialog(")
         val chainDialog = sections.substringAfter("private fun SingboxChainAddDialog(")
             .substringBefore("confirmButton =")
         assertTrue(
             source.contains("internal fun SingboxMainScreen(") &&
-                screen.contains("SingboxMainChain(state, labels, actions, addChain) { addChain = it }") &&
+                screen.contains("SingboxMainDialogs(state, labels, actions, extraDialogs) { dialogs ->") &&
+                screen.contains("SingboxMainChain(state, labels, actions, dialogs.addChain, dialogs.setAddChain)") &&
+                dialogs.contains("var addChain by remember { mutableStateOf(false) }") &&
+                dialogs.contains("addChain = addChain,") &&
+                dialogs.contains("setAddChain = { addChain = it },") &&
                 sections.contains("internal fun SingboxMainChain(") &&
                 chain.contains("if (state.showChain) {") &&
                 chain.contains("if (addChain) SingboxChainAddDialog(state, labels, actions, onAddChainChange)") &&
