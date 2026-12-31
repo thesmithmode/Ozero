@@ -34,7 +34,8 @@ internal class MainSubscriptionPolicyFeedbackTest : MainAppContentFixture() {
                 assertNull(state.profileSaveError)
                 assertEquals(
                     0,
-                    onAllNodesWithText("Не удалось сохранить настройку. Попробуйте ещё раз.").fetchSemanticsNodes().size,
+                    onAllNodesWithText("Не удалось сохранить настройку. Попробуйте ещё раз.")
+                        .fetchSemanticsNodes().size,
                 )
                 assertEquals(before, state.userPreferences)
             }
@@ -67,7 +68,8 @@ internal class MainSubscriptionPolicyFeedbackTest : MainAppContentFixture() {
                 assertNull(state.profileSaveError)
                 assertEquals(
                     0,
-                    onAllNodesWithText("Не удалось сохранить настройку. Попробуйте ещё раз.").fetchSemanticsNodes().size,
+                    onAllNodesWithText("Не удалось сохранить настройку. Попробуйте ещё раз.")
+                        .fetchSemanticsNodes().size,
                 )
                 assertEquals(before, state.userPreferences)
             }

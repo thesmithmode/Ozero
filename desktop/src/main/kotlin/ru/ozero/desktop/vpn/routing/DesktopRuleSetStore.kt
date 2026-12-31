@@ -437,10 +437,10 @@ class DesktopRuleSetStore(
         val targetName = if (isRemote) versionedRemoteName(item.fileName, item.hash) else item.fileName
         val target = cacheDirectory.resolve(targetName)
         val unchanged =
-            previous?.optBoolean("validated", false) == true
-                && previous.optString("sha256") == item.hash
-                && validFile(target) != null
-                && Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS).use { existing ->
+            previous?.optBoolean("validated", false) == true &&
+                previous.optString("sha256") == item.hash &&
+                validFile(target) != null &&
+                Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS).use { existing ->
                     Files.newInputStream(item.path, LinkOption.NOFOLLOW_LINKS).use { staged ->
                         existing.readNBytes(MAX_BYTES + 1).contentEquals(staged.readNBytes(MAX_BYTES + 1))
                     }
