@@ -5,6 +5,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyChild
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -29,10 +31,15 @@ class SingboxGroupActionsComposeTest : SingboxProfilesComposeFixture() {
         render(state.value.copy(groups = listOf(group, other)))
         val buttons = compose.onAllNodesWithText(app.getString(R.string.singbox_group_ping))
         buttons.assertCountEquals(3)
-        buttons[2].performClick()
-        verify(exactly = 1) { model.onPing(other.id) }
-        verify(exactly = 0) { model.onPing(group.id) }
-        verify(exactly = 0) { model.onPing() }
+        compose.onNode(
+            hasText(app.getString(R.string.singbox_group_ping)) and
+                hasAnyAncestor(hasAnyChild(hasTestTag("singbox_delete_group_${other.id}"))),
+        ).assertIsEnabled().performClick()
+        compose.runOnIdle {
+            verify(exactly = 1) { model.onPing(other.id) }
+            verify(exactly = 0) { model.onPing(group.id) }
+            verify(exactly = 0) { model.onPing() }
+        }
     }
 
     @Test

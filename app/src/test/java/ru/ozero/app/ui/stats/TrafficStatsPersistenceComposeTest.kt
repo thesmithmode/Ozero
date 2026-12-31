@@ -6,6 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
@@ -236,9 +237,19 @@ class TrafficStatsPersistenceComposeTest {
                 TrafficTimeframe.ALL -> awaitRows(first, second, old)
                 else -> awaitRows(first, second)
             }
-            compose.waitUntil(10_000) {
+            try {
+                compose.waitUntil(10_000) {
+                    compose.waitForIdle()
+                    val screen = model.screenState.value
+                    screen.timeframe == period && screen.chartData == model.chartData.value
+                }
+            } catch (failure: ComposeTimeoutException) {
                 val screen = model.screenState.value
-                screen.timeframe == period && screen.chartData == model.chartData.value
+                throw AssertionError(
+                    "Expected period $period, got ${screen.timeframe}; chart data equal: " +
+                        "${screen.chartData == model.chartData.value}",
+                    failure,
+                )
             }
             compose.waitForIdle()
             val buckets = model.chartData.value.buckets

@@ -64,7 +64,9 @@ class SingboxBackupStoreRecoveryTest : SingboxBackupStoreTestFixture() {
             val alternative = KryoSerializer.deserialize<TrojanBean>(pinned.beanBlob).apply {
                 serverAddress = "alternative.invalid"
             }
-            db.proxyProfileDao().insert(row(group, "Alternative").copy(beanBlob = KryoSerializer.serialize(alternative)))
+            db.proxyProfileDao().insert(
+                row(group, "Alternative").copy(beanBlob = KryoSerializer.serialize(alternative)),
+            )
             before.edit {
                 it[SingboxProbeService.SELECTED_PROFILE_KEY] = pinnedId
                 it[SINGBOX_PINNED_PROFILE_KEY] = pinnedId
