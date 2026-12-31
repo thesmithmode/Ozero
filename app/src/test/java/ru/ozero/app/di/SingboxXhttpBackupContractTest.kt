@@ -31,13 +31,17 @@ class SingboxXhttpBackupContractTest : SingboxBackupStoreTestFixture() {
     fun exportedXhttpMatchesDesktopContract() = runBlocking {
         val db = database()
         db.subscriptionGroupDao().insert(
-            SubscriptionGroup(id = 42, name = "Group", subscriptionUrl = "https://sub.example/list",
-                autoUpdate = false, autoUpdateDelay = 60),
+            SubscriptionGroup(
+                id = 42, name = "Group", subscriptionUrl = "https://sub.example/list",
+                autoUpdate = false, autoUpdateDelay = 60,
+            ),
         )
         val bean = androidXhttpBean()
         db.proxyProfileDao().insert(
-            ProxyProfile(id = 7, groupId = 42, name = "Node", beanBlob = KryoSerializer.serialize(bean),
-                protocolType = RawUpdater.protocolTypeOf(bean)),
+            ProxyProfile(
+                id = 7, groupId = 42, name = "Node", beanBlob = KryoSerializer.serialize(bean),
+                protocolType = RawUpdater.protocolTypeOf(bean),
+            ),
         )
         val prefs = Prefs()
         prefs.edit {
@@ -55,8 +59,10 @@ class SingboxXhttpBackupContractTest : SingboxBackupStoreTestFixture() {
     fun modernProfilesExportAndRestoreWithTheirGroupAndSelection() = runBlocking {
         val source = database()
         source.subscriptionGroupDao().insert(
-            SubscriptionGroup(id = 42, name = "Group", subscriptionUrl = "https://sub.example/list",
-                autoUpdate = false, autoUpdateDelay = 60),
+            SubscriptionGroup(
+                id = 42, name = "Group", subscriptionUrl = "https://sub.example/list",
+                autoUpdate = false, autoUpdateDelay = 60,
+            ),
         )
         androidModernBeans().forEachIndexed { index, bean ->
             source.proxyProfileDao().insert(

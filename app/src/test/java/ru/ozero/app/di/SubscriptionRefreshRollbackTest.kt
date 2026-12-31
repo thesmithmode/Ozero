@@ -57,7 +57,10 @@ class SubscriptionRefreshRollbackTest {
             try {
                 val after = requireNotNull(reopened.subscriptionGroupDao().getById(group.id))
                 assertEquals(before.refreshGeneration + 1, after.refreshGeneration)
-                assertEquals(before.copy(refreshGeneration = after.refreshGeneration, lastAttemptAt = after.lastAttemptAt), after)
+                assertEquals(
+                    before.copy(refreshGeneration = after.refreshGeneration, lastAttemptAt = after.lastAttemptAt),
+                    after,
+                )
                 assertEquals(oldProfiles, reopened.proxyProfileDao().getByGroupId(group.id))
                 assertEquals(oldChain, reopened.proxyChainDao().getAll())
             } finally {

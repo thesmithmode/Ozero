@@ -57,7 +57,9 @@ class TunnelController(
         fun record(expected: FailureAttempt, engineId: EngineId, reason: String): TunnelState.Failed? =
             synchronized(lock) {
                 val current = _state.value
-                if (expected.epoch != failureAttemptEpoch || _state.value.isStaleEngineSignal(engineId)) return@synchronized null
+                if (expected.epoch != failureAttemptEpoch ||
+                    _state.value.isStaleEngineSignal(engineId)
+                ) return@synchronized null
                 if (current is TunnelState.Failed) return@synchronized current.takeIf { it.engineId == engineId }
                 val failure = TunnelState.Failed(engineId, reason)
                 transition(failure, markError = true)

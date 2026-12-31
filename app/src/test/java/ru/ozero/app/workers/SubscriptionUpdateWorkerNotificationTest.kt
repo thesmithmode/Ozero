@@ -42,7 +42,15 @@ class SubscriptionUpdateWorkerNotificationTest {
         manager.cancel(1)
         manager.notify("tag", 2, notification)
         manager.cancel("tag", 2)
-        assertEquals(listOf("notify", "cancel", "notify:tag", "cancel:tag"), RecordingNotificationManager.events.toList())
+        assertEquals(
+            listOf(
+                NotificationEvent("notify", null, 1, notification),
+                NotificationEvent("cancel", null, 1, null),
+                NotificationEvent("notify:tag", "tag", 2, notification),
+                NotificationEvent("cancel:tag", "tag", 2, null),
+            ),
+            RecordingNotificationManager.events.toList(),
+        )
         RecordingNotificationManager.events.clear()
 
         val db = Room.inMemoryDatabaseBuilder(context, SingboxDatabase::class.java).allowMainThreadQueries().build()
@@ -54,8 +62,11 @@ class SubscriptionUpdateWorkerNotificationTest {
                 Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
                     .code(if (success) 200 else 500).message(if (success) "OK" else "Error")
                     .body(
-                        (if (success) "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@a.example:443?security=none&type=tcp#A" else "error")
-                            .toResponseBody(),
+                        (if (success) {
+                            "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@a.example:443?security=none&type=tcp#A"
+                        } else {
+                            "error"
+                        }).toResponseBody(),
                     ).build()
             }.build()
             val groups = db.subscriptionGroupDao()
@@ -71,7 +82,9 @@ class SubscriptionUpdateWorkerNotificationTest {
             fun worker() = TestListenableWorkerBuilder.from(context, SubscriptionUpdateWorker::class.java)
                 .setWorkerFactory(factory).build()
 
-            val successId = groups.insert(SubscriptionGroup(name = "success", subscriptionUrl = "https://fixture.invalid/success"))
+            val successId = groups.insert(
+                SubscriptionGroup(name = "success", subscriptionUrl = "https://fixture.invalid/success"),
+            )
             assertEquals(ListenableWorker.Result.success(), worker().doWork())
             assertEquals(1, calls.get())
             assertEquals(1, profiles.getByGroupId(successId).size)
@@ -87,29 +100,31 @@ class SubscriptionUpdateWorkerNotificationTest {
     }
 }
 
+data class NotificationEvent(val action: String, val tag: String?, val id: Int, val notification: Notification?)
+
 @Implements(NotificationManager::class)
 class RecordingNotificationManager {
     @Implementation
     fun notify(id: Int, notification: Notification) {
-        events.add("notify")
+        events.add(NotificationEvent("notify", null, id, notification))
     }
 
     @Implementation
     fun notify(tag: String?, id: Int, notification: Notification) {
-        events.add("notify:$tag")
+        events.add(NotificationEvent("notify:tag", tag, id, notification))
     }
 
     @Implementation
     fun cancel(id: Int) {
-        events.add("cancel")
+        events.add(NotificationEvent("cancel", null, id, null))
     }
 
     @Implementation
     fun cancel(tag: String?, id: Int) {
-        events.add("cancel:$tag")
+        events.add(NotificationEvent("cancel:tag", tag, id, null))
     }
 
     companion object {
-        val events: MutableList<String> = Collections.synchronizedList(mutableListOf())
+        val events: MutableList<NotificationEvent> = Collections.synchronizedList(mutableListOf())
     }
 }
