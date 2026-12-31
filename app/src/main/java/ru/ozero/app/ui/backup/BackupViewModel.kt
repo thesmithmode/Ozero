@@ -194,8 +194,12 @@ class BackupViewModel internal constructor(
     internal fun requestImportDocument(): Long? = requestDocument(DocumentKind.IMPORT)
     internal fun requestExportDocument(): Long? = requestDocument(DocumentKind.EXPORT)
 
-    internal fun abandonDocumentRequest(id: Long) {
-        if (documentRequest?.id == id) documentRequest = null
+    internal fun abandonDocumentRequest(id: Long, error: String? = null) {
+        if (documentRequest?.id != id) return
+        documentRequest = null
+        if (error != null && id == generation) {
+            runOperation("document picker", OperationKind.PARSE) { BackupUiState.Error(error) }
+        }
     }
 
     internal fun completeImportDocument(context: Context, uri: Uri?) {

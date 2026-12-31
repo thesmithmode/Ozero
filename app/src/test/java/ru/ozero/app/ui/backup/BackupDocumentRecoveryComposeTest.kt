@@ -2,6 +2,7 @@ package ru.ozero.app.ui.backup
 
 import android.app.Activity
 import android.app.Application
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.view.View
@@ -69,6 +70,7 @@ class BackupDocumentRecoveryComposeTest {
     private val manager = mockk<AppBackupManager>(relaxed = true)
     private lateinit var model: BackupViewModel
     private var request: Pair<Int, Intent>? = null
+    private var pickerFailure: RuntimeException? = null
     private val general = BackupCategory.GENERAL_SETTINGS
     private val dns = BackupCategory.DNS_HOSTS
     private val split = BackupCategory.SPLIT_TUNNEL
@@ -80,6 +82,7 @@ class BackupDocumentRecoveryComposeTest {
                 input: I,
                 options: ActivityOptionsCompat?,
             ) {
+                pickerFailure?.let { throw it }
                 check(request == null)
                 request = requestCode to contract.createIntent(rule.activity, input)
             }
@@ -158,6 +161,13 @@ class BackupDocumentRecoveryComposeTest {
         awaitDismissal(rule.activity.getString(R.string.backup_error, reason))
     }
 
+    private fun recoverPickerError(reason: String) {
+        assertEquals(BackupUiState.Error(reason), model.uiState.value)
+        text(R.string.backup_select_import_title).assertDoesNotExist()
+        rule.onNodeWithText(rule.activity.getString(R.string.backup_error, reason)).assertDoesNotExist()
+        awaitDismissal(reason)
+    }
+
     @Test
     @Config(qualifiers = "ru-rRU-w480dp-h1050dp-mdpi")
     fun compactBackupShowsWarningAndBothActionsBeforeOpeningDocuments() {
@@ -181,6 +191,29 @@ class BackupDocumentRecoveryComposeTest {
         cancel().performClick()
         text(R.string.backup_import_button).performClick()
         rule.runOnIdle { assertEquals(Intent.ACTION_OPEN_DOCUMENT, checkNotNull(request).second.action) }
+    }
+
+    @Test
+    fun unavailableAndroidPickerShowsErrorAndCanRetryBothDocumentActions() {
+        render()
+        val reason = rule.activity.getString(R.string.error_generic)
+        pickerFailure = ActivityNotFoundException()
+        text(R.string.backup_import_button).performClick()
+        recoverPickerError(reason)
+        assertNull(request)
+        coVerify(exactly = 0) { manager.import(any(), any()) }
+
+        pickerFailure = SecurityException()
+        text(R.string.backup_export_button).performClick()
+        confirm().performClick()
+        recoverPickerError(reason)
+        assertNull(request)
+        coVerify(exactly = 0) { manager.export(any()) }
+
+        pickerFailure = null
+        text(R.string.backup_export_button).performClick()
+        confirm().performClick()
+        rule.runOnIdle { assertEquals(Intent.ACTION_CREATE_DOCUMENT, checkNotNull(request).second.action) }
     }
 
     @Test

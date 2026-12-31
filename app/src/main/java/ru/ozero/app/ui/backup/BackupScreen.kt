@@ -1,5 +1,6 @@
 package ru.ozero.app.ui.backup
 
+import android.content.ActivityNotFoundException
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -81,7 +82,8 @@ internal fun rememberOnboardingBackupController(
     val documents = rememberBackupDocumentActions(viewModel, stringResource(R.string.backup_filename))
     BackupResultEffects(
         receipt, snackbar, stringResource(R.string.backup_export_success),
-        stringResource(R.string.backup_import_success), stringResource(R.string.backup_error, ""), viewModel,
+        stringResource(R.string.backup_import_success), stringResource(R.string.backup_error, ""),
+        stringResource(R.string.error_generic), viewModel,
     )
     return OnboardingBackupController(
         state == BackupUiState.InProgress,
@@ -118,6 +120,7 @@ private fun rememberBackupDocumentActions(
     filename: String,
 ): BackupDocumentActions {
     val context = LocalContext.current
+    val pickerError = stringResource(R.string.error_generic)
     var pendingExportCategories by remember { mutableStateOf<Set<BackupCategory>>(emptySet()) }
 
     val exportLauncher = rememberLauncherForActivityResult(
@@ -140,8 +143,7 @@ private fun rememberBackupDocumentActions(
                 try {
                     importLauncher.launch(arrayOf("*/*"))
                 } catch (failure: Exception) {
-                    viewModel.abandonDocumentRequest(id)
-                    throw failure
+                    viewModel.onPickerLaunchFailure(id, failure, pickerError)
                 }
             }
         },
@@ -153,13 +155,22 @@ private fun rememberBackupDocumentActions(
                         exportLauncher.launch(filename)
                     } catch (failure: Exception) {
                         pendingExportCategories = emptySet()
-                        viewModel.abandonDocumentRequest(id)
-                        throw failure
+                        viewModel.onPickerLaunchFailure(id, failure, pickerError)
                     }
                 }
             }
         },
     )
+}
+
+private fun BackupViewModel.onPickerLaunchFailure(id: Long, failure: Exception, message: String) {
+    when (failure) {
+        is ActivityNotFoundException, is SecurityException -> abandonDocumentRequest(id, message)
+        else -> {
+            abandonDocumentRequest(id)
+            throw failure
+        }
+    }
 }
 
 @Composable
@@ -169,6 +180,7 @@ private fun BackupResultEffects(
     exportSuccessMsg: String,
     importSuccessMsg: String,
     errorPrefix: String,
+    genericError: String,
     viewModel: BackupViewModel,
 ) {
     LaunchedEffect(receipt?.id) {
@@ -176,7 +188,7 @@ private fun BackupResultEffects(
         val message = when (val state = result.state) {
             is BackupUiState.ExportSuccess -> exportSuccessMsg
             is BackupUiState.ImportSuccess -> importSuccessMsg
-            is BackupUiState.Error -> "$errorPrefix${state.message}"
+            is BackupUiState.Error -> if (state.message == genericError) genericError else "$errorPrefix${state.message}"
             else -> return@LaunchedEffect
         }
         snackbar.showSnackbar(message)
