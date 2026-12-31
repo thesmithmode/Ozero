@@ -66,8 +66,10 @@ class SingboxXhttpBackupContractTest : SingboxBackupStoreTestFixture() {
         )
         androidModernBeans().forEachIndexed { index, bean ->
             source.proxyProfileDao().insert(
-                ProxyProfile(id = index.toLong() + 7, groupId = 42, name = bean.name,
-                    beanBlob = KryoSerializer.serialize(bean), protocolType = RawUpdater.protocolTypeOf(bean)),
+                ProxyProfile(
+                    id = index.toLong() + 7, groupId = 42, name = bean.name,
+                    beanBlob = KryoSerializer.serialize(bean), protocolType = RawUpdater.protocolTypeOf(bean),
+                ),
             )
         }
         val prefs = Prefs()

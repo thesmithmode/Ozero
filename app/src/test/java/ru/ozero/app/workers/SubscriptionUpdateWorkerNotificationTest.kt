@@ -62,11 +62,13 @@ class SubscriptionUpdateWorkerNotificationTest {
                 Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
                     .code(if (success) 200 else 500).message(if (success) "OK" else "Error")
                     .body(
-                        (if (success) {
-                            "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@a.example:443?security=none&type=tcp#A"
-                        } else {
-                            "error"
-                        }).toResponseBody(),
+                        (
+                            if (success) {
+                                "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@a.example:443?security=none&type=tcp#A"
+                            } else {
+                                "error"
+                            }
+                        ).toResponseBody(),
                     ).build()
             }.build()
             val groups = db.subscriptionGroupDao()

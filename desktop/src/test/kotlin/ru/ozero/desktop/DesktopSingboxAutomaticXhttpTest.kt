@@ -21,11 +21,15 @@ internal class DesktopSingboxAutomaticXhttpTest {
         )
         val first = DesktopSubscriptionProfile.importedXhttp(firstGroup.id, "First", bean)
         val duplicate = DesktopSubscriptionProfile.importedXhttp(secondGroup.id, "Duplicate", bean)
-        val different = DesktopSubscriptionProfile.importedXhttp(secondGroup.id, "Different", bean.apply { path = "/next" })
+        val different = DesktopSubscriptionProfile.importedXhttp(
+            secondGroup.id, "Different", bean.apply { path = "/next" },
+        )
         val plan = createDesktopSingboxAutomaticPlan(
             listOf(
                 firstGroup.copy(profiles = firstGroup.profiles + first),
-                secondGroup.copy(profiles = listOf(secondGroup.profiles[0], duplicate, different, secondGroup.profiles[1])),
+                secondGroup.copy(
+                    profiles = listOf(secondGroup.profiles[0], duplicate, different, secondGroup.profiles[1]),
+                ),
             ),
             emptyList(), false,
         )

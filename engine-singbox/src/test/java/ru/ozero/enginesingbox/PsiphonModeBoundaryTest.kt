@@ -13,9 +13,11 @@ import kotlin.test.assertNull
 class PsiphonModeBoundaryTest {
     @Test
     fun `Psiphon requires proxy mode`() {
-        val bean = assertNotNull(LocalProxyBean.fromJson(
-            """{"type":"psiphon","PropagationChannelId":"channel","SponsorId":"sponsor","TargetServerEntry":"${"ab".repeat(16)}"}""",
-        ))
+        val bean = assertNotNull(
+            LocalProxyBean.fromJson(
+                """{"type":"psiphon","PropagationChannelId":"channel","SponsorId":"sponsor","TargetServerEntry":"${"ab".repeat(16)}"}""",
+            ),
+        )
         val config = EngineConfig.Singbox(
             KryoSerializer.serialize(bean), PersistedProtocol.LOCAL_PROXY.id, profileId = 7L,
         )

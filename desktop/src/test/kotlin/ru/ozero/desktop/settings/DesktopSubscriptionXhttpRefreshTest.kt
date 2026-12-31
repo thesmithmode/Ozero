@@ -25,19 +25,27 @@ class DesktopSubscriptionXhttpRefreshTest {
             val firstKey = encoder.encodeToString(ByteArray(32) { 1 })
             val secondKey = encoder.encodeToString(ByteArray(32) { 2 })
             val base = "vless://$id@node.example:443?type=xhttp&security=reality"
-            server.enqueue(MockResponse().setBody(
-                "$base&sni=first.example&fp=chrome&pbk=$firstKey&sid=abcd&path=%2Ffirst&mode=auto#First",
-            ))
-            server.enqueue(MockResponse().setBody(
-                "$base&sni=second.example&fp=firefox&pbk=$secondKey&sid=1234&path=%2Fsecond&mode=stream-one#Second",
-            ))
+            server.enqueue(
+                MockResponse().setBody(
+                    "$base&sni=first.example&fp=chrome&pbk=$firstKey&sid=abcd&path=%2Ffirst&mode=auto#First",
+                ),
+            )
+            server.enqueue(
+                MockResponse().setBody(
+                    "$base&sni=second.example&fp=firefox&pbk=$secondKey&sid=1234&path=%2Fsecond&mode=stream-one#Second",
+                ),
+            )
             val client = DesktopSubscriptionClient()
             val group = DesktopSubscriptionGroup(id = "sub-reality", name = "Test", url = server.url("/sub").toString())
             val first = client.refresh(group, now = 100L)
             val refreshed = client.refresh(first, now = 200L)
             listOf(
                 Triple(first, listOf("first.example", "chrome", firstKey, "abcd", "/first", "auto"), "First"),
-                Triple(refreshed, listOf("second.example", "firefox", secondKey, "1234", "/second", "stream-one"), "Second"),
+                Triple(
+                    refreshed,
+                    listOf("second.example", "firefox", secondKey, "1234", "/second", "stream-one"),
+                    "Second",
+                ),
             ).forEach { (snapshot, expected, name) ->
                 val profile = snapshot.profiles.single()
                 assertEquals(name, profile.name)

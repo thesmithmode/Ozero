@@ -86,5 +86,4 @@ class AndroidRoutingPolicyResetComposeTest {
         compose.onNodeWithText("Ошибка сброса").assertDoesNotExist()
         compose.onNodeWithTag("android_routing_add").performScrollTo().assertIsEnabled()
     }
-
 }

@@ -47,38 +47,41 @@ class SingboxAutomaticDeduplicationTest : SingboxEngineSelectionFixture() {
     }
 
     @Test
-    fun `global auto keeps first equivalent profile and includes distinct configurations beyond duplicates`() = runTest {
-        val first = makeProfile(1L, 1L, "same.example", 443)
-        val duplicateBlob = KryoSerializer.serialize(VLESSBean().apply {
-            name = "Different display name"
-            uuid = "12345678-1234-1234-1234-123456789abc"
-            serverAddress = "same.example"
-            serverPort = 443
-            type = "tcp"
-            security = "none"
-        })
-        val duplicates = (2L..51L).map {
-            first.copy(id = it, groupId = 2L, name = "Copy $it", beanBlob = duplicateBlob)
-        }
-        val otherCredential = VLESSBean().apply {
-            uuid = "87654321-4321-4321-4321-cba987654321"
-            serverAddress = "same.example"
-            serverPort = 443
-            type = "tcp"
-            security = "none"
-        }
-        val different = makeProfile(52L, 2L, "same.example", 443).copy(
-            beanBlob = KryoSerializer.serialize(otherCredential),
-        )
-        val engine = buildEngine(
-            mutablePreferencesOf(selectedProfileKey to SingboxEngine.SELECTED_AUTO),
-            mapOf(1L to listOf(first), 2L to duplicates + different),
-        )
+    fun `global auto keeps first equivalent profile and includes distinct configurations beyond duplicates`() =
+        runTest {
+            val first = makeProfile(1L, 1L, "same.example", 443)
+            val duplicateBlob = KryoSerializer.serialize(
+                VLESSBean().apply {
+                    name = "Different display name"
+                    uuid = "12345678-1234-1234-1234-123456789abc"
+                    serverAddress = "same.example"
+                    serverPort = 443
+                    type = "tcp"
+                    security = "none"
+                },
+            )
+            val duplicates = (2L..51L).map {
+                first.copy(id = it, groupId = 2L, name = "Copy $it", beanBlob = duplicateBlob)
+            }
+            val otherCredential = VLESSBean().apply {
+                uuid = "87654321-4321-4321-4321-cba987654321"
+                serverAddress = "same.example"
+                serverPort = 443
+                type = "tcp"
+                security = "none"
+            }
+            val different = makeProfile(52L, 2L, "same.example", 443).copy(
+                beanBlob = KryoSerializer.serialize(otherCredential),
+            )
+            val engine = buildEngine(
+                mutablePreferencesOf(selectedProfileKey to SingboxEngine.SELECTED_AUTO),
+                mapOf(1L to listOf(first), 2L to duplicates + different),
+            )
 
-        val config = assertIs<EngineConfig.Singbox>(engine.buildManualConfigAwaitingStorage(null))
-        assertFalse(first.beanBlob.contentEquals(duplicateBlob))
-        assertEquals(listOf(first.id, different.id), config.autoSelectProfileIds)
-        assertTrue(config.autoSelectBeanBlobs[0].contentEquals(first.beanBlob))
-        assertTrue(config.autoSelectBeanBlobs[1].contentEquals(different.beanBlob))
-    }
+            val config = assertIs<EngineConfig.Singbox>(engine.buildManualConfigAwaitingStorage(null))
+            assertFalse(first.beanBlob.contentEquals(duplicateBlob))
+            assertEquals(listOf(first.id, different.id), config.autoSelectProfileIds)
+            assertTrue(config.autoSelectBeanBlobs[0].contentEquals(first.beanBlob))
+            assertTrue(config.autoSelectBeanBlobs[1].contentEquals(different.beanBlob))
+        }
 }

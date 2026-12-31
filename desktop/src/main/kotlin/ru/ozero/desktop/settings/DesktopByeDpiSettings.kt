@@ -233,8 +233,10 @@ fun DesktopByeDpiSettingsEditor(
     var dnsText by remember(savedDns) { mutableStateOf(savedDns) }
     val usingDefault = settings.args == DesktopByeDpiSettings.DEFAULT_ARGS
     val dirty =
-        args != settings.args || commandLineMode == settings.useUiMode ||
-            uiSettings != settings.uiSettings || dnsText != savedDns
+        args != settings.args ||
+            commandLineMode == settings.useUiMode ||
+            uiSettings != settings.uiSettings ||
+            dnsText != savedDns
     var validationError by remember(settings) { mutableStateOf<String?>(null) }
     var pendingSave by rememberPendingSave(settings, error) { candidate ->
         args = candidate.args

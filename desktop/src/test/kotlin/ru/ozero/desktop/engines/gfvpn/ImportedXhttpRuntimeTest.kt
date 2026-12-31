@@ -190,13 +190,15 @@ class ImportedXhttpRuntimeTest {
             try {
                 engine.closeOwnedProcess()
             } finally {
-                process?.let {
-                    if (it.isAlive) {
-                        it.destroyForcibly()
-                        it.waitFor(5, TimeUnit.SECONDS)
-                    }
-                }
+                stopProcessIfAlive(process)
             }
+        }
+    }
+
+    private fun stopProcessIfAlive(process: Process?) {
+        if (process != null && process.isAlive) {
+            process.destroyForcibly()
+            process.waitFor(5, TimeUnit.SECONDS)
         }
     }
 
