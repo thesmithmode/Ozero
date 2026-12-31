@@ -61,15 +61,21 @@ internal fun DesktopAppState.singboxAutomaticPlan(
         profileFilter,
     )
 
-// Import previews can outlive a refresh. Resolve a pin against the committed catalogue on every start.
+// A refresh can publish the catalogue before clearing the previous selection and preview.
 internal val DesktopAppState.manualSingboxProfileForStart: SingboxDesktopProfile?
     get() {
-        val pinnedId = userPreferences.singboxPinnedProfileId ?: return profile
-        if (pinnedId != userPreferences.selectedSingboxSubscriptionId()) return null
-        val pinned = subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }
-            .firstOrNull { it.id == pinnedId } ?: return null
-        return profile?.takeIf { it.sourceJson == pinned.profileJson }
-            ?: runCatching { SingboxDesktopProfile.parse(pinned.profileJson) }.getOrNull()
+        val selectedId = userPreferences.selectedSingboxSubscriptionId()
+        val pinnedId = userPreferences.singboxPinnedProfileId
+        if (pinnedId != null && pinnedId != selectedId) return null
+        val preview = profile
+        if (pinnedId == null) {
+            if (selectedId == null || selectedId.isLocalSingboxFingerprint()) return preview
+            if (preview == null || preview === importedSingboxProfile?.get()) return preview
+        }
+        val selected = subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }
+            .firstOrNull { it.id == selectedId } ?: return null
+        return preview?.takeIf { it.sourceJson == selected.profileJson }
+            ?: runCatching { SingboxDesktopProfile.parse(selected.profileJson) }.getOrNull()
     }
 
 internal val DesktopAppState.singboxConfiguredForStart: Boolean

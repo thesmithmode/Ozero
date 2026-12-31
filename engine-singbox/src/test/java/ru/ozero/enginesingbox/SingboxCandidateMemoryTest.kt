@@ -11,6 +11,16 @@ class SingboxCandidateMemoryTest {
     private val memory = SingboxCandidateMemory { network }
 
     @Test
+    fun `history only orders remaining profiles after a successful candidate leaves the catalogue`() {
+        val session = memory.begin(false)
+        memory.success(requireNotNull(memory.startProbe(session, second)), false, second)
+        memory.cancel(session)
+        assertEquals(listOf(second), memory.prioritize(listOf(first, second), 1, false))
+        assertEquals(listOf(first), memory.prioritize(listOf(first), 1, false))
+        assertEquals(emptyList(), memory.prioritize(emptyList(), 1, false))
+    }
+
+    @Test
     fun `a full scan retains early failures and the only successful profile beyond slot fifty`() {
         val profiles = (1..SingboxEngine.MAX_AUTO_PROFILE_SCAN).map { first.copy(id = it.toLong()) }
         val winner = profiles[50]

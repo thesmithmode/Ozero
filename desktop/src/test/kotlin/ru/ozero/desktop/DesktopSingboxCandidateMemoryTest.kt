@@ -16,6 +16,29 @@ import ru.ozero.enginesingbox.RoutedProbeResult
 
 internal class DesktopSingboxCandidateMemoryTest : MainDesktopActionFixture() {
     @Test
+    fun `a prepared order cannot restore a removed winner from the cached automatic plan`() = runBlocking {
+        val memory = DesktopSingboxCandidateMemory { "A" }
+        val group = autoSubscription("first.example", "winner.example")
+        val winner = group.profiles.last()
+        memory.scan(listOf(group.id to winner), false, { true }) { record ->
+            record(mapOf(winner.id to DesktopServerProbeResult(latencyMs = 7)))
+            true
+        }
+        val order = checkNotNull(memory.orderForStart())
+        with(desktop) {
+            subscriptionGroups = listOf(group)
+            assertEquals(2, singboxAutomaticPlan.getOrThrow().candidateCount)
+            assertEquals(winner, order(group.profiles.map { group.id to it }, false).first().second)
+            subscriptionGroups = listOf(group.copy(profiles = group.profiles.take(1), serverCount = 1))
+            for (plan in listOf(singboxAutomaticPlan, singboxAutomaticPlan(order))) {
+                val current = plan.getOrThrow()
+                assertEquals(1, current.candidateCount)
+                assertFalse("winner.example" in current.profile.sourceJson)
+            }
+        }
+    }
+
+    @Test
     fun `evidence refresh keeps fresh results but interface and native route changes invalidate them`() = runBlocking {
         var now = 0L
         var fingerprint = listOf("eth0")

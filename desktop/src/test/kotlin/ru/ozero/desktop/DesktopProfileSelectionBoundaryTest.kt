@@ -11,6 +11,40 @@ import ru.ozero.desktop.settings.DesktopUserPreferences
 
 internal class DesktopProfileSelectionBoundaryTest : MainDesktopActionFixture() {
     @Test
+    fun `a committed catalogue change blocks an unpinned startup preview even with identical rows elsewhere`() {
+        with(desktop) {
+            val source = cachedSource("Source")
+            val duplicate = cachedSource("Other", 1)
+            val selected = source.profiles.first()
+            subscriptionGroups = listOf(source, duplicate)
+            selectSubscriptionProfile(selected)
+            assertNull(userPreferences.singboxPinnedProfileId)
+            assertEquals(selected.profileJson, resolveConfiguredSingbox().getOrThrow().sourceJson)
+
+            // Catalogue publication precedes selection cleanup. The old preview is still in memory.
+            subscriptionGroups = listOf(source.copy(profiles = source.profiles.drop(1), serverCount = 1), duplicate)
+            assertEquals(selected.profileJson, profile?.sourceJson)
+            assertFalse(singboxConfiguredForStart)
+            assertTrue(resolveConfiguredSingbox().isFailure)
+
+            selectSubscriptionProfile(duplicate.profiles.first())
+            assertEquals(selected.profileJson, resolveConfiguredSingbox().getOrThrow().sourceJson)
+        }
+    }
+
+    @Test
+    fun `a separate local import remains available while an unpinned subscription is selected`() {
+        with(desktop) {
+            val source = cachedSource("Source")
+            subscriptionGroups = listOf(source)
+            selectSubscriptionProfile(source.profiles.first())
+            val draft = SingboxDesktopProfile.parse(source.profiles.last().profileJson)
+            selectImportedSingboxProfile(draft)
+            assertEquals(draft.sourceJson, resolveConfiguredSingbox().getOrThrow().sourceJson)
+        }
+    }
+
+    @Test
     fun `local fingerprints and subscription ids have distinct selection behavior`() {
         val group = cachedSource("Source")
         val local = SingboxDesktopProfile.parse(group.profiles.first().profileJson)

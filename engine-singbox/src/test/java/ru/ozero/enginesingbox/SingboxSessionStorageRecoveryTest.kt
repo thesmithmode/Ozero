@@ -9,6 +9,7 @@ import android.os.ParcelFileDescriptor
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.byteArrayPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import io.mockk.coEvery
 import io.mockk.every
@@ -40,6 +41,7 @@ import ru.ozero.singboxfmt.VMessBean
 import ru.ozero.singboxfmt.VLESSBean
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
+import ru.ozero.singboxroom.entity.ProxyProfile
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -70,6 +72,26 @@ class SingboxSessionStorageRecoveryTest {
         }
         every { process.runtimeRunning() } returns true
         every { process.stopAndWait(any(), any()) } returns true
+    }
+
+    @Test
+    fun `removal between snapshot reads rejects both the old row and a recoverable saved bean`() = runTest {
+        val saved = byteArrayPreferencesKey("singbox_vless_bean")
+        val selected = longPreferencesKey("singbox_selected_profile_id")
+        val blob = KryoSerializer.serialize(TrojanBean().apply {
+            serverAddress = "edge.example"
+            password = "pw"
+        })
+        val row = ProxyProfile(
+            id = 42, groupId = 1, name = "old", beanBlob = blob, protocolType = SingboxEngine.PROTOCOL_TROJAN,
+        )
+        coEvery { chain.getAll() } returns emptyList()
+        every { store.data } returns flowOf(mutablePreferencesOf(saved to blob))
+        assertIs<EngineConfig.Singbox>(engine.buildManualConfigAwaitingStorage(null))
+        every { store.data } returns flowOf(mutablePreferencesOf(saved to blob, selected to row.id))
+        coEvery { profiles.getById(row.id) } returns row andThen null
+        assertNull(engine.buildManualConfigAwaitingStorage(null))
+        assertNull(engine.buildProxyConfigAwaitingStorage(null))
     }
 
     @Test
