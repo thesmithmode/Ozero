@@ -412,10 +412,16 @@ jobs:
               print("::error title=Desktop Kotlin test failure::" + failure)
 
           PY
+      - name: Test JUnit timing summary (Linux)
+        if: always()
+        shell: pwsh
+        run: ./.github/scripts/test-junit-timings.ps1
       - name: Summarize slowest Linux test classes
         if: always()
         shell: pwsh
-        run: ./.github/scripts/junit-timings.ps1 -ResultsDirectories @('desktop/build/test-results/test', 'shared-routing-ui/build/test-results/jvmTest')
+        env:
+          TEST_RESULTS_COMPLETE: ${{ steps.desktop-coverage.outcome == 'success' && steps.linux-test-completeness.outcome == 'success' }}
+        run: ./.github/scripts/junit-timings.ps1 -ResultsDirectories @('desktop/build/test-results/test', 'shared-routing-ui/build/test-results/jvmTest') -ResultsComplete:($env:TEST_RESULTS_COMPLETE -ceq 'true')
       - name: Upload Linux Kotlin test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -3526,6 +3532,7 @@ jobs:
           path: desktop/src/main/resources/native
           merge-multiple: true
       - name: Run Windows desktop test shard
+        id: windows-test-shard
         env:
           WINDOWS_SHARD: ${{ matrix.shard }}
         shell: pwsh
@@ -3556,10 +3563,16 @@ jobs:
           python -m scripts.coverage.screen_pairs desktop desktop/build/reports/ui-screens --shard $env:WINDOWS_SHARD --junit-dir desktop/build/test-results/test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Set-Content -LiteralPath desktop/build/jacoco/completed.txt -Value $env:WINDOWS_SHARD -Encoding ascii
+      - name: Test JUnit timing summary (Windows)
+        if: always()
+        shell: pwsh
+        run: ./.github/scripts/test-junit-timings.ps1
       - name: Summarize slowest Windows test classes
         if: always()
         shell: pwsh
-        run: ./.github/scripts/junit-timings.ps1 -ResultsDirectories @('desktop/build/test-results/test')
+        env:
+          TEST_RESULTS_COMPLETE: ${{ steps.windows-test-shard.outcome == 'success' }}
+        run: ./.github/scripts/junit-timings.ps1 -ResultsDirectories @('desktop/build/test-results/test') -ResultsComplete:($env:TEST_RESULTS_COMPLETE -ceq 'true')
       - name: Upload Windows test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
