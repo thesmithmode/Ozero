@@ -7,12 +7,81 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSingboxPresets
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 
 internal class MainSubscriptionCatalogUpgradeTest : MainDesktopActionFixture() {
+    @Test
+    fun `offline installation seeds only supplied sources without inventing profiles`() = runBlocking {
+        withContext(Dispatchers.Main) {
+            with(desktop) {
+                val empty = DesktopSingboxPresets.parse("""{"version":1,"groups":[]}""")
+                assertTrue(DesktopSingboxPresets.seedMissing(emptyList(), empty).isEmpty())
+                onboarding = false
+                assertTrue(seedBundledSingboxSubscriptions())
+                val installed = DesktopSubscriptionStore().load()
+                assertEquals(DesktopSingboxPresets.groups.map { it.url }, installed.map { it.url })
+                assertTrue(installed.isNotEmpty())
+                assertTrue(installed.all { it.profiles.isEmpty() && it.serverCount == 0 && it.lastUpdated == 0L })
+            }
+        }
+    }
+
+    @Test
+    fun `new bundle migrates only the mirror after an accepted local refresh`() = runBlocking {
+        withContext(Dispatchers.Main) {
+            with(desktop) {
+                val first = DesktopSingboxPresets.parse(
+                    """{"version":1,"groups":[
+                        {"provider":"fixture","id":"main","name":"Main","url":"https://old.example/list"}]}""",
+                )
+                val second = DesktopSingboxPresets.parse(
+                    """{"version":2,"groups":[
+                        {"provider":"fixture","id":"main","name":"Main","url":"https://new.example/list",
+                         "previousUrls":["https://old.example/list"]},
+                        {"provider":"fixture","id":"extra","name":"Extra","url":"https://extra.example/list"}]}""",
+                )
+                val source = DesktopSingboxPresets.seedMissing(subscriptionStore.load(), first).single()
+                assertTrue(source.profiles.isEmpty())
+                val config = """
+                    {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],
+                     "outbounds":[{"type":"socks","server":"node.example","server_port":443}]}
+                """.trimIndent()
+                val profile = DesktopSubscriptionProfile(DesktopSubscriptionStore.profileId(source.id, config), "Accepted", config)
+                val refreshed = source.copy(
+                    name = "Manual", autoUpdate = false, autoUpdateDelayMinutes = 720,
+                    lastUpdated = 900, serverCount = 1, profiles = listOf(profile),
+                )
+                subscriptionStore.save(listOf(refreshed))
+                val selected = userPreferences.copy(
+                    singboxAutoGroupId = source.id,
+                    singboxPinnedProfileId = profile.id,
+                    singboxSelectionId = SINGBOX_PROFILE_ID_PREFIX + profile.id,
+                    singboxExcludedCountriesByGroup = mapOf(source.id to setOf("DE")),
+                )
+                preferencesStore.save(selected)
+                repeat(2) {
+                    val store = DesktopSubscriptionStore()
+                    val migrated = DesktopSingboxPresets.seedMissing(store.load(), second, store.loadPresetKeys())
+                    store.save(migrated)
+                    val reopened = DesktopSubscriptionStore().load()
+                    assertEquals(2, reopened.size)
+                    assertEquals(refreshed.copy(url = "https://new.example/list"), reopened.first())
+                    assertEquals("https://extra.example/list", reopened.last().url)
+                    assertTrue(reopened.last().profiles.isEmpty())
+                    val settings = DesktopPreferencesStore().load()
+                    assertEquals(source.id, settings.singboxAutoGroupId)
+                    assertEquals(profile.id, settings.singboxPinnedProfileId)
+                    assertEquals(selected.singboxSelectionId, settings.singboxSelectionId)
+                    assertEquals(selected.singboxExcludedCountriesByGroup, settings.singboxExcludedCountriesByGroup)
+                }
+            }
+        }
+    }
+
     @Test
     fun `bundled startup retains refreshed group profiles and selection`() = runBlocking {
         withContext(Dispatchers.Main) {
