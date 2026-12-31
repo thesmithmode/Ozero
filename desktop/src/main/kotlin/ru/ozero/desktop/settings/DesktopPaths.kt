@@ -73,6 +73,7 @@ internal class DesktopPaths(
         (absoluteEnv(environment, "XDG_CACHE_HOME") ?: home.resolve(".cache")).resolve("ozero/runtime")
 
     fun trafficHistory(): Path = stateFile("traffic-history.json")
+    fun byeDpiStrategySettings(): Path = configFile("byedpi-strategy-settings.json")
     fun byeDpiStrategyHistory(): Path = stateFile("byedpi-strategy-history.json")
 
     /** Cache of refreshed sing-box rule-sets; the root helper accepts only a directory ending in ozero/rulesets. */

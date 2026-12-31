@@ -2,15 +2,13 @@ package ru.ozero.desktop.engines.byedpi
 
 import java.net.Inet4Address
 import java.util.concurrent.Callable
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import ru.ozero.app.ui.strategy.StrategyTestSettings
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.DesktopVpnRoutes
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
-import ru.ozero.desktop.vpn.core.DesktopProbeWorker
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.enginesingbox.RoutedProbeCancellation
@@ -52,7 +50,7 @@ internal class DesktopByeDpiStrategyScan(
             DesktopByeDpiSiteProbe(deadlines).check(host, address, port, timeout, cancellation)
         },
 ) {
-    private val active = AtomicReference<Run?>()
+    private val active = AtomicReference<DesktopStrategyScanRun?>()
     private val closing = AtomicBoolean(false)
     val busy: Boolean get() = active.get() != null
 
@@ -62,18 +60,69 @@ internal class DesktopByeDpiStrategyScan(
         timeoutSeconds: Int,
         onResult: (DesktopByeDpiStrategyResult) -> Unit,
     ) {
+        require(timeoutSeconds in 1..15)
+        val options = StrategyTestSettings(
+            evolutionMode = false, concurrentLimit = PARALLELISM, timeoutSeconds = timeoutSeconds, delayBetweenMs = 0,
+        )
+        quick(candidates, hosts, options, onResult)
+    }
+
+    fun quick(
+        candidates: List<DesktopByeDpiStrategyCandidate>,
+        hosts: List<String>,
+        options: StrategyTestSettings,
+        onResult: (DesktopByeDpiStrategyResult) -> Unit,
+    ): Boolean {
         require(candidates.isNotEmpty() && candidates.size <= MAX_STRATEGIES)
+        return withScan(hosts, options, candidates.any { it.arguments != null }) { scan, addresses ->
+            candidates.forEachIndexed { index, candidate ->
+                if (scan.cancelled()) return@withScan
+                if (index > 0 && options.delayBetweenMs > 0) Thread.sleep(options.delayBetweenMs)
+                val result = measure(scan, candidate, addresses)
+                if (!scan.cancelled()) onResult(result)
+            }
+        }
+    }
+
+    fun evolve(
+        seeds: List<String>,
+        hosts: List<String>,
+        options: StrategyTestSettings,
+        onProgress: (DesktopEvolutionProgress) -> Unit,
+    ): DesktopEvolutionProgress? {
+        var result: DesktopEvolutionProgress? = null
+        val complete = withScan(hosts, options, true) { scan, addresses ->
+            val engine = DesktopEvolutionEngine(scan::cancelled) { candidate -> openTrial(scan, candidate, addresses) }
+            result = evolveStrategies(engine, seeds, addresses.map { it.first }, options, onProgress)
+        }
+        return result.takeIf { complete }
+    }
+
+    private fun withScan(
+        hosts: List<String>,
+        options: StrategyTestSettings,
+        resolveHosts: Boolean,
+        action: (DesktopStrategyScanRun, List<Pair<String, Inet4Address?>>) -> Unit,
+    ): Boolean {
         require(hosts.isNotEmpty() && hosts.size <= MAX_HOSTS && hosts.all(ByeDpiDesktopArguments::isDomain))
-        require(timeoutSeconds in 1..10)
-        val scan = Run(Thread.currentThread())
+        require(options == options.normalized())
+        val scan = DesktopStrategyScanRun(Thread.currentThread(), options)
         if (closing.get() || !active.compareAndSet(null, scan)) {
-            scan.workers.shutdownNow()
-            scan.deadlines.shutdownNow()
+            scan.release()
             error("The ByeDPI strategy scan is already running or the application is closing.")
         }
         try {
             check(!closing.get())
-            performScan(scan, candidates, hosts, timeoutSeconds, onResult)
+            requireIdleNetwork()
+            val addresses = if (resolveHosts) resolveSites(scan, hosts.distinct()) else emptyList()
+            if (resolveHosts && addresses.none { it.second != null } && !scan.cancelled()) {
+                throw ByeDpiStrategyScanUnavailable(ByeDpiStrategyScanUnavailable.Reason.NO_RESOLVED_SITES)
+            }
+            if (!scan.cancelled()) action(scan, addresses)
+            return !scan.cancelled()
+        } catch (interrupted: InterruptedException) {
+            if (!scan.cancellation.isCancelled()) throw interrupted
+            return false
         } finally {
             scan.worker.detach()
             scan.cancellation.cancel()
@@ -87,40 +136,13 @@ internal class DesktopByeDpiStrategyScan(
         }
     }
 
-    private fun performScan(
-        scan: Run,
-        candidates: List<DesktopByeDpiStrategyCandidate>,
-        hosts: List<String>,
-        timeoutSeconds: Int,
-        onResult: (DesktopByeDpiStrategyResult) -> Unit,
-    ) {
-        requireIdleNetwork()
-        val addresses = if (candidates.any { it.arguments != null }) {
-            resolveSites(scan, hosts.distinct())
-        } else {
-            emptyList()
-        }
-        if (addresses.isNotEmpty() && addresses.none { it.second != null } && !scan.cancellation.isCancelled()) {
-            throw ByeDpiStrategyScanUnavailable(ByeDpiStrategyScanUnavailable.Reason.NO_RESOLVED_SITES)
-        }
-        for (candidate in candidates) {
-            if (scan.cancellation.isCancelled() || Thread.currentThread().isInterrupted) break
-            if (candidate.arguments != null) requireIdleNetwork()
-            val result = measure(scan, candidate, addresses, timeoutSeconds * 1_000)
-            if (!scan.cancellation.isCancelled()) {
-                if (candidate.arguments != null) requireIdleNetwork()
-                onResult(result)
-            }
-        }
-    }
-
     private fun requireIdleNetwork() {
         if (!idleNetwork()) {
             throw ByeDpiStrategyScanUnavailable(ByeDpiStrategyScanUnavailable.Reason.FOREIGN_OR_UNKNOWN_VPN)
         }
     }
 
-    private fun resolveSites(scan: Run, hosts: List<String>): List<Pair<String, Inet4Address?>> =
+    private fun resolveSites(scan: DesktopStrategyScanRun, hosts: List<String>): List<Pair<String, Inet4Address?>> =
         scan.workers.invokeAll(
             hosts.map { host ->
                 Callable {
@@ -130,35 +152,42 @@ internal class DesktopByeDpiStrategyScan(
         ).map { it.get() }
 
     private fun measure(
-        scan: Run,
+        scan: DesktopStrategyScanRun,
         candidate: DesktopByeDpiStrategyCandidate,
         addresses: List<Pair<String, Inet4Address?>>,
-        timeoutMillis: Int,
     ): DesktopByeDpiStrategyResult {
-        val args = candidate.arguments ?: return DesktopByeDpiStrategyResult(candidate)
-        if (addresses.none { it.second != null }) {
-            return DesktopByeDpiStrategyResult(
-                candidate,
-                addresses.map {
-                    DesktopByeDpiSiteResult(it.first, 0, failure = DesktopByeDpiProbeFailure.DNS)
-                }
-            )
-        }
-        val runtime = scan.runtime ?: openRuntime().also { scan.runtime = it }
-        val session = try {
-            launchCandidate(scan, runtime, args) ?: return DesktopByeDpiStrategyResult(candidate)
-        } catch (failure: Exception) {
-            retireFailedRuntime(scan, runtime, failure)
-            return DesktopByeDpiStrategyResult(candidate, startFailed = true)
-        }
-        return try {
-            measureSession(scan, candidate, addresses, timeoutMillis, session)
-        } finally {
-            scan.worker.cleanup { session.close() }
-        }
+        if (candidate.arguments == null) return DesktopByeDpiStrategyResult(candidate)
+        val trial = openTrial(scan, candidate, addresses)
+            ?: return DesktopByeDpiStrategyResult(candidate, startFailed = true)
+        return trial.use { it.measure() }
     }
 
-    private fun launchCandidate(scan: Run, runtime: DesktopByeDpiScanRuntime, args: String): ProxyEngineSession? {
+    private fun openTrial(
+        scan: DesktopStrategyScanRun,
+        candidate: DesktopByeDpiStrategyCandidate,
+        addresses: List<Pair<String, Inet4Address?>>,
+    ): DesktopStrategyTrial? {
+        val args = candidate.arguments ?: return null
+        requireIdleNetwork()
+        val runtime = scan.runtime ?: openRuntime().also { scan.runtime = it }
+        val session = try {
+            launchCandidate(scan, runtime, args) ?: return null
+        } catch (failure: Exception) {
+            retireFailedRuntime(scan, runtime, failure)
+            if (!scan.cancelled()) requireIdleNetwork()
+            return null
+        }
+        return DesktopStrategyTrial(
+            port = session.port,
+            measure = { measureSession(scan, candidate, addresses, session) },
+            release = {
+                scan.worker.cleanup { session.close() }
+                if (!scan.cancelled()) requireIdleNetwork()
+            },
+        )
+    }
+
+    private fun launchCandidate(scan: DesktopStrategyScanRun, runtime: DesktopByeDpiScanRuntime, args: String): ProxyEngineSession? {
         if (Thread.currentThread().isInterrupted || !scan.worker.beginNativeStart()) return null
         return try {
             runtime.engine.start(DesktopByeDpiSettings(args = args).runtimeConfig())
@@ -167,7 +196,7 @@ internal class DesktopByeDpiStrategyScan(
         }
     }
 
-    private fun retireFailedRuntime(scan: Run, runtime: DesktopByeDpiScanRuntime, failure: Exception) {
+    private fun retireFailedRuntime(scan: DesktopStrategyScanRun, runtime: DesktopByeDpiScanRuntime, failure: Exception) {
         // Failed native startup may still own a privileged lease. Do not admit
         // another candidate before the exact runtime is confirmed stopped.
         scan.worker.cleanup {
@@ -182,10 +211,9 @@ internal class DesktopByeDpiStrategyScan(
     }
 
     private fun measureSession(
-        scan: Run,
+        scan: DesktopStrategyScanRun,
         candidate: DesktopByeDpiStrategyCandidate,
         addresses: List<Pair<String, Inet4Address?>>,
-        timeoutMillis: Int,
         session: ProxyEngineSession,
     ): DesktopByeDpiStrategyResult {
         check(session.host == "127.0.0.1" && session.socksCredentials == null && session.isAlive()) {
@@ -193,13 +221,7 @@ internal class DesktopByeDpiStrategyScan(
         }
         val results = scan.workers.invokeAll(
             addresses.map { (host, address) ->
-                Callable {
-                    if (scan.cancellation.isCancelled()) {
-                        DesktopByeDpiSiteResult(host, 0)
-                    } else {
-                        probe(host, address, session.port, timeoutMillis, scan.cancellation, scan.deadlines)
-                    }
-                }
+                Callable { measureSite(scan, host, address, session.port) }
             }
         ).map { it.get() }
         return if (session.isAlive()) {
@@ -207,6 +229,17 @@ internal class DesktopByeDpiStrategyScan(
         } else {
             DesktopByeDpiStrategyResult(candidate, startFailed = true)
         }
+    }
+
+    private fun measureSite(scan: DesktopStrategyScanRun, host: String, address: Inet4Address?, port: Int): DesktopByeDpiSiteResult {
+        val attempts = if (scan.options.evolutionMode) 1 else scan.options.requestsPerDomain
+        var result = DesktopByeDpiSiteResult(host, 0)
+        repeat(attempts) {
+            if (scan.cancellation.isCancelled()) return result
+            result = probe(host, address, port, scan.options.timeoutSeconds * 1_000, scan.cancellation, scan.deadlines)
+            if (result.successful) return result
+        }
+        return result
     }
 
     /** True when the owned scan received cancellation. Do not interrupt its cleanup again. */
@@ -228,31 +261,11 @@ internal class DesktopByeDpiStrategyScan(
         return scan.finished.await(8, TimeUnit.SECONDS) && cleanup(scan)
     }
 
-    private fun cleanup(scan: Run): Boolean = synchronized(scan) {
+    private fun cleanup(scan: DesktopStrategyScanRun): Boolean = synchronized(scan) {
         if (active.get() !== scan) return@synchronized true
-        scan.workers.shutdownNow()
-        scan.deadlines.shutdownNow()
-        val runtimeClosed = runCatching { scan.runtime?.owner?.close() }.isSuccess
-        if (runtimeClosed) scan.runtime = null
-        val workersStopped = scan.workers.awaitTermination(5, TimeUnit.SECONDS)
-        val deadlinesStopped = scan.deadlines.awaitTermination(5, TimeUnit.SECONDS)
-        val complete = runtimeClosed && workersStopped && deadlinesStopped
+        val complete = scan.release()
         if (complete) active.compareAndSet(scan, null)
         complete
-    }
-
-    private class Run(thread: Thread) {
-        val cancellation = RoutedProbeCancellation()
-        val workers = Executors.newFixedThreadPool(PARALLELISM)
-        val deadlines = Executors.newSingleThreadScheduledExecutor()
-        val finished = CountDownLatch(1)
-        val worker = DesktopProbeWorker(thread)
-        var runtime: DesktopByeDpiScanRuntime? = null
-
-        fun requestCancel(cancelNative: () -> Unit) {
-            cancellation.cancel()
-            if (worker.requestCancellation()) runCatching(cancelNative)
-        }
     }
 
     companion object {

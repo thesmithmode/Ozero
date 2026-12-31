@@ -41,6 +41,7 @@ internal class DesktopByeDpiStrategyScreenTest {
                 Box(Modifier.size(560.dp, 800.dp)) {
                     DesktopByeDpiStrategyScreen(
                         Modifier, DesktopByeDpiStrategyState(groupName = "General", groupId = "general", total = 89),
+                        options = fastStrategyOptions(),
                         canStart = true, canApply = true, onBack = {}, onStart = {}, onStop = {}, onApply = {},
                     )
                 }
@@ -67,6 +68,7 @@ internal class DesktopByeDpiStrategyScreenTest {
                             groupName = "Telegram", groupId = "telegram_lite",
                             completedAtMillis = 1_764_000_000_000, total = 1, results = listOf(result),
                         ),
+                        options = fastStrategyOptions(),
                         canStart = true, canApply = true, onBack = {}, onStart = starts::add,
                         onStop = {}, onApply = applied::add,
                     )
@@ -100,7 +102,8 @@ internal class DesktopByeDpiStrategyScreenTest {
             OzeroDesktopTheme(languageTag = "en") {
                 Box(Modifier.size(360.dp, 640.dp)) {
                     DesktopByeDpiStrategyScreen(
-                        Modifier, state.value, canStart = unlocked.value, canApply = unlocked.value,
+                        Modifier, state.value, options = fastStrategyOptions(),
+                        canStart = unlocked.value, canApply = unlocked.value,
                         onBack = {}, onStart = starts::add, onStop = {}, onApply = applied::add,
                     )
                 }
@@ -142,6 +145,7 @@ internal class DesktopByeDpiStrategyScreenTest {
                 Box(Modifier.size(560.dp, 800.dp)) {
                     DesktopByeDpiStrategyScreen(
                         Modifier, DesktopByeDpiStrategyState(results = listOf(unsupported, success)),
+                        options = fastStrategyOptions(),
                         canStart = true, canApply = true, onBack = {}, onStart = {}, onStop = {},
                         onApply = { error("Saving should not apply") },
                         saved = DesktopSavedByeDpiPanel(edit = { _, _, args -> added.add(args) }),
@@ -169,6 +173,7 @@ internal class DesktopByeDpiStrategyScreenTest {
                 Box(Modifier.size(560.dp, 800.dp)) {
                     DesktopByeDpiStrategyScreen(
                         Modifier, DesktopByeDpiStrategyState(),
+                        options = fastStrategyOptions(),
                         canStart = true, canApply = true, onBack = {}, onStart = selected::add,
                         onStop = {}, onApply = {},
                     )
@@ -176,8 +181,8 @@ internal class DesktopByeDpiStrategyScreenTest {
             }
         }
         onNodeWithTag("strategy_test_screen").assertIsDisplayed()
-        onNodeWithTag("scan_mode_selector").assertDoesNotExist()
-        onNodeWithTag("strategy_settings_btn").assertDoesNotExist()
+        onNodeWithTag("scan_mode_selector").assertIsDisplayed()
+        onNodeWithTag("strategy_settings_btn").assertIsDisplayed()
         val defaults = DesktopByeDpiStrategyCatalog.defaultGroups
         assertEquals(5, defaults.size)
         onNodeWithTag("strategy_test_start_btn").performClick()
@@ -212,6 +217,7 @@ internal class DesktopByeDpiStrategyScreenTest {
                 Box(Modifier.size(560.dp, 800.dp)) {
                     DesktopByeDpiStrategyScreen(
                         Modifier, DesktopByeDpiStrategyState(results = listOf(result)),
+                        options = fastStrategyOptions(),
                         canStart = true, canApply = true, onBack = {}, onStart = {}, onStop = {}, onApply = {},
                         saved = DesktopSavedByeDpiPanel(entries = entries.value, delete = { id ->
                             removed += id
@@ -243,7 +249,8 @@ internal class DesktopByeDpiStrategyScreenTest {
             OzeroDesktopTheme(languageTag = "en") {
                 Box(Modifier.size(560.dp, 800.dp)) {
                     DesktopByeDpiStrategyScreen(
-                        Modifier, DesktopByeDpiStrategyState(), canStart = true, canApply = true,
+                        Modifier, DesktopByeDpiStrategyState(), options = fastStrategyOptions(),
+                        canStart = true, canApply = true,
                         onBack = {}, onStart = starts::add, onStop = {}, onApply = {},
                     )
                 }
@@ -269,7 +276,8 @@ internal class DesktopByeDpiStrategyScreenTest {
             OzeroDesktopTheme(languageTag = "en") {
                 Box(Modifier.size(560.dp, 800.dp)) {
                     DesktopByeDpiStrategyScreen(
-                        Modifier, state.value, canStart = true, canApply = true,
+                        Modifier, state.value, options = fastStrategyOptions(),
+                        canStart = true, canApply = true,
                         onBack = {}, onStart = { state.value = DesktopByeDpiStrategyState(running = true) },
                         onStop = {}, onApply = {},
                     )
@@ -288,6 +296,7 @@ internal class DesktopByeDpiStrategyScreenTest {
                 Box(Modifier.size(560.dp, 800.dp)) {
                     DesktopByeDpiStrategyScreen(
                         Modifier, DesktopByeDpiStrategyState(),
+                        options = fastStrategyOptions(),
                         canStart = true, canApply = true, onBack = {},
                         onStart = { error("Missing assets started a probe") }, onStop = {}, onApply = {},
                         loadGroups = { error("Missing bundled resource") },
@@ -310,7 +319,8 @@ internal class DesktopByeDpiStrategyScreenTest {
             OzeroDesktopTheme(languageTag = "en") {
                 Box(Modifier.size(560.dp, 800.dp)) {
                     DesktopByeDpiStrategyScreen(
-                        Modifier, state.value, canStart = true, canApply = true,
+                        Modifier, state.value, options = fastStrategyOptions(),
+                        canStart = true, canApply = true,
                         onBack = {}, onStart = { starts++ }, onStop = {
                             stops++
                             state.value = DesktopByeDpiStrategyState()
@@ -346,6 +356,7 @@ internal class DesktopByeDpiStrategyScreenTest {
                 Box(Modifier.size(560.dp, 800.dp)) {
                     DesktopByeDpiStrategyScreen(
                         Modifier, DesktopByeDpiStrategyState(),
+                        options = fastStrategyOptions(),
                         canStart = true, canApply = true, onBack = {}, onStart = {}, onStop = {}, onApply = {},
                         saved = DesktopSavedByeDpiPanel(
                             entries = entries.value,
@@ -389,6 +400,7 @@ internal class DesktopByeDpiStrategyScreenTest {
                 Box(Modifier.size(560.dp, 800.dp)) {
                     DesktopByeDpiStrategyScreen(
                         Modifier, DesktopByeDpiStrategyState(),
+                        options = fastStrategyOptions(),
                         canStart = true, canApply = true, onBack = {}, onStart = {}, onStop = {}, onApply = {},
                         saved = DesktopSavedByeDpiPanel(
                             entries = entries.value,

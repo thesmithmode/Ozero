@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.app.ui.strategy.StrategyTestSettings
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopCapabilities
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiProbeFailure
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiScanRuntime
@@ -68,6 +69,7 @@ internal class MainByeDpiStrategyActionsTest : MainDesktopActionFixture() {
             with(desktop) {
                 SwingUtilities.invokeAndWait {
                     ui = DesktopAppUiOverrides(byeDpiStrategyScan = scanner)
+                    byeDpiStrategyOptions.update(StrategyTestSettings(evolutionMode = false, delayBetweenMs = 0))
                     val connection = checkNotNull(engineSwitch.registerCancellation("warp"))
                     startByeDpiStrategyProbe("general")
                     assertFalse(byeDpiStrategyState.running)
@@ -137,6 +139,7 @@ internal class MainByeDpiStrategyActionsTest : MainDesktopActionFixture() {
             with(desktop) {
                 SwingUtilities.invokeAndWait {
                     ui = DesktopAppUiOverrides(byeDpiStrategyScan = scanner)
+                    byeDpiStrategyOptions.update(StrategyTestSettings(evolutionMode = false, delayBetweenMs = 0))
                     startByeDpiStrategyProbe("telegram_lite")
                 }
                 assertTrue(entered.await(10, TimeUnit.SECONDS))
@@ -178,6 +181,7 @@ internal class MainByeDpiStrategyActionsTest : MainDesktopActionFixture() {
             with(desktop) {
                 SwingUtilities.invokeAndWait {
                     ui = DesktopAppUiOverrides(byeDpiStrategyScan = scanner)
+                    byeDpiStrategyOptions.update(StrategyTestSettings(evolutionMode = false, delayBetweenMs = 0))
                     startByeDpiStrategyProbe("telegram_lite")
                     assertTrue(byeDpiStrategyState.running)
                 }

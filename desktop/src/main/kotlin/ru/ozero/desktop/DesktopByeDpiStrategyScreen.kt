@@ -14,12 +14,9 @@ import ru.ozero.app.ui.strategy.SharedSavedStrategiesSheet
 import ru.ozero.app.ui.strategy.SharedStrategyDomainListsSheet
 import ru.ozero.app.ui.strategy.SharedStrategyTestScaffold
 import ru.ozero.app.ui.strategy.SheetTarget
-import ru.ozero.app.ui.strategy.StrategyDomainListLabels
 import ru.ozero.app.ui.strategy.StrategyEditorLimits
 import ru.ozero.app.ui.strategy.StrategyResult
 import ru.ozero.app.ui.strategy.StrategyResultPresentation
-import ru.ozero.app.ui.strategy.StrategySavedLabels
-import ru.ozero.app.ui.strategy.StrategyScaffoldLabels
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiProbeDomainList
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyCatalog
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyScan
@@ -37,6 +34,7 @@ internal fun DesktopByeDpiStrategyScreen(
     onStart: (String) -> Unit,
     onStop: () -> Unit,
     onApply: (DesktopByeDpiStrategyResult) -> Unit,
+    options: DesktopStrategyOptions,
     saved: DesktopSavedByeDpiPanel = DesktopSavedByeDpiPanel(),
     loadGroups: () -> List<DesktopByeDpiProbeDomainList> = DesktopByeDpiStrategyCatalog::domainLists,
 ) {
@@ -47,20 +45,21 @@ internal fun DesktopByeDpiStrategyScreen(
     val editable = canApply && !busy
     var sheet by remember { mutableStateOf<SheetTarget?>(null) }
     val failure = desktopString("desktop_bye_strategy_library_failed")
-    val rows = strategyRows(state.results, editable, failure, saved, onApply)
+    val visible = state.forMode(options.value.evolutionMode)
+    val rows = strategyRows(visible.results, editable, failure, saved, onApply)
     val library = remember(saved.entries) { savedStrategies(saved) }
-
     SharedStrategyTestScaffold(
         modifier = modifier,
         isRunning = busy,
         strategies = rows.results,
         savedStrategies = library,
-        evolutionState = null,
-        settings = null,
-        onModeChange = null,
+        evolutionState = visible.evolution,
+        settings = options.value,
+        onModeChange = { deep -> if (!busy) options.update(options.value.copy(evolutionMode = deep)) },
         labels = strategyLabels(),
-        runSummary = strategySummary(state, selection.selected, group, availableGroups != null, canStart),
-        runEnabled = busy || (canStart && group != null),
+        runSummary = strategySummary(visible, selection.selected, group, availableGroups != null, canStart) +
+            if (options.failed) "\n" + desktopString("desktop_onboarding_save_failed") else "",
+        runEnabled = busy || (canStart && group != null && !options.failed),
         domainListsEnabled = !busy && availableGroups != null,
         onBack = onBack,
         onShowSheet = { sheet = it },
@@ -69,6 +68,9 @@ internal fun DesktopByeDpiStrategyScreen(
         onToggleSave = rows.toggleSave,
         resultPresentation = rows.presentation,
     )
+    if (sheet == SheetTarget.Settings) {
+        DesktopStrategySettingsSheet(options, !busy) { sheet = null }
+    }
     if (sheet == SheetTarget.DomainLists && availableGroups != null) {
         SharedStrategyDomainListsSheet(
             onDismiss = { sheet = null },
@@ -95,16 +97,15 @@ internal fun DesktopByeDpiStrategyScreen(
             onApply = { editor.apply(saved, it) },
             onDelete = { editor.actionFailed = !saved.delete(it) },
             onPin = { id, pin -> editor.actionFailed = !saved.pin(id, pin) },
-            onEdit = { id, name, args, receipt ->
-                editor.edit(saved, id, name, args, rows.clearError, receipt)
-            },
-            onAddManual = { name, args, receipt ->
-                editor.add(saved, name, args, rows.clearError, receipt)
-            },
+            onEdit = { id, name, args, receipt -> editor.edit(saved, id, name, args, rows.clearError, receipt) },
+            onAddManual = { name, args, receipt -> editor.add(saved, name, args, rows.clearError, receipt) },
             actionError = failure.takeIf { editor.actionFailed },
         )
     }
 }
+
+private fun DesktopByeDpiStrategyState.forMode(evolutionMode: Boolean): DesktopByeDpiStrategyState =
+    if (evolutionMode == (evolution != null)) this else copy(results = emptyList(), generation = null, evolution = null)
 
 private class StrategyEditorState {
     var actionFailed by mutableStateOf(false)
@@ -289,6 +290,9 @@ private fun strategySummary(
     if (state.running && state.total > 0) {
         lines += "${state.groupName.orEmpty()} · ${state.results.size} / ${state.total}"
     }
+    state.generation?.let {
+        lines += desktopString("strategy_run_generation", it.current, it.total, it.successPercent)
+    }
     state.historyWarning?.let { warning ->
         val key = when (warning) {
             DesktopByeDpiStrategyState.HistoryWarning.READ_FAILED -> "desktop_bye_strategy_history_read_failed"
@@ -324,50 +328,3 @@ private fun selectionSummary(
     }
     return listOfNotNull(title, detail)
 }
-
-@Composable
-private fun strategyLabels() = StrategyScaffoldLabels(
-    title = desktopString("strategy_test_title"), back = desktopString("settings_back"),
-    domainLists = desktopString("domain_lists_title"), savedStrategies = desktopString("saved_strategies_title"),
-    fast = desktopString("scan_mode_fast"), deep = desktopString("scan_mode_deep"),
-    start = desktopString("strategy_test_start"), stop = desktopString("strategy_test_stop"),
-    save = desktopString("saved_strategy_save"), apply = desktopString("strategy_test_apply"),
-    candidateBuilding = desktopString("evolution_phase_candidate_building"),
-    initialPopulation = desktopString("evolution_phase_initial_population"),
-    generation = { current, max -> desktopString("evolution_phase_generation_fmt", current, max) },
-    finished = desktopString("evolution_phase_finished"), stagnating = desktopString("evolution_stagnating"),
-    population = desktopString("evolution_population_label"),
-)
-
-@Composable
-private fun domainLabels() = StrategyDomainListLabels(
-    title = desktopString("domain_lists_title"), reset = desktopString("domain_list_reset_defaults"),
-    add = desktopString("domain_list_add"), count = { desktopString("domain_list_sites_count", it) },
-    delete = desktopString("domain_list_delete"), addTitle = desktopString("domain_list_add_title"),
-    name = desktopString("domain_list_name_hint"), sites = desktopString("domain_list_sites_hint"),
-    invalid = desktopString("domain_list_invalid_domain"), save = desktopString("domain_list_save"),
-    cancel = desktopString("domain_list_cancel"),
-)
-
-@Composable
-private fun savedLabels() = StrategySavedLabels(
-    savedTitle = desktopString("saved_strategies_title"), addButton = desktopString("saved_strategy_add_button"),
-    empty = desktopString("saved_strategies_empty"), historyTitle = desktopString("usage_history_title"),
-    historyEmpty = desktopString("usage_history_empty"),
-    commandEmpty = desktopString("saved_strategy_command_empty_error"),
-    addTitle = desktopString("saved_strategy_add_title"), editTitle = desktopString("saved_strategy_edit_title"),
-    renameHint = desktopString("saved_strategy_rename_hint"),
-    commandHint = desktopString("saved_strategy_command_hint"),
-    save = desktopString("saved_strategy_save"), cancel = desktopString("saved_strategy_cancel"),
-    pin = desktopString("saved_strategy_pin"), unpin = desktopString("saved_strategy_unpin"),
-    apply = desktopString("saved_strategy_apply"), delete = desktopString("saved_strategy_delete"),
-    unverified = desktopString("strategy_staleness_unverified"),
-    stale = { desktopString("strategy_staleness_stale_fmt", it) },
-    fresh = { desktopString("strategy_staleness_fresh_fmt", it) },
-    bestOnNetwork = desktopString("strategy_badge_best_on_network"),
-    bestOtherNetwork = desktopString("strategy_badge_best_other_network"),
-    justNow = desktopString("strategy_time_just_now"),
-    minutesAgo = { desktopString("strategy_time_min_ago_fmt", it) },
-    hoursAgo = { desktopString("strategy_time_hour_ago_fmt", it) },
-    daysAgo = { desktopString("strategy_time_day_ago_fmt", it) },
-)

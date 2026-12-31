@@ -5,6 +5,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -26,11 +27,19 @@ internal class DesktopByeDpiStrategyRouteTest : OzeroDesktopAppNavigationTestFix
             settle()
 
             onNodeWithTag("strategy_test_screen").assertIsDisplayed()
+            onNodeWithTag("scan_mode_fast").performClick()
+            onNodeWithTag("strategy_settings_btn").performClick()
+            settle()
+            onNodeWithTag("strategy_settings_sheet").performSemanticsAction(SemanticsActions.Dismiss)
+            settle()
             onAllNodesWithContentDescription("Назад").assertCountEquals(1)
             onNodeWithContentDescription("Назад").performClick()
             settle()
             onNodeWithTag("byedpi_settings").assertIsDisplayed()
             onNodeWithTag("byedpi_back").assertIsDisplayed()
+            onNodeWithTag("byedpi_open_strategy_test_btn").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            onNodeWithTag("scan_mode_fast").assertIsSelected()
         }
     }
 }

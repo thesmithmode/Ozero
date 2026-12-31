@@ -48,10 +48,14 @@ internal object DesktopByeDpiStrategyCatalog {
             // argv directly. Normalize ONLY those known asset formats.
             val sni = ByeDpiStrategiesParser.DEFAULT_SNI
             val command = inlineHex.replace(strategy.command.replace("\"$sni\"", sni)) { "-l:" + it.groupValues[1] }
-            val supported = ByeDpiDesktopArguments.parse(command)?.joinToString(" ")
-                ?.takeIf { args -> runCatching { DesktopByeDpiSettings(args = args).runtimeConfig() }.isSuccess }
-            DesktopByeDpiStrategyCandidate(strategy.command, supported)
+            candidate(command).copy(original = strategy.command)
         }.distinctBy { it.arguments ?: it.original }
+
+    fun candidate(command: String): DesktopByeDpiStrategyCandidate {
+        val supported = ByeDpiDesktopArguments.parse(command)?.joinToString(" ")
+            ?.takeIf { args -> runCatching { DesktopByeDpiSettings(args = args).runtimeConfig() }.isSuccess }
+        return DesktopByeDpiStrategyCandidate(command, supported)
+    }
 
     private fun loadDomainLists(): List<DesktopByeDpiProbeDomainList> = choices.map { (id, name) ->
         val domains = resource("proxytest_$id.sites").lineSequence().map(String::trim)

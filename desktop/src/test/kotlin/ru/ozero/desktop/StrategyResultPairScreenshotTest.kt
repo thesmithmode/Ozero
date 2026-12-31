@@ -32,6 +32,7 @@ class StrategyResultPairScreenshotTest {
             OzeroDesktopTheme(languageTag = "ru") {
                 Box(Modifier.size(360.dp, 640.dp).testTag("strategy-pair-viewport")) {
                     DesktopByeDpiStrategyScreen(
+                        options = fastStrategyOptions(),
                         modifier = Modifier,
                         state = DesktopByeDpiStrategyState(results = listOf(result)),
                         canStart = true,

@@ -103,7 +103,7 @@ fun SharedStrategyTestScaffold(
             item {
                 StrategyRunControls(
                     labels, isDeepMode, isRunning, strategies, onModeChange, onRunToggle, runEnabled,
-                    runSummary, evolutionState, savedStrategies, onApply, onToggleSave,
+                    runSummary, evolutionState, savedStrategies, onApply, onToggleSave, resultPresentation,
                 )
             }
             if (!isDeepMode) {
@@ -193,6 +193,7 @@ private fun EvolutionStateCard(
     savedStrategies: List<SavedStrategy> = emptyList(),
     onApply: (String) -> Unit = {},
     onToggleSave: (String) -> Unit = {},
+    resultPresentation: Map<String, StrategyResultPresentation>,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().testTag("evolution_state_card"),
@@ -243,6 +244,7 @@ private fun EvolutionStateCard(
             }
             if (state.topChromosomes.isNotEmpty()) {
                 EvolutionTopChromosomes(
+                    resultPresentation = resultPresentation,
                     labels = labels,
                     chromosomes = state.topChromosomes,
                     savedStrategies = savedStrategies,
@@ -261,6 +263,7 @@ private fun EvolutionTopChromosomes(
     savedStrategies: List<SavedStrategy>,
     onToggleSave: (String) -> Unit,
     onApply: (String) -> Unit,
+    resultPresentation: Map<String, StrategyResultPresentation>,
 ) {
     HorizontalDivider(color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.2f))
     Text(
@@ -270,6 +273,7 @@ private fun EvolutionTopChromosomes(
     )
     chromosomes.forEachIndexed { idx, (cmd, fitness) ->
         val isSaved = savedStrategies.any { it.command == cmd }
+        val row = resultPresentation[cmd]
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -297,6 +301,7 @@ private fun EvolutionTopChromosomes(
                 modifier = Modifier.weight(1f),
             )
             IconButton(
+                enabled = row == null || (row.actionsAvailable && row.saveEnabled),
                 onClick = { onToggleSave(cmd) },
                 modifier = Modifier.testTag("evolution_save_$idx"),
             ) {
@@ -311,12 +316,14 @@ private fun EvolutionTopChromosomes(
                 )
             }
             OutlinedButton(
+                enabled = row == null || (row.actionsAvailable && row.actionsEnabled),
                 onClick = { onApply(cmd) },
                 modifier = Modifier.testTag("evolution_apply_$idx"),
             ) {
                 Text(labels.apply)
             }
         }
+        row?.saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
 }
 
@@ -382,6 +389,7 @@ private fun StrategyRunControls(
     strategies: List<StrategyResult>, onModeChange: ((Boolean) -> Unit)?, onRunToggle: () -> Unit,
     runEnabled: Boolean, runSummary: String, evolutionState: EvolutionUiState?,
     savedStrategies: List<SavedStrategy>, onApply: (String) -> Unit, onToggleSave: (String) -> Unit,
+    resultPresentation: Map<String, StrategyResultPresentation>,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (onModeChange != null) {
@@ -422,6 +430,7 @@ private fun StrategyRunControls(
         if (isDeepMode) {
             evolutionState?.let { evo ->
                 EvolutionStateCard(
+                    resultPresentation = resultPresentation,
                     labels = labels,
                     state = evo,
                     savedStrategies = savedStrategies,

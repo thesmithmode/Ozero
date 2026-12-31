@@ -7,10 +7,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import ru.ozero.app.ui.strategy.EvolutionUiState
 import ru.ozero.desktop.engines.byedpi.ByeDpiStrategyScanUnavailable
-import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyHistory
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyCatalog
 import ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyResult
+import ru.ozero.desktop.engines.byedpi.withoutActiveEvaluation
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopSavedByeDpiStrategies
 import ru.ozero.desktop.settings.DesktopStrings
@@ -75,31 +76,19 @@ internal fun DesktopAppState.startByeDpiStrategyProbe(groupId: String) {
         )
         return
     } ?: return
+    val options = byeDpiStrategyOptions.value
+    if (byeDpiStrategyOptions.failed) return
+    val pinned = byeDpiSettings.savedStrategies.filter { it.pinned }.map { it.args }
     val reservation = engineSwitch.reserveIdleProbe() ?: return
     byeDpiStrategyReservation = reservation
-    byeDpiStrategyState = DesktopByeDpiStrategyState(running = true, groupName = group.name, groupId = groupId)
+    byeDpiStrategyState = DesktopByeDpiStrategyState(
+        running = true, groupName = group.name, groupId = groupId,
+        evolution = if (options.evolutionMode) EvolutionUiState(maxGenerations = options.evolutionMaxGenerations) else null,
+    )
     byeDpiStrategyJob = coroutineScope.launch(start = CoroutineStart.LAZY) {
         try {
             runInterruptible(Dispatchers.IO) {
-                val candidates = DesktopByeDpiStrategyCatalog.candidates()
-                SwingUtilities.invokeLater {
-                    if (byeDpiStrategyReservation === reservation) {
-                        byeDpiStrategyState = byeDpiStrategyState.copy(total = candidates.size)
-                    }
-                }
-                val measured = mutableListOf<DesktopByeDpiStrategyResult>()
-                byeDpiStrategyScan.run(candidates, group.domains, timeoutSeconds = 5) { result ->
-                    measured += result
-                    SwingUtilities.invokeLater {
-                        if (byeDpiStrategyReservation === reservation) {
-                            byeDpiStrategyState =
-                                byeDpiStrategyState.copy(results = byeDpiStrategyState.results + result)
-                        }
-                    }
-                }
-                if (measured.size == candidates.size) {
-                    saveCompletedByeDpiStrategyHistory(reservation, groupId, measured)
-                }
+                DesktopStrategySearch(this@startByeDpiStrategyProbe, reservation, group, options).run(pinned)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -121,24 +110,6 @@ internal fun DesktopAppState.startByeDpiStrategyProbe(groupId: String) {
     byeDpiStrategyJob?.start()
 }
 
-private fun DesktopAppState.saveCompletedByeDpiStrategyHistory(
-    reservation: AutoCloseable,
-    groupId: String,
-    measured: List<DesktopByeDpiStrategyResult>,
-) {
-    val snapshot = DesktopByeDpiStrategyHistory(groupId, System.currentTimeMillis(), measured.toList())
-    val saved = runCatching { byeDpiStrategyHistoryStore.save(snapshot) }.isSuccess
-    SwingUtilities.invokeLater {
-        if (byeDpiStrategyReservation === reservation) {
-            byeDpiStrategyHistoryChecked = true
-            byeDpiStrategyState = byeDpiStrategyState.copy(
-                completedAtMillis = snapshot.completedAtMillis,
-                historyWarning = if (saved) null else DesktopByeDpiStrategyState.HistoryWarning.SAVE_FAILED,
-            )
-        }
-    }
-}
-
 private fun DesktopAppState.finishByeDpiStrategyProbe(reservation: AutoCloseable) {
     if (byeDpiStrategyReservation !== reservation) return
     val pending = byeDpiStrategyScan.busy
@@ -146,7 +117,10 @@ private fun DesktopAppState.finishByeDpiStrategyProbe(reservation: AutoCloseable
         reservation.close()
         byeDpiStrategyReservation = null
     }
-    byeDpiStrategyState = byeDpiStrategyState.copy(running = false, cleanupPending = pending)
+    byeDpiStrategyState = byeDpiStrategyState.copy(
+        running = false, cleanupPending = pending,
+        evolution = byeDpiStrategyState.evolution?.withoutActiveEvaluation(),
+    )
     byeDpiStrategyJob = null
 }
 

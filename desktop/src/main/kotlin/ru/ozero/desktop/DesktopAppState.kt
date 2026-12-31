@@ -116,6 +116,7 @@ internal class DesktopAppState(
         private set
     var byeDpiStrategyScan = ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyScan()
         private set
+    val byeDpiStrategyOptions by lazy { DesktopStrategyOptions(ru.ozero.desktop.settings.DesktopPaths.current.byeDpiStrategySettings()) }
     var byeDpiStrategyState by mutableStateOf(DesktopByeDpiStrategyState())
     val byeDpiStrategyHistoryStore by lazy {
         ru.ozero.desktop.engines.byedpi.DesktopByeDpiStrategyHistoryStore()

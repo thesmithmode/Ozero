@@ -70,6 +70,7 @@ class StrategySettingsOwnershipTest(unittest.TestCase):
             (ANDROID + 'strategy/StrategyTestScreen.kt', 'StrategyTestScreen', 'showSaved', 'SharedSavedStrategiesSheet'),
             (DESKTOP + 'DesktopByeDpiStrategyScreen.kt', 'DesktopByeDpiStrategyScreen', 'sheet == SheetTarget.DomainLists && availableGroups != null', 'SharedStrategyDomainListsSheet'),
             (DESKTOP + 'DesktopByeDpiStrategyScreen.kt', 'DesktopByeDpiStrategyScreen', 'sheet == SheetTarget.Saved', 'SharedSavedStrategiesSheet'),
+            (DESKTOP + 'DesktopByeDpiStrategyScreen.kt', 'DesktopByeDpiStrategyScreen', 'sheet == SheetTarget.Settings', 'DesktopStrategySettingsSheet'),
         )
         for path, function, condition, renderer in cases:
             with self.subTest(path=path, renderer=renderer):
@@ -118,8 +119,14 @@ class StrategySettingsOwnershipTest(unittest.TestCase):
         require_sheet(source, 'DesktopByeDpiStrategyScreen',
                       'sheet == SheetTarget.DomainLists && availableGroups != null', 'SharedStrategyDomainListsSheet')
         require_sheet(source, 'DesktopByeDpiStrategyScreen', 'sheet == SheetTarget.Saved', 'SharedSavedStrategiesSheet')
+        require_sheet(source, 'DesktopByeDpiStrategyScreen', 'sheet == SheetTarget.Settings', 'DesktopStrategySettingsSheet')
         self.assertNotRegex(source, r'\b(?:LazyColumn|DropdownMenu|OutlinedButton|AlertDialog|ModalBottomSheet|Card)\s*\(')
         self.assertNotRegex(source, r'fun\s+(?:StrategyResultCard|SavedStrategyRow|StrategyDomainSelector)\s*\(')
+
+    def test_desktop_settings_adapter_uses_shared_sheet(self):
+        source = (ROOT / DESKTOP / 'DesktopStrategySettingsSheet.kt').read_text()
+        require_call(source, 'DesktopStrategySettingsSheet', 'SharedStrategySettingsSheet', nested=True)
+        require_call_mutations(source, 'DesktopStrategySettingsSheet', 'SharedStrategySettingsSheet', nested=True)
 
     def test_android_route_uses_shared_settings_sheet(self):
         source = (ROOT / ANDROID / 'strategy/StrategyTestScreen.kt').read_text()

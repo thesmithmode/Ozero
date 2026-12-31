@@ -375,6 +375,7 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
         LaunchedEffect(Unit) { loadByeDpiStrategyHistory() }
         DesktopByeDpiStrategyScreen(
             modifier, byeDpiStrategyState,
+            options = byeDpiStrategyOptions,
             canStart = !settingsChangeBlocked && byeDpiCapabilities.availableForFullTunnel,
             canApply = !settingsChangeBlocked,
             onBack = { strategyOpen = false },
