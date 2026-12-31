@@ -19,6 +19,24 @@ internal class StrategyBackupFileTransactionTest {
     lateinit var directory: Path
 
     @Test
+    fun `restore refuses a dangling metadata link and reads the original once its target returns`() {
+        val target = directory.resolve("unavailable.json")
+        val path = Files.createSymbolicLink(directory.resolve("metadata.json"), target)
+        val backup = StrategyBackupFile(path.toFile(), Any())
+        val replacement = "[]".toByteArray()
+
+        assertThrows(IOException::class.java) { backup.prepare(replacement) }
+        assertTrue(Files.isSymbolicLink(path))
+        assertFalse(Files.exists(target))
+
+        val original = "[1]".toByteArray()
+        Files.write(target, original)
+        val recovered = backup.readOrWriteCommitted { null to it }
+        assertArrayEquals(original, recovered)
+        assertTrue(Files.isSymbolicLink(path))
+    }
+
+    @Test
     fun `inaccessible existing metadata is rejected during preparation without a write`() {
         val parent = Files.createDirectory(directory.resolve("held"))
         val file = parent.resolve("metadata.json").toFile()

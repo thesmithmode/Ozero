@@ -498,6 +498,27 @@ class StrategyBackupLocalTransactionTest {
     }
 
     @Test
+    fun `cancelled settings read aborts export without reporting corruption and allows a full retry`() = runTest {
+        val f = fixture()
+        f.provider.import(imported)
+        val expected = f.provider.export()
+        val before = f.preferences.copyValues()
+        val commits = f.preferences.commitCalls
+        var snapshotRead = false
+        f.preferences.beforeRead = {
+            if (snapshotRead) throw CancellationException("settings read cancelled")
+            snapshotRead = true
+        }
+
+        assertFailsWith<CancellationException> { f.provider.export() }
+        assertEquals(before, f.preferences.copyValues())
+        assertEquals(commits, f.preferences.commitCalls)
+
+        f.preferences.beforeRead = {}
+        assertEquals(expected, f.provider.export())
+    }
+
+    @Test
     fun `selected export reads local sources off the calling thread and returns to it`() = runTest {
         val caller = Thread.currentThread()
         Executors.newSingleThreadExecutor { task -> Thread(task, "fixture-local-export-io") }
