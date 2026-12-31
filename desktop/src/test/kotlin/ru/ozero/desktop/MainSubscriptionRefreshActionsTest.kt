@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopPaths
@@ -297,9 +298,13 @@ internal class MainSubscriptionRefreshActionsTest : MainSubscriptionRefreshFixtu
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = [false, true])
-    fun `refresh keeps the current manual selection and chain beyond the capped provider order`(batch: Boolean) {
-        fun links(prefix: String) = (1..50).joinToString("\n") { index ->
+    @CsvSource("false, false, 50", "true, false, 50", "false, true, 50", "true, true, 50", "false, true, 2000")
+    fun `refresh keeps the current manual selection and chain beyond the capped provider order`(
+        batch: Boolean,
+        pinned: Boolean,
+        freshCount: Int,
+    ) {
+        fun links(prefix: String, count: Int = 50) = (1..count).joinToString("\n") { index ->
             "vless://00000000-0000-4000-8000-000000000000@$prefix$index.example:443?" +
                 "encryption=none&security=tls&sni=$prefix$index.example#$prefix$index"
         }
@@ -312,10 +317,10 @@ internal class MainSubscriptionRefreshActionsTest : MainSubscriptionRefreshFixtu
             subscriptionGroups = listOf(initial, other)
             subscriptionStore.save(subscriptionGroups)
             SwingUtilities.invokeAndWait {
-                selectSubscriptionProfile(if (batch) initial.profiles.first() else last)
+                selectSubscriptionProfile(if (batch) initial.profiles.first() else last, pin = pinned && !batch)
                 changeSingboxChainMember(chainMember.id, add = true)
             }
-            responseBody = Base64.getEncoder().encode((links("fresh") + "\n" + oldLinks).toByteArray())
+            responseBody = Base64.getEncoder().encode((links("fresh", freshCount) + "\n" + oldLinks).toByteArray())
             requestEntered = CountDownLatch(1)
             val release = CountDownLatch(1)
             releaseResponse = release
@@ -328,7 +333,7 @@ internal class MainSubscriptionRefreshActionsTest : MainSubscriptionRefreshFixtu
                     }
                 }
                 assertTrue(requestEntered.await(5, TimeUnit.SECONDS))
-                if (batch) SwingUtilities.invokeAndWait { selectSubscriptionProfile(last) }
+                if (batch) SwingUtilities.invokeAndWait { selectSubscriptionProfile(last, pin = pinned) }
             } finally {
                 release.countDown()
             }
@@ -342,7 +347,13 @@ internal class MainSubscriptionRefreshActionsTest : MainSubscriptionRefreshFixtu
             assertEquals(last.id, selectedSubscriptionProfileId)
             assertEquals(last.profileJson, profile?.sourceJson)
             assertEquals(listOf(chainMember.id), userPreferences.singboxChainProfileIds)
+            assertEquals(listOf(chainMember.id), preferencesStore.load().singboxChainProfileIds)
             assertEquals(subscriptionGroups, subscriptionStore.load())
+            if (pinned) {
+                assertEquals(last.id, userPreferences.singboxPinnedProfileId)
+                assertEquals(last.id, preferencesStore.load().singboxPinnedProfileId)
+                assertTrue(subscriptionStore.load().first().profiles.any { it.id == last.id })
+            }
             assertNull(subscriptionError)
         }
     }
