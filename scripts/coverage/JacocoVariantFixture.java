@@ -34,9 +34,7 @@ class JacocoVariantFixture implements Opcodes {
 
     static void namedVariant(ExecFileLoader loader, Path root, String fixture, boolean desktop)
             throws Exception {
-        String namespace = fixture.equals("NamedFmt") ? "singboxfmt"
-                : fixture.equals("NamedCore") ? "enginescore"
-                : fixture.equals("NamedSubscription") ? "singboxsubscription/parser" : "singboxconfig";
+        String namespace = namespace(fixture);
         String module = switch (namespace) {
             case "singboxfmt" -> "singbox_fmt_debug";
             case "enginescore" -> "engines_core_debug";
@@ -44,12 +42,8 @@ class JacocoVariantFixture implements Opcodes {
             default -> "singbox_config_debug";
         };
         String owner = "ru/ozero/" + namespace + "/" + fixture;
-        String suffix = "$" + (desktop ? "Ozero_Desktop" : module);
-        String targetSuffix = desktop ? "$Ozero_Desktop" : "$engines_core_debug";
-        if (fixture.equals("UnknownSuffix") && !desktop) suffix = "$other_debug";
-        if (fixture.equals("WrongModule") && !desktop) suffix = "$singbox_fmt_debug";
-        if (fixture.startsWith("PlainName") && !desktop) suffix = "";
-        if (fixture.startsWith("PlainCall") && !desktop) targetSuffix = "";
+        String suffix = suffix(fixture, desktop, module);
+        String targetSuffix = targetSuffix(fixture, desktop);
         String ending = fixture.endsWith("NoDefault") ? "" : "$default";
         String method = "entry" + suffix + ending;
         String target = (fixture.equals("DifferentCall") && desktop ? "other" : "call")
@@ -66,6 +60,30 @@ class JacocoVariantFixture implements Opcodes {
         byte[] bytes = writer.toByteArray();
         Files.write(root.resolve(fixture + (desktop ? ".desktop" : ".android")), bytes);
         loader.getExecutionDataStore().put(new ExecutionData(CRC64.classId(bytes), owner, new boolean[]{true}));
+    }
+
+    private static String namespace(String fixture) {
+        return switch (fixture) {
+            case "NamedFmt" -> "singboxfmt";
+            case "NamedCore" -> "enginescore";
+            case "NamedSubscription" -> "singboxsubscription/parser";
+            default -> "singboxconfig";
+        };
+    }
+
+    private static String suffix(String fixture, boolean desktop, String module) {
+        if (desktop) return "$Ozero_Desktop";
+        if (fixture.startsWith("PlainName")) return "";
+        return switch (fixture) {
+            case "UnknownSuffix" -> "$other_debug";
+            case "WrongModule" -> "$singbox_fmt_debug";
+            default -> "$" + module;
+        };
+    }
+
+    private static String targetSuffix(String fixture, boolean desktop) {
+        if (desktop) return "$Ozero_Desktop";
+        return fixture.startsWith("PlainCall") ? "" : "$engines_core_debug";
     }
 
     public static void main(String[] args) throws Exception {
