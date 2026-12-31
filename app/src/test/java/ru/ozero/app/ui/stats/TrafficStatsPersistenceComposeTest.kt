@@ -236,6 +236,11 @@ class TrafficStatsPersistenceComposeTest {
                 TrafficTimeframe.ALL -> awaitRows(first, second, old)
                 else -> awaitRows(first, second)
             }
+            compose.waitUntil(10_000) {
+                val screen = model.screenState.value
+                screen.timeframe == period && screen.chartData == model.chartData.value
+            }
+            compose.waitForIdle()
             val buckets = model.chartData.value.buckets
             val format = SimpleDateFormat(pattern, Locale.getDefault())
             val full = axisLabels()

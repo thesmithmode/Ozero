@@ -164,6 +164,7 @@ internal fun TrafficStatsScreenContent(
         },
         onSort = callbacks.onSessionSortSelect, onClearSessions = callbacks.onClearSessions,
         onDeleteSession = { callbacks.onDeleteSession(it.toLong()) }, labels = labels,
+        historyKey = state.historyRequestId,
     )
 }
 

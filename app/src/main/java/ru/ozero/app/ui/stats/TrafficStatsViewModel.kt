@@ -129,26 +129,25 @@ class TrafficStatsViewModel internal constructor(
             val queriedSince = since
             var earlierWindow = false
             emitAll(
-                combine(dao.observeFrom(queriedSince), historyActiveRef) { rows, active -> rows to active }
-                    .flatMapLatest { (rows, active) ->
-                        historyClockRows(rows, active, period, request.timeframe.bucketMs, nowMs)
+                historyActiveRef.flatMapLatest { active ->
+                    dao.observeFrom(queriedSince).map { it to nowMs() }.flatMapLatest { (rows, queriedAt) ->
+                        historyClockRows(rows, queriedAt, active, period, request.timeframe.bucketMs, nowMs)
                     }
-                    .transformWhile { rows ->
-                        val now = nowMs()
-                        since = now - period
-                        earlierWindow = since < queriedSince
-                        if (!earlierWindow) {
-                            emit(
-                                HistoryWindow(
-                                    rows.filter { it.startedAt in since..now },
-                                    request.timeframe,
-                                    now,
-                                    request.id,
-                                ),
-                            )
-                        }
-                        !earlierWindow
-                    },
+                }.transformWhile { (rows, now) ->
+                    since = now - period
+                    earlierWindow = since < queriedSince
+                    if (!earlierWindow) {
+                        emit(
+                            HistoryWindow(
+                                rows.filter { it.startedAt in since..now },
+                                request.timeframe,
+                                now,
+                                request.id,
+                            ),
+                        )
+                    }
+                    !earlierWindow
+                },
             )
         } while (earlierWindow)
     }
@@ -272,21 +271,22 @@ class TrafficStatsViewModel internal constructor(
 
 private fun historyClockRows(
     rows: List<SessionStatsEntity>,
+    queriedAt: Long,
     active: Boolean,
     period: Long,
     segment: Long,
     nowMs: () -> Long,
-): Flow<List<SessionStatsEntity>> = flow {
-    emit(rows)
+): Flow<Pair<List<SessionStatsEntity>, Long>> = flow {
+    var now = queriedAt
+    emit(rows to now)
     if (active) {
-        var now = nowMs()
         while (true) {
             val next = nextHistoryBoundary(rows, now, period, segment)
             delay(next - now)
             val updated = nowMs()
             if (updated == now) break
             now = updated
-            emit(rows)
+            emit(rows to now)
         }
     }
 }

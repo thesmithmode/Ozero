@@ -120,6 +120,7 @@ fun <P : Enum<P>, S> SharedTrafficStatsScreen(
     listTag: String = "traffic_stats_list",
     deleteTagPrefix: String = "delete_session_",
     chartTag: String = TrafficStatsTestTags.CHART,
+    historyKey: Any? = period,
 ) {
     val chartHeight = if (LocalDensity.current.fontScale > 1f) 216.dp else 180.dp
     Scaffold(
@@ -152,7 +153,7 @@ fun <P : Enum<P>, S> SharedTrafficStatsScreen(
             item {
                 TrafficSessionsHeader(
                     sessions.size, sessionsExpanded, onToggleSessions, sortLabels, sort,
-                    onSort, onClearSessions, labels,
+                    onSort, onClearSessions, labels, historyKey,
                 )
             }
             if (sessionsExpanded) {
@@ -245,9 +246,9 @@ private fun TrafficEngineBreakdown(items: List<TrafficStatsEngineItem>, color: (
 private fun <S> TrafficSessionsHeader(
     count: Int, expanded: Boolean, toggle: () -> Unit,
     sortLabels: Map<S, String>, sort: S, onSort: (S) -> Unit,
-    onClear: () -> Unit, labels: TrafficStatsLabels,
+    onClear: () -> Unit, labels: TrafficStatsLabels, historyKey: Any?,
 ) {
-    var confirm by remember { mutableStateOf(false) }
+    var confirm by remember(historyKey) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     val title: @Composable () -> Unit = {
         TextButton(onClick = toggle, modifier = Modifier.testTag("sessions_toggle")) {
