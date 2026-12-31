@@ -14,6 +14,7 @@ import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -24,11 +25,13 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestReporter
+import org.junit.jupiter.api.function.Executable
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.DesktopProtectedStoreCodec
 import ru.ozero.desktop.settings.DesktopSubscriptionClient
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
+import ru.ozero.desktop.settings.ImportedXhttpProfileCodec
 import ru.ozero.desktop.vpn.core.SocksCredentials
 import ru.ozero.singboxfmt.VLESSBean
 
@@ -54,81 +57,98 @@ class ImportedXhttpTrafficTest {
             listOf(binary.toString(), "run", "-c", "server.json"), temp.resolve("server.log"), temp,
         ) { support.tcpOpen(serverPort) }
         val groups = mapOf("auto" to "auto", "stream-one" to "stream-one")
-        groups.forEach { (group, mode) ->
-            val source = listOf(
-                "vless://$uuid@127.0.0.1:$serverPort?type=xhttp&security=tls&sni=localhost" +
-                    "&path=%2Ffixture&mode=$mode#$group",
-            )
-            val profiles = importProfiles(temp, group, source)
-            var accepted = 0
-            var transferred = 0
-            profiles.forEach { bean ->
-                assertEquals(mode, bean.splithttpMode)
-                assertEquals("127.0.0.1", bean.serverAddress)
-                assertEquals("localhost", bean.sni)
-                val config = temp.resolve("validate-$group.json")
-                Files.writeString(
-                    config,
-                    ImportedXhttpXrayConfig.build(bean, support.freePort(), SocksCredentials("u", "p")),
+        assertAll(groups.map { (group, mode) ->
+            Executable {
+                val source = listOf(
+                    "vless://$uuid@127.0.0.1:$serverPort?type=xhttp&security=tls&sni=localhost" +
+                        "&path=%2Ffixture&mode=$mode#$group",
                 )
-                val validation = ProcessBuilder(binary.toString(), "run", "-test", "-c", config.toString())
-                    .redirectErrorStream(true).redirectOutput(temp.resolve("validate-$group.log").toFile()).start()
-                if (!validation.waitFor(15, TimeUnit.SECONDS)) {
-                    validation.destroyForcibly().waitFor(3, TimeUnit.SECONDS)
-                    error("Xray validation timed out")
-                }
-                assertEquals(0, validation.exitValue(), Files.readString(temp.resolve("validate-$group.log")))
-                accepted++
-                var client: Process? = null
-                val work = temp.resolve("client-$group")
-                val engine = GfVpnV2Engine(
-                    binaries = { binary }, workingRoot = work,
-                    processStarter = { builder ->
-                        trustFixtureCertificate(builder, certificate, "localhost")
-                        builder.start().also { client = it }
-                    },
-                    trafficProbe = support.localTrafficProbe(echoPort),
-                )
-                val session = engine.startImported(bean)
+                var observations: List<XhttpGroupProfile>? = null
+                val acceptedChecked = mutableSetOf<String>()
+                val accepted = mutableSetOf<String>()
+                val transferredChecked = mutableSetOf<String>()
+                val transferred = mutableSetOf<String>()
                 try {
-                    val payload = "xhttp-$group-${UUID.randomUUID()}".toByteArray()
-                    assertArrayEquals(
-                        payload,
-                        support.socksRoundTrip(session.port, session.socksCredentials!!, echoPort, payload),
-                    )
-                    transferred++
-                    assertTrue(peer.isAlive)
+                    val profiles = importProfiles(temp, group, source)
+                    val parsed = profiles.map { bean ->
+                        XhttpGroupProfile(
+                            ImportedXhttpProfileCodec.identity(ImportedXhttpProfileCodec.encode(bean)),
+                            bean.serverAddress,
+                            bean.serverPort,
+                        )
+                    }
+                    observations = parsed
+                    val checks = profiles.mapIndexed { index, bean ->
+                        Executable {
+                            assertEquals(mode, bean.splithttpMode)
+                            assertEquals("127.0.0.1", bean.serverAddress)
+                            assertEquals("localhost", bean.sni)
+                            val config = temp.resolve("validate-$group.json")
+                            Files.writeString(
+                                config,
+                                ImportedXhttpXrayConfig.build(bean, support.freePort(), SocksCredentials("u", "p")),
+                            )
+                            val validation = ProcessBuilder(binary.toString(), "run", "-test", "-c", config.toString())
+                                .redirectErrorStream(true)
+                                .redirectOutput(temp.resolve("validate-$group.log").toFile()).start()
+                            if (!validation.waitFor(15, TimeUnit.SECONDS)) {
+                                validation.destroyForcibly().waitFor(3, TimeUnit.SECONDS)
+                                error("Xray validation timed out")
+                            }
+                            acceptedChecked += parsed[index].identity
+                            assertEquals(0, validation.exitValue(), Files.readString(temp.resolve("validate-$group.log")))
+                            accepted += parsed[index].identity
+                            var client: Process? = null
+                            val work = temp.resolve("client-$group")
+                            val engine = GfVpnV2Engine(
+                                binaries = { binary }, workingRoot = work,
+                                processStarter = { builder ->
+                                    trustFixtureCertificate(builder, certificate, "localhost")
+                                    builder.start().also { client = it }
+                                },
+                                trafficProbe = recordedTrafficProbe(
+                                    { transferredChecked += parsed[index].identity },
+                                    support.localTrafficProbe(echoPort),
+                                ),
+                            )
+                            val session = engine.startImported(bean)
+                            try {
+                                val payload = "xhttp-$group-${UUID.randomUUID()}".toByteArray()
+                                assertArrayEquals(
+                                    payload,
+                                    support.socksRoundTrip(session.port, session.socksCredentials!!, echoPort, payload),
+                                )
+                                transferred += parsed[index].identity
+                                assertTrue(peer.isAlive)
+                            } finally {
+                                session.close()
+                            }
+                            assertFalse(requireNotNull(client).isAlive)
+                            assertNull(engine.activeNode)
+                            assertFalse(Files.list(work).use { it.findAny().isPresent })
+                            assertPortReleased(session.port)
+                            if (group == "auto") {
+                                assertRejectedTls(binary, null, temp, bean, echoPort, "untrusted-ca")
+                                bean.sni = "wrong.fixture.test"
+                                assertRejectedTls(binary, certificate, temp, bean, echoPort, "wrong-sni")
+                                assertTrue(peer.isAlive)
+                            }
+                        }
+                    }
+                    assertAll(listOf(Executable { assertEquals(source.size, profiles.size) }) + checks)
                 } finally {
-                    session.close()
-                }
-                assertFalse(requireNotNull(client).isAlive)
-                assertNull(engine.activeNode)
-                assertFalse(Files.list(work).use { it.findAny().isPresent })
-                assertPortReleased(session.port)
-                if (group == "auto") {
-                    assertRejectedTls(binary, null, temp, bean, echoPort, "untrusted-ca")
-                    bean.sni = "wrong.fixture.test"
-                    assertRejectedTls(binary, certificate, temp, bean, echoPort, "wrong-sni")
-                    assertTrue(peer.isAlive)
+                    val result = XhttpGroupReport(
+                        source.size, observations, acceptedChecked, accepted, transferredChecked, transferred,
+                    )
+                    reporter.publishEntry(group, "synthetic scope=loopback $result")
+                    result.legacy()?.let { println("XHTTP_GROUP $group $it") }
+                    println(result.diagnostic(group))
                 }
             }
-            reportGroup(reporter, group, source.size, profiles.size, accepted, transferred)
-        }
+        })
         peer.destroy()
         assertTrue(peer.waitFor(5, TimeUnit.SECONDS), "Xray peer did not exit")
         assertPortReleased(serverPort)
-    }
-
-    private fun reportGroup(
-        reporter: TestReporter, group: String, sourceCount: Int, profileCount: Int, accepted: Int, transferred: Int,
-    ) {
-        val result = "lines=$sourceCount profiles=$profileCount endpoints=1 " +
-            "parsed=$profileCount/$sourceCount accepted=$accepted/$sourceCount " +
-            "transferred=$transferred/$sourceCount"
-        reporter.publishEntry(group, result)
-        println("XHTTP_GROUP $group $result")
-        assertEquals(sourceCount, accepted, result)
-        assertEquals(sourceCount, transferred, result)
     }
 
     private fun writeServerConfig(temp: Path, certificate: Path, uuid: String, serverPort: Int) {
@@ -191,7 +211,6 @@ class ImportedXhttpTrafficTest {
             store.save(listOf(refreshed))
             val restored = store.load().single()
             assertEquals(group, restored.id)
-            assertEquals(source.size, restored.profiles.size)
             restored.profiles.map { requireNotNull(it.importedXhttpBean()) }
         }
 
