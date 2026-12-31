@@ -12,6 +12,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,16 +23,100 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import ru.ozero.app.ui.settings.engines.singbox.SingboxProbeService
+import ru.ozero.app.ui.settings.engines.singbox.updateProbeResultIfCurrent
+import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginesingbox.SINGBOX_AUTO_GROUP_KEY
 import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
+import ru.ozero.enginesingbox.SingboxEngine
 import ru.ozero.enginesingbox.singboxExcludedCountriesKey
 import ru.ozero.singboxfmt.BuiltinSubscriptionIdentity
+import ru.ozero.singboxfmt.BundledSubscriptionProfiles
 import ru.ozero.singboxroom.SingboxDatabase
+import ru.ozero.singboxsubscription.BundledProfileInstaller
 import ru.ozero.singboxsubscription.GroupSeeder
+import ru.ozero.singboxsubscription.RawUpdater
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class)
 class AndroidOfflineCatalogTest : SingboxBackupStoreTestFixture() {
+    private val cipher = object : ProfileBlobCipher {
+        override fun encrypt(bytes: ByteArray) = bytes.reversedArray()
+        override fun decrypt(bytes: ByteArray) = bytes.reversedArray()
+    }
+
+    // Freeport alive.txt layout, entirely synthetic UUIDs, hosts and labels.
+    private val links = listOf(
+        "vless://00000000-0000-4000-8000-000000000001@first.example:443?type=tcp&security=none#alive-1",
+        "vless://00000000-0000-4000-8000-000000000002@second.example:443?type=tcp&security=none#alive-2",
+    )
+    private val source = BuiltinSubscriptionIdentity.Preset("fixture", "main", "https://new.example/list")
+    private val approved = BundledSubscriptionProfiles(
+        mapOf(
+            source to links.joinToString("\n"),
+            source.copy(provider = "other", id = "extra", url = "https://extra.example/list") to
+                "vless://00000000-0000-4000-8000-000000000003@outside.example:443?type=tcp#outside",
+        ),
+    )
+
+    @Test
+    fun `first smaller response needs matching confirmation before replacing bundled profiles`() = runBlocking {
+        val db = database()
+        seed(db, Prefs(), SECOND, approved)
+        val groups = db.subscriptionGroupDao()
+        val group = checkNotNull(groups.getByUrl(source.url))
+        val dao = ProtectedProxyProfileDao(db.proxyProfileDao(), cipher)
+        val original = dao.getByGroupId(group.id)
+        assertEquals(2, original.size)
+        val headers = mutableListOf<String?>()
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            headers.add(chain.request().header("Cache-Control"))
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(links[headers.lastIndex].toResponseBody()).build()
+        }.build()
+        assertTrue(RawUpdater(http, groups, dao, database = db).refresh(group).isFailure)
+        assertEquals(listOf(null, "no-cache"), headers)
+        assertEquals(original, dao.getByGroupId(group.id))
+        assertEquals(0L, groups.getById(group.id)?.lastUpdated)
+    }
+
+    @Test
+    fun `filling an empty group invalidates a refresh started against the empty snapshot`() = runBlocking {
+        val db = database()
+        val prefs = Prefs()
+        seed(db, prefs, SECOND)
+        val groups = db.subscriptionGroupDao()
+        val group = checkNotNull(groups.getByUrl(source.url))
+        assertEquals(1, groups.tryBeginRefresh(group.id, group.refreshGeneration, 123L))
+        val claimed = checkNotNull(groups.getById(group.id))
+        seed(db, prefs, SECOND, approved)
+        val filled = checkNotNull(groups.getById(group.id))
+        assertTrue(filled.refreshGeneration > claimed.refreshGeneration)
+        assertEquals(2, filled.lastServerCount)
+        assertEquals(0L, filled.lastUpdated)
+    }
+
+    @Test
+    fun `later bundle fills an empty builtin only once and respects deletions`() = runBlocking {
+        val db = database()
+        val prefs = Prefs()
+        seed(db, prefs, SECOND)
+        val groups = db.subscriptionGroupDao()
+        val group = checkNotNull(groups.getByUrl(source.url)).copy(autoUpdate = false, autoUpdateDelay = 720)
+        groups.update(group)
+        prefs.edit { it[SINGBOX_AUTO_GROUP_KEY] = group.id }
+        seed(db, prefs, SECOND, approved)
+        assertEquals(group.copy(lastServerCount = 2), groups.getById(group.id))
+        assertEquals(group.id, prefs.data.first()[SINGBOX_AUTO_GROUP_KEY])
+        val profiles = db.proxyProfileDao()
+        assertEquals(2, profiles.countByGroupId(group.id))
+        profiles.deleteByGroupId(group.id)
+        seed(db, prefs, SECOND, approved)
+        assertEquals(0, profiles.countByGroupId(group.id))
+        groups.delete(checkNotNull(groups.getById(group.id)))
+        seed(db, prefs, SECOND, approved)
+        assertEquals(null, groups.getByUrl(source.url))
+    }
+
     @Test
     fun `offline install seeds only the supplied sources and never invents profiles`() = runBlocking {
         val db = database()
@@ -41,6 +129,40 @@ class AndroidOfflineCatalogTest : SingboxBackupStoreTestFixture() {
         assertEquals("https://old.example/list", group.subscriptionUrl)
         assertEquals(0L, group.lastUpdated)
         assertTrue(db.proxyProfileDao().getAllFlow().first().isEmpty())
+        prefs.edit { it[SingboxProbeService.SELECTED_PROFILE_KEY] = SingboxEngine.SELECTED_AUTO }
+        val engine = SingboxEngine(context, prefs, db.proxyProfileDao(), db.proxyChainDao())
+        assertEquals(null, engine.buildManualConfigAwaitingStorage(null))
+    }
+
+    @Test
+    fun `offline Freeport candidates enter Auto only for their approved source and need individual probes`() = runBlocking {
+        val db = database()
+        val prefs = Prefs()
+        seed(db, prefs, SECOND, approved)
+        val group = db.subscriptionGroupDao().getAll().single { it.subscriptionUrl == source.url }
+        val dao = ProtectedProxyProfileDao(db.proxyProfileDao(), cipher)
+        val raw = db.proxyProfileDao().getAllFlow().first()
+        assertTrue(raw.all { ProfileBlobStorage(cipher).isSealed(it.beanBlob) })
+        val candidates = dao.getAllFlow().first()
+        assertEquals(2, group.lastServerCount)
+        assertEquals(0L, group.lastUpdated)
+        assertEquals(setOf("alive-1", "alive-2"), candidates.map { it.name }.toSet())
+        assertTrue(candidates.all { it.groupId == group.id && it.lastProbeAt == 0L && it.latencyMs == -1 })
+        prefs.edit { it[SingboxProbeService.SELECTED_PROFILE_KEY] = SingboxEngine.SELECTED_AUTO }
+        val engine = SingboxEngine(context, prefs, dao, db.proxyChainDao())
+        val auto = engine.buildManualConfigAwaitingStorage(null) as EngineConfig.Singbox
+        assertEquals(candidates.map { it.id }.toSet(), auto.autoSelectProfileIds.toSet())
+
+        db.subscriptionGroupDao().update(group.copy(lastUpdated = 900L))
+        dao.updateProbeResultIfCurrent(expected = candidates.first(), latency = 12, error = null)
+        seed(db, prefs, SECOND, approved)
+        val saved = dao.getAllFlow().first().associateBy { it.id }
+        assertEquals(2, saved.size)
+        val checked = saved.getValue(candidates.first().id)
+        assertEquals(12, checked.latencyMs)
+        assertTrue(checked.lastProbeAt > 900L)
+        assertEquals(candidates.last(), saved.getValue(candidates.last().id))
+        assertEquals(900L, db.subscriptionGroupDao().getById(group.id)?.lastUpdated)
     }
 
     @Test
@@ -105,12 +227,16 @@ class AndroidOfflineCatalogTest : SingboxBackupStoreTestFixture() {
         }
     }
 
-    private suspend fun seed(db: SingboxDatabase, prefs: DataStore<Preferences>, json: String) {
+    private suspend fun seed(
+        db: SingboxDatabase, prefs: DataStore<Preferences>, json: String,
+        starters: BundledSubscriptionProfiles = BundledSubscriptionProfiles.bundled,
+    ) {
         val presets = parseBundledSingboxGroups(json)
         val history = SingboxPresetSeedHistory(prefs, {
             presets.map { BuiltinSubscriptionIdentity.Preset(it.provider, it.id, it.url, it.previousUrls) }
         }) { presets.map { it.url } }
-        GroupSeeder(db.subscriptionGroupDao(), history).seedPresetsAutomatically(presets)
+        val installer = BundledProfileInstaller(db, ProtectedProxyProfileDao(db.proxyProfileDao(), cipher), starters)
+        GroupSeeder(db.subscriptionGroupDao(), history, installer).seedPresetsAutomatically(presets)
     }
 
     private companion object {

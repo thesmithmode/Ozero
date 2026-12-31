@@ -6,6 +6,22 @@ import org.junit.jupiter.api.Test
 
 class BuiltinSubscriptionIdentityTest {
     @Test
+    fun `starter approval requires the exact source even after a mirror migration`() {
+        val old = "https://old.example/list"
+        val current = "https://new.example/list"
+        val source = BuiltinSubscriptionIdentity.Preset("fixture", "main", current, listOf(old))
+        val starters = BundledSubscriptionProfiles(mapOf(source to "approved"))
+        assertEquals("approved", starters.body("fixture", "main", current))
+        assertEquals(null, starters.body("fixture", "main", old))
+        assertEquals(null, starters.body("other", "main", current))
+        assertEquals(null, starters.body("fixture", "other", current))
+        assertFailsWith<IllegalArgumentException> {
+            BundledSubscriptionProfiles(mapOf(source to "one", source.copy(id = "other") to "two"))
+                .body("fixture", "main", current)
+        }
+    }
+
+    @Test
     fun `explicit aliases migrate old url markers without confusing providers or names`() {
         val old = "https://old.example/list"
         val current = "https://new.example/list"

@@ -27,8 +27,7 @@ import ru.ozero.singboxfmt.isSubscriptionConfirmationAccepted
 import ru.ozero.singboxfmt.isSubscriptionExpired
 import ru.ozero.singboxfmt.requiresSubscriptionConfirmation
 import ru.ozero.singboxconfig.ConfigBuilder
-import ru.ozero.singboxsubscription.parser.Base64BundleParser
-import ru.ozero.singboxsubscription.parser.RawShareLinksParser
+import ru.ozero.singboxsubscription.parser.parseSubscriptionBody
 import ru.ozero.singboxsubscription.parser.SubscriptionInfoParser
 
 class DesktopSubscriptionRefreshException(
@@ -87,7 +86,7 @@ class DesktopSubscriptionClient(
             pool.truncated,
             isSubscriptionExpired(expiry, now),
         )
-        if (group.lastUpdated > 0 && needsConfirmation) {
+        if (needsConfirmation) {
             val firstIds = pool.profiles.map { it.id }
             val confirmation = fetch(group, now, onCall, noCache = true)
             responseBody = confirmation.first
@@ -116,12 +115,7 @@ class DesktopSubscriptionClient(
             lastUpdated = now,
             lastAttemptAt = now,
             lastRefreshErrorCode = null,
-            // When the source is truncated, this count is a lower bound rather than a guessed total.
-            serverCount = if (pool.truncated) {
-                maxOf(MAX_PROFILES_PER_GROUP + 1, pool.profiles.size)
-            } else {
-                pool.profiles.size
-            },
+            serverCount = pool.serverCount,
             bytesUsed = usedBytes ?: group.bytesUsed,
             bytesRemaining = info?.let { maxOf(0L, it.totalBytes - minOf(it.totalBytes, usedBytes ?: 0L)) }
                 ?: group.bytesRemaining,
@@ -231,11 +225,19 @@ class DesktopSubscriptionClient(
         return bytes.toString(body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8)
     }
 
+    internal fun importBundled(group: DesktopSubscriptionGroup, body: String): DesktopSubscriptionGroup {
+        val pool = try {
+            convertProfiles(group, parseBeans(body), retainCached = false)
+        } catch (_: DesktopSubscriptionRefreshException) {
+            return group
+        }
+        return group.copy(profiles = pool.profiles, serverCount = pool.serverCount).capSubscriptionProfiles(emptySet())
+    }
+
     private fun parseBeans(responseBody: String): List<AbstractBean> {
         var rejectedModern = 0
         val beans = try {
-            Base64BundleParser.parse(responseBody) { rejectedModern++ }
-                .ifEmpty { RawShareLinksParser.parseSubscription(responseBody) { rejectedModern++ } }
+            parseSubscriptionBody(responseBody) { rejectedModern++ }
                 .filterNot { it is ManualProfileBean }
         } catch (failure: Exception) {
             throw DesktopSubscriptionRefreshException(
@@ -259,7 +261,11 @@ class DesktopSubscriptionClient(
         return beans
     }
 
-    private data class CandidatePool(val profiles: List<DesktopSubscriptionProfile>, val truncated: Boolean)
+    private data class CandidatePool(val profiles: List<DesktopSubscriptionProfile>, val truncated: Boolean) {
+        // A truncated source gives a lower bound, not a total.
+        val serverCount: Int
+            get() = if (truncated) maxOf(MAX_PROFILES_PER_GROUP + 1, profiles.size) else profiles.size
+    }
 
     private fun convertProfiles(
         group: DesktopSubscriptionGroup,

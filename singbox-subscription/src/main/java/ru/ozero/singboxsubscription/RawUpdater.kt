@@ -206,7 +206,7 @@ class RawUpdater(
             referenced,
         )
         val history = groupDao.getById(group.id)
-        if (history == null || history.lastUpdated <= 0 || history.subscriptionUrl != group.subscriptionUrl) {
+        if (history == null || history.subscriptionUrl != group.subscriptionUrl) {
             return ConfirmedSnapshot(first, profiles, referenced)
         }
         val previous = profileDao.getByGroupIdLimited(group.id, MAX_PROFILES_PER_GROUP)

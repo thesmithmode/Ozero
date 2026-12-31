@@ -41,6 +41,7 @@ import ru.ozero.singboxroom.SingboxDatabase
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
+import ru.ozero.singboxsubscription.BundledProfileInstaller
 import ru.ozero.singboxsubscription.GroupSeeder
 import ru.ozero.singboxsubscription.RawUpdater
 import java.io.File
@@ -111,10 +112,16 @@ object SingboxModule {
 
     @Provides
     @Singleton
+    fun provideBundledProfileInstaller(db: SingboxDatabase, profiles: ProxyProfileDao): BundledProfileInstaller =
+        BundledProfileInstaller(db, profiles)
+
+    @Provides
+    @Singleton
     fun provideGroupSeeder(
         groupDao: SubscriptionGroupDao,
         @SingboxPrefs dataStore: DataStore<Preferences>,
         @ApplicationContext context: Context,
+        installer: BundledProfileInstaller? = null,
     ): GroupSeeder = GroupSeeder(
         groupDao,
         SingboxPresetSeedHistory(dataStore, {
@@ -122,6 +129,7 @@ object SingboxModule {
                 ru.ozero.singboxfmt.BuiltinSubscriptionIdentity.Preset(it.provider, it.id, it.url, it.previousUrls)
             }
         }) { bundledSingboxGroups(context).map { it.url } },
+        installer = installer,
     ) { deletedGroupId, deletedProfileIds ->
         dataStore.edit { prefs ->
             if (prefs[SINGBOX_AUTO_GROUP_KEY] == deletedGroupId) prefs.remove(SINGBOX_AUTO_GROUP_KEY)

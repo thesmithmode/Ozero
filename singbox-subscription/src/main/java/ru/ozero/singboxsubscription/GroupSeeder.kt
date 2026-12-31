@@ -16,6 +16,7 @@ interface PresetSeedHistory {
 class GroupSeeder(
     private val dao: SubscriptionGroupDao,
     private val history: PresetSeedHistory? = null,
+    private val installer: BundledProfileInstaller? = null,
     private val onStaleBuiltinDeleted: suspend (groupId: Long, profileIds: List<Long>) -> Unit = { _, _ -> },
 ) {
     private val mutex = Mutex()
@@ -97,23 +98,32 @@ class GroupSeeder(
             (!automatic || history?.keyFor(preset.url) !in knownKeys)
         var inserted = false
         if (existing == null && previousGroups.isEmpty() && eligible) {
-            inserted = dao.insertBuiltinIfAbsent(
-                SubscriptionGroup(
-                    name = preset.name,
-                    subscriptionUrl = preset.url,
-                    isBuiltin = true,
-                    autoUpdate = true,
-                    userOrder = index,
-                ),
-            ) != null
+            inserted = insertPreset(preset, index, automatic)
             if (!inserted) existing = dao.getByUrl(preset.url)
-        } else if (existing?.isBuiltin == true && !migrated) {
-            val synced = existing.copy(name = preset.name, userOrder = index)
-            if (synced != existing) {
-                dao.updateBuiltinPresentation(existing.id, existing.subscriptionUrl, preset.name, index)
-            }
+        } else if (existing?.isBuiltin == true) {
+            syncBuiltin(existing, preset, index, migrated, automatic)
         }
         if (existing != null || inserted) rememberPreset(preset.url, catalog, knownKeys)
+    }
+
+    private suspend fun syncBuiltin(
+        group: SubscriptionGroup, preset: PresetGroup, index: Int, migrated: Boolean, automatic: Boolean,
+    ) {
+        if (automatic) installer?.fillEmpty(dao, group, preset.provider, preset.id)
+        if (!migrated && (group.name != preset.name || group.userOrder != index)) {
+            dao.updateBuiltinPresentation(group.id, group.subscriptionUrl, preset.name, index)
+        }
+    }
+
+    private suspend fun insertPreset(preset: PresetGroup, index: Int, automatic: Boolean): Boolean {
+        val group = SubscriptionGroup(
+            name = preset.name, subscriptionUrl = preset.url, isBuiltin = true, autoUpdate = true, userOrder = index,
+        )
+        return if (automatic && installer != null) {
+            installer.insert(dao, group, preset.provider, preset.id)
+        } else {
+            dao.insertBuiltinIfAbsent(group) != null
+        }
     }
 
     private suspend fun migratePrevious(

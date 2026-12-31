@@ -9,12 +9,14 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ru.ozero.singboxfmt.BundledSubscriptionProfiles
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.ALL_SUBSCRIPTIONS_REFRESH_ID
 import ru.ozero.desktop.settings.AUTO_SUBSCRIPTIONS_REFRESH_ID
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopBackupRollbackException
 import ru.ozero.desktop.settings.DesktopLogStore
+import ru.ozero.desktop.settings.DesktopSingboxPresetGroup
 import ru.ozero.desktop.settings.DesktopSingboxPresets
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
@@ -397,7 +399,10 @@ private fun DesktopAppState.logBackgroundSubscriptionFailure(message: String) {
 }
 
 /** One startup reconciliation, after onboarding; leave an unreadable or full catalogue intact. */
-internal suspend fun DesktopAppState.seedBundledSingboxSubscriptions(): Boolean {
+internal suspend fun DesktopAppState.seedBundledSingboxSubscriptions(
+    starters: BundledSubscriptionProfiles = BundledSubscriptionProfiles.bundled,
+    presets: List<DesktopSingboxPresetGroup>? = null,
+): Boolean {
     if (onboarding || !canEditSubscriptionCatalog()) return false
     // Reserve both editing and backup admission until the complete catalogue is durable.
     refreshingSubscriptionId = AUTO_SUBSCRIPTIONS_REFRESH_ID
@@ -406,7 +411,12 @@ internal suspend fun DesktopAppState.seedBundledSingboxSubscriptions(): Boolean 
         val saved = withContext(Dispatchers.IO) {
             runCatching {
                 val keys = subscriptionStore.loadPresetKeys()
-                val seeded = DesktopSingboxPresets.seedMissing(subscriptionGroups, previouslyAddedKeys = keys)
+                val seeded = DesktopSingboxPresets.seedMissing(
+                    subscriptionGroups, presets ?: DesktopSingboxPresets.groups, keys,
+                ) { preset, group ->
+                    val body = starters.body(preset.provider, preset.id, preset.url)
+                    if (body == null) group else subscriptionClient.importBundled(group, body)
+                }
                 val currentKeys = DesktopSingboxPresets.keys(seeded)
                 if (seeded != subscriptionGroups || !keys.containsAll(currentKeys)) subscriptionStore.save(seeded)
                 seeded

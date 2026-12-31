@@ -9,8 +9,7 @@ import ru.ozero.singboxfmt.collectSubscriptionCandidates
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.UNAVAILABLE_CHAIN_PROTOCOL
 import ru.ozero.singboxroom.entity.ProxyProfile
-import ru.ozero.singboxsubscription.parser.Base64BundleParser
-import ru.ozero.singboxsubscription.parser.RawShareLinksParser
+import ru.ozero.singboxsubscription.parser.parseSubscriptionBody
 
 internal const val MAX_PROFILES_PER_GROUP = 2_000
 
@@ -21,8 +20,7 @@ internal class SubscriptionProfilePreparation(
 
     fun parseProfiles(groupId: Long, body: String, referenced: List<ProxyProfile>): List<ProxyProfile> {
         var rejectedModern = 0
-        val parsedBeans = Base64BundleParser.parse(body) { rejectedModern++ }
-            .ifEmpty { RawShareLinksParser.parseSubscription(body) { rejectedModern++ } }
+        val parsedBeans = parseSubscriptionBody(body) { rejectedModern++ }
         if (rejectedModern > 0) {
             onRejectedModern(rejectedModern)
         }

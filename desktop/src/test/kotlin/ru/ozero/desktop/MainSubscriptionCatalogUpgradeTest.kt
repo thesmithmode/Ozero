@@ -3,17 +3,96 @@ package ru.ozero.desktop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.singbox.DesktopServerProbeResult
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSingboxPresets
+import ru.ozero.desktop.settings.DesktopSubscriptionClient
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
+import ru.ozero.desktop.settings.refreshDesktopSubscriptionBatch
+import ru.ozero.desktop.settings.removeDesktopSubscriptionGroup
+import ru.ozero.singboxfmt.BuiltinSubscriptionIdentity
+import ru.ozero.singboxfmt.BundledSubscriptionProfiles
 
 internal class MainSubscriptionCatalogUpgradeTest : MainDesktopActionFixture() {
+    private var requests = 0
+
+    override fun createSubscriptionClient(): DesktopSubscriptionClient {
+        val offline = OkHttpClient.Builder().addInterceptor {
+            requests++
+            error("Offline installation must not fetch subscriptions")
+        }.build()
+        return DesktopSubscriptionClient(offline, offline)
+    }
+
+    // Freeport alive.txt layout, entirely synthetic UUIDs, hosts and labels.
+    private val links = listOf(
+        "vless://00000000-0000-4000-8000-000000000001@first.example:443?type=tcp&security=none#alive-1",
+        "vless://00000000-0000-4000-8000-000000000002@second.example:443?type=tcp&security=none#alive-2",
+    )
+
+    @Test
+    fun `first smaller response needs matching confirmation before replacing bundled profiles`() = runBlocking {
+        val headers = mutableListOf<String?>()
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            headers.add(chain.request().header("Cache-Control"))
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(links[headers.lastIndex].toResponseBody()).build()
+        }.build()
+        val client = DesktopSubscriptionClient(http, http)
+        val original = client.importBundled(
+            DesktopSubscriptionGroup("fixture", "Main", "https://new.example/list"), links.joinToString("\n"),
+        )
+        assertEquals(2, original.profiles.size)
+        val result = refreshDesktopSubscriptionBatch(listOf(original), 700L, refresh = client::refreshCandidatePool).single()
+        assertEquals(listOf(null, "no-cache"), headers)
+        assertTrue(result.lastRefreshErrorCode != null)
+        assertEquals(original.profiles, result.profiles)
+        assertEquals(0L, result.lastUpdated)
+    }
+
+    @Test
+    fun `later bundle fills an empty builtin once and persists truncation and deletions`() = runBlocking {
+        withContext(Dispatchers.Main) {
+            with(desktop) {
+                onboarding = false
+                assertTrue(seedBundledSingboxSubscriptions())
+                val first = DesktopSingboxPresets.groups.first()
+                val source = BuiltinSubscriptionIdentity.Preset(first.provider, first.id, first.url)
+                val body = (1..51).joinToString("\n") { links.first().replace("first.example", "node$it.example") }
+                val starters = BundledSubscriptionProfiles(mapOf(source to body))
+                val group = subscriptionGroups.first().copy(name = "Chosen", autoUpdate = false)
+                subscriptionGroups = listOf(group) + subscriptionGroups.drop(1)
+                subscriptionStore.save(subscriptionGroups)
+                subscriptionGroups = DesktopSubscriptionStore().load()
+                assertTrue(seedBundledSingboxSubscriptions(starters))
+                val saved = DesktopSubscriptionStore().load().first()
+                assertEquals(50, saved.profiles.size)
+                assertEquals(group.copy(serverCount = 51, profiles = saved.profiles), saved)
+                subscriptionGroups = listOf(saved.copy(profiles = emptyList())) + subscriptionGroups.drop(1)
+                subscriptionStore.save(subscriptionGroups)
+                subscriptionGroups = DesktopSubscriptionStore().load()
+                assertTrue(seedBundledSingboxSubscriptions(starters))
+                assertTrue(subscriptionGroups.first().profiles.isEmpty())
+                subscriptionGroups = removeDesktopSubscriptionGroup(subscriptionGroups, saved.id)
+                subscriptionStore.save(subscriptionGroups)
+                subscriptionGroups = DesktopSubscriptionStore().load()
+                assertTrue(seedBundledSingboxSubscriptions(starters))
+                assertTrue(subscriptionGroups.none { it.url == first.url })
+                assertEquals(0, requests)
+            }
+        }
+    }
+
     @Test
     fun `offline installation seeds only supplied sources without inventing profiles`() = runBlocking {
         withContext(Dispatchers.Main) {
@@ -25,7 +104,61 @@ internal class MainSubscriptionCatalogUpgradeTest : MainDesktopActionFixture() {
                 val installed = DesktopSubscriptionStore().load()
                 assertEquals(DesktopSingboxPresets.groups.map { it.url }, installed.map { it.url })
                 assertTrue(installed.isNotEmpty())
+                assertEquals(0, requests)
+                assertTrue(singboxAutomaticPlan.isFailure)
                 assertTrue(installed.all { it.profiles.isEmpty() && it.serverCount == 0 && it.lastUpdated == 0L })
+            }
+        }
+    }
+
+    @Test
+    fun `offline Freeport candidates become eligible without inheriting a probe from subscription metadata`() = runBlocking {
+        withContext(Dispatchers.Main) {
+            with(desktop) {
+                onboarding = false
+                val presets = DesktopSingboxPresets.parse(
+                    """{"version":1,"groups":[
+                        {"provider":"fixture","id":"main","name":"Main","url":"https://new.example/list"},
+                        {"provider":"fixture","id":"extra","name":"Extra","url":"https://extra.example/list"}]}""",
+                )
+                val (first, second) = presets
+                val source = BuiltinSubscriptionIdentity.Preset(first.provider, first.id, first.url)
+                val starters = BundledSubscriptionProfiles(
+                    mapOf(
+                        source to links.joinToString("\n"),
+                        source.copy(provider = "other", id = second.id, url = second.url) to
+                            "vless://00000000-0000-4000-8000-000000000003@outside.example:443?type=tcp#outside",
+                    ),
+                )
+                assertTrue(seedBundledSingboxSubscriptions(starters, presets))
+                val saved = DesktopSubscriptionStore().load()
+                val group = saved.single { it.profiles.isNotEmpty() }
+                assertEquals(first.url, group.url)
+                assertEquals(2, group.serverCount)
+                assertEquals(0L, group.lastUpdated)
+                assertEquals(listOf("alive-1", "alive-2"), group.profiles.map { it.name })
+                val plan = singboxAutomaticPlan.getOrThrow()
+                assertEquals(2, plan.candidateCount)
+                assertTrue("outside.example" !in plan.profile.sourceJson)
+                assertTrue(singboxProbeResults.isEmpty())
+
+                subscriptionGroups = saved.map { if (it.id == group.id) it.copy(lastUpdated = 900L) else it }
+                subscriptionStore.save(subscriptionGroups)
+                assertTrue(seedBundledSingboxSubscriptions(starters, presets))
+                assertEquals(900L, subscriptionGroups.single { it.id == group.id }.lastUpdated)
+                assertEquals(group.profiles, subscriptionGroups.single { it.id == group.id }.profiles)
+                assertEquals(subscriptionGroups, DesktopSubscriptionStore().load())
+                assertTrue(singboxProbeResults.isEmpty())
+                val candidates = group.profiles.map { group.id to it }
+                physicalNetwork = { listOf("offline-fixture") }
+                val memory = singboxCandidateMemory
+                assertTrue(memory.orderForStart() == null)
+                memory.scan(candidates, false, { true }) { record ->
+                    record(mapOf(group.profiles.last().id to DesktopServerProbeResult(latencyMs = 12)))
+                    true
+                }
+                assertEquals(candidates.reversed(), checkNotNull(memory.orderForStart())(candidates, false))
+                assertEquals(0, requests)
             }
         }
     }
