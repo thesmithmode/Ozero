@@ -1,5 +1,7 @@
 package ru.ozero.app.ui.splittunnel
 
+import android.database.sqlite.SQLiteDiskIOException
+import android.database.sqlite.SQLiteFullException
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -15,6 +17,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import ru.ozero.app.logging.AppLogger
 import ru.ozero.commonvpn.TunnelController
 import ru.ozero.commonvpn.TunnelState
@@ -24,6 +28,7 @@ import ru.ozero.enginescore.settings.SettingsRepository
 import ru.ozero.enginescore.settings.SplitTunnelMode
 import ru.ozero.shared.routing.RoutingConfigCodec
 import ru.ozero.shared.routingui.RoutingConfig
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 
@@ -44,11 +49,14 @@ class SplitTunnelViewModel @Inject constructor(
     private val _routingPolicy = MutableStateFlow(AndroidRoutingPolicyState())
     val routingPolicy: StateFlow<AndroidRoutingPolicyState> = _routingPolicy.asStateFlow()
     private var pendingRoutingWrite: PendingRoutingWrite? = null
+    private var observedRoutingJson: String? = null
     private val appLoadGeneration = AtomicInteger()
+    private val modeWrites = Mutex()
 
     init {
         settingsRepository.settings.map { it.routingConfigJson }.distinctUntilChanged()
             .onEach { json ->
+                observedRoutingJson = json
                 val pending = pendingRoutingWrite
                 if (pending == null || pending.json == json) {
                     pendingRoutingWrite = null
@@ -61,7 +69,7 @@ class SplitTunnelViewModel @Inject constructor(
         appListProvider.packageChanges
             .onEach { refreshApps() }
             .launchIn(viewModelScope)
-        viewModelScope.launch {
+        writeMode {
             val current = settingsRepository.settings.map { it.splitMode }.first()
             if (current == SplitTunnelMode.BYPASS_LAN) {
                 settingsRepository.setSplitMode(SplitTunnelMode.ALL)
@@ -133,49 +141,69 @@ class SplitTunnelViewModel @Inject constructor(
             )
             return
         }
-        pendingRoutingWrite = PendingRoutingWrite(json)
+        val pending = PendingRoutingWrite(json)
+        pendingRoutingWrite = pending
         _routingPolicy.value = _routingPolicy.value.copy(saving = true, error = null, writeAttempt = attempt)
         viewModelScope.launch {
             try {
                 if (tunnelController.state.value !is TunnelState.Idle) {
-                    pendingRoutingWrite = null
-                    _routingPolicy.value = _routingPolicy.value.copy(
-                        saving = false,
-                        error = "Остановите VPN для изменения правил.",
-                    )
+                    failRoutingWrite(pending, "Остановите VPN для изменения правил.")
                     return@launch
                 }
                 settingsRepository.setRoutingConfigJson(json)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                pendingRoutingWrite = null
-                _routingPolicy.value = _routingPolicy.value.copy(
-                    saving = false,
-                    error = "Не удалось сохранить правила.",
-                )
+                failRoutingWrite(pending, "Не удалось сохранить правила.")
             }
         }
+    }
+
+    private fun failRoutingWrite(pending: PendingRoutingWrite, error: String) {
+        if (pendingRoutingWrite !== pending) return
+        pendingRoutingWrite = null
+        _routingPolicy.value = decodeRoutingPolicy(observedRoutingJson).copy(
+            error = error,
+            writeAttempt = _routingPolicy.value.writeAttempt,
+        )
     }
 
     fun onModeChange(mode: SplitTunnelMode) {
         if (mode == SplitTunnelMode.BYPASS_LAN) return
         if (tunnelController.state.value !is TunnelState.Idle) return
-        viewModelScope.launch {
+        writeMode {
             if (tunnelController.state.value is TunnelState.Idle) settingsRepository.setSplitMode(mode)
+        }
+    }
+
+    private fun writeMode(write: suspend () -> Unit) {
+        viewModelScope.launch {
+            modeWrites.withLock {
+                try {
+                    write()
+                } catch (failure: IOException) {
+                    AppLogger.w("SplitTunnel", "Could not save split mode: ${failure.javaClass.simpleName}")
+                }
+            }
         }
     }
 
     fun onToggleApp(packageName: String, checked: Boolean) {
         if (tunnelController.state.value !is TunnelState.Idle) return
         viewModelScope.launch {
-            if (tunnelController.state.value !is TunnelState.Idle) return@launch
-            if (checked) {
-                val mode = settingsRepository.settings.map { it.splitMode }.first()
+            try {
                 if (tunnelController.state.value !is TunnelState.Idle) return@launch
-                dao.upsert(AppSplitRule(packageName = packageName, isExcluded = mode == SplitTunnelMode.BLOCKLIST))
-            } else {
-                dao.delete(packageName)
+                if (checked) {
+                    val mode = settingsRepository.settings.map { it.splitMode }.first()
+                    if (tunnelController.state.value !is TunnelState.Idle) return@launch
+                    dao.upsert(AppSplitRule(packageName = packageName, isExcluded = mode == SplitTunnelMode.BLOCKLIST))
+                } else {
+                    dao.delete(packageName)
+                }
+            } catch (failure: SQLiteDiskIOException) {
+                AppLogger.w("SplitTunnel", "Could not save app rule: ${failure.javaClass.simpleName}")
+            } catch (failure: SQLiteFullException) {
+                AppLogger.w("SplitTunnel", "Could not save app rule: ${failure.javaClass.simpleName}")
             }
         }
     }
