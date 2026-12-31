@@ -10,10 +10,35 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import ru.ozero.corestorage.dao.SessionStatsDao
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TrafficStatsPeriodRaceTest : TrafficStatsViewModelFixture() {
+    @Test
+    fun deleteFromLoadingScreenCannotRemoveARowThatAppearsLater() = runTest {
+        val row = sample(1L)
+        dao.flow.value = listOf(row)
+        val model = vm()
+        val loading = model.screenState.value
+        assertFalse(loading.historyReady)
+        advanceUntilIdle()
+        val loaded = model.screenState.value
+        assertTrue(loaded.historyReady)
+        assertEquals(listOf(row), loaded.sessions)
+
+        model.deleteDisplayedSession(loading, row.id)
+        advanceUntilIdle()
+        assertEquals(emptyList(), dao.deletedIds)
+        assertEquals(listOf(row), dao.flow.value)
+
+        model.deleteDisplayedSession(loaded, row.id)
+        advanceUntilIdle()
+        assertEquals(listOf(row.id), dao.deletedIds)
+        assertEquals(emptyList(), model.screenState.value.sessions)
+    }
+
     @Test
     fun periodSwitchKeepsOneConsistentSnapshotAndRejectsRowsOutsideIt() = runTest {
         val now = 1_800_000_000_000L

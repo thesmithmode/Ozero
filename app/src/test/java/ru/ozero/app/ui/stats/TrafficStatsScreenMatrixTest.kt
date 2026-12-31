@@ -1,21 +1,28 @@
 package ru.ozero.app.ui.stats
 
+import android.app.Application
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import ru.ozero.commonvpn.BytesFormatter
-import android.app.Application
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -30,6 +37,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.commonvpn.BytesFormatter
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -37,6 +45,107 @@ import ru.ozero.app.ui.theme.OzeroTheme
 class TrafficStatsScreenMatrixTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    private val period = mutableStateOf(TrafficTimeframe.DAY)
+    private val samples = mutableStateOf(listOf(1024L))
+    private val measured = TrafficStatsSessionItem("measured", "09:00", "1 KB")
+    private val failed = TrafficStatsSessionItem("failed", "09:30", "No counters", "Connection failed")
+    private val sessions = mutableStateOf(listOf(failed, measured))
+    private val deletedIds = mutableListOf<String>()
+    private val clearedPeriods = mutableListOf<TrafficTimeframe>()
+
+    private fun renderSharedHistory() {
+        val snackbar = SnackbarHostState()
+        val list = LazyListState()
+        val labels = TrafficStatsLabels(
+            title = "History", backDescription = "Back", clearFilter = "Reset", allEngines = "All",
+            sessions = "Sessions", clearDescription = "Clear", clearTitle = "Clear history?",
+            clearMessage = "Remove completed sessions", clearConfirm = "Remove", clearCancel = "Cancel",
+            sortDescription = "Sort", deleteDescription = "Delete",
+        )
+        composeRule.setContent {
+            OzeroTheme {
+                SharedTrafficStatsScreen(
+                    onBack = {}, snackbarHostState = snackbar,
+                    periodLabels = mapOf(TrafficTimeframe.DAY to "Day", TrafficTimeframe.ALL to "All time"),
+                    period = period.value, onPeriod = { period.value = it },
+                    engines = emptyList(), selectedEngines = emptySet(), onEngine = {}, onClearEngines = {},
+                    colorForEngine = { Color.Cyan }, received = "1 KB", sent = "0 B",
+                    sessionCountText = "${sessions.value.size} sessions",
+                    chart = StatsChartData(
+                        bucketCount = samples.value.size, lines = mapOf(ENGINE_ID_ALL to samples.value),
+                        maximum = 1024f, axisSteps = 1, axisLabels = listOf("1 KB", "0 B"),
+                        bucketLabels = emptyList(), colors = mapOf(ENGINE_ID_ALL to Color.Cyan), axisColor = Color.Gray,
+                    ),
+                    engineSummaries = emptyList(), sessions = sessions.value,
+                    sessionsExpanded = true, onToggleSessions = {},
+                    sortLabels = mapOf("time" to "Newest"), sort = "time", onSort = {},
+                    onClearSessions = { clearedPeriods += period.value },
+                    onDeleteSession = { deletedIds += it }, labels = labels,
+                    listState = list, listTag = "history", deleteTagPrefix = "remove-", chartTag = "usage",
+                )
+            }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w480dp-h1050dp-mdpi")
+    fun singleSampleKeepsHistoryVisibleAndSecondSampleRevealsChartWithoutLosingFailedRow() {
+        renderSharedHistory()
+        composeRule.onNodeWithTag("usage").assertDoesNotExist()
+        composeRule.onNodeWithText("Connection failed").assertIsDisplayed()
+        composeRule.onNodeWithText("No counters").assertIsDisplayed()
+        composeRule.onNodeWithText("09:00").assertIsDisplayed()
+
+        composeRule.runOnIdle {
+            samples.value = listOf(1024L, 0L)
+            sessions.value = listOf(measured, failed)
+        }
+        composeRule.onNodeWithTag("usage").assertIsDisplayed()
+        composeRule.onNodeWithText("Connection failed").assertIsDisplayed()
+        composeRule.onNodeWithTag("remove-failed").performClick()
+        composeRule.runOnIdle {
+            assertEquals(listOf("failed"), deletedIds)
+            sessions.value = listOf(measured)
+        }
+        composeRule.onNodeWithText("Connection failed").assertDoesNotExist()
+        composeRule.onNodeWithText("No counters").assertDoesNotExist()
+        composeRule.onNodeWithText("09:00").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w480dp-h850dp-mdpi")
+    fun pendingClearRequiresFreshConfirmationWhenTheDisplayedPeriodChanges() {
+        renderSharedHistory()
+        composeRule.onNodeWithTag("clear_sessions").performClick()
+        composeRule.onNodeWithText("Clear history?").assertIsDisplayed()
+        composeRule.runOnIdle { period.value = TrafficTimeframe.ALL }
+        composeRule.onNodeWithText("Clear history?").assertDoesNotExist()
+        composeRule.runOnIdle { assertTrue(clearedPeriods.isEmpty()) }
+
+        composeRule.onNodeWithTag("clear_sessions").performClick()
+        composeRule.onNodeWithText("Remove").performClick()
+        composeRule.runOnIdle { assertEquals(listOf(TrafficTimeframe.ALL), clearedPeriods) }
+    }
+
+    @Test
+    fun historyListRestoresTheVisibleSessionAfterRecreation() {
+        val restoration = StateRestorationTester(composeRule)
+        restoration.setContent {
+            OzeroTheme {
+                TrafficStatsList {
+                    items(60, key = { it }) { index ->
+                        Text("Session $index", Modifier.height(60.dp))
+                    }
+                }
+            }
+        }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(30)
+        composeRule.onNodeWithText("Session 30").assertIsDisplayed()
+        restoration.emulateSavedInstanceStateRestore()
+        composeRule.onNodeWithText("Session 30").assertIsDisplayed()
+        composeRule.onNodeWithText("Session 0").assertDoesNotExist()
+    }
 
     @Test
     @Config(qualifiers = "w480dp-h950dp-mdpi")

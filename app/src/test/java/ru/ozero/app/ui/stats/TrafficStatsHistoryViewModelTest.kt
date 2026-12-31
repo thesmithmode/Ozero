@@ -94,6 +94,8 @@ class TrafficStatsHistoryViewModelTest : TrafficStatsViewModelFixture() {
         assertEquals(clear, vm.historyMutationFailure.value)
         vm.dismissHistoryMutationFailure(clear.id)
         assertEquals(null, vm.historyMutationFailure.value)
+        vm.dismissHistoryMutationFailure(deletion.id)
+        assertEquals(null, vm.historyMutationFailure.value)
         assertEquals(setOf(1L, 2L), vm.sessions.value.map { it.id }.toSet())
 
         dao.failDelete = false
