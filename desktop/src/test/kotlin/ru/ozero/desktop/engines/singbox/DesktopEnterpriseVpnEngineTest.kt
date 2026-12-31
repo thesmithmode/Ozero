@@ -137,10 +137,13 @@ internal class DesktopEnterpriseVpnEngineTest {
                 assertEquals("vpn.example.org", tls.getString("server_name"))
                 assertEquals(!enabled, endpoint.optBoolean("ipv6_disabled"))
                 val rules = json.getJSONObject("route").getJSONArray("rules")
-                assertEquals(!enabled, (0 until rules.length()).any { index ->
-                    rules.getJSONObject(index).optInt("ip_version") == 6 &&
-                        rules.getJSONObject(index).optString("action") == "reject"
-                })
+                assertEquals(
+                    !enabled,
+                    (0 until rules.length()).any { index ->
+                        rules.getJSONObject(index).optInt("ip_version") == 6 &&
+                            rules.getJSONObject(index).optString("action") == "reject"
+                    },
+                )
             }
         }
     }

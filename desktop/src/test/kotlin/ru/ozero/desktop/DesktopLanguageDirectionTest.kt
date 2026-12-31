@@ -13,7 +13,6 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNode
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -72,8 +71,7 @@ class DesktopLanguageDirectionTest {
                 onAllNodesWithText("Язык").filterToOne(hasClickAction()).performClick()
                 mainClock.advanceTimeBy(600)
 
-                listOf("ar" to "اللغة", "ru" to "Язык", "ar" to "اللغة", "en" to "Language").forEach {
-                    (tag, title) ->
+                listOf("ar" to "اللغة", "ru" to "Язык", "ar" to "اللغة", "en" to "Language").forEach { (tag, title) ->
                     onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag(LanguageScreenTestTags.SCREEN)))
                         .performScrollToIndex(DesktopStrings.SUPPORTED_TAGS.indexOf(tag))
                     onNodeWithTag(LanguageScreenTestTags.rowTag(tag)).performClick()

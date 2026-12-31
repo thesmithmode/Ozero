@@ -57,7 +57,10 @@ internal abstract class DesktopXhttpAutoControllerFixture : MainDesktopActionFix
                 desktopProxyChainEnabled = false, engineAutoPriority = priority,
             )
             assertTrue(desktopSelectionAvailable("SINGBOX"))
-            assertEquals(DesktopStrings.getExact("desktop_start_chain_invalid", "ru"), karingStartupSetupFailure("SINGBOX"))
+            assertEquals(
+                DesktopStrings.getExact("desktop_start_chain_invalid", "ru"),
+                karingStartupSetupFailure("SINGBOX"),
+            )
             assertFalse(desktopSelectionAvailable("WARP"))
             assertTrue(desktopSelectionAvailable("FPTN"))
             assumeTrue(desktopSelectionAvailable("URNETWORK"))
