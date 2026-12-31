@@ -78,7 +78,11 @@ internal abstract class SingboxPolicyTunRunnerTestFixture {
         }
 
         override fun state(): PolicyTunProcess.State =
-            if (exit.isDone) PolicyTunProcess.State.Failed("exited") else current
+            if (exit.isDone && current != PolicyTunProcess.State.Stopped) {
+                PolicyTunProcess.State.Failed("exited")
+            } else {
+                current
+            }
 
         override fun exitSignal() = exit.minimalCompletionStage()
 

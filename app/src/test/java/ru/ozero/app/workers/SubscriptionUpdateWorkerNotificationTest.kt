@@ -68,7 +68,7 @@ class SubscriptionUpdateWorkerNotificationTest {
                             } else {
                                 "error"
                             }
-                        ).toResponseBody(),
+                            ).toResponseBody(),
                     ).build()
             }.build()
             val groups = db.subscriptionGroupDao()

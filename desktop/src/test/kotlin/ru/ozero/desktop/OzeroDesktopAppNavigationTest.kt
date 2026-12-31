@@ -503,14 +503,29 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             clickText("Sing-box")
             openSingboxAdd("Добавить ссылки вручную")
             val shareLinks = onNodeWithTag("singbox_manual_input")
-            shareLinks.performTextReplacement("not a supported link")
-            clickText("Сохранить")
-            val invalidLinkError = onNodeWithText("Поддерживаемые профили не найдены")
-            invalidLinkError.assertIsDisplayed()
-            assertTrue(DesktopSubscriptionStore().load().isEmpty())
+            fun assertImportError(input: String, error: String) {
+                shareLinks.performTextReplacement(input)
+                clickText("Сохранить")
+                waitUntil(timeoutMillis = 10_000) {
+                    mainClock.advanceTimeByFrame()
+                    onAllNodesWithText(error).fetchSemanticsNodes().isNotEmpty()
+                }
+                onNodeWithText(error).assertIsDisplayed()
+                assertTrue(DesktopSubscriptionStore().load().isEmpty())
+            }
+            assertImportError("not a supported link", "Не найдено валидных ссылок")
+            assertImportError(
+                "vless://00000000-0000-4000-8000-000000000000@node1.example:443?" +
+                    "encryption=unsupported&security=tls&sni=node1.example#Node1",
+                "Поддерживаемые профили не найдены",
+            )
 
             shareLinks.performTextReplacement("trojan://p@trojan.example:443#Trojan")
             clickText("Сохранить")
+            waitUntil(timeoutMillis = 10_000) {
+                mainClock.advanceTimeByFrame()
+                onAllNodesWithTag("singbox_manual_input").fetchSemanticsNodes().isEmpty()
+            }
             settle()
             val group = DesktopSubscriptionStore().load().single()
             assertTrue(group.local)

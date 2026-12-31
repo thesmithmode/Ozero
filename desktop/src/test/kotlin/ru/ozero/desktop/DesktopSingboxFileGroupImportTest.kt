@@ -65,7 +65,7 @@ internal class DesktopSingboxFileGroupImportTest : MainOrchestrationFixture() {
                     )
                 }
                 assertTrue(entered.await(10, TimeUnit.SECONDS))
-                val newer = DesktopSubscriptionGroup(id = "new", name = "New", url = "")
+                val newer = DesktopSubscriptionGroup(id = "new", name = "New", url = "", autoUpdate = false)
                 SwingUtilities.invokeAndWait {
                     state.subscriptionStore.save(listOf(newer))
                     state.subscriptionGroups = listOf(newer)
@@ -166,7 +166,7 @@ internal class DesktopSingboxFileGroupImportTest : MainOrchestrationFixture() {
                     })
                 }
                 assertTrue(entered.await(10, TimeUnit.SECONDS))
-                val newer = DesktopSubscriptionGroup(id = "new", name = "New", url = "")
+                val newer = DesktopSubscriptionGroup(id = "new", name = "New", url = "", autoUpdate = false)
                 SwingUtilities.invokeAndWait {
                     state.subscriptionStore.save(listOf(newer))
                     state.subscriptionGroups = listOf(newer)
@@ -358,7 +358,7 @@ internal class DesktopSingboxFileGroupImportTest : MainOrchestrationFixture() {
         DesktopAppTestFixture(home).use { fixture ->
             val state = fixture.contentState()
             state.coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-            val existing = DesktopSubscriptionGroup(id = "existing", name = "Existing", url = "")
+            val existing = DesktopSubscriptionGroup(id = "existing", name = "Existing", url = "", autoUpdate = false)
             state.subscriptionStore.save(listOf(existing))
             state.subscriptionGroups = listOf(existing)
             val file = home.resolve("Oversized.txt")
@@ -439,7 +439,7 @@ internal class DesktopSingboxFileGroupImportTest : MainOrchestrationFixture() {
                     })
                 }
                 assertTrue(entered.await(10, TimeUnit.SECONDS))
-                val newer = DesktopSubscriptionGroup(id = "new", name = "New", url = "")
+                val newer = DesktopSubscriptionGroup(id = "new", name = "New", url = "", autoUpdate = false)
                 SwingUtilities.invokeAndWait {
                     state.importSingboxProfile()
                     assertEquals(1, picks.get())

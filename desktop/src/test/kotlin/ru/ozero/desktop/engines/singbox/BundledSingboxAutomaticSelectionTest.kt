@@ -64,7 +64,10 @@ class BundledSingboxAutomaticSelectionTest {
     }
 
     private fun exerciseSelection(executable: Path, peerPort: Int, destinationPort: Int, target: MockWebServer) {
-        val profiles = listOf(profile("first", "127.0.0.2", peerPort), profile("second", "127.0.0.1", peerPort))
+        val profiles = listOf(
+            profile("first", "first.example", peerPort),
+            profile("second", "second.example", peerPort),
+        )
         val group = DesktopSubscriptionGroup("fixture", "Local", "https://source.example/list", profiles = profiles)
         val plan = createDesktopSingboxAutomaticPlan(listOf(group), emptyList(), false, group.id)
         assertEquals(2, plan.candidateCount)
@@ -74,6 +77,14 @@ class BundledSingboxAutomaticSelectionTest {
         assertEquals(listOf("proxy-0", "proxy-1"), outbound.getJSONArray("outbounds").toList())
         assertEquals("https://www.gstatic.com/generate_204", outbound.getString("url"))
         outbound.put("url", "http://127.0.0.1:$destinationPort/generate_204")
+        val outbounds = config.getJSONArray("outbounds")
+        listOf("first.example" to "127.0.0.2", "second.example" to "127.0.0.1").forEachIndexed { index, (host, ip) ->
+            val candidate = outbounds.getJSONObject(index + 1)
+            assertEquals("proxy-$index", candidate.getString("tag"))
+            assertEquals(host, candidate.getString("server"))
+            candidate.put("server", ip)
+            assertEquals(ip, candidate.getString("server"))
+        }
         val socksPort = availableSingboxTestPort(peerPort, destinationPort, target.port)
         config.getJSONArray("inbounds").getJSONObject(0).put("listen_port", socksPort)
         SingboxDesktopProxyEngine(executable, root.resolve("client"), socksPort).use { engine ->
