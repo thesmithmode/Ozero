@@ -14,6 +14,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
+import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -214,8 +215,25 @@ class RawUpdaterErrorClassifierCoverageTest {
     @Test
     fun `chunked response cannot bypass subscription size limit`() = runBlocking {
         server.enqueue(MockResponse().setChunkedBody("x".repeat(16 * 1024 * 1024 + 1), 65536))
-        assertRefreshCode(OkHttpClient(), addGroup(), SubscriptionRefreshErrorCode.BODY_TOO_LARGE)
-        assertTrue(profileDao.profiles.isEmpty())
+        val group = addGroup()
+        val existing = ProxyProfile(
+            id = 8L,
+            groupId = group.id,
+            name = "Cached",
+            beanBlob = byteArrayOf(1),
+            protocolType = RawUpdater.PROTOCOL_VLESS,
+        )
+        profileDao.profiles.add(existing)
+        var retries = 0
+        val updater = RawUpdater(OkHttpClient(), groupDao, profileDao, fallbackClient = {
+            retries++
+            null
+        })
+
+        assertRefreshCode(updater, group, SubscriptionRefreshErrorCode.BODY_TOO_LARGE)
+        assertEquals(0, retries)
+        assertEquals(1, server.requestCount)
+        assertEquals(listOf(existing), profileDao.profiles)
     }
 
     @Test

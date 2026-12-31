@@ -3,6 +3,7 @@ package ru.ozero.singboxsubscription
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -13,11 +14,15 @@ import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.jupiter.api.Test
+import ru.ozero.singboxroom.entity.ProxyProfile
 import java.io.IOException
 import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.SSLException
 import javax.net.ssl.SSLHandshakeException
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class RawUpdaterFallbackTest : RawUpdaterTestFixture() {
@@ -236,5 +241,41 @@ class RawUpdaterFallbackTest : RawUpdaterTestFixture() {
         verify(exactly = 1) { pendingCall.cancel() }
         assertTrue(job.isCancelled)
         assertEquals(0, profileDao.profiles.size)
+    }
+
+    @Test
+    fun `nested TLS and cancellation failures do not retry`() = runBlocking {
+        val g = group()
+        val existing = ProxyProfile(
+            id = 8L,
+            groupId = g.id,
+            name = "Cached",
+            beanBlob = byteArrayOf(1),
+            protocolType = RawUpdater.PROTOCOL_VLESS,
+        )
+        profileDao.profiles.add(existing)
+        val causes = listOf(SSLException("TLS"), CancellationException("cancelled"))
+        for (cause in causes) {
+            val inner = IOException("inner", cause)
+            val error = IOException("outer", inner)
+            val calls = AtomicInteger()
+            val client = OkHttpClient.Builder().addInterceptor {
+                calls.incrementAndGet()
+                throw error
+            }.build()
+            var retries = 0
+            rawUpdater = RawUpdater(client, groupDao, profileDao, fallbackClient = {
+                retries++
+                null
+            })
+
+            val failure = assertNotNull(rawUpdater.refresh(g).exceptionOrNull())
+            assertSame(error, if (failure === error) failure else failure.cause)
+            assertSame(inner, error.cause)
+            assertSame(cause, inner.cause)
+            assertEquals(1, calls.get())
+            assertEquals(0, retries)
+            assertEquals(listOf(existing), profileDao.profiles)
+        }
     }
 }
