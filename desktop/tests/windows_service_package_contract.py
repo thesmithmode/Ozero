@@ -234,7 +234,6 @@ class WindowsServicePackageChecks:
         self.assertIn("$distribution = 'desktop/build/compose/binaries/main/app/Ozero'", workflow)
         self.assertIn("Get-ChildItem -LiteralPath $distribution -Force -Recurse", workflow)
         self.assertIn('if (name == "packageDistributionForCurrentOS") {\n        finalizedBy("createDistributable")', build)
-        self.assertEqual(workflow.count("desktop/build/compose/binaries/main/app/Ozero/THIRD-PARTY-SOURCE.txt"), 2)
         self.assertIn("-DistributionRoot 'desktop/build/compose/binaries/main/app/Ozero'", workflow)
         self.assertNotIn("-DistributionRoot 'desktop/build/compose/binaries/main/exe'", workflow)
         self.assertIn("Start-Process -FilePath $installerCopy", workflow)
@@ -243,6 +242,34 @@ class WindowsServicePackageChecks:
         self.assertIn("$_.DisplayName -eq 'Ozero'", workflow)
         self.assertIn("@('/x', $productCode, '/qn', '/norestart')", workflow)
         self.assertNotIn("@('/uninstall')", workflow)
+
+    def test_windows_package_scans_exact_staged_inputs_before_both_uploads(self):
+        workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
+        job = workflow.split("\n  windows-package:\n", 1)[1].split("\n  windows-exe:\n", 1)[0]
+        steps = job.split("\n      - name: ")
+        names = [step.splitlines()[0] for step in steps]
+        stage = names.index("Stage third-party source directions with Windows executable")
+        scan = names.index("Inspect final Windows upload inputs for credentials")
+        self.assertLess(stage, scan)
+        self.assertEqual(names[scan + 1:], [
+            "Upload Windows executable", "Upload installable Windows service package tree",
+        ])
+        exe = "desktop/build/compose/binaries/main/exe/*.exe"
+        notice = "desktop/build/compose/binaries/main/app/Ozero/THIRD-PARTY-SOURCE.txt"
+        service = "desktop/build/windows-service-package"
+        copy = f"run: Copy-Item -LiteralPath 'desktop/src/main/resources/THIRD-PARTY-SOURCE.txt' -Destination '{notice}'"
+        inspect = f'run: python scripts/security/check_artifacts.py "{exe}" {notice} {service}'
+        self.assertEqual([line.strip() for line in workflow.splitlines() if notice in line], [copy, inspect, notice])
+        self.assertIn(copy, steps[stage])
+        self.assertEqual(steps[scan].splitlines()[1:], [f"        {inspect}"])
+        for upload, artifact, paths in (
+            (steps[scan + 1], "ozero-windows-exe", f"|\n            {exe}\n            {notice}"),
+            (steps[scan + 2], "ozero-windows-service-package-unsigned", f"{service}/**"),
+        ):
+            self.assertIn("\n        uses: actions/upload-artifact@", upload)
+            self.assertNotIn("\n        if:", upload)
+            self.assertNotIn("continue-on-error:", upload)
+            self.assertIn(f"\n          name: {artifact}\n          path: {paths}\n          if-no-files-found: error", upload)
 
     def test_admin_scripts_pin_signed_binary_and_block_uninstall_with_recovery_state(self):
         for path in (INSTALLER, UPDATER):
