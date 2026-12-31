@@ -8,6 +8,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import io.mockk.verify
@@ -22,6 +23,18 @@ import ru.ozero.app.R
 @Config(sdk = [34], application = Application::class, qualifiers = "w720dp-h1100dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SingboxGroupActionsComposeTest : SingboxProfilesComposeFixture() {
+    @Test
+    fun probingSecondGroupTargetsOnlyThatGroup() {
+        val other = group.copy(id = 9, name = "Other")
+        render(state.value.copy(groups = listOf(group, other)))
+        val buttons = compose.onAllNodesWithText(app.getString(R.string.singbox_group_ping))
+        buttons.assertCountEquals(3)
+        buttons[2].performClick()
+        verify(exactly = 1) { model.onPing(other.id) }
+        verify(exactly = 0) { model.onPing(group.id) }
+        verify(exactly = 0) { model.onPing() }
+    }
+
     @Test
     fun refreshingSecondGroupTargetsOnlyThatGroup() {
         val other = group.copy(id = 9, name = "Other")

@@ -29,14 +29,18 @@ internal fun SingboxInsecureDialog(state: SingboxMainState, labels: SingboxMainL
 
 @Composable
 internal fun SingboxProbeDialog(
-    confirmProbe: Boolean, labels: SingboxMainLabels, actions: SingboxMainActions, onDismiss: () -> Unit,
+    confirmProbe: Boolean, enabled: Boolean, labels: SingboxMainLabels, actions: SingboxMainActions,
+    onDismiss: () -> Unit,
 ) {
     if (confirmProbe) {
         SingboxConfirmDialog(
             labels.probeTitle, labels.probeMessage, labels.probeConfirm, labels.cancel,
+            confirmEnabled = enabled,
             onConfirm = {
-                onDismiss()
-                actions.pingAll()
+                if (enabled) {
+                    onDismiss()
+                    actions.pingAll()
+                }
             },
             onDismiss = onDismiss,
         )

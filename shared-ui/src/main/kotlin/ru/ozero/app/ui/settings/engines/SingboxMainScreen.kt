@@ -144,7 +144,7 @@ private fun SingboxMainDialogs(
     var addChain by remember { mutableStateOf(false) }
     SingboxInsecureDialog(state, labels, actions)
     SingboxDeleteGroupDialog(state, labels, actions, deleting) { deleting = null }
-    SingboxProbeDialog(confirmProbe, labels, actions) { confirmProbe = false }
+    SingboxProbeDialog(confirmProbe, state.pingAllEnabled, labels, actions) { confirmProbe = false }
     SingboxAddGroupDialog(state, labels, actions)
     if (state.showManualLinks) {
         SingboxManualLinksDialog(state, labels, actions)

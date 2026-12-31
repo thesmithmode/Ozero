@@ -621,6 +621,28 @@ class SingboxProfileSettingsScreenTest {
 }
 
 @OptIn(ExperimentalTestApi::class)
+class SingboxProbeConfirmationScreenTest {
+    @Test
+    fun `open probe confirmation follows subscription removal and restoration`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val initial = Model(snapshot = stopped, subscriptions = listOf(group("one", "One", 0)))
+        val update = render(initial, events)
+        val confirm = DesktopStrings.get("singbox_probe_all_privacy_confirm", "ru")
+        val title = DesktopStrings.get("singbox_probe_all_privacy_title", "ru")
+
+        onNodeWithTag("singbox_ping_all_button").assertIsEnabled().performClick()
+        onNodeWithText(title).assertExists()
+        update(initial.copy(subscriptions = emptyList()))
+        onNodeWithText(confirm).assertIsNotEnabled()
+        assertTrue(events.isEmpty(), events.toString())
+        update(initial)
+        onNodeWithText(confirm).assertIsEnabled().performClick()
+        onNodeWithText(title).assertDoesNotExist()
+        assertEquals(listOf("probe:null"), events)
+    }
+}
+
+@OptIn(ExperimentalTestApi::class)
 class SingboxSubscriptionPolicyScreenTest {
     @Test
     fun `chain pair switch sends both choices and is disabled during an active session`() = runComposeUiTest {

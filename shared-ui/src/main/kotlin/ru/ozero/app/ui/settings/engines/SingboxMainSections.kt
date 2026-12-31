@@ -199,9 +199,11 @@ private fun SingboxChainAddDialog(
                     Row(
                         modifier = Modifier.fillMaxWidth()
                             .testTag("singbox_chain_choice_${entry.id}")
-                            .clickable(enabled = entry.enabled) {
-                                onAddChainChange(false)
-                                actions.chainAdd(entry.id)
+                            .clickable(enabled = state.chainEnabled && entry.enabled) {
+                                if (state.chainEnabled && entry.enabled) {
+                                    onAddChainChange(false)
+                                    actions.chainAdd(entry.id)
+                                }
                             }.padding(vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

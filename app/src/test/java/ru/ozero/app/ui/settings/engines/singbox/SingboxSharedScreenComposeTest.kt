@@ -23,6 +23,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.ui.settings.engines.SingboxMainActions
+import ru.ozero.app.ui.settings.engines.SingboxMainChainEntry
 import ru.ozero.app.ui.settings.engines.SingboxMainGroup
 import ru.ozero.app.ui.settings.engines.SingboxMainLabels
 import ru.ozero.app.ui.settings.engines.SingboxMainMenuAction
@@ -73,8 +74,10 @@ class SingboxSharedScreenComposeTest {
     private val actions = SingboxMainActions(
         back = {}, openAdvanced = {}, selectAuto = {}, selectProfile = { events += "select:$it" },
         toggleGroup = {}, refreshGroup = {}, pingGroup = {}, deleteGroup = { events += "delete:$it" },
-        cancelRefresh = { events += "cancel refresh" }, cancelPing = {}, refreshAll = {}, pingAll = {},
-        chainAdd = {}, chainRemove = {}, chainMove = { _, _ -> }, showAddMenu = {}, showAddGroup = {},
+        cancelRefresh = { events += "cancel refresh" }, cancelPing = {}, refreshAll = {},
+        pingAll = { events += "ping all" },
+        chainAdd = { events += "add:$it" }, chainRemove = { events += "remove:$it" },
+        chainMove = { id, delta -> events += "move:$id:$delta" }, showAddMenu = {}, showAddGroup = {},
         addGroupName = {}, addGroupUrl = {}, confirmAddGroup = {}, showManualLinks = {}, manualInput = {},
         manualGroupName = {}, confirmManual = {}, importFile = {}, confirmInsecure = {},
         setExcludedCountries = { id, countries, complete ->
@@ -86,6 +89,104 @@ class SingboxSharedScreenComposeTest {
 
     private fun render() {
         compose.setContent { OzeroTheme { SingboxMainScreen(state, labels, actions) } }
+    }
+
+    @Test
+    fun bulkProbeFollowsPermissionEvenWhenSubscriptionsExist() {
+        state = state.copy(pingAllEnabled = false)
+        render()
+        val ping = compose.onNodeWithTag("singbox_ping_all_button")
+        ping.assertIsNotEnabled()
+        compose.runOnIdle { state = state.copy(pingAllEnabled = true) }
+        ping.assertIsEnabled().performClick()
+        compose.onNodeWithText("Probe all?").assertExists()
+        compose.onNodeWithText("Probe now").performClick()
+        compose.onNodeWithText("Probe all?").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf("ping all"), events) }
+    }
+
+    @Test
+    fun openProbeConfirmationTracksRevokedAndRestoredPermission() {
+        render()
+        compose.onNodeWithTag("singbox_ping_all_button").performClick()
+        compose.runOnIdle { state = state.copy(pingAllEnabled = false) }
+        compose.onNodeWithText("Probe now").assertIsNotEnabled()
+        compose.runOnIdle {
+            assertEquals(emptyList<String>(), events)
+            state = state.copy(pingAllEnabled = true)
+        }
+        compose.onNodeWithText("Probe now").assertIsEnabled().performClick()
+        compose.onNodeWithText("Probe all?").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf("ping all"), events) }
+    }
+
+    @Test
+    fun countrySaveTracksPolicyChangesWhileDialogIsOpen() {
+        render()
+        compose.onNodeWithTag("group-menu").performClick()
+        compose.onNodeWithText("Excluded countries").performClick()
+        compose.onNodeWithTag("singbox-country-DE").performClick().assertIsOff()
+        compose.runOnIdle { state = state.copy(groups = listOf(group.copy(policyEnabled = false))) }
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        compose.runOnIdle {
+            assertEquals(emptyList<String>(), events)
+            state = state.copy(groups = listOf(group))
+        }
+        compose.onNodeWithTag("singbox-country-DE").assertIsOff()
+        compose.onNodeWithText("Save").assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(listOf("countries:one:[]"), events) }
+    }
+
+    @Test
+    fun deletionPermissionIsRecheckedWhileConfirmationIsOpen() {
+        render()
+        compose.onNodeWithTag("singbox_delete_group_one").performClick()
+        compose.runOnIdle { state = state.copy(groups = listOf(group.copy(deleteEnabled = false))) }
+        compose.onNodeWithText("Delete").assertIsNotEnabled()
+        compose.runOnIdle {
+            assertEquals(emptyList<String>(), events)
+            state = state.copy(groups = listOf(group))
+        }
+        compose.onNodeWithText("Delete").assertIsEnabled().performClick()
+        compose.onNodeWithText("Delete subscription").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf("delete:one"), events) }
+    }
+
+    @Test
+    fun chainControlsFollowPermissionChanges() {
+        val first = SingboxMainChainEntry("first", "First", testTagPrefix = "first-")
+        val second = SingboxMainChainEntry("second", "Second", testTagPrefix = "second-")
+        val candidate = SingboxMainChainEntry("third", "Third")
+        state = state.copy(
+            showChain = true, chain = listOf(first, second), chainAddable = listOf(candidate), chainEnabled = false,
+        )
+        render()
+        compose.onNodeWithTag("first-down").assertIsNotEnabled()
+        compose.onNodeWithTag("first-remove").assertIsNotEnabled()
+        compose.onNodeWithTag("singbox_chain_add").assertIsNotEnabled()
+        compose.runOnIdle { state = state.copy(chainEnabled = true) }
+        compose.onNodeWithTag("first-down").assertIsEnabled().performClick()
+        compose.onNodeWithTag("first-remove").assertIsEnabled().performClick()
+        compose.onNodeWithTag("singbox_chain_add").assertIsEnabled().performClick()
+        compose.onNodeWithTag("singbox_chain_choice_third").performClick()
+        compose.runOnIdle { assertEquals(listOf("move:first:1", "remove:first", "add:third"), events) }
+    }
+
+    @Test
+    fun openChainChoiceTracksRevokedAndRestoredPermission() {
+        val candidate = SingboxMainChainEntry("third", "Third")
+        state = state.copy(showChain = true, chainAddable = listOf(candidate))
+        render()
+        compose.onNodeWithTag("singbox_chain_add").performClick()
+        compose.runOnIdle { state = state.copy(chainEnabled = false) }
+        compose.onNodeWithTag("singbox_chain_choice_third").assertIsNotEnabled()
+        compose.runOnIdle {
+            assertEquals(emptyList<String>(), events)
+            state = state.copy(chainEnabled = true)
+        }
+        compose.onNodeWithTag("singbox_chain_choice_third").assertIsEnabled().performClick()
+        compose.onNodeWithTag("singbox_chain_choice_third").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf("add:third"), events) }
     }
 
     @Test
