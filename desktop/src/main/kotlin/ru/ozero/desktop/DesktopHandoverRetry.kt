@@ -76,7 +76,8 @@ private fun DesktopAppState.retryDesktopSelection(
         ) { owner.set(it) }
     }
     homeFailureCleanupComplete = false
-    return startDesktopSelection(priority, null, prompt, confirmedRoute, guard, operaGuard, control) { attempt ->
+    val order = DesktopConnectionOrder(priority, retryGuard = guard)
+    return startDesktopSelection(order, prompt, confirmedRoute, operaGuard, control) { attempt ->
         control?.bind { autoConnectCoordinator.cancel(attempt) }
     }.thenApply(::handoverStartOutcome)
 }

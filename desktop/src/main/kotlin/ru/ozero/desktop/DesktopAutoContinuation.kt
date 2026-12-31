@@ -63,24 +63,42 @@ internal fun DesktopAppState.desktopSelectionCurrent(
 internal fun supportsDesktopAutoGuard(platform: String): Boolean =
     platform.startsWith("Linux", ignoreCase = true) || platform.startsWith("Windows", ignoreCase = true)
 
-internal fun DesktopAppState.supportsProtectedAuto(engine: String): Boolean {
-    if (!supportsDesktopAutoGuard(System.getProperty("os.name"))) return false
-    val policyId = desktopPolicyEngineIdForAttempt(engine) ?: return false
-    if (requiredPolicyEngineIds(policyId).any { it != policyId }) return false
-    return when (engine) {
-        DesktopEngineOption.MASQUE.name, DesktopEngineOption.OPERA.name -> true
-        DesktopEngineOption.BYEDPI.name -> usesLinuxStandaloneByeDpiPolicy()
-        DesktopEngineOption.SINGBOX.name -> resolveConfiguredSingbox().getOrNull()?.upstreamHosts?.let { hosts ->
-            hosts.isNotEmpty() && hosts.all(RoutingHostname::isNumericCandidate)
-        } == true
-        else -> false
+internal class DesktopAutoGuardRules(
+    private val policyId: (String) -> String?,
+    private val required: (String) -> Set<String>,
+    private val standaloneByeDpi: () -> Boolean,
+    private val upstreamHosts: () -> List<String>?,
+) {
+    fun supports(engine: String): Boolean {
+        if (!supportsDesktopAutoGuard(System.getProperty("os.name"))) return false
+        val id = policyId(engine) ?: return false
+        if (required(id).any { it != id }) return false
+        return when (engine) {
+            DesktopEngineOption.MASQUE.name, DesktopEngineOption.OPERA.name -> true
+            DesktopEngineOption.BYEDPI.name -> standaloneByeDpi()
+            DesktopEngineOption.SINGBOX.name -> upstreamHosts()?.let { hosts ->
+                hosts.isNotEmpty() && hosts.all(RoutingHostname::isNumericCandidate)
+            } == true
+            else -> false
+        }
     }
+
+    /** Only local bootstrap is possible while the previous policy blocks non-loopback traffic. */
+    fun canBootstrap(engine: String): Boolean =
+        (engine == DesktopEngineOption.SINGBOX.name || engine == DesktopEngineOption.BYEDPI.name) && supports(engine)
 }
 
-/** Only local bootstrap is possible while the previous policy blocks non-loopback traffic. */
+private fun DesktopAppState.autoGuardRules() = DesktopAutoGuardRules(
+    policyId = this::desktopPolicyEngineIdForAttempt,
+    required = this::requiredPolicyEngineIds,
+    standaloneByeDpi = this::usesLinuxStandaloneByeDpiPolicy,
+    upstreamHosts = { resolveConfiguredSingbox().getOrNull()?.upstreamHosts },
+)
+
+internal fun DesktopAppState.supportsProtectedAuto(engine: String): Boolean = autoGuardRules().supports(engine)
+
 internal fun DesktopAppState.canStartUnderAutoGuard(engine: String): Boolean =
-    (engine == DesktopEngineOption.SINGBOX.name || engine == DesktopEngineOption.BYEDPI.name) &&
-        supportsProtectedAuto(engine)
+    autoGuardRules().canBootstrap(engine)
 
 internal class DesktopAutoContinuation(
     val owner: DesktopEngineSwitch.Cancellation,
@@ -88,15 +106,24 @@ internal class DesktopAutoContinuation(
     val pass: DesktopAutoPass,
     val history: DesktopAutoHistory.Selection,
 ) {
-    fun nextOnCurrentNetwork(state: DesktopAppState): String? {
-        val fingerprint = DesktopPhysicalNetworkFingerprint.currentForPolicy()
+    fun nextOnCurrentNetwork(state: DesktopAppState): String? = nextOnCurrentNetwork(
+        DesktopPhysicalNetworkFingerprint.currentForPolicy(), state.autoHistory,
+        state::desktopSelectionAvailable, state.autoGuardRules(),
+    )
+
+    fun nextOnCurrentNetwork(
+        fingerprint: List<String>?,
+        autoHistory: DesktopAutoHistory,
+        available: (String) -> Boolean,
+        rules: DesktopAutoGuardRules,
+    ): String? {
         if (!history.matchesKnownNetwork(fingerprint)) return null
-        val allowed = state.autoHistory.selection(fingerprint, pass.order).candidates
+        val allowed = autoHistory.selection(fingerprint, pass.order).candidates
         return pass.transition(
             owner.engineId,
-            eligible = { it in allowed && state.desktopSelectionAvailable(it) },
-            transferable = state::supportsProtectedAuto,
-            canBootstrap = state::canStartUnderAutoGuard,
+            eligible = { it in allowed && available(it) },
+            transferable = rules::supports,
+            canBootstrap = rules::canBootstrap,
         )
     }
 }

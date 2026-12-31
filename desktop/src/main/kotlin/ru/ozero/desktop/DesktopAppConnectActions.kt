@@ -87,7 +87,8 @@ private fun DesktopAppState.desktopConnectAction(
         profileErrorMessage.setStartup(DesktopStartupNotice.reason(desktopProbeBusyMessage))
         return@connectDesktopEngine
     }
-    val manualEngineId = userPreferences.effectiveManualEngineId()
+    val order = DesktopConnectionOrder.initial(userPreferences)
+    val manualEngineId = order.manualEngineId
     val readiness = manualEngineId?.let { desktopEngineReadiness }
     homeFailureCleanupComplete = false
     homeCancelledAttempt = false
@@ -114,8 +115,7 @@ private fun DesktopAppState.desktopConnectAction(
             return@connectDesktopEngine
         }
     }
-    val priority = manualEngineId?.let(::listOf) ?: userPreferences.engineAutoPriority.toList()
-    startDesktopSelection(priority, manualEngineId, allowVerifiedKaring = userInitiated && manualEngineId != null)
+    startDesktopSelection(order, allowVerifiedKaring = userInitiated && manualEngineId != null)
 }
 
 internal fun DesktopAppState.scheduleDesktopAutoContinuation() {
@@ -128,14 +128,7 @@ internal fun DesktopAppState.scheduleDesktopAutoContinuation() {
         current = { recovery ->
             !autoConnectPending && recovery.current(this) && engineSwitch.isLatestAttempt(recovery.previous.owner)
         },
-        start = { recovery ->
-            startDesktopSelection(
-                priority = listOf(recovery.next),
-                manualEngineId = null,
-                retryGuard = DesktopEngineSwitch.RetryGuard(recovery.previous.owner, emptySet()),
-                recovery = recovery,
-            )
-        },
+        start = { recovery -> startDesktopSelection(DesktopConnectionOrder.resume(recovery)) },
     )
 }
 
@@ -196,17 +189,17 @@ private fun DesktopAppState.cancelDesktopSelectionEngine(
     } == true
 
 internal fun DesktopAppState.startDesktopSelection(
-    priority: List<String>,
-    manualEngineId: String?,
+    order: DesktopConnectionOrder,
     retryPrompt: DesktopRouteConflictPrompt? = null,
     confirmedRoute: DesktopVpnRouteOwner? = null,
-    retryGuard: DesktopEngineSwitch.RetryGuard? = null,
     retryOperaGuard: OperaAttemptGuard? = null,
     retryControl: DesktopHandoverRetryControl? = null,
     allowVerifiedKaring: Boolean = false,
-    recovery: DesktopAutoRecovery? = null,
     onCoordinatorAttempt: (CompletableFuture<DesktopAutoConnectCoordinator.Result>) -> Unit = {},
 ): CompletableFuture<DesktopAutoConnectCoordinator.Result> {
+    val priority = order.priority
+    val manualEngineId = order.manualEngineId
+    val recovery = order.recovery
     autoContinuation.set(null)
     val pass = recovery?.previous?.pass ?: DesktopAutoPass(priority)
     val operaGuard = retryOperaGuard ?: captureOperaAttempt()
@@ -216,7 +209,7 @@ internal fun DesktopAppState.startDesktopSelection(
         desktopSelectionCurrent(configurationRevision, recovery, manualEngineId, expectedPriority)
     }
     val selection = DesktopSelection(
-        priority.takeIf { manualEngineId == null }, retryPrompt != null || recovery != null, retryGuard, operaGuard,
+        priority.takeIf { manualEngineId == null }, retryPrompt != null || recovery != null, order.retryGuard, operaGuard,
         allowVerifiedKaring, selectionCurrent, recovery,
     )
     val owner = AtomicReference<DesktopEngineSwitch.Cancellation?>()
@@ -232,7 +225,7 @@ internal fun DesktopAppState.startDesktopSelection(
     val attempt = autoConnectCoordinator.connect(
         priority = priority,
         eligible = eligible,
-        allowFallback = selection.autoPriority != null && recovery == null,
+        allowFallback = order.allowFallback,
         selectionCurrent = {
             selectionCurrent() &&
                 autoHistorySelection.value.isCurrent() &&
