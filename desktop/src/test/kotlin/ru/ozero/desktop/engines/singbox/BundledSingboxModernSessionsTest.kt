@@ -1,13 +1,17 @@
 package ru.ozero.desktop.engines.singbox
 
+import java.io.DataInputStream
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -15,6 +19,7 @@ import okhttp3.mockwebserver.SocketPolicy
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.params.ParameterizedTest
@@ -23,6 +28,11 @@ import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.startParentBoundProcess
+import ru.ozero.desktop.engines.awaitSingleProxyRoute
+import ru.ozero.desktop.engines.withFreshRouteLog
+import ru.ozero.enginescore.RouteLogs
+import ru.ozero.enginescore.RouteNetwork
+import ru.ozero.enginescore.RouteOutbound
 import ru.ozero.singboxconfig.ConfigBuilder
 import ru.ozero.singboxfmt.AnyTlsBean
 import ru.ozero.singboxfmt.Hysteria2Bean
@@ -50,26 +60,39 @@ class BundledSingboxModernSessionsTest {
             else -> error("Unsupported protocol: $protocol")
         }
         BundledSingboxRuntime.extract().use { runtime ->
-            exercisePeer(runtime.executable, bean, cert, emptyCertDir)
-        }
-    }
-
-    private fun exercisePeer(executable: Path, bean: ModernTlsBean, cert: Path, emptyCertDir: Path) {
-        MockWebServer().use { target ->
-            target.start(loopback, 0)
-            ServerSocket(0, 1, loopback).use { trap ->
-                startPeer(executable, bean, cert, emptyCertDir, trap.localPort, target)
+            withFreshRouteLog {
+                exercisePeer(runtime.executable, bean, cert, emptyCertDir, RouteOutbound.valueOf(protocol.uppercase()))
             }
         }
     }
 
-    private fun startPeer(
+    private class LocalRoute(
+        val peer: DesktopSingboxProcess,
+        val target: MockWebServer,
+        val trap: ServerSocket,
+        val expected: RouteOutbound,
+    ) {
+        val trapPort get() = trap.localPort
+    }
+
+    private fun exercisePeer(
+        executable: Path, bean: ModernTlsBean, cert: Path, emptyCertDir: Path, expected: RouteOutbound,
+    ) {
+        MockWebServer().use { target ->
+            target.start(loopback, 0)
+            ServerSocket(0, 1, loopback).use { trap ->
+                DesktopSingboxProcess(executable).use { peer ->
+                    LocalRoute(peer, target, trap, expected).startPeer(executable, bean, cert, emptyCertDir)
+                }
+            }
+        }
+    }
+
+    private fun LocalRoute.startPeer(
         executable: Path,
         bean: ModernTlsBean,
         cert: Path,
         emptyCertDir: Path,
-        trapPort: Int,
-        target: MockWebServer,
     ) {
         val peerPort = if (bean is AnyTlsBean) {
             availableSingboxTestPort(trapPort, target.port)
@@ -82,20 +105,16 @@ class BundledSingboxModernSessionsTest {
             password = this@BundledSingboxModernSessionsTest.password
             sni = "session.test"
         }
-        DesktopSingboxProcess(executable).use { peer ->
-            val state = peer.start(peerConfig(bean, cert, trapPort, target.port), root.resolve("peer"))
-            assertTrue(state is DesktopSingboxProcess.State.ProcessRunning, state.toString())
-            exerciseClient(executable, bean, cert, emptyCertDir, trapPort, target)
-        }
+        val state = peer.start(peerConfig(bean, cert, trapPort, target.port), root.resolve("peer"))
+        assertTrue(state is DesktopSingboxProcess.State.ProcessRunning, state.toString())
+        exerciseClient(executable, bean, cert, emptyCertDir)
     }
 
-    private fun exerciseClient(
+    private fun LocalRoute.exerciseClient(
         executable: Path,
         bean: ModernTlsBean,
         cert: Path,
         emptyCertDir: Path,
-        trapPort: Int,
-        target: MockWebServer,
     ) {
         val socksPort = availableSingboxTestPort(bean.serverPort, trapPort, target.port)
         val config = JSONObject(
@@ -113,23 +132,94 @@ class BundledSingboxModernSessionsTest {
             },
         ).use { engine ->
             target.enqueue(MockResponse().setBody("routed-session").setSocketPolicy(SocketPolicy.DISCONNECT_AT_END))
-            engine.start(config.toString()).use {
+            val failure = CompletableFuture<Pair<RouteNetwork, RouteOutbound>>()
+            engine.start(config.toString()) { network, hop -> failure.complete(network to hop) }.use { session ->
+                assertTrue(RouteLogs.buffer.events.value.isEmpty())
                 val response = request(socksPort, trapPort)
                 assertTrue(
                     response.startsWith("HTTP/1.1 200") && response.endsWith("routed-session"),
                     bean.javaClass.simpleName,
                 )
                 assertEquals("/session", target.takeRequest(5, TimeUnit.SECONDS)?.path)
+                val confirmed = awaitSingleProxyRoute(RouteNetwork.TCP, expected)
+                assertNoDirectConnection(trap)
+                if (expected == RouteOutbound.ANYTLS) {
+                    assertEquals(DesktopSingboxProcess.State.Stopped, peer.stop())
+                    assertTrue(session.isAlive())
+                    assertTrue(!failure.isDone)
+                    assertRequestFails(socksPort, trapPort)
+                    assertEquals(RouteNetwork.TCP to expected, failure.get(5, TimeUnit.SECONDS))
+                    assertNoDirectConnection(trap)
+                    assertTrue(session.isAlive())
+                    assertEquals(1, target.requestCount)
+                }
+                assertEquals(listOf(confirmed), RouteLogs.buffer.events.value)
             }
         }
     }
+
+    private fun assertNoDirectConnection(trap: ServerSocket) {
+        trap.soTimeout = 500
+        assertThrows(SocketTimeoutException::class.java) { trap.accept().use { } }
+    }
+
+    private fun assertRequestFails(socksPort: Int, destinationPort: Int) {
+        Socket().use { socket ->
+            val input = socket.greet(socksPort)
+            val output = socket.getOutputStream()
+            val port = byteArrayOf((destinationPort ushr 8).toByte(), destinationPort.toByte())
+            output.write(byteArrayOf(5, 1, 0, 1) + loopback.address + port)
+            output.flush()
+            if (input.connectAccepted()) {
+                output.write(sessionRequest)
+                output.flush()
+                assertEquals(-1, input.readOrReset())
+            }
+        }
+        Socket().use { it.greet(socksPort) }
+    }
+
+    private fun Socket.greet(socksPort: Int): DataInputStream {
+        connect(InetSocketAddress(loopback, socksPort), 5_000)
+        soTimeout = 5_000
+        getOutputStream().write(byteArrayOf(5, 1, 0))
+        return DataInputStream(getInputStream()).apply {
+            assertEquals(5, readUnsignedByte())
+            assertEquals(0, readUnsignedByte())
+        }
+    }
+
+    private fun DataInputStream.connectAccepted(): Boolean {
+        val version = readOrReset()
+        if (version == -1) return false
+        assertEquals(5, version)
+        val status = readUnsignedByte()
+        assertTrue(status in 0..8)
+        assertEquals(0, readUnsignedByte())
+        val length = when (readUnsignedByte()) {
+            1 -> 4
+            3 -> readUnsignedByte()
+            4 -> 16
+            else -> error("Invalid SOCKS address type")
+        }
+        readFully(ByteArray(length + 2))
+        return status == 0
+    }
+
+    // Only the first read after a complete request may report a reset instead of EOF.
+    private fun DataInputStream.readOrReset(): Int = try {
+        read()
+    } catch (_: SocketException) {
+        -1
+    }
+
+    private val sessionRequest = "GET /session HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n".toByteArray()
 
     private fun request(socksPort: Int, destinationPort: Int): String =
         Socket(Proxy(Proxy.Type.SOCKS, InetSocketAddress(loopback, socksPort))).use { socket ->
             socket.soTimeout = 10_000
             socket.connect(InetSocketAddress(loopback, destinationPort), 10_000)
-            val request = "GET /session HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n"
-            socket.getOutputStream().write(request.toByteArray())
+            socket.getOutputStream().write(sessionRequest)
             socket.getInputStream().bufferedReader().readText()
         }
 

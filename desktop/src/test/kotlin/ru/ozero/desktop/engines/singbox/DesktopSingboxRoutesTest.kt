@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.enginescore.RouteLogBuffer
+import ru.ozero.enginescore.RouteNetwork
+import ru.ozero.enginescore.RouteOutbound
 import ru.ozero.enginescore.SingboxRoutes
 import ru.ozero.enginescore.formatRouteLogEvent
 
@@ -23,6 +25,27 @@ class DesktopSingboxRoutesTest {
     private val upstream = "outbound/socks[internal]: outbound connection to 192.0.2.1:443"
     private val direct = "outbound/direct[direct]: outbound connection to secret.example:443"
     private val finished = "connection: connection download finished"
+
+    @Test
+    fun `only correlated failure ends an observed attempt without publishing a route`() {
+        val failures = mutableListOf<Pair<RouteNetwork, RouteOutbound>>()
+        DesktopSingboxRoutes(SingboxRoutes(config), buffer) { network, hop ->
+            failures.add(network to hop)
+        }.use { routes ->
+            routes.start()
+            routes.accept("INFO[0000] [1 0ms] $inbound")
+            routes.accept("INFO[0000] [1 1ms] $direct")
+            routes.accept("INFO[0000] [2 0ms] $inbound")
+            routes.accept("ERROR[0000] [2 1ms] connection: connection refused")
+            routes.accept("ERROR[0000] [3 1ms] connection: connection refused")
+            assertTrue(failures.isEmpty())
+            routes.accept("ERROR[0000] [1 2ms] connection: connection refused")
+            routes.accept("ERROR[0000] [1 3ms] connection: connection refused")
+            routes.accept("DEBUG[0000] [1 4ms] $finished")
+            assertEquals(listOf(RouteNetwork.TCP to RouteOutbound.DIRECT), failures)
+            assertTrue(buffer.events.value.isEmpty())
+        }
+    }
 
     @Test
     fun `clear and reset reject pending attempts while new attempts complete`() {

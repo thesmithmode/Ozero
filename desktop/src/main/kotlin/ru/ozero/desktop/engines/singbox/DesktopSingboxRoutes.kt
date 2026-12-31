@@ -3,12 +3,14 @@ package ru.ozero.desktop.engines.singbox
 import ru.ozero.enginescore.RouteLogBuffer
 import ru.ozero.enginescore.RouteLogs
 import ru.ozero.enginescore.RouteNetwork
+import ru.ozero.enginescore.RouteOutbound
 import ru.ozero.enginescore.SingboxRoutes
 
 /** Correlates only the current child process's SOCKS and connection-manager messages. */
 internal class DesktopSingboxRoutes(
     catalog: SingboxRoutes,
     private val buffer: RouteLogBuffer = RouteLogs.buffer,
+    private val onRouteError: (RouteNetwork, RouteOutbound) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     private var routes: SingboxRoutes? = catalog
     private var active = false
@@ -34,6 +36,10 @@ internal class DesktopSingboxRoutes(
         when (level) {
             "INFO" -> observe(id, body)
             "DEBUG" -> finish(id, body)
+            "ERROR" -> pending.remove(id)?.let { attempt ->
+                val hop = attempt.completeHop() ?: return
+                onRouteError(attempt.network, hop.outbound)
+            }
             else -> pending.remove(id)
         }
     }
@@ -67,11 +73,12 @@ internal class DesktopSingboxRoutes(
             }
         }
         val attempt = pending.remove(id) ?: return
-        val route = attempt.confirmed(network) ?: return
+        if (attempt.network != network) return
+        val route = attempt.completeHop() ?: return
         buffer.recordIfCurrent(network, route, attempt.generation)
     }
 
-    private class Attempt(private val network: RouteNetwork, val generation: Long) {
+    private class Attempt(val network: RouteNetwork, val generation: Long) {
         private val seen = linkedSetOf<SingboxRoutes.Hop>()
         private var next: SingboxRoutes.Hop? = null
 
@@ -84,8 +91,7 @@ internal class DesktopSingboxRoutes(
             return true
         }
 
-        fun confirmed(transport: RouteNetwork): SingboxRoutes.Hop? =
-            seen.firstOrNull()?.takeIf { network == transport && next == null }
+        fun completeHop(): SingboxRoutes.Hop? = seen.firstOrNull()?.takeIf { next == null }
     }
 
     private companion object {

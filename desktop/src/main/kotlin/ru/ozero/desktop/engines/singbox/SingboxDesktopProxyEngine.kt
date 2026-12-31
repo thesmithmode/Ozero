@@ -8,6 +8,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import ru.ozero.desktop.settings.startParentBoundProcess
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
+import ru.ozero.enginescore.RouteNetwork
+import ru.ozero.enginescore.RouteOutbound
 import ru.ozero.enginescore.SingboxRoutes
 
 /**
@@ -42,8 +44,13 @@ class SingboxDesktopProxyEngine(
         require(socksPort in 1..65_535) { "SOCKS port must be between 1 and 65535" }
     }
 
+    override fun start(configJson: String): ProxyEngineSession = start(configJson) { _, _ -> }
+
     @Synchronized
-    override fun start(configJson: String): ProxyEngineSession {
+    internal fun start(
+        configJson: String,
+        onRouteError: (RouteNetwork, RouteOutbound) -> Unit,
+    ): ProxyEngineSession {
         check(activeExitSignal == null || runtime.state() !is DesktopSingboxProcess.State.ProcessRunning) {
             "sing-box proxy is already running"
         }
@@ -51,7 +58,7 @@ class SingboxDesktopProxyEngine(
         val rejectedReality = AtomicBoolean()
         activeRoutes?.close()
         val catalog = SingboxRoutes(configJson)
-        val routes = DesktopSingboxRoutes(catalog)
+        val routes = DesktopSingboxRoutes(catalog, onRouteError = onRouteError)
         val processState = runtime.start(
             configJson = singboxConfigWithPrivateLogging(configJson, observeRoutes = catalog.canObserve),
             privateDataDirectory = privateDataDirectory,

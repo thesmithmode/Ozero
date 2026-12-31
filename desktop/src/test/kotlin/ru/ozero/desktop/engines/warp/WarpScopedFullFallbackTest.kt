@@ -20,6 +20,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.awaitSingleProxyRoute
+import ru.ozero.desktop.engines.withFreshRouteLog
+import ru.ozero.enginescore.RouteLogs
+import ru.ozero.enginescore.RouteNetwork
+import ru.ozero.enginescore.RouteOutbound
 
 class WarpScopedFullFallbackTest {
     private val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
@@ -55,7 +60,33 @@ class WarpScopedFullFallbackTest {
     }
 
     @Test
+    fun `logged scoped UDP ignores a wrong port and reports WARP only after the matching response`() {
+        withFreshRouteLog {
+            exerciseUdpSockets { helper, control, source ->
+                exerciseScopedUdpRelay(helper, control, source, { RouteLogs.buffer.events.value.size }) { connector ->
+                    createLoggedWarpSocksServer({ true }, connector, ipv4Only = true)
+                }
+            }
+            awaitSingleProxyRoute(RouteNetwork.UDP, RouteOutbound.WARP)
+        }
+    }
+
+    @Test
     fun `full scoped UDP resolves through WARP and retains the client's domain framing`() {
+        val confirmed = AtomicInteger()
+        exerciseUdpSockets { helper, control, source ->
+            exerciseScopedUdpRelay(helper, control, source, confirmed::get) { connector ->
+                WarpRoutedSocksServer(
+                    routeActive = { true },
+                    hostnameResolver = { error("Physical hostname resolution is prohibited") },
+                    warpTargetSocketConnector = connector,
+                    onConfirmedWarpUdp = { confirmed.incrementAndGet() },
+                )
+            }
+        }
+    }
+
+    private fun exerciseUdpSockets(exchange: (DatagramSocket, Socket, DatagramChannel) -> Unit) {
         ServerSocket(0, 1, loopback).use { listener ->
             DatagramSocket(InetSocketAddress(loopback, 0)).use { helper ->
                 helper.soTimeout = 3000
@@ -65,7 +96,7 @@ class WarpScopedFullFallbackTest {
                 source.configureBlocking(false)
                 val childControl = Socket(loopback, listener.localPort)
                 listener.accept().use { peerControl ->
-                    exerciseScopedUdpRelay(helper, childControl, source)
+                    exchange(helper, childControl, source)
                     assertTrue(childControl.isClosed)
                     assertTrue(!source.isOpen)
                     peerControl.soTimeout = 3000
@@ -79,9 +110,10 @@ class WarpScopedFullFallbackTest {
         helper: DatagramSocket,
         childControl: Socket,
         source: DatagramChannel,
+        confirmationCount: () -> Int,
+        openServer: (WarpTargetSocketConnector) -> WarpRoutedSocksServer,
     ) {
         val resolverCalls = AtomicInteger()
-        val confirmed = AtomicInteger()
         val connector = object : WarpTargetSocketConnector {
             override val supportsFullFallback = true
             override fun resolveHostnameOverWarp(host: String): Array<InetAddress> {
@@ -98,37 +130,32 @@ class WarpScopedFullFallbackTest {
 
             override fun openUdpAssociation() = WarpScopedDatagramAssociation(childControl, source)
         }
-        val worker = CompletableFuture.runAsync {
-            val packet = DatagramPacket(ByteArray(100), 100)
-            helper.receive(packet)
-            val frame = packet.data.copyOf(packet.length)
-            assertArrayEquals(
-                byteArrayOf(0, 0, 0, 1, 1, 1, 1, 1, 0, 53) + "query".toByteArray(),
-                frame,
-            )
-            val response = byteArrayOf(0, 0, 0, 1, 1, 1, 1, 1, 0, 53) + "answer".toByteArray()
-            assertEquals(0, confirmed.get())
-            helper.send(DatagramPacket(response, response.size, packet.socketAddress))
-            helper.soTimeout = 300
-            assertThrows(SocketTimeoutException::class.java) { helper.receive(packet) }
+        openServer(connector).use { server ->
+            verifyScopedUdpClient(server.start(), resolverCalls, helper, confirmationCount)
         }
-        WarpRoutedSocksServer(
-            routeActive = { true },
-            hostnameResolver = { error("Physical hostname resolution is prohibited") },
-            warpTargetSocketConnector = connector,
-            onConfirmedWarpUdp = { confirmed.incrementAndGet() },
-        ).use { server ->
-            val endpoint = server.start()
-            verifyScopedUdpClient(endpoint, resolverCalls, worker)
-            worker.get(3, TimeUnit.SECONDS)
-        }
-        assertEquals(1, confirmed.get())
+        assertEquals(1, confirmationCount())
+    }
+
+    private fun receiveHelperQuery(helper: DatagramSocket): DatagramPacket {
+        val packet = DatagramPacket(ByteArray(100), 100)
+        helper.receive(packet)
+        assertArrayEquals(
+            byteArrayOf(0, 0, 0, 1, 1, 1, 1, 1, 0, 53) + "query".toByteArray(),
+            packet.data.copyOf(packet.length),
+        )
+        return packet
+    }
+
+    private fun replyFromHelper(helper: DatagramSocket, query: DatagramPacket, port: Byte) {
+        val reply = byteArrayOf(0, 0, 0, 1, 1, 1, 1, 1, 0, port) + "answer".toByteArray()
+        helper.send(DatagramPacket(reply, reply.size, query.socketAddress))
     }
 
     private fun verifyScopedUdpClient(
         endpoint: WarpRoutedSocksEndpoint,
         resolverCalls: AtomicInteger,
-        worker: CompletableFuture<Void>,
+        helper: DatagramSocket,
+        confirmationCount: () -> Int,
     ) {
         DatagramSocket(InetSocketAddress(loopback, 0)).use { clientUdp ->
             clientUdp.soTimeout = 3000
@@ -149,12 +176,21 @@ class WarpScopedFullFallbackTest {
                 val frame = prefix + "query".toByteArray()
                 clientUdp.send(DatagramPacket(frame, frame.size, loopback, relayPort))
                 val response = DatagramPacket(ByteArray(100), 100)
+                val query = receiveHelperQuery(helper)
+                assertEquals(0, confirmationCount())
+                replyFromHelper(helper, query, 54)
+                clientUdp.soTimeout = 300
+                assertThrows(SocketTimeoutException::class.java) { clientUdp.receive(response) }
+                assertEquals(0, confirmationCount())
+                replyFromHelper(helper, query, 53)
+                clientUdp.soTimeout = 3000
                 clientUdp.receive(response)
                 assertArrayEquals(
                     prefix + "answer".toByteArray(), response.data.copyOf(response.length),
                 )
                 assertEquals(1, resolverCalls.get())
-                worker.get(3, TimeUnit.SECONDS)
+                helper.soTimeout = 300
+                assertThrows(SocketTimeoutException::class.java) { helper.receive(query) }
             }
         }
     }
