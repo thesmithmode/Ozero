@@ -92,6 +92,7 @@ class DesktopCatalogRecoveryTest {
                 }
                 if (refusePublication && source.fileName.toString().startsWith(".rule-set-") && destination == target) {
                     refusePublication = false
+                    moveRuleSetFile(source, destination)
                     throw IOException("publication refused")
                 }
                 moveRuleSetFile(source, destination)

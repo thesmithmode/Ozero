@@ -230,14 +230,7 @@ class DefaultAppListProvider @Inject constructor(
                         }
                     }
                 }.onFailure { failure ->
-                    if (failure is CancellationException) throw failure
-                    if (failure is RuntimeException) {
-                        if (failure.isOversizedAppListFailure()) {
-                            complete = false
-                        } else if (failure.isRecoverableAppListFailure()) {
-                            throw failure
-                        }
-                    }
+                    if (isIncompleteProfileRead(failure)) complete = false
                 }
             }
         }
@@ -259,6 +252,14 @@ class DefaultAppListProvider @Inject constructor(
             .sortedWith(compareBy({ it.isSystem }, { it.label.lowercase() }))
             .toList()
         return Metadata(apps, complete)
+    }
+
+    private fun isIncompleteProfileRead(failure: Throwable): Boolean {
+        if (failure is CancellationException) throw failure
+        if (failure !is RuntimeException) return false
+        if (failure.isOversizedAppListFailure()) return true
+        if (failure.isRecoverableAppListFailure()) throw failure
+        return false
     }
 
     private fun invalidatePackage(packageName: String?) {
