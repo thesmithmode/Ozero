@@ -108,7 +108,10 @@ internal class ImportedXhttpPolicyTunCleanupTest : SingboxPolicyTunRunnerTestFix
             },
             routeFactory = PolicyTunRouteLeaseFactory { config, consent ->
                 assertEngineDns(config)
-                val hosts = PolicyTunRoutes.resolveStartupGuardedUpstreams(config.upstreamHosts, config.upstreamIpv6Enabled)
+                val hosts = PolicyTunRoutes.resolveStartupGuardedUpstreams(
+                    config.upstreamHosts,
+                    config.upstreamIpv6Enabled,
+                )
                 assertEquals(listOf("$HOST/32"), hosts)
                 for (linux in listOf(true, false)) {
                     val plan = PolicyTunRoutes.plan(config, hosts, linux, consent, null)

@@ -83,7 +83,11 @@ internal fun DesktopAppState.startByeDpiStrategyProbe(groupId: String) {
     byeDpiStrategyReservation = reservation
     byeDpiStrategyState = DesktopByeDpiStrategyState(
         running = true, groupName = group.name, groupId = groupId,
-        evolution = if (options.evolutionMode) EvolutionUiState(maxGenerations = options.evolutionMaxGenerations) else null,
+        evolution = if (options.evolutionMode) {
+            EvolutionUiState(maxGenerations = options.evolutionMaxGenerations)
+        } else {
+            null
+        },
     )
     byeDpiStrategyJob = coroutineScope.launch(start = CoroutineStart.LAZY) {
         try {

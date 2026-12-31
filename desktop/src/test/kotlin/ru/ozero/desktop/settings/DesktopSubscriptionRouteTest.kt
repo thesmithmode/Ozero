@@ -85,7 +85,10 @@ class DesktopSubscriptionRouteTest {
         val client = DesktopSubscriptionClient(
             secureClient = direct,
             routePolicy = { SubscriptionRoutePolicy.DIRECT_THEN_PROXY },
-            proxySession = { sessions++; session },
+            proxySession = {
+                sessions++
+                session
+            },
         )
         assertFailsWith<DesktopSubscriptionRefreshException> { client.refresh(cached, 200) }
         assertEquals(listOf("direct", "proxy", "confirm"), attempts)
@@ -130,7 +133,10 @@ class DesktopSubscriptionRouteTest {
             secureClient = direct,
             insecureClient = direct,
             routePolicy = { SubscriptionRoutePolicy.PROXY_ONLY },
-            proxySession = { sessions++; if (sessions == 1) null else session },
+            proxySession = {
+                sessions++
+                if (sessions == 1) null else session
+            },
         )
         repeat(2) { assertFailsWith<DesktopSubscriptionRefreshException> { client.refresh(group) } }
         assertFailsWith<DesktopSubscriptionRefreshException> { client.refresh(group.copy(allowInsecureTls = true)) }

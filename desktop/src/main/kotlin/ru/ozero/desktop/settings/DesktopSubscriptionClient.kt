@@ -180,15 +180,7 @@ class DesktopSubscriptionClient(
         } catch (failure: DesktopSubscriptionRefreshException) {
             throw failure
         } catch (failure: Exception) {
-            val errorCode = classify(failure).let { code ->
-                if (responseReceived && code == ERROR_UNKNOWN) ERROR_NO_PROFILES else code
-            }
-            val message = if (errorCode == ERROR_NO_PROFILES) {
-                "Subscription response could not be read."
-            } else {
-                messageFor(errorCode)
-            }
-            throw DesktopSubscriptionRefreshException(errorCode, message, failure)
+            throw DownloadFailure.from(failure, responseReceived)
         }
     }
 
@@ -394,26 +386,41 @@ class DesktopSubscriptionClient(
         }
     }
 
-    private fun classify(error: Throwable): String {
-        val causes = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())
-        var current: Throwable? = error
-        while (current != null && causes.add(current)) current = current.cause
-        return when {
-            causes.any { it is SSLPeerUnverifiedException } -> ERROR_TLS_CERTIFICATE
-            causes.any { it is SSLException } && causes.any { it is CertificateException } -> ERROR_TLS_CERTIFICATE
-            causes.any { it is SocketTimeoutException } -> ERROR_TIMEOUT
-            causes.any { it is UnknownHostException } -> ERROR_DNS
-            causes.any { it is IOException } -> ERROR_NETWORK
-            else -> ERROR_UNKNOWN
-        }
-    }
+    private object DownloadFailure {
+        private const val ERROR_TLS_CERTIFICATE = "tls_certificate"
+        private const val ERROR_TIMEOUT = "timeout"
+        private const val ERROR_DNS = "dns"
+        private const val ERROR_NETWORK = "network"
 
-    private fun messageFor(errorCode: String): String = when (errorCode) {
-        ERROR_TLS_CERTIFICATE -> "Subscription certificate validation failed. Verify the source before retrying."
-        ERROR_TIMEOUT -> "Subscription refresh timed out."
-        ERROR_DNS -> "Subscription host could not be resolved."
-        ERROR_NETWORK -> "Subscription could not be downloaded."
-        else -> "Subscription refresh failed."
+        fun from(failure: Exception, responseReceived: Boolean): DesktopSubscriptionRefreshException {
+            val errorCode = classify(failure).let { code ->
+                if (responseReceived && code == ERROR_UNKNOWN) ERROR_NO_PROFILES else code
+            }
+            return DesktopSubscriptionRefreshException(errorCode, messageFor(errorCode), failure)
+        }
+
+        private fun classify(error: Throwable): String {
+            val causes = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())
+            var current: Throwable? = error
+            while (current != null && causes.add(current)) current = current.cause
+            return when {
+                causes.any { it is SSLPeerUnverifiedException } -> ERROR_TLS_CERTIFICATE
+                causes.any { it is SSLException } && causes.any { it is CertificateException } -> ERROR_TLS_CERTIFICATE
+                causes.any { it is SocketTimeoutException } -> ERROR_TIMEOUT
+                causes.any { it is UnknownHostException } -> ERROR_DNS
+                causes.any { it is IOException } -> ERROR_NETWORK
+                else -> ERROR_UNKNOWN
+            }
+        }
+
+        private fun messageFor(errorCode: String): String = when (errorCode) {
+            ERROR_TLS_CERTIFICATE -> "Subscription certificate validation failed. Verify the source before retrying."
+            ERROR_TIMEOUT -> "Subscription refresh timed out."
+            ERROR_DNS -> "Subscription host could not be resolved."
+            ERROR_NETWORK -> "Subscription could not be downloaded."
+            ERROR_NO_PROFILES -> "Subscription response could not be read."
+            else -> "Subscription refresh failed."
+        }
     }
 
     private companion object {
@@ -425,13 +432,9 @@ class DesktopSubscriptionClient(
         const val MAX_PROFILES_PER_GROUP = 50
         const val MAX_PROFILE_NAME_LENGTH = 256
 
-        const val ERROR_TLS_CERTIFICATE = "tls_certificate"
-        const val ERROR_TIMEOUT = "timeout"
-        const val ERROR_DNS = "dns"
         const val ERROR_HTTP = "http"
         const val ERROR_NO_PROFILES = "no_profiles"
         const val ERROR_INVALID_URL = "invalid_url"
-        const val ERROR_NETWORK = "network"
         const val ERROR_UNKNOWN = "unknown"
 
         fun buildSecureClient(): OkHttpClient = OkHttpClient.Builder()

@@ -28,8 +28,11 @@ class BuiltinSubscriptionIdentityTest {
         assertEquals(null, body(origin = source.copy(provider = "other")))
         assertEquals(null, body(origin = source.copy(id = "other")))
         assertEquals(null, body(origin = source.copy(url = "https://old.example/list")))
-        assertEquals(null, BundledSubscriptionProfiles(emptyMap(), mapOf(source to payload))
-            .body(source.provider, source.id, source.url))
+        assertEquals(
+            null,
+            BundledSubscriptionProfiles(emptyMap(), mapOf(source to payload))
+                .body(source.provider, source.id, source.url),
+        )
     }
 
     @Test

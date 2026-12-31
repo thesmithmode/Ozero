@@ -27,19 +27,13 @@ internal class DesktopPaths(
 ) {
     private val windows = osName.startsWith("windows", ignoreCase = true)
     private val homeConfig = home.resolve(".config")
-    private val homeState = home.resolve(".local/state")
     val configHome = if (windows) {
         absoluteEnv(environment, "APPDATA") ?: home.resolve("AppData/Roaming")
     } else {
         absoluteEnv(environment, "XDG_CONFIG_HOME") ?: homeConfig
     }
-    private val stateHome = if (windows) {
-        absoluteEnv(environment, "LOCALAPPDATA") ?: home.resolve("AppData/Local")
-    } else {
-        absoluteEnv(environment, "XDG_STATE_HOME") ?: homeState
-    }
     private val config = configHome.resolve(if (windows) "Ozero" else "ozero")
-    private val state = stateHome.resolve(if (windows) "Ozero" else "ozero")
+    private val stateFiles = StateFiles(home, windows, environment)
 
     fun preferences(): Path = configFile("preferences.properties")
     fun warpProfiles(): Path = configFile("warp-profiles.json")
@@ -72,16 +66,16 @@ internal class DesktopPaths(
     fun runtimeCache(): Path =
         (absoluteEnv(environment, "XDG_CACHE_HOME") ?: home.resolve(".cache")).resolve("ozero/runtime")
 
-    fun trafficHistory(): Path = stateFile("traffic-history.json")
+    fun trafficHistory(): Path = stateFiles.resolve("traffic-history.json")
     fun byeDpiStrategySettings(): Path = configFile("byedpi-strategy-settings.json")
-    fun byeDpiStrategyHistory(): Path = stateFile("byedpi-strategy-history.json")
+    fun byeDpiStrategyHistory(): Path = stateFiles.resolve("byedpi-strategy-history.json")
 
     /** Cache of refreshed sing-box rule-sets; the root helper accepts only a directory ending in ozero/rulesets. */
-    fun ruleSets(): Path = stateHome.resolve("ozero/rulesets")
+    fun ruleSets(): Path = stateFiles.ruleSets
 
     fun log(): Path {
-        stateFile("logs/desktop.log.1")
-        return stateFile("logs/desktop.log")
+        stateFiles.resolve("logs/desktop.log.1")
+        return stateFiles.resolve("logs/desktop.log")
     }
 
     private fun configFile(name: String, vararg previous: Path): Path {
@@ -90,14 +84,20 @@ internal class DesktopPaths(
         return migrate(config.resolve(relative), listOf(fallback.resolve(relative), *previous))
     }
 
-    private fun stateFile(relative: String): Path {
-        val fallback = if (windows) home.resolve("AppData/Local") else homeState
-        val previous = listOf(
-            fallback.resolve(state.fileName).resolve(relative),
-            stateHome.resolve("ozero/$relative"),
-            fallback.resolve("ozero/$relative"),
-        )
-        return migrate(state.resolve(relative), previous)
+    private class StateFiles(home: Path, windows: Boolean, environment: Map<String, String>) {
+        private val fallback = home.resolve(if (windows) "AppData/Local" else ".local/state")
+        private val stateHome = absoluteEnv(environment, if (windows) "LOCALAPPDATA" else "XDG_STATE_HOME") ?: fallback
+        private val state = stateHome.resolve(if (windows) "Ozero" else "ozero")
+        val ruleSets = stateHome.resolve("ozero/rulesets")
+
+        fun resolve(relative: String): Path {
+            val previous = listOf(
+                fallback.resolve(state.fileName).resolve(relative),
+                stateHome.resolve("ozero/$relative"),
+                fallback.resolve("ozero/$relative"),
+            )
+            return migrate(state.resolve(relative), previous)
+        }
     }
 
     companion object {

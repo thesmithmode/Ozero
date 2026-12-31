@@ -187,7 +187,11 @@ internal class DesktopByeDpiStrategyScan(
         )
     }
 
-    private fun launchCandidate(scan: DesktopStrategyScanRun, runtime: DesktopByeDpiScanRuntime, args: String): ProxyEngineSession? {
+    private fun launchCandidate(
+        scan: DesktopStrategyScanRun,
+        runtime: DesktopByeDpiScanRuntime,
+        args: String,
+    ): ProxyEngineSession? {
         if (Thread.currentThread().isInterrupted || !scan.worker.beginNativeStart()) return null
         return try {
             runtime.engine.start(DesktopByeDpiSettings(args = args).runtimeConfig())
@@ -196,7 +200,11 @@ internal class DesktopByeDpiStrategyScan(
         }
     }
 
-    private fun retireFailedRuntime(scan: DesktopStrategyScanRun, runtime: DesktopByeDpiScanRuntime, failure: Exception) {
+    private fun retireFailedRuntime(
+        scan: DesktopStrategyScanRun,
+        runtime: DesktopByeDpiScanRuntime,
+        failure: Exception,
+    ) {
         // Failed native startup may still own a privileged lease. Do not admit
         // another candidate before the exact runtime is confirmed stopped.
         scan.worker.cleanup {
@@ -231,7 +239,12 @@ internal class DesktopByeDpiStrategyScan(
         }
     }
 
-    private fun measureSite(scan: DesktopStrategyScanRun, host: String, address: Inet4Address?, port: Int): DesktopByeDpiSiteResult {
+    private fun measureSite(
+        scan: DesktopStrategyScanRun,
+        host: String,
+        address: Inet4Address?,
+        port: Int,
+    ): DesktopByeDpiSiteResult {
         val attempts = if (scan.options.evolutionMode) 1 else scan.options.requestsPerDomain
         var result = DesktopByeDpiSiteResult(host, 0)
         repeat(attempts) {

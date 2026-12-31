@@ -55,7 +55,9 @@ internal object DesktopSingboxPresets {
         subscriptions: List<DesktopSubscriptionGroup>,
         presets: List<DesktopSingboxPresetGroup> = groups,
         previouslyAddedKeys: Set<String> = emptySet(),
-        initialize: (DesktopSingboxPresetGroup, DesktopSubscriptionGroup) -> DesktopSubscriptionGroup = { _, group -> group },
+        initialize: (DesktopSingboxPresetGroup, DesktopSubscriptionGroup) -> DesktopSubscriptionGroup = { _, group ->
+            group
+        },
     ): List<DesktopSubscriptionGroup> {
         val migrated = migrateGroups(subscriptions, presets)
         val available = (DesktopSubscriptionStore.MAX_GROUPS - migrated.size).coerceAtLeast(0)
@@ -72,14 +74,15 @@ internal object DesktopSingboxPresets {
             }
         val existing = migrated.map { group ->
             val key = group.builtinPresetKey ?: return@map group
-            if (group.profiles.isNotEmpty() || group.unavailableChainNames.isNotEmpty() ||
-                group.serverCount != 0 || group.lastUpdated != 0L || group.expiryDate != 0L
-            ) return@map group
+            if (group.hasCachedServers() || group.lastUpdated != 0L || group.expiryDate != 0L) return@map group
             val preset = presets.singleOrNull { it.url == group.url && presetKey(it) == key }
             if (preset == null) group else initialize(preset, group)
         }
         return existing + additions
     }
+
+    private fun DesktopSubscriptionGroup.hasCachedServers(): Boolean =
+        profiles.isNotEmpty() || unavailableChainNames.isNotEmpty() || serverCount != 0
 
     private fun migrateGroups(
         subscriptions: List<DesktopSubscriptionGroup>,

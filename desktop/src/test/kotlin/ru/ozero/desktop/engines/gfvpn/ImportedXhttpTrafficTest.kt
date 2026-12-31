@@ -112,7 +112,10 @@ class ImportedXhttpTrafficTest {
     }
 
     private fun checkPeerLoss(fixture: XhttpTrafficFixture, bean: VLESSBean, trap: ServerSocket) {
-        val (_, binary, temp, certificate, destination, peer) = fixture
+        val (_, binary, temp) = fixture
+        val certificate = fixture.certificate
+        val destination = fixture.destinationPort
+        val peer = fixture.peer
         val work = temp.resolve("recovery-client")
         var client: Process? = null
         val engine = GfVpnV2Engine(

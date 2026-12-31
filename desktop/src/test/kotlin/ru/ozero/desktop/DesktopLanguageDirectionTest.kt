@@ -103,7 +103,11 @@ class DesktopLanguageDirectionTest {
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
     fun `compact dock follows live language changes and returns to the selected engine`() {
         DesktopPreferencesStore().save(
-            DesktopUserPreferences(languageTag = "ru", manualEngineId = "SINGBOX", engineAutoPriority = listOf("SINGBOX")),
+            DesktopUserPreferences(
+                languageTag = "ru",
+                manualEngineId = "SINGBOX",
+                engineAutoPriority = listOf("SINGBOX"),
+            ),
         )
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
