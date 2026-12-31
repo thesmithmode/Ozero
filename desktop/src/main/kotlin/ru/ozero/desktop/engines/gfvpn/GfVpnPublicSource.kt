@@ -12,25 +12,13 @@ internal object GfVpnPublicSource {
     const val CACHE_SOURCE = GfVpnV2Catalog.SUBSCRIPTION + URL
     const val CYBERPORTAL_ORIGIN = CyberportalCatalog.ORIGIN
     const val CYBERPORTAL_CATALOG_URL = CyberportalCatalog.CATALOG_URL
-    private val CYBERPORTAL_PACK_PATH = Regex("/CP-[0-9]{3}")
-
-    private fun matchesPublicUri(value: String, hostname: String, path: (String?) -> Boolean): Boolean = runCatching {
-        val uri = java.net.URI(value)
-        val secureOrigin = uri.scheme.equals("https", ignoreCase = true) &&
-            uri.host.equals(hostname, ignoreCase = true) &&
-            uri.port in setOf(-1, 443)
-        val hasNoExtras = uri.userInfo == null && uri.rawQuery == null && uri.rawFragment == null
-        secureOrigin && hasNoExtras && path(uri.rawPath)
-    }.getOrDefault(false)
-
-    fun isCyberportalPackUrl(value: String): Boolean =
-        matchesPublicUri(value, "warp-gen.cyb-portal.org") { it?.matches(CYBERPORTAL_PACK_PATH) == true }
+    fun isCyberportalPackUrl(value: String): Boolean = CyberportalCatalog.packId(value) != null
 
     private fun isPawdroidUrl(value: String): Boolean =
-        matchesPublicUri(value, "raw.githubusercontent.com") { it == "/Pawdroid/Free-servers/main/sub" }
+        CyberportalCatalog.matchesPublicUri(value, "raw.githubusercontent.com") { it == "/Pawdroid/Free-servers/main/sub" }
 
     private fun isCyberportalCatalogUrl(value: String): Boolean =
-        matchesPublicUri(value, "warp-gen.cyb-portal.org") { it == "/api/subscriptions" }
+        CyberportalCatalog.matchesPublicUri(value, "warp-gen.cyb-portal.org") { it == "/api/subscriptions" }
 
     fun isPublicSubscriptionUrl(value: String): Boolean = isPawdroidUrl(value) || isCyberportalPackUrl(value)
 

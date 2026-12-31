@@ -2,7 +2,6 @@ package ru.ozero.desktop.settings
 
 import java.io.IOException
 import org.json.JSONObject
-import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
@@ -53,25 +52,6 @@ internal object DesktopBackupEngineSections {
                 value
             }
             else -> throw IOException("Backup MASQUE profile is invalid")
-        }
-    }
-
-    fun decodeGfVpn(
-        root: JSONObject,
-        version: Int,
-        gfVersion: Int,
-        categories: Set<BackupCategory>,
-    ): GfVpnV2Settings? {
-        if (version < gfVersion) return null
-        if (BackupCategory.GFVPN !in categories &&
-            (version == gfVersion || root.opt("gfVpn") != JSONObject.NULL)
-        ) {
-            throw IOException("Missing gfVPN category")
-        }
-        return when (val item = root.opt("gfVpn")) {
-            JSONObject.NULL -> null
-            is JSONObject -> DesktopGfVpnSettingsStore.decodeBackup(item)
-            else -> throw IOException("Invalid gfVPN archive section")
         }
     }
 

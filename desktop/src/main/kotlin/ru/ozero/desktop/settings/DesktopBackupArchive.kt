@@ -1,7 +1,6 @@
 package ru.ozero.desktop.settings
 
 import org.json.JSONArray
-import org.json.JSONException
 import org.json.JSONObject
 import ru.ozero.corebackup.DesktopBackupEnvelope
 import ru.ozero.corebackup.DesktopBackupFormat
@@ -131,18 +130,9 @@ internal object DesktopBackupArchive {
         password: CharArray,
         requested: Set<BackupCategory>,
     ): DesktopBackupData {
-        val opened = DesktopBackupEnvelope.decrypt(
-            archive, password, supportsVersion = DesktopBackupFormat::supportsVersion,
-        )
-        val plaintext = opened.plaintext
-        return try {
-            decode(plaintext, opened.version).also { decoded ->
-                if (BackupCategory.BYEDPI in requested) {
-                    validateByeDpiPlatform(decoded.byeDpiSettings)
-                }
-            }
-        } finally {
-            Arrays.fill(plaintext, 0)
+        val (root, version) = DesktopBackupFormat.decryptRoot(archive, password)
+        return decode(root, version).also { decoded ->
+            if (BackupCategory.BYEDPI in requested) validateByeDpiPlatform(decoded.byeDpiSettings)
         }
     }
 
@@ -293,8 +283,7 @@ internal object DesktopBackupArchive {
             }
         }
 
-    private fun decode(bytes: ByteArray, archiveVersion: Int): DesktopBackupData {
-        val (root, version) = decodeBackupRoot(bytes, archiveVersion)
+    private fun decode(root: JSONObject, version: Int): DesktopBackupData {
         val preferencesJson = root.optJSONObject("preferences")
             ?: throw IOException("Backup preferences are invalid")
         validateBackupPreferences(preferencesJson, version)
@@ -350,7 +339,8 @@ internal object DesktopBackupArchive {
             categories = categories,
             containsFptnTokenSection = root.has("fptnToken"),
             containsSubscriptionSection = root.has("subscriptionGroups"),
-            gfVpnSettings = DesktopBackupEngineSections.decodeGfVpn(root, version, GFVPN_VERSION, categories),
+            gfVpnSettings = DesktopBackupFormat.gfVpnSection(root, version, BackupCategory.GFVPN in categories)
+                ?.let { DesktopGfVpnSettingsStore.decode(it) },
             routingConfig = DesktopBackupEngineSections.decodeRouting(
                 root, version, ROUTING_VERSION, GFVPN_VERSION, categories,
             ),
@@ -370,16 +360,6 @@ internal object DesktopBackupArchive {
             subscriptionGroups = subscriptionGroups,
             byeDpiSettings = byeDpi.settings,
         )
-    }
-
-    private fun decodeBackupRoot(bytes: ByteArray, archiveVersion: Int): Pair<JSONObject, Int> {
-        val root = try {
-            JSONObject(bytes.toString(Charsets.UTF_8))
-        } catch (_: JSONException) {
-            throw IOException("Backup data is invalid")
-        }
-        val version = DesktopBackupFormat.validateRoot(root, archiveVersion)
-        return root to version
     }
 
     private fun validateBackupPreferences(preferencesJson: JSONObject, version: Int) {
@@ -464,7 +444,7 @@ internal object DesktopBackupArchive {
     private const val PARTIAL_VERSION = 8
     private const val LOCAL_PROFILE_VERSION = 9
     private const val LOCAL_PROFILE_PARTIAL_VERSION = 10
-    private const val GFVPN_VERSION = 13
+    private const val GFVPN_VERSION = DesktopBackupFormat.GFVPN_VERSION
     private const val AUTOMATIC_SELECTION_VERSION = 14
     private const val URNETWORK_PROVIDE_NETWORK_VERSION = 19
     private const val FPTN_SETTINGS_VERSION = 20

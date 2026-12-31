@@ -1,10 +1,15 @@
 package ru.ozero.corebackup
 
 import java.io.IOException
+import org.json.JSONException
 import org.json.JSONObject
 
 /** Shared structural contract for the historical desktop archive versions. */
 object DesktopBackupFormat {
+    const val GFVPN_VERSION = 13
+    const val GFVPN_SETTINGS_VERSION = 1
+    const val GFVPN_MAX_BYTES = 4 * 1024 * 1024
+
     private val legacy = setOf("version", "appMode", "preferences", "warpProfiles", "singboxProfile")
     private val masque = legacy + "masqueProfile"
     private val root = masque + setOf("fptnToken", "masterDns")
@@ -79,5 +84,59 @@ object DesktopBackupFormat {
             throw IOException("Backup data format is not supported")
         }
         return version
+    }
+
+    fun decryptRoot(bytes: ByteArray, password: CharArray): Pair<JSONObject, Int> {
+        val opened = DesktopBackupEnvelope.decrypt(bytes, password, supportsVersion = ::supportsVersion)
+        return try {
+            val root = JSONObject(opened.plaintext.toString(Charsets.UTF_8))
+            root to validateRoot(root, opened.version)
+        } catch (_: JSONException) {
+            throw IOException("Backup data is invalid")
+        } finally {
+            opened.plaintext.fill(0)
+        }
+    }
+
+    fun gfVpnSection(root: JSONObject, version: Int, selected: Boolean): JSONObject? {
+        if (version < GFVPN_VERSION) return null
+        if (!selected && (version == GFVPN_VERSION || root.opt("gfVpn") != JSONObject.NULL)) {
+            throw IOException("Missing gfVPN category")
+        }
+        return when (val item = root.opt("gfVpn")) {
+            JSONObject.NULL -> null
+            is JSONObject -> item.also(::validateGfVpn)
+            else -> throw IOException("Invalid gfVPN archive section")
+        }
+    }
+
+    fun validateGfVpn(json: JSONObject) {
+        val fields = setOf(
+            "version", "manualLinks", "subscriptionUrls", "backendSpec", "backendApiKey",
+            "selection", "lastRefreshMs", "cachedLinks"
+        )
+        val strings = listOf("manualLinks", "backendSpec", "backendApiKey", "selection")
+        val urls = json.optJSONArray("subscriptionUrls")
+        val links = json.optJSONArray("cachedLinks")
+        val timestamp = (json.opt("lastRefreshMs") as? Number)?.toString()?.toLongOrNull()
+        val valid = json.toString().toByteArray(Charsets.UTF_8).size <= GFVPN_MAX_BYTES &&
+            json.keys().asSequence().toSet() == fields &&
+            json.opt("version") == GFVPN_SETTINGS_VERSION &&
+            timestamp != null &&
+            timestamp >= 0 &&
+            strings.all { json.opt(it) is String } &&
+            urls != null &&
+            links != null &&
+            (0 until urls.length()).all { urls.opt(it) is String } &&
+            (0 until links.length()).all { index ->
+                val entry = links.optJSONObject(index) ?: return@all false
+                entry.keys().asSequence().all { it in setOf("link", "source", "country") } &&
+                    entry.opt("link") is String &&
+                    entry.opt("source") is String &&
+                    (!entry.has("country") || entry.opt("country") is String)
+            }
+        if (!valid) {
+            throw IOException("Некорректная секция gfVPN в резервной копии")
+        }
     }
 }

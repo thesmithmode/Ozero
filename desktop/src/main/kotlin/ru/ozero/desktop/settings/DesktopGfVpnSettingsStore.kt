@@ -11,6 +11,7 @@ import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermissions
 import org.json.JSONArray
 import org.json.JSONObject
+import ru.ozero.corebackup.DesktopBackupFormat
 import ru.ozero.desktop.engines.gfvpn.GfVpnCachedLink
 import ru.ozero.desktop.engines.gfvpn.GfVpnNodeSelector
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
@@ -101,8 +102,8 @@ class DesktopGfVpnSettingsStore(file: Path = DesktopPaths.current.gfVpn()) {
     }
 
     companion object {
-        private const val FORMAT_VERSION = 1
-        private const val MAX_FILE_BYTES = 4 * 1024 * 1024
+        private const val FORMAT_VERSION = DesktopBackupFormat.GFVPN_SETTINGS_VERSION
+        private const val MAX_FILE_BYTES = DesktopBackupFormat.GFVPN_MAX_BYTES
         private val PRIVATE_FILE = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
 
         internal fun encode(settings: GfVpnV2Settings): JSONObject = JSONObject()
@@ -176,33 +177,7 @@ class DesktopGfVpnSettingsStore(file: Path = DesktopPaths.current.gfVpn()) {
 
         /** An archive is portable input: reject invalid shapes instead of optString coercion or dropping data. */
         internal fun decodeBackup(json: JSONObject): GfVpnV2Settings {
-            val fields = setOf(
-                "version", "manualLinks", "subscriptionUrls", "backendSpec", "backendApiKey",
-                "selection", "lastRefreshMs", "cachedLinks"
-            )
-            val strings = listOf("manualLinks", "backendSpec", "backendApiKey", "selection")
-            val urls = json.optJSONArray("subscriptionUrls")
-            val links = json.optJSONArray("cachedLinks")
-            val timestamp = (json.opt("lastRefreshMs") as? Number)?.toString()?.toLongOrNull()
-            val valid = json.toString().toByteArray(Charsets.UTF_8).size <= MAX_FILE_BYTES &&
-                json.keys().asSequence().toSet() == fields &&
-                json.opt("version") == FORMAT_VERSION &&
-                timestamp != null &&
-                timestamp >= 0 &&
-                strings.all { json.opt(it) is String } &&
-                urls != null &&
-                links != null &&
-                (0 until urls.length()).all { urls.opt(it) is String } &&
-                (0 until links.length()).all { index ->
-                    val entry = links.optJSONObject(index) ?: return@all false
-                    entry.keys().asSequence().all { it in setOf("link", "source", "country") } &&
-                        entry.opt("link") is String &&
-                        entry.opt("source") is String &&
-                        (!entry.has("country") || entry.opt("country") is String)
-                }
-            if (!valid) {
-                throw IOException("Некорректная секция gfVPN в резервной копии")
-            }
+            DesktopBackupFormat.validateGfVpn(json)
             return decode(json)
         }
 

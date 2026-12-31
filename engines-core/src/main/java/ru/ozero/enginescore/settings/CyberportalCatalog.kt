@@ -43,6 +43,21 @@ class CyberportalCatalog(private val get: (URI, Boolean) -> String) {
         const val ORIGIN = "https://warp-gen.cyb-portal.org"
         const val CATALOG_URL = "$ORIGIN/api/subscriptions"
         private val PACK_ID = Regex("CP-[0-9]{3}")
+
+        fun packId(value: String): String? {
+            val id = value.substringAfterLast('/')
+            return id.takeIf { PACK_ID.matches(id) && matchesPublicUri(value, URI(ORIGIN).host) { it == "/$id" } }
+        }
+
+        fun matchesPublicUri(value: String, hostname: String, path: (String?) -> Boolean): Boolean = runCatching {
+            val uri = URI(value)
+            val secureOrigin = uri.scheme.equals("https", ignoreCase = true) &&
+                uri.host.equals(hostname, ignoreCase = true) &&
+                uri.port in setOf(-1, 443)
+            val hasNoExtras = uri.userInfo == null && uri.rawQuery == null && uri.rawFragment == null
+            secureOrigin && hasNoExtras && path(uri.rawPath)
+        }.getOrDefault(false)
+
         private const val MAX_PACKS = 64
         private const val MAX_LABEL_LENGTH = 80
     }

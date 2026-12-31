@@ -83,10 +83,10 @@ class SingboxBackupStore @Inject constructor(
                 )
             }
             groupArray.put(
-                JSONObject().put("id", group.id).put("name", group.name).put("url", group.subscriptionUrl)
-                    .put("builtIn", group.isBuiltin).put("autoUpdate", group.autoUpdate)
-                    .put("delay", group.autoUpdateDelay).put("whenConnected", group.updateWhenConnectedOnly)
-                    .put("profiles", rows),
+                BackupSingbox.group(
+                    group.id, group.name, group.subscriptionUrl, group.isBuiltin, group.autoUpdate,
+                    group.autoUpdateDelay, group.updateWhenConnectedOnly, rows,
+                ),
             )
         }
         val result = JSONObject().put("groups", groupArray)

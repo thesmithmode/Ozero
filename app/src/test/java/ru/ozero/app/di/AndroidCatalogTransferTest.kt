@@ -12,12 +12,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,11 +30,17 @@ import ru.ozero.app.ui.settings.engines.singbox.SingboxProbeService
 import ru.ozero.corebackup.AppBackupManager
 import ru.ozero.corebackup.AppBackupSerializer
 import ru.ozero.corebackup.BackupCategory
+import ru.ozero.corebackup.contract.desktopPackArchive
+import ru.ozero.corebackup.contract.desktopPacks
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.settings.CyberportalCatalog
 import ru.ozero.enginescore.settings.CyberportalPack
 import ru.ozero.enginescore.settings.GfVpnOptions
 import ru.ozero.enginescore.settings.SettingsKeys
+import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
+import ru.ozero.enginesingbox.SINGBOX_PIN_IDENTITY_KEY
+import ru.ozero.enginesingbox.singboxExcludedCountriesKey
+import ru.ozero.enginesingbox.singboxPinIdentity
 import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 
@@ -47,6 +55,55 @@ class AndroidCatalogTransferTest : SingboxBackupStoreTestFixture() {
     @Before fun setMain() = Dispatchers.setMain(Dispatchers.Default)
 
     @After fun resetMain() = Dispatchers.resetMain()
+
+    @Test
+    fun confirmedDesktopPackagesMergeWithoutReplacingLocalPoliciesOrImportingCredentials() = runBlocking {
+        val target = Client()
+        val alias = "${CyberportalCatalog.ORIGIN}:443/CP-002"
+        val paused = SubscriptionGroup(
+            name = "Manual", subscriptionUrl = alias, autoUpdate = false, updateWhenConnectedOnly = true,
+        )
+        val id = target.groups.insert(paused)
+        val local = target.profiles.insert(row(id, "Local"))
+        val identity = requireNotNull(target.profiles.getById(local)?.singboxPinIdentity())
+        target.singbox.edit {
+            it[SingboxProbeService.SELECTED_PROFILE_KEY] = local
+            it[SINGBOX_PINNED_PROFILE_KEY] = local
+            it[SINGBOX_PIN_IDENTITY_KEY] = identity
+            it[singboxExcludedCountriesKey(id)] = setOf("DE")
+        }
+        val password = "fixture-only-pass".toCharArray()
+        val offer = desktopPacks(desktopPackArchive(password), password)
+        assertEquals(packs.map { it.id }, offer.map { it.id })
+        assertEquals(listOf(paused.copy(id = id)), target.groups.getAll())
+        repeat(2) { saveCyberportalPacks(target.db, target.groups, offer) }
+        val groups = target.groups.getAll()
+        assertEquals(listOf(alias, packs.last().url), groups.map { it.subscriptionUrl })
+        assertEquals(paused.copy(id = id), groups.first())
+        assertEquals("CP-007", groups.last().name)
+        assertTrue(target.profiles.getByGroupId(groups.last().id).isEmpty())
+        assertEquals(local, target.profiles.getByGroupId(id).single().id)
+        val settings = target.singbox.data.first()
+        assertEquals(local, settings[SingboxProbeService.SELECTED_PROFILE_KEY])
+        assertEquals(local, settings[SINGBOX_PINNED_PROFILE_KEY])
+        assertEquals(identity, settings[SINGBOX_PIN_IDENTITY_KEY])
+        assertEquals(setOf("DE"), settings[singboxExcludedCountriesKey(id)])
+        val bytes = AppBackupSerializer.serializeEncrypted(target.manager.export(categories))
+        val returned = requireNotNull(AppBackupSerializer.deserializeAuto(bytes).singbox)
+        assertFalse(returned.json.contains("secret-fixture"))
+        val archive = JSONObject(returned.json)
+        assertEquals(local, archive.getLong("pinnedProfile"))
+        assertEquals("DE", archive.getJSONObject("autoExcludedCountries").getJSONArray(id.toString()).getString(0))
+        val saved = archive.getJSONArray("groups")
+        assertEquals(2, saved.length())
+        assertTrue(saved.getJSONObject(0).getBoolean("whenConnected"))
+        assertFalse(saved.getJSONObject(0).getBoolean("autoUpdate"))
+        assertEquals(packs.last().url, saved.getJSONObject(1).getString("url"))
+        val bad = desktopPackArchive(password, malformed = true)
+        val failure = checkNotNull(runCatching { desktopPacks(bad, password) }.exceptionOrNull())
+        assertFalse(failure.stackTraceToString().contains("secret-fixture"))
+        assertEquals(groups, target.groups.getAll())
+    }
 
     @Test
     fun manualVlessPreservesTransferredPacksAndRemappedSelection() = runBlocking {

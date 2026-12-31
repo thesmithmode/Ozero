@@ -7,7 +7,7 @@ fun planCyberportalImport(
     existingUrls: Collection<String>,
     existingAtStart: Collection<String> = emptyList(),
 ): List<CyberportalPack> {
-    val known = existingUrls.toMutableSet()
-    known.addAll(existingAtStart)
-    return packs.filter { known.add(it.url) }
+    fun key(url: String): String = CyberportalCatalog.packId(url)?.let { "${CyberportalCatalog.ORIGIN}/$it" } ?: url
+    val known = (existingUrls + existingAtStart).mapTo(mutableSetOf(), ::key)
+    return packs.filter { known.add(key(it.url)) }
 }
