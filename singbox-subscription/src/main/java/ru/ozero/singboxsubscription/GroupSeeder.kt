@@ -61,7 +61,9 @@ class GroupSeeder(
         val knownKeys = history?.keys().orEmpty().toMutableSet()
         val allowed = BuiltinSubscriptionPolicy.missing(catalog, emptyList(), knownKeys, automatic)
             .toSet()
-        deleteStaleBuiltins(presets)
+        // A bundled list has no freshness or revocation proof. Startup must not discard
+        // groups retained from a newer accepted catalogue.
+        if (!automatic) deleteStaleBuiltins(presets)
 
         val seenUrls = mutableSetOf<String>()
         presets.forEachIndexed { index, preset ->

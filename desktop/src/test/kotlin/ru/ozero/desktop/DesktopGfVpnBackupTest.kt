@@ -18,8 +18,12 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.gfvpn.GfVpnCachedLink
+import ru.ozero.desktop.engines.gfvpn.GfVpnNodeSelector
+import ru.ozero.desktop.engines.gfvpn.GfVpnPublicSource
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Catalog
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.DesktopBackupArchive
@@ -62,13 +66,26 @@ internal class DesktopGfVpnBackupTest : MainOrchestrationFixture() {
     fun `gfVPN restore preserves selected packages and node in store and UI without touching core`() {
         DesktopAppTestFixture(home).use { fixture ->
             val state = fixture.contentState()
-            val selected = settings.copy(
-                subscriptionUrls = listOf("https://example.invalid/CP-001", "https://example.invalid/CP-003"),
+            val selectedPack = "${GfVpnPublicSource.CYBERPORTAL_ORIGIN}/CP-001"
+            val localPack = "${GfVpnPublicSource.CYBERPORTAL_ORIGIN}/CP-002"
+            val selectedLink = "trojan://synthetic@selected.example:443?security=tls#Selected"
+            val localLink = "trojan://synthetic@local.example:443?security=tls#Local"
+            val catalog = GfVpnV2Catalog()
+            val selectedBase = settings.copy(
+                manualLinks = "",
+                subscriptionUrls = listOf(selectedPack, "${GfVpnPublicSource.CYBERPORTAL_ORIGIN}/CP-003"),
+                cachedLinks = listOf(GfVpnCachedLink(selectedLink, GfVpnV2Catalog.SUBSCRIPTION + selectedPack)),
             )
-            val local = settings.copy(
-                subscriptionUrls = listOf("https://example.invalid/CP-002"),
-                selection = "before", backendApiKey = "old-test-only",
+            val selected = selectedBase.copy(selection = catalog.nodes(selectedBase).single().key)
+            val localBase = settings.copy(
+                manualLinks = "",
+                subscriptionUrls = listOf(localPack),
+                cachedLinks = listOf(GfVpnCachedLink(localLink, GfVpnV2Catalog.SUBSCRIPTION + localPack)),
+                backendApiKey = "old-test-only",
             )
+            val local = localBase.copy(selection = catalog.nodes(localBase).single().key)
+            assertTrue(selected.subscriptionUrls.all(GfVpnPublicSource::isCyberportalPackUrl))
+            assertTrue(local.subscriptionUrls.all(GfVpnPublicSource::isCyberportalPackUrl))
             val other = DesktopUserPreferences(ipv6Enabled = true)
             state.gfVpnSettingsStore.save(selected)
             state.coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -93,6 +110,13 @@ internal class DesktopGfVpnBackupTest : MainOrchestrationFixture() {
             state.applyDesktopRestore(state.restoreDesktopBackup(chosen, gf, onboardingImport = false))
             assertEquals(selected, state.gfVpnSettingsStore.savedSettings(strictBackup = true))
             assertEquals(selected, state.gfVpnSettings)
+            val restoredNodes = catalog.startNodes(state.gfVpnSettings)
+            assertEquals(listOf(selectedLink), restoredNodes.map { it.link })
+            assertEquals(
+                listOf(selectedLink),
+                GfVpnNodeSelector.filter(restoredNodes, state.gfVpnSettings.selection).map { it.link },
+            )
+            assertFalse(restoredNodes.any { it.link == localLink })
             assertEquals(other, state.preferencesStore.load())
             val without = chosen.copy(gfVpnSettings = null)
             val absent = DesktopBackupArchive.decrypt(DesktopBackupArchive.encrypt(without, password), password)

@@ -114,9 +114,11 @@ internal object DesktopSingboxPresets {
             presets.map { it.url }, subscriptions.map { it.url }, previouslyAddedKeys, automatic,
         ).toSet()
         val occupiedUrls = subscriptions.mapTo(mutableSetOf()) { it.url.trim() }
+        val occupiedKeys = subscriptions.mapNotNullTo(mutableSetOf()) { it.builtinPresetKey }
         return presets.distinctBy { it.url.trim() }.filter {
             it.url.trim() in urls &&
                 it.previousUrls.none { old -> old.trim() in occupiedUrls } &&
+                BuiltinSubscriptionIdentity.find(it.url, identities)?.key !in occupiedKeys &&
                 (!automatic || BuiltinSubscriptionIdentity.find(it.url, identities)?.key !in migratedKeys)
         }
     }

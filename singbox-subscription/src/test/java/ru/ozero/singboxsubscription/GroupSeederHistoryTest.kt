@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Test
 import ru.ozero.singboxfmt.BuiltinSubscriptionPolicy
@@ -228,15 +229,15 @@ class GroupSeederHistoryTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val delayed = object : SubscriptionGroupDao by dao {
-            override suspend fun getBuiltins(): List<SubscriptionGroup> {
+            override suspend fun getByUrl(url: String): SubscriptionGroup? {
                 entered.complete(Unit)
                 release.await()
-                return dao.getBuiltins()
+                return dao.getByUrl(url)
             }
         }
         val concurrent = GroupSeeder(delayed, history)
         val startup = async { concurrent.seedPresetsAutomatically(listOf(first)) }
-        entered.await()
+        withTimeout(5_000) { entered.await() }
         val deletion = async(start = CoroutineStart.UNDISPATCHED) { concurrent.deleteGroup(group) {} }
         val unrelated = async(start = CoroutineStart.UNDISPATCHED) { concurrent.deleteGroup(manual) {} }
         try {
@@ -246,7 +247,7 @@ class GroupSeederHistoryTest {
         } finally {
             release.complete(Unit)
         }
-        awaitAll(startup, deletion, unrelated)
+        withTimeout(5_000) { awaitAll(startup, deletion, unrelated) }
         GroupSeeder(dao, history).seedPresetsAutomatically(listOf(first))
         assertTrue(dao.groups.isEmpty())
     }
