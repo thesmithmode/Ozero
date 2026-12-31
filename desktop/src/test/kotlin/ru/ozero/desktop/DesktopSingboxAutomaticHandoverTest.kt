@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -8,10 +9,49 @@ import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.KaringHandover
 import ru.ozero.singboxfmt.V2RayFmt
 
 internal class DesktopSingboxAutomaticHandoverTest : MainDesktopActionFixture() {
+    @Test
+    fun `group auto passes only allowed profiles through the configured upstream`() {
+        val base = autoSubscription("blocked.example", "first.example", "second.example")
+        val group = base.copy(
+            profiles = base.profiles.mapIndexed { index, profile ->
+                profile.copy(name = listOf("DE-01", "FR-01", "GB-01")[index])
+            },
+        )
+        val other = autoSubscription("other.example")
+        with(desktop) {
+            subscriptionGroups = listOf(other, group)
+            userPreferences = userPreferences.copy(
+                manualEngineId = "SINGBOX", singboxAutoSelect = true, desktopProxyChainEnabled = true,
+                singboxAutoGroupId = group.id, singboxExcludedCountriesByGroup = mapOf(group.id to setOf("DE")),
+            )
+            val selected = resolveConfiguredSingbox().getOrThrow()
+            val json = DesktopProxyChainEngine.withSocksUpstream(selected.sourceJson, "127.0.0.1", 1081)
+            val root = JSONObject(json)
+            val outbounds = root.getJSONArray("outbounds")
+            val entries = (0 until outbounds.length()).map { outbounds.getJSONObject(it) }
+            val proxies = entries.filter { it.optString("server") in setOf("first.example", "second.example") }
+            assertEquals(setOf("first.example", "second.example"), proxies.map { it.getString("server") }.toSet())
+            assertTrue(proxies.all { it.optString("detour") == "ozero-chain-upstream" })
+            val urltest = entries.single { it.optString("type") == "urltest" }
+            assertEquals(urltest.getString("tag"), root.getJSONObject("route").getString("final"))
+            val members = urltest.getJSONArray("outbounds")
+            assertEquals(
+                proxies.map { it.getString("tag") }.toSet(),
+                (0 until members.length()).map { members.getString(it) }.toSet(),
+            )
+            assertTrue(entries.none { it.optString("server") in setOf("blocked.example", "other.example") })
+            val upstream = entries.single { it.optString("tag") == "ozero-chain-upstream" }
+            assertEquals("socks", upstream.getString("type"))
+            assertEquals("127.0.0.1", upstream.getString("server"))
+            assertEquals(1081, upstream.getInt("server_port"))
+        }
+    }
+
     @Test
     fun `missing xray does not block available native candidates`() {
         val group = autoSubscription(*(1..50).map { "node$it.example" }.toTypedArray())

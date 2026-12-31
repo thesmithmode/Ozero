@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.flow
 import org.junit.jupiter.api.Test
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.settings.SettingsModel
+import ru.ozero.singboxconfig.ConfigBuilder
 import ru.ozero.singboxconfig.PersistedProtocol
 import ru.ozero.singboxfmt.AnyTlsBean
 import ru.ozero.singboxfmt.Hysteria2Bean
@@ -643,6 +644,43 @@ abstract class SingboxEngineSelectionFixture {
 }
 
 class SingboxEngineAutoCandidatesTest : SingboxEngineSelectionFixture() {
+    @Test
+    fun `group auto passes only allowed profiles through the configured upstream`() = kotlinx.coroutines.test.runTest {
+        val blocked = makeProfile(1L, 1L, "blocked.example", 443).copy(name = "DE-01")
+        val first = makeProfile(2L, 1L, "first.example", 443).copy(name = "FR-01")
+        val second = makeProfile(3L, 1L, "second.example", 443).copy(name = "GB-01")
+        val other = makeProfile(4L, 2L, "other.example", 443)
+        val prefs = mutablePreferencesOf(
+            selectedProfileKey to SingboxEngine.SELECTED_AUTO,
+            SINGBOX_AUTO_GROUP_KEY to 1L,
+            singboxExcludedCountriesKey(1L) to setOf("DE"),
+        )
+        val engine = buildEngine(prefs, mapOf(1L to listOf(blocked, first, second), 2L to listOf(other)))
+
+        val config = assertIs<EngineConfig.Singbox>(engine.buildProxyConfigAwaitingStorage(null))
+        assertEquals(setOf(first.id, second.id), config.autoSelectProfileIds.toSet())
+        val json = assertIs<ProxyConfigResult.Success>(
+            buildProxyRuntimeConfig(config, 1080, ConfigBuilder.Upstream("127.0.0.1", 1081)),
+        ).json
+        val root = org.json.JSONObject(json)
+        val outbounds = root.getJSONArray("outbounds")
+        val entries = (0 until outbounds.length()).map { outbounds.getJSONObject(it) }
+        val proxies = entries.filter { it.optString("server") in setOf("first.example", "second.example") }
+        assertEquals(setOf("first.example", "second.example"), proxies.map { it.getString("server") }.toSet())
+        assertTrue(proxies.all { it.optString("detour") == "upstream" })
+        val urltest = entries.single { it.optString("type") == "urltest" }
+        assertEquals(urltest.getString("tag"), root.getJSONObject("route").getString("final"))
+        val members = urltest.getJSONArray("outbounds")
+        assertEquals(
+            proxies.map { it.getString("tag") }.toSet(),
+            (0 until members.length()).map { members.getString(it) }.toSet(),
+        )
+        assertTrue(entries.none { it.optString("server") in setOf("blocked.example", "other.example") })
+        val upstream = entries.single { it.optString("tag") == "upstream" }
+        assertEquals("socks", upstream.getString("type"))
+        assertEquals("127.0.0.1", upstream.getString("server"))
+        assertEquals(1081, upstream.getInt("server_port"))
+    }
 
     @Test
     fun `global auto excludes country only in its group before scan limit`() = kotlinx.coroutines.test.runTest {
