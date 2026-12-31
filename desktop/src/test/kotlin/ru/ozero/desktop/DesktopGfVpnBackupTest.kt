@@ -1,7 +1,16 @@
 package ru.ozero.desktop
 
 import java.io.IOException
+import java.io.File
 import java.nio.file.Files
+import javax.swing.SwingUtilities
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -50,25 +59,47 @@ internal class DesktopGfVpnBackupTest : MainOrchestrationFixture() {
     }
 
     @Test
-    fun `gfVPN only restore updates actual store and UI without touching core and absent archives preserve settings`() {
+    fun `gfVPN restore preserves selected packages and node in store and UI without touching core`() {
         DesktopAppTestFixture(home).use { fixture ->
             val state = fixture.contentState()
-            val local = settings.copy(selection = "before", backendApiKey = "old-test-only")
+            val selected = settings.copy(
+                subscriptionUrls = listOf("https://example.invalid/CP-001", "https://example.invalid/CP-003"),
+            )
+            val local = settings.copy(
+                subscriptionUrls = listOf("https://example.invalid/CP-002"),
+                selection = "before", backendApiKey = "old-test-only",
+            )
             val other = DesktopUserPreferences(ipv6Enabled = true)
+            state.gfVpnSettingsStore.save(selected)
+            state.coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+            val archive = home.resolve("gfvpn-transfer.ozbk")
+            state.backupDialogLauncher = object : DesktopBackupDialogLauncher {
+                override fun chooseBackupFile(save: Boolean): File = archive.toFile()
+                override fun requestPassword(confirm: Boolean): CharArray = password.copyOf()
+            }
+            try {
+                lateinit var exportJob: Job
+                SwingUtilities.invokeAndWait {
+                    state.exportDesktopBackup(gf)
+                    exportJob = checkNotNull(state.coroutineScope.coroutineContext[Job]).children.single()
+                }
+                runBlocking { withTimeout(10_000) { exportJob.join() } }
+            } finally {
+                state.coroutineScope.cancel()
+            }
+            val chosen = DesktopBackupArchive.read(archive, password)
             state.gfVpnSettingsStore.save(local)
             state.preferencesStore.save(other)
-            val chosen = standard.copy(categories = gf)
-            val fromDisk = DesktopBackupArchive.decrypt(DesktopBackupArchive.encrypt(chosen, password), password)
-            state.applyDesktopRestore(state.restoreDesktopBackup(fromDisk, gf, onboardingImport = false))
-            assertEquals(settings, state.gfVpnSettingsStore.savedSettings(strictBackup = true))
-            assertEquals(settings, state.gfVpnSettings)
+            state.applyDesktopRestore(state.restoreDesktopBackup(chosen, gf, onboardingImport = false))
+            assertEquals(selected, state.gfVpnSettingsStore.savedSettings(strictBackup = true))
+            assertEquals(selected, state.gfVpnSettings)
             assertEquals(other, state.preferencesStore.load())
             val without = chosen.copy(gfVpnSettings = null)
             val absent = DesktopBackupArchive.decrypt(DesktopBackupArchive.encrypt(without, password), password)
             val preserved = state.restoreDesktopBackup(absent, gf, onboardingImport = false)
             state.applyDesktopRestore(preserved)
-            assertEquals(settings, state.gfVpnSettings)
-            assertEquals(settings, state.gfVpnSettingsStore.load())
+            assertEquals(selected, state.gfVpnSettings)
+            assertEquals(selected, state.gfVpnSettingsStore.load())
             val more = gf + BackupCategory.MASQUE
             val missing = state.restoreDesktopBackup(absent, more, onboardingImport = false).summary(more).render("ru")
             assertEquals(
