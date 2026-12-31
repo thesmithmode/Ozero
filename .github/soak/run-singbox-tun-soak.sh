@@ -101,6 +101,8 @@ if grep -E -q 'AndroidRuntime: Process: ru\.ozero\.app([,:]|\.test[, ])' "$RUNNE
   status=1
 fi
 if [[ "$OZERO_SOAK_REQUIRE_REALITY" == '0' ]]; then
+  grep -E -q 'SingboxEngine.*protocolType=-1 autoCount=2 ' "$RUNNER_TEMP/soak-logcat.txt" || status=1
+  grep -E -q '\[vless-group-in\].*10[.]0[.]2[.]2:18086' "$RUNNER_TEMP/singbox-server.log" || status=1
   grep -E -q 'SingboxEngine.*protocolType=-1 autoCount=3 ' "$RUNNER_TEMP/soak-logcat.txt" || status=1
   grep -Fq 'auto-select phase=done' "$RUNNER_TEMP/soak-logcat.txt" || status=1
   grep -Fq 'engine-switch engine=BYEDPI phase=done' "$RUNNER_TEMP/soak-logcat.txt" || status=1

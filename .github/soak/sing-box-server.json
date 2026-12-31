@@ -16,6 +16,17 @@
       ]
     },
     {
+      "type": "vless",
+      "tag": "vless-group-in",
+      "listen": "0.0.0.0",
+      "listen_port": 18087,
+      "users": [
+        {
+          "uuid": "${OZERO_SOAK_VLESS_UUID}"
+        }
+      ]
+    },
+    {
       "type": "vmess",
       "tag": "vmess-in",
       "listen": "0.0.0.0",
@@ -79,6 +90,20 @@
   ],
   "route": {
     "rules": [
+      {
+        "inbound": ["vless-group-in"],
+        "ip_cidr": "10.0.2.2/32",
+        "port": 18086,
+        "action": "route",
+        "outbound": "direct",
+        "override_address": "127.0.0.1",
+        "override_port": 18080
+      },
+      {
+        "ip_cidr": "10.0.2.2/32",
+        "port": 18086,
+        "action": "reject"
+      },
       {
         "inbound": [
           "vless-in",

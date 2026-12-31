@@ -216,7 +216,7 @@ jobs:
             --directory "$RUNNER_TEMP/soak-http" \
             --port 18080 > "$RUNNER_TEMP/soak-http.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/soak-http.pid"
-          for port in 18080 18081 18082 18083 18084 18085; do
+          for port in 18080 18081 18082 18083 18084 18085 18087; do
             for attempt in {1..30}; do
               nc -z 127.0.0.1 "$port" && break
               sleep 1

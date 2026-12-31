@@ -11,14 +11,9 @@ import android.os.Debug
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.core.content.ContextCompat
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import dagger.hilt.EntryPoint
-import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
-import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -34,16 +29,10 @@ import org.junit.runner.RunWith
 import ru.ozero.commonvpn.OzeroVpnService
 import ru.ozero.commonvpn.TunnelController
 import ru.ozero.commonvpn.TunnelState
-import ru.ozero.enginemasque.MasqueProfileStore
-import ru.ozero.enginemasque.MasqueRuntime
 import ru.ozero.enginemasque.MasqueTransport
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.settings.TrafficMode
-import ru.ozero.enginescore.settings.SettingsRepository
 import ru.ozero.enginescore.settings.SplitTunnelMode
-import ru.ozero.enginesingbox.SingboxPrefs
-import ru.ozero.singboxroom.dao.ProxyProfileDao
-import ru.ozero.singboxroom.dao.SubscriptionGroupDao
 import ru.ozero.singboxroom.entity.ProxyProfile
 
 @RunWith(AndroidJUnit4::class)
@@ -193,6 +182,22 @@ class SoakTest {
             "Auto-select fixture contamination: expected ${expectedProfileIds.size}, got ${candidateIds.size}"
         }
         fixtures.selectAutoProfile(dependencies.singboxDataStore())
+        withUnavailableFirstCandidate(dependencies, profiles) {
+            val direct = probeFromExternalUid(targetContext, testContext, VLESS_ONLY_TARGET, DEFAULT_MARKER)
+            check(!direct.vpnTransport && direct.stage == "connect" && direct.exceptionClass == "ConnectException") {
+                "First candidate must refuse direct connections before VPN startup"
+            }
+            val controller = dependencies.tunnelController()
+            try {
+                assertNoConnectionFailure(controller) {
+                    startVpn(targetContext)
+                    awaitStableConnection(controller, EngineId.SINGBOX)
+                    assertExternalRoute(targetContext, testContext, VLESS_ONLY_TARGET, DEFAULT_MARKER)
+                }
+            } finally {
+                stopVpn(targetContext, controller)
+            }
+        }
         startVpn(targetContext)
         awaitStableConnection(dependencies.tunnelController(), EngineId.SINGBOX)
         val probe = probeFromExternalUid(
@@ -613,6 +618,7 @@ class SoakTest {
     companion object {
         private const val DEFAULT_CYCLES_PER_PROTOCOL = 20
         private const val MAX_CYCLES_PER_PROTOCOL = 100
+        private const val VLESS_ONLY_TARGET = "http://10.0.2.2:$UNAVAILABLE_PORT/ozero-soak-marker"
         private const val DEFAULT_TARGET = "http://10.0.2.2:18080/ozero-soak-marker"
         private const val DEFAULT_MARKER = "ozero-singbox-routed"
         private const val START_TIMEOUT_MS = 30_000L
@@ -663,22 +669,3 @@ private fun writeMetrics(
 }
 
 private const val METRICS_FILE = "soak-metrics.json"
-
-@EntryPoint
-@InstallIn(SingletonComponent::class)
-interface SoakTestEntryPoint {
-    fun settingsRepository(): SettingsRepository
-
-    fun tunnelController(): TunnelController
-
-    fun masqueProfileStore(): MasqueProfileStore
-
-    fun masqueRuntime(): MasqueRuntime
-
-    fun subscriptionGroupDao(): SubscriptionGroupDao
-
-    fun proxyProfileDao(): ProxyProfileDao
-
-    @SingboxPrefs
-    fun singboxDataStore(): DataStore<Preferences>
-}
