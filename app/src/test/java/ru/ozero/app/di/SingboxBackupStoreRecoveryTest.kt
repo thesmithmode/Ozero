@@ -29,7 +29,10 @@ import ru.ozero.app.ui.settings.engines.singbox.SingboxProbeService
 import ru.ozero.corebackup.BackupSingbox
 import ru.ozero.enginesingbox.SINGBOX_AUTO_GROUP_KEY
 import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
+import ru.ozero.enginesingbox.SINGBOX_PIN_IDENTITY_KEY
 import ru.ozero.enginesingbox.singboxExcludedCountriesKey
+import ru.ozero.singboxfmt.KryoSerializer
+import ru.ozero.singboxfmt.TrojanBean
 import ru.ozero.singboxroom.SingboxDatabase
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 import java.io.IOException
@@ -40,6 +43,73 @@ import java.util.UUID
 class SingboxBackupStoreRecoveryTest : SingboxBackupStoreTestFixture() {
 
     private class ProcessEnded : Error()
+
+    @Test
+    fun restoredPinSurvivesReopeningAndDoesNotSwitchWhenMissing() = runBlocking {
+        val name = "singbox-pin-restart-${UUID.randomUUID()}"
+        val file = context.cacheDir.resolve("$name.preferences_pb")
+        fun open() = Room.databaseBuilder(context, SingboxDatabase::class.java, name).allowMainThreadQueries().build()
+        fun preferences(database: SingboxDatabase, scope: CoroutineScope) = PreferenceDataStoreFactory.create(
+            migrations = listOf(SingboxRestoreRecovery(database.restoreCommitDao())),
+            scope = scope,
+            produceFile = { file },
+        )
+        var db = open()
+        var scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val before = preferences(db, scope)
+            val group = db.subscriptionGroupDao().insert(SubscriptionGroup(name = "Group"))
+            val pinned = row(group, "Pinned")
+            val pinnedId = db.proxyProfileDao().insert(pinned)
+            val alternative = KryoSerializer.deserialize<TrojanBean>(pinned.beanBlob).apply {
+                serverAddress = "alternative.invalid"
+            }
+            db.proxyProfileDao().insert(row(group, "Alternative").copy(beanBlob = KryoSerializer.serialize(alternative)))
+            before.edit {
+                it[SingboxProbeService.SELECTED_PROFILE_KEY] = pinnedId
+                it[SINGBOX_PINNED_PROFILE_KEY] = pinnedId
+                it[SINGBOX_AUTO_GROUP_KEY] = group
+            }
+            reconcileSubscriptionSelection(before, db.proxyProfileDao())
+            val archive = requireNotNull(SingboxBackupStore(db, before, context).export())
+            SingboxBackupStore(db, before, context).restore(archive)
+            scope.coroutineContext.job.cancelAndJoin()
+            db.close()
+
+            db = open()
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val reopened = preferences(db, scope)
+            val profiles = db.proxyProfileDao()
+            val restoredGroup = db.subscriptionGroupDao().getAll().single().id
+            val restoredPin = profiles.getByGroupId(restoredGroup).single { it.name == "Pinned" }
+            val initial = reopened.data.first()
+            assertEquals(restoredGroup, initial[SINGBOX_AUTO_GROUP_KEY])
+            assertEquals(restoredPin.id, initial[SINGBOX_PINNED_PROFILE_KEY])
+            assertEquals(restoredPin.id, initial[SingboxProbeService.SELECTED_PROFILE_KEY])
+            assertTrue(restoredPin.beanBlob.contentEquals(initial[SingboxProbeService.BEAN_KEY]))
+            val identity = requireNotNull(initial[SINGBOX_PIN_IDENTITY_KEY])
+
+            profiles.delete(restoredPin)
+            reconcileSubscriptionSelection(reopened, profiles)
+            val missing = reopened.data.first()
+            assertEquals(restoredPin.id, missing[SINGBOX_PINNED_PROFILE_KEY])
+            assertEquals(restoredPin.id, missing[SingboxProbeService.SELECTED_PROFILE_KEY])
+            assertEquals(identity, missing[SINGBOX_PIN_IDENTITY_KEY])
+            assertNull(missing[SingboxProbeService.BEAN_KEY])
+            val returnedId = profiles.insert(restoredPin.copy(id = 0))
+            assertNotEquals(restoredPin.id, returnedId)
+            reconcileSubscriptionSelection(reopened, profiles)
+            val returned = reopened.data.first()
+            assertEquals(returnedId, returned[SINGBOX_PINNED_PROFILE_KEY])
+            assertEquals(returnedId, returned[SingboxProbeService.SELECTED_PROFILE_KEY])
+            assertTrue(restoredPin.beanBlob.contentEquals(returned[SingboxProbeService.BEAN_KEY]))
+        } finally {
+            scope.coroutineContext.job.cancelAndJoin()
+            db.close()
+            context.deleteDatabase(name)
+            file.delete()
+        }
+    }
 
     @Test
     fun restartAfterPreferencesCommitAndSQLiteRollbackRecoversBeforeFirstRead() = runBlocking {
