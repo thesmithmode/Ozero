@@ -25,8 +25,11 @@ class StartSequenceContinuationTest : StartSequenceFixture() {
         val second = FakeEnginePlugin(EngineId.WARP, capabilities = standaloneProxyCapabilities())
         val fixture = startFixture(
             first, second,
-            settings = SettingsModel(trafficMode = TrafficMode.PROXY, manualEngine = null,
-                engineAutoPriority = listOf(first.id, second.id)),
+            settings = SettingsModel(
+                trafficMode = TrafficMode.PROXY,
+                manualEngine = null,
+                engineAutoPriority = listOf(first.id, second.id),
+            ),
             network = { 1 },
         )
         var attempts = 0
@@ -50,8 +53,11 @@ class StartSequenceContinuationTest : StartSequenceFixture() {
         val second = FakeEnginePlugin(EngineId.WARP, capabilities = standaloneProxyCapabilities())
         val fixture = startFixture(
             first, second,
-            settings = SettingsModel(trafficMode = TrafficMode.PROXY, manualEngine = null,
-                engineAutoPriority = listOf(first.id, second.id)),
+            settings = SettingsModel(
+                trafficMode = TrafficMode.PROXY,
+                manualEngine = null,
+                engineAutoPriority = listOf(first.id, second.id),
+            ),
             network = { 1 },
         )
         var attempts = 0
@@ -69,7 +75,10 @@ class StartSequenceContinuationTest : StartSequenceFixture() {
         assertTrue(second.startedConfigs.isNotEmpty())
         assertEquals(2L, fixture.state.sessionIdRef.get())
         assertEquals(2, attempts)
-        assertEquals(listOf(SessionEnd(1L, 280L, 520L, SessionStatsRecorder.Status.FAILED)), fixture.sessionRecorder.ends)
+        assertEquals(
+            listOf(SessionEnd(1L, 280L, 520L, SessionStatsRecorder.Status.FAILED)),
+            fixture.sessionRecorder.ends,
+        )
     }
 
     @Test

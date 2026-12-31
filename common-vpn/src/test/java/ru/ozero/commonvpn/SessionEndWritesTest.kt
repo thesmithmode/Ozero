@@ -22,10 +22,12 @@ class SessionEndWritesTest {
     fun `private cancellation is retried while queue scope is active`() = runTest {
         val writes = SessionEndWriteQueue(backgroundScope)
         var attempts = 0
-        writes.submit(SessionEndReceipt(1L) {
-            attempts++
-            if (attempts == 1) throw CancellationException("operation cancelled")
-        })
+        writes.submit(
+            SessionEndReceipt(1L) {
+                attempts++
+                if (attempts == 1) throw CancellationException("operation cancelled")
+            },
+        )
         runCurrent()
         assertEquals(1, attempts)
         advanceTimeBy(200)
@@ -37,7 +39,10 @@ class SessionEndWritesTest {
     fun `permanent failure stops after three attempts and releases receipt`() = runTest {
         val writes = SessionEndWriteQueue(backgroundScope)
         var attempts = 0
-        val receipt = SessionEndReceipt(2L) { attempts++; error("private detail") }
+        val receipt = SessionEndReceipt(2L) {
+            attempts++
+            error("private detail")
+        }
         writes.submit(receipt)
         runCurrent()
         advanceTimeBy(199)
@@ -72,7 +77,12 @@ class SessionEndWritesTest {
         activeScope.cancel()
         runCurrent()
         activeScope = CoroutineScope(backgroundScope.coroutineContext + SupervisorJob())
-        writes.submit(SessionEndReceipt(3L) { attempts++; kotlinx.coroutines.awaitCancellation() })
+        writes.submit(
+            SessionEndReceipt(3L) {
+                attempts++
+                kotlinx.coroutines.awaitCancellation()
+            },
+        )
         runCurrent()
         assertEquals(1, attempts)
         activeScope.cancel()
@@ -92,8 +102,14 @@ class SessionEndWritesTest {
         val serviceScope = CoroutineScope(coroutineContext + SupervisorJob())
         val calls = mutableListOf<Triple<Long, Long, Long>>()
         val recorder = object : SessionStatsRecorder by SessionStatsRecorder.NoOp {
-            override suspend fun endSession(id: Long, endedAt: Long, rxBytes: Long, txBytes: Long,
-                durationMs: Long, status: SessionStatsRecorder.Status) {
+            override suspend fun endSession(
+                id: Long,
+                endedAt: Long,
+                rxBytes: Long,
+                txBytes: Long,
+                durationMs: Long,
+                status: SessionStatsRecorder.Status,
+            ) {
                 entered.complete(Unit)
                 release.await()
                 calls += Triple(id, rxBytes, txBytes)
@@ -107,12 +123,17 @@ class SessionEndWritesTest {
         controller.updateStats(TunnelStats(3, 600, 8, 2_200, 2_000))
         val sessionId = AtomicReference(42L)
         val started = AtomicReference(1_000L)
-        val receipt = requireNotNull(recorder.claimSessionEnd(sessionId, started, controller, SessionStatsRecorder.Status.FAILED))
+        val receipt = requireNotNull(
+            recorder.claimSessionEnd(sessionId, started, controller, SessionStatsRecorder.Status.FAILED),
+        )
         serviceScope.launch { writes.submit(receipt) }
         runCurrent()
         assertTrue(entered.isCompleted)
         serviceScope.cancel()
-        assertEquals(null, recorder.claimSessionEnd(sessionId, started, controller, SessionStatsRecorder.Status.DISCONNECTED))
+        assertEquals(
+            null,
+            recorder.claimSessionEnd(sessionId, started, controller, SessionStatsRecorder.Status.DISCONNECTED),
+        )
         writes.submit(receipt)
         controller.reset()
         advanceTimeBy(5_000)
@@ -129,14 +150,23 @@ class SessionEndWritesTest {
         val writes = SessionEndWriteQueue(backgroundScope)
         val attempts = mutableListOf<Long>()
         val recorder = object : SessionStatsRecorder by SessionStatsRecorder.NoOp {
-            override suspend fun endSession(id: Long, endedAt: Long, rxBytes: Long, txBytes: Long,
-                durationMs: Long, status: SessionStatsRecorder.Status) {
+            override suspend fun endSession(
+                id: Long,
+                endedAt: Long,
+                rxBytes: Long,
+                txBytes: Long,
+                durationMs: Long,
+                status: SessionStatsRecorder.Status,
+            ) {
                 attempts += id
                 if (attempts.size == 1) error("unavailable")
             }
         }
-        val receipt = requireNotNull(recorder.claimSessionEnd(AtomicReference(17L), AtomicReference(0L),
-            TunnelController(), SessionStatsRecorder.Status.DISCONNECTED))
+        val receipt = requireNotNull(
+            recorder.claimSessionEnd(
+                AtomicReference(17L), AtomicReference(0L), TunnelController(), SessionStatsRecorder.Status.DISCONNECTED,
+            ),
+        )
         writes.submit(receipt)
         runCurrent()
         assertEquals(listOf(17L), attempts)

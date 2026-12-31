@@ -20,8 +20,14 @@ class StartChainRuntimeSessionEndTest {
     fun `failed session retirement waits for storage and retries the captured session`() = runTest {
         val attempts = mutableListOf<Pair<Long, SessionStatsRecorder.Status>>()
         val recorder = object : SessionStatsRecorder by SessionStatsRecorder.NoOp {
-            override suspend fun endSession(id: Long, endedAt: Long, rxBytes: Long, txBytes: Long,
-                durationMs: Long, status: SessionStatsRecorder.Status) {
+            override suspend fun endSession(
+                id: Long,
+                endedAt: Long,
+                rxBytes: Long,
+                txBytes: Long,
+                durationMs: Long,
+                status: SessionStatsRecorder.Status,
+            ) {
                 attempts += id to status
                 if (attempts.size == 1) error("storage unavailable")
             }
@@ -43,15 +49,26 @@ class StartChainRuntimeSessionEndTest {
         advanceTimeBy(200)
         runCurrent()
         assertTrue(job.isCompleted)
-        assertEquals(listOf(42L to SessionStatsRecorder.Status.FAILED, 42L to SessionStatsRecorder.Status.FAILED), attempts)
+        assertEquals(
+            listOf(42L to SessionStatsRecorder.Status.FAILED, 42L to SessionStatsRecorder.Status.FAILED),
+            attempts,
+        )
     }
 
     @Test
     fun `failed session retirement waits for a slow successful write`() = runTest {
         val release = CompletableDeferred<Unit>()
         val recorder = object : SessionStatsRecorder by SessionStatsRecorder.NoOp {
-            override suspend fun endSession(id: Long, endedAt: Long, rxBytes: Long, txBytes: Long,
-                durationMs: Long, status: SessionStatsRecorder.Status) { release.await() }
+            override suspend fun endSession(
+                id: Long,
+                endedAt: Long,
+                rxBytes: Long,
+                txBytes: Long,
+                durationMs: Long,
+                status: SessionStatsRecorder.Status,
+            ) {
+                release.await()
+            }
         }
         val deps = mockk<StartSequenceCollaborators>(relaxed = true)
         every { deps.sessionStatsRecorder } returns recorder
