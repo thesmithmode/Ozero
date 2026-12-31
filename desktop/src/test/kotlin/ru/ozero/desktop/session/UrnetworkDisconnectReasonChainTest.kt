@@ -135,7 +135,9 @@ class UrnetworkDisconnectReasonChainTest {
                 object : UrnetworkDesktopRuntimeSession {
                     override fun isReady() = !exit.isDone
                     override fun exitSignal() = exit
-                    override fun close() { if (failClose) throw cleanupFailure }
+                    override fun close() {
+                        if (failClose) throw cleanupFailure
+                    }
                 }
             }
         })
@@ -204,8 +206,11 @@ class UrnetworkDisconnectReasonChainTest {
             val logFile = directory.resolve("desktop.log")
             val log = DesktopLogStore(logFile)
             val failure = event.failure
-            if (failure == null) log.append(event.level, event.component, event.message)
-            else log.appendFailure(event.component, event.message, failure)
+            if (failure == null) {
+                log.append(event.level, event.component, event.message)
+            } else {
+                log.appendFailure(event.component, event.message, failure)
+            }
             val journal = Files.readString(logFile)
             assertEquals(UrnetworkDesktopConnection.State.FAILED, snapshot.state)
             assertEquals("URnetwork provide mode failed", userMessage)

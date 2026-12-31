@@ -1746,7 +1746,9 @@ private fun testSubscriptionActions(
     events: MutableList<String>,
 ) = SingboxSubscriptionActions(
     onCancelManualImport = {
-        if (model().manualImportCommitting) false else {
+        if (model().manualImportCommitting) {
+            false
+        } else {
             if (model().manualImportInProgress) {
                 events += "manual-cancel"
             }

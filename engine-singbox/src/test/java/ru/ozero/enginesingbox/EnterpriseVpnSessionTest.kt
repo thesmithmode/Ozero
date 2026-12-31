@@ -240,10 +240,13 @@ class EnterpriseVpnSessionTest {
                 assertEquals(bean.serverName, tls.getString("server_name"))
                 assertEquals(!enabled, endpoint.optBoolean("ipv6_disabled"))
                 val rules = json.getJSONObject("route").getJSONArray("rules")
-                assertEquals(!enabled, (0 until rules.length()).any {
-                    rules.getJSONObject(it).optInt("ip_version") == 6 &&
-                        rules.getJSONObject(it).optString("action") == "reject"
-                })
+                assertEquals(
+                    !enabled,
+                    (0 until rules.length()).any {
+                        rules.getJSONObject(it).optInt("ip_version") == 6 &&
+                            rules.getJSONObject(it).optString("action") == "reject"
+                    },
+                )
             } finally {
                 session.stop()
             }
