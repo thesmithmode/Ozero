@@ -234,7 +234,7 @@ internal class SplitTunnelAppListFailureTest : SplitTunnelViewModelFixture() {
             reads++
             if (failures > 0) {
                 failures--
-                throw RuntimeException(TransactionTooLargeException("fixture"))
+                throw IllegalStateException(TransactionTooLargeException("fixture"))
             }
             return apps
         }

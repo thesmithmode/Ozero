@@ -397,7 +397,7 @@ class DefaultAppListProviderRuntimeCoverageTest {
         every { launcher.profiles } returns listOf(user)
         var reads = 0
         every { launcher.getActivityList(null, user) } answers {
-            if (++reads == 1) throw RuntimeException(RemoteException("fixture"))
+            if (++reads == 1) throw IllegalStateException(RemoteException("fixture"))
             listOf(activity)
         }
         every { activity.applicationInfo } returns
@@ -426,7 +426,7 @@ class DefaultAppListProviderRuntimeCoverageTest {
         var reads = 0
         every { launcher.getActivityList(null, oversized) } answers {
             reads++
-            throw RuntimeException(TransactionTooLargeException("fixture"))
+            throw IllegalStateException(TransactionTooLargeException("fixture"))
         }
         every { launcher.getActivityList(null, available) } returns listOf(activity)
         every { activity.applicationInfo } returns
@@ -448,7 +448,7 @@ class DefaultAppListProviderRuntimeCoverageTest {
         every { context.getSystemService(Context.LAUNCHER_APPS_SERVICE) } returns null
         var reads = 0
         every { pm.getPackagesHoldingPermissions(any(), 0) } answers {
-            if (++reads == 1) throw RuntimeException(TransactionTooLargeException("fixture"))
+            if (++reads == 1) throw IllegalStateException(TransactionTooLargeException("fixture"))
             listOf(packageInfo("pkg.base", "Base", system = false))
         }
         val provider = DefaultAppListProvider(context)

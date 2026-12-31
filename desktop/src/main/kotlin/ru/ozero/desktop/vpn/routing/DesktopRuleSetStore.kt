@@ -438,7 +438,8 @@ class DesktopRuleSetStore(
         val target = cacheDirectory.resolve(targetName)
         val unchanged =
             previous?.optBoolean("validated", false) == true &&
-                previous.optString("sha256") == item.hash && validFile(target) != null &&
+                previous.optString("sha256") == item.hash &&
+                validFile(target) != null &&
                 Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS).use { existing ->
                     Files.newInputStream(item.path, LinkOption.NOFOLLOW_LINKS).use { staged ->
                         existing.readNBytes(MAX_BYTES + 1).contentEquals(staged.readNBytes(MAX_BYTES + 1))
@@ -446,7 +447,7 @@ class DesktopRuleSetStore(
                 }
         if (!unchanged) {
             if (isRemote) {
-                checkRemoteCacheCapacity(item.size)
+                checkRemoteCacheCapacity(cacheDirectory, remoteCacheLimit, item.size)
                 remotePublication.publish(item.path, target)
             } else {
                 replacements.replace(item.path, target, catalogCachePath(item.fileName, previous) != null)
@@ -595,15 +596,6 @@ class DesktopRuleSetStore(
         return if (hash.isEmpty()) validFile(path) else validRemoteFile(path, metadata)
     }
 
-    private fun checkRemoteCacheCapacity(newSize: Int) {
-        val currentSize = Files.newDirectoryStream(cacheDirectory, "remote-*.srs").use { entries ->
-            entries.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }.sumOf { Files.size(it) }
-        }
-        if (currentSize > remoteCacheLimit - newSize) {
-            throw IOException(REMOTE_CACHE_FULL_MESSAGE)
-        }
-    }
-
     private fun readState(): JSONObject = try {
         if (Files.isRegularFile(stateFile, LinkOption.NOFOLLOW_LINKS)) {
             JSONObject(Files.readString(stateFile))
@@ -684,6 +676,15 @@ class DesktopRuleSetStore(
 
         private fun sha256(bytes: ByteArray): String =
             MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    }
+}
+
+private fun checkRemoteCacheCapacity(cacheDirectory: Path, remoteCacheLimit: Long, newSize: Int) {
+    val currentSize = Files.newDirectoryStream(cacheDirectory, "remote-*.srs").use { entries ->
+        entries.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }.sumOf { Files.size(it) }
+    }
+    if (currentSize > remoteCacheLimit - newSize) {
+        throw IOException(DesktopRuleSetStore.REMOTE_CACHE_FULL_MESSAGE)
     }
 }
 

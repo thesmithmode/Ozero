@@ -57,7 +57,7 @@ class TunnelController(
         fun record(expected: FailureAttempt, engineId: EngineId, reason: String): TunnelState.Failed? =
             synchronized(lock) {
                 val current = _state.value
-                if (expected.epoch != failureAttemptEpoch || isStaleEngineSignal(engineId)) return@synchronized null
+                if (expected.epoch != failureAttemptEpoch || _state.value.isStaleEngineSignal(engineId)) return@synchronized null
                 if (current is TunnelState.Failed) return@synchronized current.takeIf { it.engineId == engineId }
                 val failure = TunnelState.Failed(engineId, reason)
                 transition(failure, markError = true)
@@ -90,7 +90,7 @@ class TunnelController(
     fun onConnecting(engineId: EngineId) = transition(TunnelState.Connecting(engineId))
 
     fun onEngineStarted(engineId: EngineId, socksPort: Int): Unit = synchronized(lock) {
-        if (isStaleEngineSignal(engineId)) {
+        if (_state.value.isStaleEngineSignal(engineId)) {
             PersistentLoggers.warn(TAG, "ignore stale engine started: engine=$engineId port=$socksPort")
             return@synchronized
         }
@@ -98,7 +98,7 @@ class TunnelController(
     }
 
     fun onEngineDied(engineId: EngineId, reason: String): Unit = synchronized(lock) {
-        if (isStaleEngineSignal(engineId)) {
+        if (_state.value.isStaleEngineSignal(engineId)) {
             PersistentLoggers.warn(TAG, "ignore stale engine failure: engine=$engineId reason=$reason")
             return@synchronized
         }
@@ -304,17 +304,6 @@ class TunnelController(
         }
     }
 
-    private fun isStaleEngineSignal(engineId: EngineId): Boolean {
-        val current = _state.value
-        return when (current) {
-            is TunnelState.Probing -> current.engineId != null && current.engineId != engineId
-            is TunnelState.Connecting -> current.engineId != engineId
-            is TunnelState.Connected -> current.engineId != engineId
-            is TunnelState.Disconnecting -> true
-            else -> false
-        }
-    }
-
     private fun switchingTimeoutFor(target: EngineId?): Long = when {
         switchingTimeoutMs != SWITCHING_TIMEOUT_MS -> switchingTimeoutMs
         target == EngineId.FPTN -> FPTN_SWITCHING_TIMEOUT_MS
@@ -327,6 +316,14 @@ class TunnelController(
         const val SWITCHING_TIMEOUT_MS = 12_000L
         const val FPTN_SWITCHING_TIMEOUT_MS = 25_000L
     }
+}
+
+private fun TunnelState.isStaleEngineSignal(engineId: EngineId): Boolean = when (this) {
+    is TunnelState.Probing -> this.engineId != null && this.engineId != engineId
+    is TunnelState.Connecting -> this.engineId != engineId
+    is TunnelState.Connected -> this.engineId != engineId
+    is TunnelState.Disconnecting -> true
+    else -> false
 }
 
 internal fun isTunnelTransitionAllowed(from: TunnelState, to: TunnelState): Boolean = when (from) {
