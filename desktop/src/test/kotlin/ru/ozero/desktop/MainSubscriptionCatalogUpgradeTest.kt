@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import javax.swing.SwingUtilities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -20,16 +21,22 @@ import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.refreshDesktopSubscriptionBatch
 import ru.ozero.desktop.settings.removeDesktopSubscriptionGroup
+import ru.ozero.enginesingbox.RoutedProbeResult
 import ru.ozero.singboxfmt.BuiltinSubscriptionIdentity
 import ru.ozero.singboxfmt.BundledSubscriptionProfiles
 
 internal class MainSubscriptionCatalogUpgradeTest : MainDesktopActionFixture() {
     private var requests = 0
+    private val cacheControls = mutableListOf<String?>()
+    @Volatile private var reply: String? = null
 
     override fun createSubscriptionClient(): DesktopSubscriptionClient {
         val offline = OkHttpClient.Builder().addInterceptor {
             requests++
-            error("Offline installation must not fetch subscriptions")
+            val body = checkNotNull(reply) { "Offline installation must not fetch subscriptions" }
+            cacheControls.add(it.request().header("Cache-Control"))
+            Response.Builder().request(it.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(body.toResponseBody()).build()
         }.build()
         return DesktopSubscriptionClient(offline, offline)
     }
@@ -37,15 +44,16 @@ internal class MainSubscriptionCatalogUpgradeTest : MainDesktopActionFixture() {
     private fun fixtureBundle(
         approved: Map<BuiltinSubscriptionIdentity.Preset, String>,
         supplied: Map<BuiltinSubscriptionIdentity.Preset, String> = approved,
+        version: Long = 7,
     ): BundledSubscriptionProfiles {
         val trusted = approved.mapValues { (_, text) ->
             val bytes = text.encodeToByteArray()
             val hash = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
                 .joinToString("") { "%02x".format(it.toInt() and 255) }
-            BundledSubscriptionProfiles.Release(7, bytes.size, hash)
+            BundledSubscriptionProfiles.Release(version, bytes.size, hash)
         }
         return BundledSubscriptionProfiles(trusted, supplied.mapValues { (_, text) ->
-            BundledSubscriptionProfiles.Payload(7, text.encodeToByteArray())
+            BundledSubscriptionProfiles.Payload(version, text.encodeToByteArray())
         })
     }
 
@@ -192,8 +200,72 @@ internal class MainSubscriptionCatalogUpgradeTest : MainDesktopActionFixture() {
                     true
                 }
                 assertEquals(candidates.reversed(), checkNotNull(memory.orderForStart())(candidates, false))
+                memory.scan(candidates, false, { true }) { record ->
+                    val timeout = DesktopServerProbeResult(reason = RoutedProbeResult.Reason.TIMEOUT)
+                    record(mapOf(group.profiles.first().id to timeout))
+                    true
+                }
+                assertEquals(listOf(candidates.last()), checkNotNull(memory.orderForStart())(candidates, false))
+                assertEquals(group.profiles, DesktopSubscriptionStore().load().single { it.id == group.id }.profiles)
                 assertEquals(0, requests)
             }
+        }
+    }
+
+    @Test
+    fun `confirmed Freeport reduction keeps a missing pin blocked across a mirror upgrade`() {
+        val first = DesktopSingboxPresets.parse(
+            """{"version":1,"groups":[
+                {"provider":"fixture","id":"main","name":"Main","url":"https://old.example/list"}]}""",
+        )
+        val second = DesktopSingboxPresets.parse(
+            """{"version":2,"groups":[
+                {"provider":"fixture","id":"main","name":"Main","url":"https://new.example/list",
+                 "previousUrls":["https://old.example/list"]}]}""",
+        )
+        val source = BuiltinSubscriptionIdentity.Preset("fixture", "main", first.single().url)
+        val starter = fixtureBundle(mapOf(source to links.first()), version = 6)
+        val stale = fixtureBundle(mapOf(source.copy(url = second.single().url) to links.joinToString("\n")))
+        with(desktop) {
+            runBlocking(Dispatchers.Main) {
+                onboarding = false
+                assertTrue(seedBundledSingboxSubscriptions(starter, first))
+            }
+            val group = DesktopSubscriptionStore().load().single()
+            assertEquals("alive-1", group.profiles.single().name)
+            assertEquals(0, requests)
+            fun refresh(body: String) {
+                reply = body
+                SwingUtilities.invokeAndWait { refreshSubscription(group.id, null) }
+                awaitUi { refreshingSubscriptionId == null }
+                reply = null
+            }
+            refresh(links.joinToString("\n"))
+            val imported = DesktopSubscriptionStore().load().single()
+            assertEquals(2, imported.profiles.size)
+            assertTrue(singboxProbeResults.isEmpty())
+            val pin = imported.profiles.single { it.name == "alive-1" }
+            SwingUtilities.invokeAndWait { pinSingboxProfile(pin, true) }
+            assertEquals(pin.profileJson, resolveConfiguredSingbox().getOrThrow().sourceJson)
+            refresh(links.last())
+            val updated = DesktopSubscriptionStore().load().single()
+            assertEquals("alive-2", updated.profiles.single().name)
+            assertTrue(updated.lastUpdated > 0L)
+            val edited = updated.copy(name = "Manual", autoUpdate = false, autoUpdateDelayMinutes = 720)
+            subscriptionStore.save(listOf(edited))
+            repeat(2) {
+                runBlocking(Dispatchers.Main) {
+                    subscriptionGroups = DesktopSubscriptionStore().load()
+                    userPreferences = DesktopPreferencesStore().load()
+                    assertTrue(seedBundledSingboxSubscriptions(stale, second))
+                    assertEquals(pin.id, userPreferences.singboxPinnedProfileId)
+                    assertEquals(SINGBOX_PROFILE_ID_PREFIX + pin.id, userPreferences.singboxSelectionId)
+                    assertTrue(resolveConfiguredSingbox().isFailure)
+                }
+                assertEquals(edited.copy(url = second.single().url), DesktopSubscriptionStore().load().single())
+            }
+            assertEquals(3, requests)
+            assertEquals(listOf(null, null, "no-cache"), cacheControls)
         }
     }
 

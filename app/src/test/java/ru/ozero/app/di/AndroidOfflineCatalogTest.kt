@@ -27,7 +27,9 @@ import ru.ozero.app.ui.settings.engines.singbox.updateProbeResultIfCurrent
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginesingbox.SINGBOX_AUTO_GROUP_KEY
 import ru.ozero.enginesingbox.SINGBOX_PINNED_PROFILE_KEY
+import ru.ozero.enginesingbox.SingboxCandidateMemory
 import ru.ozero.enginesingbox.SingboxEngine
+import ru.ozero.enginesingbox.SingboxNetworkSnapshot
 import ru.ozero.enginesingbox.singboxExcludedCountriesKey
 import ru.ozero.singboxfmt.BuiltinSubscriptionIdentity
 import ru.ozero.singboxfmt.BundledSubscriptionProfiles
@@ -47,15 +49,16 @@ class AndroidOfflineCatalogTest : SingboxBackupStoreTestFixture() {
     private fun fixtureBundle(
         approved: Map<BuiltinSubscriptionIdentity.Preset, String>,
         supplied: Map<BuiltinSubscriptionIdentity.Preset, String> = approved,
+        version: Long = 7,
     ): BundledSubscriptionProfiles {
         val trusted = approved.mapValues { (_, text) ->
             val bytes = text.encodeToByteArray()
             val hash = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
                 .joinToString("") { "%02x".format(it.toInt() and 255) }
-            BundledSubscriptionProfiles.Release(7, bytes.size, hash)
+            BundledSubscriptionProfiles.Release(version, bytes.size, hash)
         }
         return BundledSubscriptionProfiles(trusted, supplied.mapValues { (_, text) ->
-            BundledSubscriptionProfiles.Payload(7, text.encodeToByteArray())
+            BundledSubscriptionProfiles.Payload(version, text.encodeToByteArray())
         })
     }
 
@@ -93,11 +96,7 @@ class AndroidOfflineCatalogTest : SingboxBackupStoreTestFixture() {
         val original = dao.getByGroupId(group.id)
         assertEquals(2, original.size)
         val headers = mutableListOf<String?>()
-        val http = OkHttpClient.Builder().addInterceptor { chain ->
-            headers.add(chain.request().header("Cache-Control"))
-            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
-                .code(200).message("OK").body(links[headers.lastIndex].toResponseBody()).build()
-        }.build()
+        val http = fixtureTransport(headers) { links[headers.lastIndex] }
         assertTrue(RawUpdater(http, groups, dao, database = db).refresh(group).isFailure)
         assertEquals(listOf(null, "no-cache"), headers)
         assertEquals(original, dao.getByGroupId(group.id))
@@ -174,7 +173,8 @@ class AndroidOfflineCatalogTest : SingboxBackupStoreTestFixture() {
         assertEquals(setOf("alive-1", "alive-2"), candidates.map { it.name }.toSet())
         assertTrue(candidates.all { it.groupId == group.id && it.lastProbeAt == 0L && it.latencyMs == -1 })
         prefs.edit { it[SingboxProbeService.SELECTED_PROFILE_KEY] = SingboxEngine.SELECTED_AUTO }
-        val engine = SingboxEngine(context, prefs, dao, db.proxyChainDao())
+        val memory = SingboxCandidateMemory { SingboxNetworkSnapshot("fixture", 1) }
+        val engine = SingboxEngine(context, prefs, dao, db.proxyChainDao(), candidateMemory = memory)
         val auto = engine.buildManualConfigAwaitingStorage(null) as EngineConfig.Singbox
         assertEquals(candidates.map { it.id }.toSet(), auto.autoSelectProfileIds.toSet())
 
@@ -188,26 +188,20 @@ class AndroidOfflineCatalogTest : SingboxBackupStoreTestFixture() {
         assertTrue(checked.lastProbeAt > 900L)
         assertEquals(candidates.last(), saved.getValue(candidates.last().id))
         assertEquals(900L, db.subscriptionGroupDao().getById(group.id)?.lastUpdated)
+
+        val session = memory.begin(false)
+        val failed = saved.getValue(candidates.last().id)
+        memory.failure(checkNotNull(memory.startProbe(session, failed)), false, failed)
+        memory.success(checkNotNull(memory.startProbe(session, checked)), false, checked)
+        memory.cancel(session)
+        val filtered = engine.buildManualConfigAwaitingStorage(null) as EngineConfig.Singbox
+        assertEquals(listOf(checked.id), filtered.autoSelectProfileIds.toList())
+        assertEquals(2, dao.getByGroupId(group.id).size)
     }
 
     @Test
     fun `new bundle migrates the mirror without replacing the accepted profile or manual settings`() = runBlocking {
-        val file = context.cacheDir.resolve("offline-catalog.preferences_pb")
-        val name = "offline-catalog.db"
-        context.deleteDatabase(name)
-        file.delete()
-        suspend fun open(block: suspend (SingboxDatabase, DataStore<Preferences>) -> Unit) {
-            val job = SupervisorJob()
-            val prefs = PreferenceDataStoreFactory.create(scope = CoroutineScope(job + Dispatchers.IO)) { file }
-            val db = Room.databaseBuilder(context, SingboxDatabase::class.java, name).build()
-            try {
-                block(db, prefs)
-            } finally {
-                db.close()
-                job.cancelAndJoin()
-            }
-        }
-        try {
+        withCatalogStorage {
             var groupId = 0L
             var profileId = 0L
             open { db, prefs ->
@@ -246,9 +240,104 @@ class AndroidOfflineCatalogTest : SingboxBackupStoreTestFixture() {
                     assertEquals(setOf("DE"), stored[singboxExcludedCountriesKey(groupId)])
                 }
             }
+        }
+    }
+
+    @Test
+    fun `confirmed Freeport reduction keeps a missing pin blocked across a mirror upgrade`() = runBlocking {
+        withCatalogStorage {
+            val headers = mutableListOf<String?>()
+            var body = links.joinToString("\n")
+            val transport = fixtureTransport(headers) { body }
+            var pin = 0L
+            var acceptedAt = 0L
+            open { db, prefs ->
+                val old = source.copy(url = "https://old.example/list")
+                seed(db, prefs, FIRST, fixtureBundle(mapOf(old to links.first()), version = 6))
+                val groups = db.subscriptionGroupDao()
+                val group = groups.getAll().single()
+                val dao = ProtectedProxyProfileDao(db.proxyProfileDao(), cipher)
+                assertEquals("alive-1", dao.getByGroupId(group.id).single().name)
+                assertTrue(headers.isEmpty())
+                var online = false
+                val updater = RawUpdater(
+                    transport, groups, dao, database = db, directAllowed = { online },
+                    pinnedProfileId = { prefs.data.first()[SINGBOX_PINNED_PROFILE_KEY] },
+                    reconcileCommittedSelections = { reconcileSubscriptionSelection(prefs, dao) },
+                )
+                assertTrue(updater.refresh(group).isFailure)
+                assertTrue(headers.isEmpty())
+                assertEquals("alive-1", dao.getByGroupId(group.id).single().name)
+                online = true
+                assertEquals(2, updater.refresh(checkNotNull(groups.getById(group.id))).getOrThrow())
+                val imported = dao.getByGroupId(group.id)
+                assertTrue(imported.all { it.lastProbeAt == 0L && it.latencyMs == -1 })
+                pin = imported.single { it.name == "alive-1" }.id
+                prefs.edit {
+                    it[SINGBOX_PINNED_PROFILE_KEY] = pin
+                    it[SingboxProbeService.SELECTED_PROFILE_KEY] = pin
+                }
+                reconcileSubscriptionSelection(prefs, dao)
+                assertTrue(prefs.data.first()[SingboxProbeService.BEAN_KEY] != null)
+                body = links.last()
+                assertEquals(1, updater.refresh(checkNotNull(groups.getById(group.id))).getOrThrow())
+                acceptedAt = checkNotNull(groups.getById(group.id)).lastUpdated
+                assertTrue(acceptedAt > 0L)
+            }
+            repeat(2) {
+                open { db, prefs ->
+                    seed(db, prefs, SECOND, approved)
+                    val group = checkNotNull(db.subscriptionGroupDao().getByUrl(source.url))
+                    val dao = ProtectedProxyProfileDao(db.proxyProfileDao(), cipher)
+                    assertEquals(acceptedAt, group.lastUpdated)
+                    assertEquals("alive-2", dao.getByGroupId(group.id).single().name)
+                    assertEquals(pin, prefs.data.first()[SINGBOX_PINNED_PROFILE_KEY])
+                    assertEquals(pin, prefs.data.first()[SingboxProbeService.SELECTED_PROFILE_KEY])
+                    assertEquals(null, prefs.data.first()[SingboxProbeService.BEAN_KEY])
+                    val engine = SingboxEngine(context, prefs, dao, db.proxyChainDao())
+                    assertEquals(null, engine.buildManualConfigAwaitingStorage(null))
+                }
+            }
+            assertEquals(listOf(null, null, "no-cache"), headers)
+        }
+    }
+
+    private fun fixtureTransport(headers: MutableList<String?>, response: () -> String): OkHttpClient =
+        OkHttpClient.Builder().addInterceptor { chain ->
+            headers.add(chain.request().header("Cache-Control"))
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(response().toResponseBody()).build()
+        }.build()
+
+    private suspend fun withCatalogStorage(test: suspend CatalogStorage.() -> Unit) {
+        val storage = CatalogStorage()
+        storage.clear()
+        try {
+            storage.test()
         } finally {
+            storage.clear()
+        }
+    }
+
+    private inner class CatalogStorage {
+        private val file = context.cacheDir.resolve("offline-catalog.preferences_pb")
+        private val name = "offline-catalog.db"
+
+        fun clear() {
             context.deleteDatabase(name)
             file.delete()
+        }
+
+        suspend fun open(block: suspend (SingboxDatabase, DataStore<Preferences>) -> Unit) {
+            val job = SupervisorJob()
+            val prefs = PreferenceDataStoreFactory.create(scope = CoroutineScope(job + Dispatchers.IO)) { file }
+            val db = Room.databaseBuilder(context, SingboxDatabase::class.java, name).build()
+            try {
+                block(db, prefs)
+            } finally {
+                db.close()
+                job.cancelAndJoin()
+            }
         }
     }
 
