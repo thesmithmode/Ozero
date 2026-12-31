@@ -64,8 +64,11 @@ internal fun SingboxProfileSettingsScreen(
     val actions = DesktopSingboxMainActions(
         subscriptionActions, onSelectImportedProfile, onImport, onSaveSelection, isCurrentImportedProfile,
     )
-    val dialogOpen = dialogs.profileDialog || dialogs.detailsId != null || dialogs.editor.showDialog ||
-        dialogs.statusDialog || dialogs.manualDialog
+    val dialogOpen = dialogs.profileDialog ||
+        dialogs.detailsId != null ||
+        dialogs.editor.showDialog ||
+        dialogs.statusDialog ||
+        dialogs.manualDialog
     val snackbar = rememberDesktopSingboxSnackbar(
         importInputs.preferencesError,
         subscriptionState.subscriptionError,

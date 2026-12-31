@@ -54,7 +54,10 @@ internal class DesktopFileDialogs(
 
     fun chooseSingboxProfileFile(): File? {
         val dialog = FileDialog(null as Frame?, title("desktop_file_singbox"), FileDialog.LOAD).apply {
-            filenameFilter = FilenameFilter { _, name -> name.endsWith(".json", ignoreCase = true) || name.endsWith(".txt", ignoreCase = true) }
+            filenameFilter = FilenameFilter { _, name ->
+                name.endsWith(".json", ignoreCase = true) ||
+                    name.endsWith(".txt", ignoreCase = true)
+            }
         }
         return select(dialog)
     }

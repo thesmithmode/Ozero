@@ -264,7 +264,6 @@ internal class AndroidSingboxBackup private constructor(
             )
         }
 
-
         private fun profileId(value: Any): Long = when (value) {
             is Long -> value
             is Int -> value.toLong()

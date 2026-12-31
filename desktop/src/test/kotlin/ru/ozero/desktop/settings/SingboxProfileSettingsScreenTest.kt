@@ -1228,7 +1228,9 @@ class SingboxSubscriptionSettingsScreenTest {
         onNodeWithTag("singbox_manual_input").performTextReplacement("hy2://p@example.com:443")
         onNodeWithTag("singbox_manual_save").performClick()
         onNodeWithTag("singbox_manual_input").assertExists()
-        update(Model(snapshot = stopped, manualSaveFailure = true, manualImportSuccess = "" to "hy2://p@example.com:443"))
+        update(
+            Model(snapshot = stopped, manualSaveFailure = true, manualImportSuccess = "" to "hy2://p@example.com:443"),
+        )
         onNodeWithTag("singbox_manual_input").assertDoesNotExist()
     }
 
@@ -1723,7 +1725,9 @@ private fun testSubscriptionActions(
 ) = SingboxSubscriptionActions(
     onCancelManualImport = {
         if (model().manualImportCommitting) false else {
-            if (model().manualImportInProgress) events += "manual-cancel"
+            if (model().manualImportInProgress) {
+                events += "manual-cancel"
+            }
             true
         }
     },

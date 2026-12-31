@@ -57,51 +57,53 @@ class ImportedXhttpTrafficTest {
             listOf(binary.toString(), "run", "-c", "server.json"), temp.resolve("server.log"), temp,
         ) { support.tcpOpen(serverPort) }
         val groups = mapOf("auto" to "auto", "stream-one" to "stream-one")
-        assertAll(groups.map { (group, mode) ->
-            Executable {
-                val source = listOf(
-                    "vless://$uuid@127.0.0.1:$serverPort?type=xhttp&security=tls&sni=localhost" +
-                        "&path=%2Ffixture&mode=$mode#$group",
-                )
-                var observations: List<XhttpGroupProfile>? = null
-                val acceptedChecked = mutableSetOf<String>()
-                val accepted = mutableSetOf<String>()
-                val transferredChecked = mutableSetOf<String>()
-                val transferred = mutableSetOf<String>()
-                try {
-                    val profiles = importProfiles(temp, group, source)
-                    val parsed = profiles.map { bean ->
-                        XhttpGroupProfile(
-                            ImportedXhttpProfileCodec.identity(ImportedXhttpProfileCodec.encode(bean)),
-                            bean.serverAddress,
-                            bean.serverPort,
-                        )
-                    }
-                    observations = parsed
-                    val checks = profiles.mapIndexed { index, bean ->
-                        Executable {
-                            assertEquals(mode, bean.splithttpMode)
-                            assertEquals("127.0.0.1", bean.serverAddress)
-                            assertEquals("localhost", bean.sni)
-                            checkImportedProfile(
-                                XhttpTrafficFixture(support, binary, temp, certificate, echoPort, peer),
-                                bean, group, parsed[index].identity,
-                                acceptedChecked, accepted, transferredChecked, transferred,
-                                ::trustFixtureCertificate, ::assertPortReleased, ::assertRejectedTls,
+        assertAll(
+            groups.map { (group, mode) ->
+                Executable {
+                    val source = listOf(
+                        "vless://$uuid@127.0.0.1:$serverPort?type=xhttp&security=tls&sni=localhost" +
+                            "&path=%2Ffixture&mode=$mode#$group",
+                    )
+                    var observations: List<XhttpGroupProfile>? = null
+                    val acceptedChecked = mutableSetOf<String>()
+                    val accepted = mutableSetOf<String>()
+                    val transferredChecked = mutableSetOf<String>()
+                    val transferred = mutableSetOf<String>()
+                    try {
+                        val profiles = importProfiles(temp, group, source)
+                        val parsed = profiles.map { bean ->
+                            XhttpGroupProfile(
+                                ImportedXhttpProfileCodec.identity(ImportedXhttpProfileCodec.encode(bean)),
+                                bean.serverAddress,
+                                bean.serverPort,
                             )
                         }
+                        observations = parsed
+                        val checks = profiles.mapIndexed { index, bean ->
+                            Executable {
+                                assertEquals(mode, bean.splithttpMode)
+                                assertEquals("127.0.0.1", bean.serverAddress)
+                                assertEquals("localhost", bean.sni)
+                                checkImportedProfile(
+                                    XhttpTrafficFixture(support, binary, temp, certificate, echoPort, peer),
+                                    bean, group, parsed[index].identity,
+                                    acceptedChecked, accepted, transferredChecked, transferred,
+                                    ::trustFixtureCertificate, ::assertPortReleased, ::assertRejectedTls,
+                                )
+                            }
+                        }
+                        assertAll(listOf(Executable { assertEquals(source.size, profiles.size) }) + checks)
+                    } finally {
+                        val result = XhttpGroupReport(
+                            source.size, observations, acceptedChecked, accepted, transferredChecked, transferred,
+                        )
+                        reporter.publishEntry(group, "synthetic scope=loopback $result")
+                        result.legacy()?.let { println("XHTTP_GROUP $group $it") }
+                        println(result.diagnostic(group))
                     }
-                    assertAll(listOf(Executable { assertEquals(source.size, profiles.size) }) + checks)
-                } finally {
-                    val result = XhttpGroupReport(
-                        source.size, observations, acceptedChecked, accepted, transferredChecked, transferred,
-                    )
-                    reporter.publishEntry(group, "synthetic scope=loopback $result")
-                    result.legacy()?.let { println("XHTTP_GROUP $group $it") }
-                    println(result.diagnostic(group))
                 }
-            }
-        })
+            },
+        )
         peer.destroy()
         assertTrue(peer.waitFor(5, TimeUnit.SECONDS), "Xray peer did not exit")
         assertPortReleased(serverPort)
@@ -287,7 +289,10 @@ private fun checkImportedProfile(
     trustFixtureCertificate: (ProcessBuilder, Path, String) -> Unit, assertPortReleased: (Int) -> Unit,
     assertRejectedTls: (Path, Path?, Path, VLESSBean, Int, String) -> Unit,
 ) {
-    val (support, binary, temp, certificate, echoPort, peer) = fixture
+    val (support, binary, temp) = fixture
+    val certificate = fixture.certificate
+    val echoPort = fixture.echoPort
+    val peer = fixture.peer
     val config = temp.resolve("validate-$group.json")
     Files.writeString(
         config,

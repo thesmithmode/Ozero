@@ -46,10 +46,14 @@ internal object DesktopSingboxShareLinkImporter {
             }
             val occurrence = occurrences.getOrDefault(profile.id, 0)
             occurrences[profile.id] = occurrence + 1
-            if (occurrence == 0) profile else profile.copy(
-                id = DesktopSubscriptionStore.localDuplicateProfileId(profile.id, occurrence),
-                localOccurrence = occurrence,
-            )
+            if (occurrence == 0) {
+                profile
+            } else {
+                profile.copy(
+                    id = DesktopSubscriptionStore.localDuplicateProfileId(profile.id, occurrence),
+                    localOccurrence = occurrence,
+                )
+            }
         }
     }
 

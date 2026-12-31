@@ -66,7 +66,8 @@ internal fun DesktopAppState.startDesktopManualGroupImport(
     save: (List<DesktopSubscriptionGroup>) -> Unit = subscriptionStore::save,
 ) {
     singboxManualImportSuccess = null
-    startDesktopGroupImport(name, manual = true,
+    startDesktopGroupImport(
+        name, manual = true,
         load = { groups -> GroupFile(links, prepare(groups, name, links)) },
         failed = { manualImportErrorKey = manualSingboxImportErrorKey(it) }, save = save,
     )
@@ -80,15 +81,18 @@ private fun DesktopAppState.startDesktopGroupImport(
     save: (List<DesktopSubscriptionGroup>) -> Unit = subscriptionStore::save,
 ) {
     if (singboxProfileImportJob?.isActive == true || !canEditSubscriptionCatalog() || singboxProfileChangeBlocked()) {
-        if (manual) failed(IllegalStateException())
+        if (manual) failed(IllegalStateException("Subscription import is unavailable"))
         return
     }
     val originalProfile = profile
     val originalSelection = userPreferences.singboxSelectionId
     val originalEngine = userPreferences.lastEngineId
     val originalGroups = subscriptionGroups
-    if (manual) singboxManualImportInProgress = true
-    else singboxGroupFileImportInProgress = true
+    if (manual) {
+        singboxManualImportInProgress = true
+    } else {
+        singboxGroupFileImportInProgress = true
+    }
     singboxProfileImportJob = coroutineScope.launch(Dispatchers.Main, start = CoroutineStart.UNDISPATCHED) {
         try {
             val result = try {
@@ -98,9 +102,12 @@ private fun DesktopAppState.startDesktopGroupImport(
             } catch (failure: Exception) {
                 Result.failure(failure)
             }
-            val imported = result.getOrElse { failed(it); return@launch }
+            val imported = result.getOrElse {
+                failed(it)
+                return@launch
+            }
             if (!desktopGroupImportIsCurrent(originalProfile, originalSelection, originalEngine, originalGroups)) {
-                failed(IllegalStateException())
+                failed(IllegalStateException("Subscription state changed during import"))
                 return@launch
             }
             val groups = originalGroups + imported.group
@@ -120,8 +127,11 @@ private fun DesktopAppState.startDesktopGroupImport(
                 refreshingSubscriptionId = null
             }
         } finally {
-            if (manual) singboxManualImportInProgress = false
-            else singboxGroupFileImportInProgress = false
+            if (manual) {
+                singboxManualImportInProgress = false
+            } else {
+                singboxGroupFileImportInProgress = false
+            }
         }
     }
 }
@@ -131,9 +141,12 @@ private fun DesktopAppState.desktopGroupImportIsCurrent(
     originalSelection: String?,
     originalEngine: String?,
     originalGroups: List<DesktopSubscriptionGroup>,
-): Boolean = profile === originalProfile && userPreferences.singboxSelectionId == originalSelection &&
-    userPreferences.lastEngineId == originalEngine && !singboxProfileChangeBlocked() &&
-    canEditSubscriptionCatalog() && subscriptionGroups == originalGroups
+): Boolean = profile === originalProfile &&
+    userPreferences.singboxSelectionId == originalSelection &&
+    userPreferences.lastEngineId == originalEngine &&
+    !singboxProfileChangeBlocked() &&
+    canEditSubscriptionCatalog() &&
+    subscriptionGroups == originalGroups
 
 internal val DesktopAppState.importManualSingboxLinks: (String, String) -> Boolean get() = import@{ name, links ->
     startDesktopManualGroupImport(name, links)

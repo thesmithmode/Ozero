@@ -77,7 +77,8 @@ private fun validateProfile(group: DesktopSubscriptionGroup, profile: DesktopSub
     val validId = if (occurrence == null) {
         profile.id == expectedId
     } else {
-        group.local && occurrence in 1 until MAX_LOCAL_PROFILES_PER_GROUP &&
+        group.local &&
+            occurrence in 1 until MAX_LOCAL_PROFILES_PER_GROUP &&
             profile.id == DesktopSubscriptionStore.localDuplicateProfileId(expectedId, occurrence)
     }
     require(validId) {

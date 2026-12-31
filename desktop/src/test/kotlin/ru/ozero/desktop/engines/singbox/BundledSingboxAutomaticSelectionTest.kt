@@ -46,14 +46,19 @@ class BundledSingboxAutomaticSelectionTest {
                     }
                 }
                 target.start(loopback, 0)
-                ServerSocket(0, 1, loopback).use { directTrap ->
-                    val peerPort = availableSingboxTestPort(directTrap.localPort, target.port)
-                    DesktopSingboxProcess(runtime.executable).use { peer ->
-                        val started = peer.start(peerConfig(peerPort, directTrap.localPort, target.port), root.resolve("peer"))
-                        assertTrue(started is DesktopSingboxProcess.State.ProcessRunning, started.toString())
-                        exerciseSelection(runtime.executable, peerPort, directTrap.localPort, target)
-                    }
-                }
+                exercisePeer(runtime.executable, target)
+            }
+        }
+    }
+
+    private fun exercisePeer(executable: Path, target: MockWebServer) {
+        ServerSocket(0, 1, loopback).use { directTrap ->
+            val peerPort = availableSingboxTestPort(directTrap.localPort, target.port)
+            DesktopSingboxProcess(executable).use { peer ->
+                val config = peerConfig(peerPort, directTrap.localPort, target.port)
+                val started = peer.start(config, root.resolve("peer"))
+                assertTrue(started is DesktopSingboxProcess.State.ProcessRunning, started.toString())
+                exerciseSelection(executable, peerPort, directTrap.localPort, target)
             }
         }
     }
@@ -73,28 +78,32 @@ class BundledSingboxAutomaticSelectionTest {
         config.getJSONArray("inbounds").getJSONObject(0).put("listen_port", socksPort)
         SingboxDesktopProxyEngine(executable, root.resolve("client"), socksPort).use { engine ->
             engine.start(config.toString()).use {
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
-                var response = ""
-                var lastFailure: IOException? = null
-                while (System.nanoTime() < deadline) {
-                    try {
-                        response = request(socksPort, destinationPort)
-                        if (response.startsWith("HTTP/1.1 200") && response.endsWith("selected-second")) break
-                    } catch (failure: IOException) {
-                        lastFailure = failure
-                    }
-                    Thread.sleep(100)
-                }
-                assertTrue(
-                    response.startsWith("HTTP/1.1 200") && response.endsWith("selected-second"),
-                    "Response: $response; last connection failure: $lastFailure",
-                )
-                val paths = mutableListOf<String?>()
-                while (true) paths.add(target.takeRequest(1, TimeUnit.SECONDS)?.path ?: break)
-                assertTrue("/generate_204" in paths, "URLTest did not reach the local health endpoint: $paths")
-                assertTrue("/traffic" in paths, "No traffic reached the local target: $paths")
+                assertRoutedTraffic(socksPort, destinationPort, target)
             }
         }
+    }
+
+    private fun assertRoutedTraffic(socksPort: Int, destinationPort: Int, target: MockWebServer) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        var response = ""
+        var lastFailure: IOException? = null
+        while (System.nanoTime() < deadline) {
+            try {
+                response = request(socksPort, destinationPort)
+                if (response.startsWith("HTTP/1.1 200") && response.endsWith("selected-second")) break
+            } catch (failure: IOException) {
+                lastFailure = failure
+            }
+            Thread.sleep(100)
+        }
+        assertTrue(
+            response.startsWith("HTTP/1.1 200") && response.endsWith("selected-second"),
+            "Response: $response; last connection failure: $lastFailure",
+        )
+        val paths = mutableListOf<String?>()
+        while (true) paths.add(target.takeRequest(1, TimeUnit.SECONDS)?.path ?: break)
+        assertTrue("/generate_204" in paths, "URLTest did not reach the local health endpoint: $paths")
+        assertTrue("/traffic" in paths, "No traffic reached the local target: $paths")
     }
 
     private fun profile(id: String, host: String, port: Int): DesktopSubscriptionProfile {
@@ -105,14 +114,16 @@ class BundledSingboxAutomaticSelectionTest {
             type = "tcp"
             security = "none"
         }
-        return DesktopSubscriptionProfile(id, id, ConfigBuilder.buildProfileChainProxyConfig(bean, emptyList(), 10818, ipv6Enabled = false))
+        val config = ConfigBuilder.buildProfileChainProxyConfig(bean, emptyList(), 10818, ipv6Enabled = false)
+        return DesktopSubscriptionProfile(id, id, config)
     }
 
     private fun request(socksPort: Int, destinationPort: Int): String =
         Socket(Proxy(Proxy.Type.SOCKS, InetSocketAddress(loopback, socksPort))).use { socket ->
             socket.soTimeout = 2_000
             socket.connect(InetSocketAddress(loopback, destinationPort), 2_000)
-            socket.getOutputStream().write("GET /traffic HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".toByteArray())
+            val request = "GET /traffic HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+            socket.getOutputStream().write(request.toByteArray())
             socket.getInputStream().bufferedReader().readText()
         }
 

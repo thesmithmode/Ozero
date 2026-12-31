@@ -43,13 +43,13 @@ internal fun rememberDesktopSingboxDialogs(importInputs: SingboxImportInputs): D
     }
     LaunchedEffect(importInputs.manualImportSuccess) {
         importInputs.manualImportSuccess?.let { (name, text) ->
-            if (dialogs.manualDialog && dialogs.manualSavePending &&
-                dialogs.manualName == name && dialogs.manualInput == text
-            ) {
-                dialogs.manualDialog = false
-                importInputs.onManualDialogChange(false)
-                dialogs.manualName = ""
-                dialogs.manualInput = ""
+            if (dialogs.manualDialog && dialogs.manualSavePending) {
+                if (dialogs.manualName == name && dialogs.manualInput == text) {
+                    dialogs.manualDialog = false
+                    importInputs.onManualDialogChange(false)
+                    dialogs.manualName = ""
+                    dialogs.manualInput = ""
+                }
             }
             dialogs.manualSavePending = false
             importInputs.clearManualImportSuccess()

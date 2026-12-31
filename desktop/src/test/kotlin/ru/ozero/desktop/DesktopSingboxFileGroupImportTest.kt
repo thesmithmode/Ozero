@@ -53,13 +53,16 @@ internal class DesktopSingboxFileGroupImportTest : MainOrchestrationFixture() {
             val release = CountDownLatch(1)
             try {
                 SwingUtilities.invokeAndWait {
-                    state.startDesktopManualGroupImport("Manual", "hy2://secret@hy.example:443#HY", prepare = {
-                        groups, name, links ->
-                        assertFalse(SwingUtilities.isEventDispatchThread())
-                        entered.countDown()
-                        check(release.await(10, TimeUnit.SECONDS))
-                        ru.ozero.desktop.settings.prepareDesktopManualSingboxGroup(groups, name, links)
-                    })
+                    state.startDesktopManualGroupImport(
+                        "Manual",
+                        "hy2://secret@hy.example:443#HY",
+                        prepare = { groups, name, links ->
+                            assertFalse(SwingUtilities.isEventDispatchThread())
+                            entered.countDown()
+                            check(release.await(10, TimeUnit.SECONDS))
+                            ru.ozero.desktop.settings.prepareDesktopManualSingboxGroup(groups, name, links)
+                        },
+                    )
                 }
                 assertTrue(entered.await(10, TimeUnit.SECONDS))
                 val newer = DesktopSubscriptionGroup(id = "new", name = "New", url = "")
@@ -67,7 +70,9 @@ internal class DesktopSingboxFileGroupImportTest : MainOrchestrationFixture() {
                     state.subscriptionStore.save(listOf(newer))
                     state.subscriptionGroups = listOf(newer)
                 }
-            } finally { release.countDown() }
+            } finally {
+                release.countDown()
+            }
             runBlocking { withTimeout(10_000) { checkNotNull(state.singboxProfileImportJob).join() } }
             assertEquals(listOf("New"), state.subscriptionStore.load().map { it.name })
             assertNull(state.singboxManualImportSuccess)
@@ -85,18 +90,23 @@ internal class DesktopSingboxFileGroupImportTest : MainOrchestrationFixture() {
             val release = CountDownLatch(1)
             try {
                 SwingUtilities.invokeAndWait {
-                    state.startDesktopManualGroupImport("Manual", "hy2://secret@hy.example:443#HY", prepare = {
-                        groups, name, links ->
-                        entered.countDown()
-                        check(release.await(10, TimeUnit.SECONDS))
-                        ru.ozero.desktop.settings.prepareDesktopManualSingboxGroup(groups, name, links)
-                    })
+                    state.startDesktopManualGroupImport(
+                        "Manual",
+                        "hy2://secret@hy.example:443#HY",
+                        prepare = { groups, name, links ->
+                            entered.countDown()
+                            check(release.await(10, TimeUnit.SECONDS))
+                            ru.ozero.desktop.settings.prepareDesktopManualSingboxGroup(groups, name, links)
+                        },
+                    )
                 }
                 assertTrue(entered.await(10, TimeUnit.SECONDS))
                 SwingUtilities.invokeAndWait {
                     state.userPreferences = state.userPreferences.copy(singboxSelectionId = "new-selection")
                 }
-            } finally { release.countDown() }
+            } finally {
+                release.countDown()
+            }
             runBlocking { withTimeout(10_000) { checkNotNull(state.singboxProfileImportJob).join() } }
             assertTrue(state.subscriptionStore.load().isEmpty())
             assertNull(state.singboxManualImportSuccess)
@@ -129,7 +139,9 @@ internal class DesktopSingboxFileGroupImportTest : MainOrchestrationFixture() {
                     assertTrue(state.cancelDesktopManualGroupImport())
                     assertTrue(checkNotNull(state.singboxProfileImportJob).isActive)
                 }
-            } finally { release.countDown() }
+            } finally {
+                release.countDown()
+            }
             runBlocking { withTimeout(10_000) { checkNotNull(state.singboxProfileImportJob).join() } }
             assertEquals(listOf("Servers"), state.subscriptionStore.load().map { it.name })
             state.coroutineScope.cancel()
@@ -159,7 +171,9 @@ internal class DesktopSingboxFileGroupImportTest : MainOrchestrationFixture() {
                     state.subscriptionStore.save(listOf(newer))
                     state.subscriptionGroups = listOf(newer)
                 }
-            } finally { release.countDown() }
+            } finally {
+                release.countDown()
+            }
             runBlocking { withTimeout(10_000) { checkNotNull(state.singboxProfileImportJob).join() } }
             assertEquals(listOf("New"), state.subscriptionStore.load().map { it.name })
             assertEquals("Servers" to links, state.singboxManualFileImport)
@@ -191,11 +205,14 @@ internal class DesktopSingboxFileGroupImportTest : MainOrchestrationFixture() {
             val state = fixture.contentState()
             state.coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
             val file = home.resolve("Servers.txt")
-            Files.writeString(file, listOf(
-                "hy2://secret@hy.example:443?sni=cert.example#HY",
-                "tuic://12345678-1234-1234-1234-123456789abc:secret@tuic.example:443?congestion_control=bbr#TUIC",
-                "anytls://secret@any.example:443?sni=cert.example#AnyTLS",
-            ).joinToString("\n"))
+            Files.writeString(
+                file,
+                listOf(
+                    "hy2://secret@hy.example:443?sni=cert.example#HY",
+                    "tuic://12345678-1234-1234-1234-123456789abc:secret@tuic.example:443?congestion_control=bbr#TUIC",
+                    "anytls://secret@any.example:443?sni=cert.example#AnyTLS",
+                ).joinToString("\n"),
+            )
             fixture.singboxProfileFile = file.toFile()
             SwingUtilities.invokeAndWait { assertFalse(state.importSingboxProfile()) }
             runBlocking { withTimeout(10_000) { checkNotNull(state.singboxProfileImportJob).join() } }
@@ -214,6 +231,7 @@ internal class DesktopSingboxFileGroupImportTest : MainOrchestrationFixture() {
             state.coroutineScope.cancel()
         }
     }
+
     @Test
     fun `busy picker and cancellation do not import a group`() {
         DesktopAppTestFixture(home).use { fixture ->
@@ -320,7 +338,9 @@ internal class DesktopSingboxFileGroupImportTest : MainOrchestrationFixture() {
                     state.onSingboxManualDialogChanged(true)
                     state.onSingboxManualDialogChanged(false)
                 }
-            } finally { release.countDown() }
+            } finally {
+                release.countDown()
+            }
             runBlocking { withTimeout(10_000) { checkNotNull(state.singboxProfileImportJob).join() } }
             assertNull(state.singboxManualFileImport)
             assertEquals(
@@ -386,7 +406,9 @@ internal class DesktopSingboxFileGroupImportTest : MainOrchestrationFixture() {
                     assertFalse(state.cancelDesktopManualGroupImport())
                     assertTrue(checkNotNull(state.singboxProfileImportJob).isActive)
                 }
-            } finally { release.countDown() }
+            } finally {
+                release.countDown()
+            }
             runBlocking { withTimeout(10_000) { checkNotNull(state.singboxProfileImportJob).join() } }
             assertFalse(state.subscriptionCatalogCommitting)
             assertEquals(listOf("Manual"), state.subscriptionStore.load().map { it.name })
@@ -403,7 +425,10 @@ internal class DesktopSingboxFileGroupImportTest : MainOrchestrationFixture() {
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val picks = AtomicInteger()
-            state.ui = state.ui.copy(chooseSingboxProfileFile = { picks.incrementAndGet(); fixture.singboxProfileFile })
+            state.ui = state.ui.copy(chooseSingboxProfileFile = {
+                picks.incrementAndGet()
+                fixture.singboxProfileFile
+            })
             try {
                 SwingUtilities.invokeAndWait {
                     state.startSingboxProfileImport(readGroupFile = {
@@ -431,5 +456,4 @@ internal class DesktopSingboxFileGroupImportTest : MainOrchestrationFixture() {
             state.coroutineScope.cancel()
         }
     }
-
 }
