@@ -44,6 +44,11 @@ import ru.ozero.app.R
 import ru.ozero.app.ui.settings.engines.singbox.SingboxEngineSettingsScreen
 import ru.ozero.app.ui.settings.engines.singbox.SingboxEngineSettingsViewModel
 import ru.ozero.app.ui.settings.engines.singbox.SingboxSettingsUiState
+import ru.ozero.app.ui.settings.engines.singbox.SingboxSettingsViewModelTestFixture
+import ru.ozero.singboxconfig.ConfigBuilder
+import ru.ozero.singboxconfig.PersistedProfileRecovery
+import ru.ozero.singboxconfig.RecoveryResult
+import org.json.JSONObject
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.enginewarp.WarpConfig
 import ru.ozero.enginewarp.WarpConfigSlot
@@ -58,7 +63,7 @@ import java.util.concurrent.atomic.AtomicInteger
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w480dp-h900dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-class WarpAndSingboxImportComposeTest {
+class WarpAndSingboxImportComposeTest : SingboxSettingsViewModelTestFixture() {
     @get:Rule
     val compose = createComposeRule()
     private val chainModel = singboxChainTestViewModel()
@@ -128,6 +133,64 @@ class WarpAndSingboxImportComposeTest {
         cursor.setResults(if (name == null) emptyArray() else arrayOf(arrayOf<Any>(name)))
         resolver.setCursor(uri, cursor)
         return cursor
+    }
+
+    @Test
+    fun singboxImportsModernProfilesFromDocumentIntoGroup() {
+        val harness = Harness()
+        val id = "12345678-1234-1234-1234-123456789abc"
+        val file = java.io.File(app.cacheDir, "modern-profiles.txt").apply {
+            writeText(
+                "hy2://pass%3Aword@hy.example:443?sni=cert.example&obfs=salamander&obfs-password=mask#HY\n" +
+                    "tuic://$id:secret@tuic.example:443?congestion_control=bbr&udp_relay_mode=quic#TUIC\n" +
+                    "anytls://secret@any.example:443?sni=cert.example&alpn=h2#AnyTLS",
+            )
+        }
+        val uri = document("modern-profiles")
+        displayName(uri, file.name)
+        resolver.registerInputStreamSupplier(uri) { file.inputStream() }
+        try {
+            compose.setContent {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
+                    OzeroTheme {
+                        SingboxEngineSettingsScreen(
+                            onBack = {}, viewModel = harness.viewModel, chainViewModel = chainModel,
+                        )
+                    }
+                }
+            }
+            chooseSingbox(uri)
+            compose.waitUntil(timeoutMillis = 10_000) { harness.profilesFlow.value.size == 3 }
+            val group = harness.groupsFlow.value.single()
+            assertEquals("modern-profiles", group.name)
+            assertTrue(group.id > 0)
+            val profiles = harness.profilesFlow.value
+            assertEquals(listOf(4, 5, 6), profiles.map { it.protocolType })
+            assertEquals(listOf("HY", "TUIC", "AnyTLS"), profiles.map { it.name })
+            assertEquals(
+                mapOf(4 to group.id, 5 to group.id, 6 to group.id),
+                profiles.associate { it.protocolType to it.groupId },
+            )
+            val outbounds = profiles.map { profile ->
+                val recovered = PersistedProfileRecovery.recover(profile.beanBlob, profile.protocolType)
+                    as RecoveryResult.Success
+                JSONObject(ConfigBuilder.buildSingboxConfig(recovered.bean)).getJSONArray("outbounds").getJSONObject(0)
+            }
+            assertEquals(listOf("hy.example", "tuic.example", "any.example"), outbounds.map { it.getString("server") })
+            assertEquals(listOf(443, 443, 443), outbounds.map { it.getInt("server_port") })
+            assertEquals("hysteria2", outbounds[0].getString("type"))
+            assertEquals("pass:word", outbounds[0].getString("password"))
+            assertEquals("mask", outbounds[0].getJSONObject("obfs").getString("password"))
+            assertEquals("tuic", outbounds[1].getString("type"))
+            assertEquals(id, outbounds[1].getString("uuid"))
+            assertEquals("bbr", outbounds[1].getString("congestion_control"))
+            assertEquals("quic", outbounds[1].getString("udp_relay_mode"))
+            assertEquals("anytls", outbounds[2].getString("type"))
+            assertEquals("secret", outbounds[2].getString("password"))
+            assertEquals("cert.example", outbounds[2].getJSONObject("tls").getString("server_name"))
+        } finally {
+            file.delete()
+        }
     }
 
     @Test
