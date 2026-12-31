@@ -47,14 +47,14 @@ foreach ($directory in $ResultsDirectories) {
             $document.XmlResolver = $null
             $document.Load($reader)
             $suite = $document.DocumentElement
-            if ($null -eq $suite -or $suite.Name -cne 'testsuite') { $invalidReport = $true; continue }
+            if ($null -eq $suite -or $suite.get_Name() -cne 'testsuite') { $invalidReport = $true; continue }
             $cases = @($suite.SelectNodes('testcase'))
             $actual = @{ tests = $cases.Count; failures = 0; errors = 0; skipped = 0 }
             foreach ($case in $cases) {
                 $statuses = @($case.SelectNodes('failure|error|skipped'))
                 if ($statuses.Count -gt 1) { $invalidReport = $true }
                 foreach ($status in $statuses) {
-                    switch ($status.Name) {
+                    switch ($status.get_Name()) {
                         'failure' { $actual.failures++ }
                         'error' { $actual.errors++ }
                         'skipped' { $actual.skipped++ }
@@ -67,16 +67,24 @@ foreach ($directory in $ResultsDirectories) {
                 if ($value -notmatch '^[0-9]+$' -or -not [int]::TryParse($value, [ref]$expected) -or
                         $expected -ne $actual[$attribute]) { $invalidReport = $true }
             }
-            $suiteName = $suite.GetAttribute('name')
             $fileClass = $file.Name.Substring(5, $file.Name.Length - 9)
-            if ($allowedClasses.ContainsKey($suiteName) -or $allowedClasses.ContainsKey($fileClass)) {
-                if ($suiteName -cne $fileClass -or -not $allowedClasses.ContainsKey($suiteName) -or
-                        -not $seenClasses.Add($suiteName)) { $invalidReport = $true }
+            $suiteClass = $null
+            foreach ($allowedClass in $allowedClasses.Keys) {
+                if ($null -ne $suite.SelectSingleNode("self::testsuite[@name='$allowedClass']")) {
+                    $suiteClass = $allowedClass
+                    break
+                }
+            }
+            if (($null -ne $suiteClass -or $allowedClasses.ContainsKey($fileClass)) -and
+                    $suiteClass -cne $fileClass) { $invalidReport = $true }
+            if ($allowedClasses.ContainsKey($fileClass) -and -not $seenClasses.Add($fileClass)) {
+                $invalidReport = $true
             }
             foreach ($case in $document.SelectNodes('//testcase')) {
                 $name = $case.GetAttribute('classname')
+                if ($allowedClasses.ContainsKey($fileClass) -and $name -cne $fileClass) { $invalidReport = $true }
                 if ($allowedClasses.ContainsKey($name)) {
-                    if ($name -cne $suiteName -or $name -cne $fileClass) { $invalidReport = $true; continue }
+                    if ($name -cne $fileClass -or $case.ParentNode -ne $suite) { $invalidReport = $true; continue }
                     if (-not $counts.ContainsKey($name)) {
                         $counts[$name] = [pscustomobject]@{ Passed = 0; Failed = 0; Skipped = 0 }
                     }
