@@ -20,7 +20,7 @@ internal fun isValidRuleSet(file: File): Boolean {
         if (!isUnlinkedFile(file) || file.length() !in 8L..AndroidRuleSetStore.MAX_RULE_SET_BYTES.toLong()) {
             false
         } else {
-            file.inputStream().buffered().use(::validEnvelope)
+            BoundedRuleSetInputStream(file.inputStream()).buffered().use(::validEnvelope)
         }
     } catch (_: IOException) {
         false
