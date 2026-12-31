@@ -1801,34 +1801,37 @@ jobs:
         with:
           block_sha: ${{ github.event.pull_request.head.sha || github.sha }}
           checkout_sha: ${{ github.sha }}
+      - name: Prepare fresh engine report directory
+        run: |
+          report_dir="$(mktemp -d "$RUNNER_TEMP/linux-engine-contract-ci.XXXXXX")"
+          printf 'REPORT_DIR=%s\n' "$report_dir" >> "$GITHUB_ENV"
       - name: Download Linux test results
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: desktop-jacoco-linux
           path: ${{ runner.temp }}/desktop-jacoco-linux
       - name: Run deterministic offline Kotlin engine contracts
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.REPORT_DIR != '' }}
         timeout-minutes: 5
-        env:
-          REPORT_DIR: ${{ runner.temp }}/linux-engine-contract-ci
         run: python3 desktop/scripts/run_engine_contract_ci.py --archive "$RUNNER_TEMP/desktop-jacoco-linux/desktop-jacoco-linux.tar" --output-dir "$REPORT_DIR"
+      - name: Test engine contract reporting
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest desktop.tests.test_engine_contract_ci_report
       - name: Summarize Linux engine contract results
         if: always()
-        env:
-          REPORT_DIR: ${{ runner.temp }}/linux-engine-contract-ci
         run: |
-          if [[ -f "$REPORT_DIR/summary.md" ]]; then
+          if [[ -n "${REPORT_DIR:-}" && -f "$REPORT_DIR/summary.md" ]]; then
             cat "$REPORT_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY"
           else
             echo 'Linux engine contract report was not produced.' >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Upload per-engine outcomes and test diagnostics
-        if: always()
+        if: ${{ always() && env.REPORT_DIR != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 5
         with:
           name: linux-engine-contract-ci-${{ github.run_id }}
-          path: ${{ runner.temp }}/linux-engine-contract-ci
+          path: ${{ env.REPORT_DIR }}
           if-no-files-found: warn
           retention-days: 7
 
