@@ -1,5 +1,7 @@
 package ru.ozero.desktop
 
+import kotlinx.coroutines.CoroutineScope
+import ru.ozero.enginescore.NetworkChangeBatch
 import ru.ozero.desktop.engines.singbox.DesktopManualProxyRuntime
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopEngineOption
@@ -112,7 +114,8 @@ internal class DesktopManualProxyOwner(
         return closed
     }
 
-    fun networkChanged() = synchronized(lock) {
+    fun networkChanged(accept: () -> Boolean = { true }) = synchronized(lock) {
+        if (!accept()) return@synchronized
         if (state == State.STARTING) {
             revision++
         } else if (state == State.VERIFIED || state == State.ACTIVE_UNVERIFIED) {
@@ -122,10 +125,11 @@ internal class DesktopManualProxyOwner(
         }
     }
 
-    fun recheck(): Boolean {
+    fun recheck(expectedState: State? = null): Boolean {
         val token = Any()
         val (current, generation) = synchronized(lock) {
             val active = service ?: return false
+            if (expectedState != null && state != expectedState) return false
             if (checking != null || state !in setOf(State.VERIFIED, State.ACTIVE_UNVERIFIED)) return false
             checking = token
             endpoint = null
@@ -138,6 +142,11 @@ internal class DesktopManualProxyOwner(
             synchronized(lock) {
                 if (checking !== token || service !== current || state != State.ACTIVE_UNVERIFIED) return false
                 if (revision != checkedRevision) {
+                    // The listener has queued the new route. Only direct callers retry inline.
+                    if (expectedState != null) {
+                        checking = null
+                        return false
+                    }
                     checkedRevision = revision
                 } else {
                     checking = null
@@ -154,6 +163,35 @@ internal class DesktopManualProxyOwner(
     }
 
     private var port = 0
+}
+
+internal class DesktopManualProxyNetworkChanges(
+    scope: CoroutineScope,
+    private val owner: DesktopManualProxyOwner,
+    publish: suspend () -> Unit,
+) : AutoCloseable {
+    private val batch = NetworkChangeBatch(scope) {
+        if (!owner.recheck(State.ACTIVE_UNVERIFIED)) schedulePending()
+        publish()
+    }
+
+    init {
+        schedulePending()
+    }
+
+    // The previous listener may have been cancelled, or the timer may still own the check.
+    private fun schedulePending() {
+        if (owner.snapshot().state == State.ACTIVE_UNVERIFIED) batch.offer()
+    }
+
+    fun changed() {
+        owner.networkChanged(batch::offer)
+    }
+
+    // A timer tick must not bypass a pending network batch.
+    fun periodicRecheck(): Boolean = owner.recheck(State.VERIFIED)
+
+    override fun close() = batch.close()
 }
 
 internal fun desktopManualProxyAllowed(

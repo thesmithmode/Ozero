@@ -1,20 +1,67 @@
 package ru.ozero.enginegfvpn
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.enginescore.NetworkChangeBatch
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class GfVpnNetworkChangesTest {
+    @Test
+    fun `spaced link and default callbacks refresh once on the final network`() = runTest {
+        var network = 0
+        val observed = mutableListOf<Int>()
+        val changes = NetworkChangeBatch(this) { observed += network }
+        try {
+            repeat(4) {
+                network++
+                assertTrue(changes.offer())
+                advanceTimeBy(80)
+            }
+            assertTrue(observed.isEmpty())
+            advanceUntilIdle()
+            assertEquals(listOf(4), observed)
+            assertTrue(changes.offer())
+            runCurrent()
+            changes.close()
+            advanceUntilIdle()
+            assertEquals(listOf(4), observed)
+        } finally {
+            changes.close()
+        }
+    }
+
+    @Test
+    fun `continuous notifications cannot starve the refresh`() = runTest {
+        var calls = 0
+        val changes = NetworkChangeBatch(this) { calls++ }
+        try {
+            repeat(12) {
+                assertTrue(changes.offer())
+                advanceTimeBy(50)
+            }
+            runCurrent()
+            assertEquals(1, calls)
+        } finally {
+            changes.close()
+        }
+    }
+
     @Test
     fun `failed refresh does not kill worker or reject later changes`() = runBlocking {
         val firstEntered = CompletableDeferred<Unit>()
         val secondEntered = CompletableDeferred<Unit>()
         var calls = 0
-        val changes = GfVpnNetworkChanges(this) {
+        val changes = NetworkChangeBatch(this) {
             when (++calls) {
                 1 -> {
                     firstEntered.complete(Unit)
@@ -44,7 +91,7 @@ class GfVpnNetworkChangesTest {
         val firstRelease = CompletableDeferred<Unit>()
         val secondEntered = CompletableDeferred<Unit>()
         val secondRelease = CompletableDeferred<Unit>()
-        val changes = GfVpnNetworkChanges(this) {
+        val changes = NetworkChangeBatch(this) {
             when (++calls) {
                 1 -> {
                     firstEntered.complete(Unit)
@@ -79,7 +126,7 @@ class GfVpnNetworkChangesTest {
         val cancelled = CompletableDeferred<Unit>()
         val blocked = CompletableDeferred<Unit>()
         var calls = 0
-        val changes = GfVpnNetworkChanges(this) {
+        val changes = NetworkChangeBatch(this) {
             calls++
             entered.complete(Unit)
             try {

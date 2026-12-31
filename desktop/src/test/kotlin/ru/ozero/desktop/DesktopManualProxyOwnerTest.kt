@@ -1,5 +1,12 @@
 package ru.ozero.desktop
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -75,6 +82,151 @@ class DesktopManualProxyOwnerTest {
         assertEquals(State.ACTIVE_UNVERIFIED, owner.snapshot().state)
         assertTrue(owner.recheck())
         assertEquals(10818, owner.snapshot().endpoint?.port)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `wake and network callbacks withdraw immediately and verify only the final route`() = runTest {
+        val runtime = FakeRuntime()
+        val owner = DesktopManualProxyOwner { runtime }
+        assertTrue(owner.start(profile))
+        var network = 0
+        val checked = mutableListOf<Int>()
+        runtime.duringRecheck = { checked += network }
+        val changes = DesktopManualProxyNetworkChanges(this, owner) {}
+        try {
+            repeat(4) {
+                network++
+                changes.changed()
+                assertNull(owner.snapshot().endpoint)
+                assertFalse(changes.periodicRecheck())
+                advanceTimeBy(80)
+            }
+            assertTrue(checked.isEmpty())
+            advanceUntilIdle()
+            assertEquals(listOf(4), checked)
+            assertEquals(State.VERIFIED, owner.snapshot().state)
+            changes.changed()
+            assertTrue(owner.stop())
+            assertTrue(owner.start(profile))
+            advanceUntilIdle()
+            assertEquals(listOf(4), checked)
+        } finally {
+            changes.close()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `changes during verification retry once without a queued third check`() = runTest {
+        val runtime = FakeRuntime()
+        val owner = DesktopManualProxyOwner { runtime }
+        assertTrue(owner.start(profile))
+        val changes = DesktopManualProxyNetworkChanges(this, owner) {}
+        var calls = 0
+        runtime.duringRecheck = {
+            if (++calls == 1) repeat(5) { changes.changed() }
+        }
+        try {
+            changes.changed()
+            advanceUntilIdle()
+            assertEquals(2, calls)
+            assertEquals(State.VERIFIED, owner.snapshot().state)
+        } finally {
+            changes.close()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `a periodic check cannot retry on the intermediate network before the burst settles`() = runTest {
+        val runtime = FakeRuntime()
+        val owner = DesktopManualProxyOwner { runtime }
+        assertTrue(owner.start(profile))
+        val changes = DesktopManualProxyNetworkChanges(this, owner) {}
+        var calls = 0
+        runtime.duringRecheck = {
+            if (++calls == 1) {
+                changes.changed()
+                runtime.verified = false
+            }
+        }
+        try {
+            assertFalse(changes.periodicRecheck())
+            assertEquals(1, calls)
+            assertEquals(State.ACTIVE_UNVERIFIED, owner.snapshot().state)
+            advanceTimeBy(80)
+            changes.changed()
+            advanceTimeBy(149)
+            assertEquals(1, calls)
+            assertNull(owner.snapshot().endpoint)
+            runtime.verified = true
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(2, calls)
+            assertEquals(State.VERIFIED, owner.snapshot().state)
+            advanceUntilIdle()
+            assertEquals(2, calls)
+        } finally {
+            changes.close()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `a batch that expires during a periodic check is delivered after it releases ownership`() = runTest {
+        val runtime = FakeRuntime()
+        val owner = DesktopManualProxyOwner { runtime }
+        assertTrue(owner.start(profile))
+        val changes = DesktopManualProxyNetworkChanges(this, owner) {}
+        var calls = 0
+        runtime.duringRecheck = {
+            if (++calls == 1) {
+                changes.changed()
+                advanceTimeBy(200)
+            }
+        }
+        try {
+            assertFalse(changes.periodicRecheck())
+            assertEquals(1, calls)
+            assertNull(owner.snapshot().endpoint)
+            advanceUntilIdle()
+            assertEquals(2, calls)
+            assertEquals(State.VERIFIED, owner.snapshot().state)
+        } finally {
+            changes.close()
+        }
+    }
+
+    @Test fun `closed network listener cannot withdraw the active endpoint`() = runTest {
+        val owner = DesktopManualProxyOwner { FakeRuntime() }
+        assertTrue(owner.start(profile))
+        val before = owner.snapshot()
+        val changes = DesktopManualProxyNetworkChanges(this, owner) {}
+        changes.close()
+        changes.changed()
+        assertEquals(before, owner.snapshot())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `new listener picks up a pending check after the previous scope is cancelled`() = runTest {
+        val runtime = FakeRuntime()
+        val owner = DesktopManualProxyOwner { runtime }
+        assertTrue(owner.start(profile))
+        var calls = 0
+        runtime.duringRecheck = { calls++ }
+        val job = Job()
+        val previous = DesktopManualProxyNetworkChanges(CoroutineScope(coroutineContext + job), owner) {}
+        previous.changed()
+        advanceTimeBy(80)
+        job.cancel()
+        val next = DesktopManualProxyNetworkChanges(this, owner) {}
+        try {
+            assertNull(owner.snapshot().endpoint)
+            advanceUntilIdle()
+            assertEquals(1, calls)
+            assertEquals(State.VERIFIED, owner.snapshot().state)
+            previous.changed()
+            assertEquals(State.VERIFIED, owner.snapshot().state)
+        } finally {
+            next.close()
+        }
     }
 
     @Test fun `network changes during a recheck cause one retry for the latest revision`() {

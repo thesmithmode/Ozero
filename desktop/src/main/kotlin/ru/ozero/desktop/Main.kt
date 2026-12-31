@@ -31,6 +31,7 @@ import androidx.compose.ui.window.rememberWindowState
 import java.util.concurrent.Executors
 import javax.swing.JOptionPane
 import javax.swing.SwingUtilities
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -758,6 +759,11 @@ private fun DesktopAppState.DesktopSession() {
 internal fun DesktopAppState.MonitorDesktopConnections(publishProxySnapshot: () -> Boolean = { true }) {
     MonitorDesktopBackgroundTasks()
     LaunchedEffect(connectionMonitor) {
+        val proxyChanges = DesktopManualProxyNetworkChanges(
+            CoroutineScope(coroutineContext + Dispatchers.IO), manualProxyOwner,
+        ) {
+            withContext(Dispatchers.Main) { manualProxySnapshot = manualProxyOwner.snapshot() }
+        }
         val warpNetworkObserver = DesktopWarpNetworkObserver(
             activeGeneration = warpConnection::activeNetworkGuardGeneration,
             markChanged = warpConnection::markPhysicalNetworkChanged,
@@ -777,12 +783,8 @@ internal fun DesktopAppState.MonitorDesktopConnections(publishProxySnapshot: () 
         launch(Dispatchers.IO) {
             DesktopVpnNetworkChanges.policyEvents().drop(1).collect { event ->
                 singboxCandidateMemory.onPolicyEvent(event)
-                manualProxyOwner.networkChanged()
+                proxyChanges.changed()
                 withContext(Dispatchers.Main) { manualProxySnapshot = manualProxyOwner.snapshot() }
-                launch {
-                    manualProxyOwner.recheck()
-                    withContext(Dispatchers.Main) { manualProxySnapshot = manualProxyOwner.snapshot() }
-                }
                 policyRuntime.networkChanged()
                 warpNetworkObserver.recheck()
             }
@@ -790,19 +792,15 @@ internal fun DesktopAppState.MonitorDesktopConnections(publishProxySnapshot: () 
         launch(Dispatchers.IO) {
             while (isActive) {
                 delay(30_000)
-                manualProxyOwner.recheck()
+                proxyChanges.periodicRecheck()
             }
         }
         val wakeDetector = PolicyWakeDetector()
         connectionMonitor.run { tick ->
             if (wakeDetector.observe(PolicyTime.now())) {
                 policyRuntime.networkChanged()
-                manualProxyOwner.networkChanged()
+                proxyChanges.changed()
                 manualProxySnapshot = manualProxyOwner.snapshot()
-                launch(Dispatchers.IO) {
-                    manualProxyOwner.recheck()
-                    withContext(Dispatchers.Main) { manualProxySnapshot = manualProxyOwner.snapshot() }
-                }
                 warpNetworkObserver.recheck()
             }
             withContext(Dispatchers.IO) { scheduleDesktopPolicyRecheck() }

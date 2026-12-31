@@ -23,6 +23,7 @@ import ru.ozero.enginescore.EngineCapabilities
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.EnginePlugin
+import ru.ozero.enginescore.NetworkChangeBatch
 import ru.ozero.enginescore.EngineStats
 import ru.ozero.enginescore.ExitNodeStrategy
 import ru.ozero.enginescore.PersistentLoggers
@@ -59,7 +60,7 @@ class GfVpnEngine(
 
     private var callback: ConnectivityManager.NetworkCallback? = null
     private var defaultCallback: ConnectivityManager.NetworkCallback? = null
-    private var networkChanges: GfVpnNetworkChanges? = null
+    private var networkChanges: NetworkChangeBatch? = null
     private var attached = false
     private var sdkSession: GfVpnRuntime.Session? = null
 
@@ -243,7 +244,7 @@ class GfVpnEngine(
 
     private fun observeNetworks(owner: GfVpnRuntime) {
         val manager = connectivity ?: return
-        val changes = GfVpnNetworkChanges(scope) { notifyChanged(owner) }
+        val changes = NetworkChangeBatch(scope) { notifyChanged(owner) }
         val listener = object : ConnectivityManager.NetworkCallback() {
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
                 changes.offer()
