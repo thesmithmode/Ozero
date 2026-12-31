@@ -16,6 +16,7 @@ import okhttp3.mockwebserver.SocketPolicy
 import org.junit.jupiter.api.Test
 import ru.ozero.singboxroom.entity.ProxyProfile
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLException
@@ -118,6 +119,38 @@ class RawUpdaterFallbackTest : RawUpdaterTestFixture() {
 
         assertTrue(rawUpdater.refresh(group()).exceptionOrNull() is UnknownHostException)
         assertEquals(1, retries.get())
+    }
+
+    @Test
+    fun `direct and nested socket timeouts retry once through fallback`() = runBlocking {
+        val failures = listOf(
+            SocketTimeoutException("timed out"),
+            IOException("outer", SocketTimeoutException("timed out")),
+        )
+        for ((index, failure) in failures.withIndex()) {
+            val directCalls = AtomicInteger()
+            val proxyCalls = AtomicInteger()
+            val retries = AtomicInteger()
+            val direct = OkHttpClient.Builder().addInterceptor {
+                directCalls.incrementAndGet()
+                throw failure
+            }.build()
+            val proxy = OkHttpClient.Builder().addInterceptor { chain ->
+                proxyCalls.incrementAndGet()
+                chain.proceed(chain.request())
+            }.build()
+            rawUpdater = RawUpdater(direct, groupDao, profileDao, fallbackClient = {
+                retries.incrementAndGet()
+                proxy
+            })
+            server.enqueue(MockResponse().setBody(vless1))
+
+            assertEquals(1, rawUpdater.refresh(group(index.toLong() + 1)).getOrThrow())
+            assertEquals(1, directCalls.get())
+            assertEquals(1, retries.get())
+            assertEquals(1, proxyCalls.get())
+        }
+        assertEquals(2, server.requestCount)
     }
 
     @Test
