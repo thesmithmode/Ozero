@@ -18,8 +18,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import ru.ozero.app.ui.components.LakeColors
@@ -32,6 +34,7 @@ import ru.ozero.app.ui.theme.OzeroDarkColors
 import ru.ozero.app.ui.theme.OzeroPalette
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.desktop.settings.DesktopColorMode
+import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -81,6 +84,8 @@ internal fun OzeroDesktopTheme(
     CompositionLocalProvider(
         LocalDesktopPalette provides palette,
         LocalDesktopLanguageTag provides languageTag,
+        LocalLayoutDirection provides
+            if (DesktopStrings.resolveTag(languageTag) == "ar") LayoutDirection.Rtl else LayoutDirection.Ltr,
         LocalSingboxDialogPresentation provides dialogPresentation,
     ) {
         OzeroTheme(colorScheme = colorScheme, typography = desktopTypography, content = content)
