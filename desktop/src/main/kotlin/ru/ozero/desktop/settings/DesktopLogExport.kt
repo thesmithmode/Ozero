@@ -1,5 +1,6 @@
 package ru.ozero.desktop.settings
 
+import ru.ozero.logging.LegacyLogRedaction
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -8,14 +9,8 @@ import java.nio.file.StandardCopyOption
 
 internal object DesktopLogExport {
     /** Re-sanitize cached/legacy log text at the final copy/export boundary. */
-    fun sanitize(contents: String): String {
-        val hasTrailingNewline = contents.endsWith('\n')
-        val lines = contents.split('\n').let { parts ->
-            if (hasTrailingNewline) parts.dropLast(1) else parts
-        }
-        val safe = lines.joinToString("\n") { DesktopLogStore.sanitizeForDisplay(it) }
-        return if (hasTrailingNewline) "$safe\n" else safe
-    }
+    fun sanitize(contents: String): String =
+        LegacyLogRedaction().journal(contents) { DesktopLogStore.sanitizeForDisplay(it) }
 
     @Throws(IOException::class)
     fun write(target: Path, contents: String) {

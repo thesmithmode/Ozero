@@ -5,7 +5,6 @@ import android.os.Build
 import android.os.Process
 import android.util.Log
 import ru.ozero.app.BuildConfig
-import ru.ozero.enginescore.LogSanitizer
 import ru.ozero.enginescore.PersistentLogger
 import ru.ozero.enginescore.PersistentLoggers
 import java.io.File
@@ -53,20 +52,20 @@ object UnifiedLogger : PersistentLogger {
     @Synchronized
     fun clear() = LogFileStore.clear()
 
-    fun read(): String = LogTailReader.read(LogFileStore.current(), LogFileStore.prev())
+    fun read(): String = readTail(Long.MAX_VALUE)
 
     fun readTail(maxBytes: Long = 256_000L): String =
-        LogTailReader.readTail(LogFileStore.current(), LogFileStore.prev(), maxBytes)
+        readJournalTail(LogFileStore.current(), LogFileStore.prev(), maxBytes)
 
     fun fileSize(): Long = LogFileStore.totalSize()
 
     @Synchronized
     fun log(level: String, tag: String, msg: String, t: Throwable? = null) {
-        val safeMsg = LogSanitizer.sanitize(msg)
+        val safeMsg = sanitizeRecord(msg)
         val safeThrowableText = t?.let { throwable ->
             val sw = StringWriter()
             PrintWriter(sw).use { throwable.printStackTrace(it) }
-            LogSanitizer.sanitize(sw.toString())
+            sanitizeRecord(sw.toString())
         }
         val safeLogcatMsg = buildString {
             append(safeMsg)
@@ -100,7 +99,7 @@ object UnifiedLogger : PersistentLogger {
     fun writeRawSync(text: String) {
         val target = LogFileStore.current() ?: return
         runCatching {
-            val safeText = LogSanitizer.sanitize(text)
+            val safeText = sanitizeRecord(text)
             target.appendLogRecord(if (safeText.endsWith('\n')) safeText else "$safeText\n")
             if (target.length() > LogFileStore.MAX_BYTES) LogFileStore.rotateIfTooLarge(target)
         }

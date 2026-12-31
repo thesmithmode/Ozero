@@ -10,11 +10,14 @@ internal object LogTailReader {
     fun read(current: File?, prev: File?): String =
         readOrEmpty(prev, "") { it.readText() } + readOrEmpty(current, "") { it.readText() }
 
-    fun readTail(current: File?, prev: File?, maxBytes: Long): String {
+    fun readTail(current: File?, prev: File?, maxBytes: Long, separateRecords: Boolean = false): String {
         if (maxBytes <= 0) return ""
         val newest = tailOf(current, maxBytes)
         val older = tailOf(prev, maxBytes - newest.size)
-        return String(older, Charsets.UTF_8) + String(newest, Charsets.UTF_8)
+        val boundary = if (separateRecords && older.isNotEmpty() && newest.isNotEmpty() &&
+            older.last() != '\n'.code.toByte()
+        ) "\n" else ""
+        return String(older, Charsets.UTF_8) + boundary + String(newest, Charsets.UTF_8)
     }
 
     private fun tailOf(file: File?, maxBytes: Long): ByteArray {

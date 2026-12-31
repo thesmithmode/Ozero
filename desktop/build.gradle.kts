@@ -56,6 +56,7 @@ kotlin {
         main {
             kotlin.srcDir(packageChecksSource)
             kotlin.srcDir("../shared-ui/src/main/kotlin")
+            kotlin.srcDir("../engines-core/src/client/kotlin")
             kotlin.srcDir("../shared-warp-settings/src/main/kotlin")
             kotlin.srcDir("../singbox-fmt/src/main/java")
             kotlin.srcDir("../singbox-config/src/main/java")
@@ -187,6 +188,7 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
             "../engines-core/src/main/java/ru/ozero/enginescore/EngineAttemptHistory.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/NetworkChangeBatch.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/RouteLogs.kt",
+            "../engines-core/src/main/java/ru/ozero/enginescore/SubscriptionLogRedaction.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/SingboxRoutes.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/WireGuardOutboundConfig.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/XhttpSettings.kt",

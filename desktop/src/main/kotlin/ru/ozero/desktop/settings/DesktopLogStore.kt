@@ -1,6 +1,9 @@
 package ru.ozero.desktop.settings
 
 import org.json.JSONException
+import ru.ozero.enginescore.JournalFields
+import ru.ozero.enginescore.SubscriptionLogRedaction
+import ru.ozero.logging.LegacyLogRedaction
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -82,23 +85,19 @@ class DesktopLogStore(
         synchronized(FILE_LOCK) {
             validateRegularFile(backupFile)
             validateRegularFile(logFile)
-            val latest = tailLines(logFile, limit)
-            val missing = limit - latest.size
-            val older = if (missing == 0) emptyList() else tailLines(backupFile, missing)
-            return (older + latest).map(::sanitizeForDisplay)
-        }
-    }
-
-    private fun tailLines(file: Path, limit: Int): List<String> {
-        if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) return emptyList()
-        val tail = ArrayDeque<String>(limit)
-        Files.newBufferedReader(file, Charsets.UTF_8).useLines { lines ->
-            lines.forEach { line ->
-                if (tail.size == limit) tail.removeFirst()
-                tail.addLast(line)
+            val tail = ArrayDeque<String>(limit)
+            val privacy = LegacyLogRedaction()
+            for (file in listOf(backupFile, logFile)) {
+                if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) continue
+                Files.newBufferedReader(file, Charsets.UTF_8).useLines { lines ->
+                    lines.forEach { line ->
+                        if (tail.size == limit) tail.removeFirst()
+                        tail.addLast(privacy.line(line))
+                    }
+                }
             }
+            return tail.map(::sanitizeForDisplay)
         }
-        return tail.toList()
     }
 
     @Throws(IOException::class)
@@ -169,8 +168,8 @@ class DesktopLogStore(
         )
 
         private const val SENSITIVE_NAME =
-            "access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|api[_-]?key|" +
-                "client[_-]?jwt|private[_-]?key|token|password|secret|authorization|credential|cookie|jwt"
+            "${JournalFields.SECRET}|${JournalFields.ADDRESS}|refresh[_-]?token|id[_-]?token|" +
+                "client[_-]?secret|api[_-]?key|client[_-]?jwt|secret|jwt"
 
         // A whitespace-wrapped FPTN value must be hidden before assignment masking consumes its prefix.
         private val FPTN_ASSIGNMENT = Regex(
@@ -180,17 +179,16 @@ class DesktopLogStore(
 
         private val BEARER_FPTN = Regex("""(?i)\bBearer[ \t]++""" + FPTN_TOKEN.pattern)
 
-        // A cookie header can contain several fields. Preserve the next diagnostic line.
-        private val COOKIE_HEADER = Regex("""(?i)\b((?:set-)?cookie)[ \t]*+:[ \t]*+[^\r\n]*+""")
         private val SENSITIVE_ASSIGNMENT = Regex(
             """(?i)\b($SENSITIVE_NAME)\b["']?[ \t]*+[:=][ \t]*+""" +
                 """(?!(?:(?:Bearer|Basic)[ \t]++)?fptnb?:)""" +
-                """("(?:\\.|[^"\\])*+"|'(?:\\.|[^'\\])*+'|""" +
-                """(?:Bearer|Basic)[ \t]++[^\s,;]++|"[^\r\n]*+|'[^\r\n]*+|[^\s,;]++)""",
+                """(?:(?:Bearer|Basic)[ \t]++)?""" + SubscriptionLogRedaction.FIELD_VALUE,
         )
         private val BEARER_TOKEN = Regex("(?i)\\bBearer\\s+(?!fptnb?:)[A-Za-z0-9._~+/-]+=*")
         private val JWT = Regex("\\b[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{8,}\\b")
-        private val EXCEPTION_URI = Regex("""(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+""")
+        private val EXCEPTION_URI = Regex(
+            SubscriptionLogRedaction.httpUrl.pattern + """|\b[a-z][a-z0-9+.-]*://[^\s"'<>]+""",
+        )
         private val ABSOLUTE_PATH = Regex("""(?i)(?<![a-z0-9])(?:[a-z]:[\\/]|\\\\|/|~/)[^\s<>"',;]+""")
         private val SERVER_ADDRESS = Regex(
             """(?i)(?<![a-z0-9_.])(?:(?:[a-z0-9-]+\.)+[a-z0-9-]+\.?|""" +
@@ -224,7 +222,6 @@ class DesktopLogStore(
                 collect(FPTN_TOKEN, 1)
                 collect(EXCEPTION_URI, 2)
                 collect(PROXY_URI, 2)
-                collect(COOKIE_HEADER, 2)
                 collect(SENSITIVE_ASSIGNMENT, 0)
                 collect(BEARER_TOKEN, 0)
             }.sortedBy { it.start }
@@ -267,14 +264,20 @@ class DesktopLogStore(
         }
 
         private fun maskCredentials(value: String, restrictUris: Boolean): String {
-            val prepared = maskFptnCrossingBoundaries(value)
-                .replace(COOKIE_HEADER, "\$1=<redacted>")
+            val masked = maskFptnCrossingBoundaries(value)
+            val lines = if ('\n' in masked || '\r' in masked) {
+                LegacyLogRedaction().journal(masked) { it }
+            } else {
+                masked
+            }
+            val prepared = SubscriptionLogRedaction.maskFields(lines)
                 .replace(CONTROL_CHARACTERS, " ")
                 .replace(PROXY_URI, "<redacted-uri>")
             val uris = if (restrictUris) {
                 prepared.replace(EXCEPTION_URI) { uriServerIdentifier(it.value) }
             } else {
-                prepared.replace(USERINFO_URI, "\$1<redacted>@\$2")
+                prepared.replace(SubscriptionLogRedaction.httpUrl) { displayHttpUrl(it.value) }
+                    .replace(USERINFO_URI, "\$1<redacted>@\$2")
             }
             return uris
                 .replace(SENSITIVE_ASSIGNMENT, "\$1=<redacted>")
@@ -334,6 +337,12 @@ class DesktopLogStore(
             val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
             val fingerprint = digest.take(4).joinToString("") { byte -> "%02x".format(byte) }
             return "$kind#$fingerprint"
+        }
+
+        private fun displayHttpUrl(value: String): String {
+            val uri = runCatching { URI(value) }.getOrNull() ?: return "<redacted-url>"
+            if (uri.rawUserInfo == null || uri.host == null) return "<redacted-url>"
+            return "${uri.scheme}://<redacted>@${uri.host}"
         }
 
         private fun uriServerIdentifier(value: String): String {

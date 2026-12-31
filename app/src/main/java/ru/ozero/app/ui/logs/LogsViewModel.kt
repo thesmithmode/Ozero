@@ -21,7 +21,7 @@ import ru.ozero.app.logging.LogLevel
 import ru.ozero.app.logging.LogcatReader
 import ru.ozero.app.logging.UnifiedLogFileParser
 import ru.ozero.app.logging.UnifiedLogger
-import ru.ozero.enginescore.LogSanitizer
+import ru.ozero.app.logging.sanitizeJournal
 import ru.ozero.enginescore.RouteLogEvent
 import ru.ozero.enginescore.formatRouteLogEvent
 import java.io.File
@@ -191,7 +191,7 @@ class LogsViewModel @Inject constructor(
 }
 
 internal fun sanitizeExportLogText(text: String): String =
-    text.split('\n').joinToString("\n") { LogSanitizer.sanitize(it) }
+    sanitizeJournal(text)
 
 internal fun LogsUiState.withRouteEvents(events: List<ru.ozero.enginescore.RouteLogEvent>): LogsUiState =
     copy(

@@ -59,6 +59,7 @@ android {
     namespace = "ru.ozero.app"
     sourceSets.named("main") {
         java.srcDir("../shared-ui/src/main/kotlin")
+        java.srcDir("../engines-core/src/client/kotlin")
         java.srcDir("../shared-routing-ui/src/commonMain/kotlin")
     }
     sourceSets.named("test") {
