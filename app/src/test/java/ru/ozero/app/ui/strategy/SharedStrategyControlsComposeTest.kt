@@ -5,11 +5,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -106,6 +108,38 @@ class SharedStrategyControlsComposeTest : StrategyScreenFixture() {
         click("saved_pin_first")
         click("saved_delete_first")
         assertEquals(listOf("apply:first command", "pin:first:true", "delete:first"), events)
+    }
+
+    @Test
+    fun savedActionsDescribeOnlyTheirVisibleNonblankOwnerNames() {
+        val records = listOf(
+            SavedStrategy("morning", "ordinary note one", "Morning plan", isPinned = true),
+            SavedStrategy("evening", "ordinary note two", "Evening plan"),
+            SavedStrategy("blank", "ordinary note three", "", isPinned = true),
+            SavedStrategy("unnamed", "ordinary note four"),
+        )
+        compose.setContent {
+            OzeroTheme {
+                SharedSavedStrategiesSheet(
+                    onDismiss = {}, labels = savedLabels, strategies = records,
+                    usageHistory = null, currentNetworkId = null,
+                    onApply = { error("Unexpected activation") }, onDelete = { error("Unexpected activation") },
+                    onPin = { _, _ -> error("Unexpected activation") },
+                    onEdit = { _, _ -> error("Unexpected activation") },
+                    onAddManual = { _, _, _ -> error("Unexpected activation") },
+                )
+            }
+        }
+        val expected = listOf(
+            Triple("morning", "Edit: Morning plan", "Unpin: Morning plan"),
+            Triple("evening", "Edit: Evening plan", "Pin: Evening plan"),
+            Triple("blank", "Edit", "Unpin"),
+            Triple("unnamed", "Edit", "Pin"),
+        )
+        expected.forEach { (id, edit, pin) ->
+            tag("saved_edit_$id").performScrollTo().assertIsDisplayed().assertContentDescriptionEquals(edit)
+            tag("saved_pin_$id").assertIsDisplayed().assertContentDescriptionEquals(pin)
+        }
     }
 
     @Test

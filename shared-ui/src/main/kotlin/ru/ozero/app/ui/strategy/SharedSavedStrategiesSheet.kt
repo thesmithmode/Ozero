@@ -435,6 +435,7 @@ private fun SavedStrategyCardHeader(
     labels: StrategySavedLabels, saved: SavedStrategy, editable: Boolean,
     onEdit: () -> Unit, onPin: () -> Unit,
 ) {
+    val ownerSuffix = if (saved.name.isNullOrBlank()) "" else ": ${saved.name}"
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -454,7 +455,7 @@ private fun SavedStrategyCardHeader(
         ) {
             Icon(
                 Icons.Filled.Edit,
-                contentDescription = labels.editTitle,
+                contentDescription = labels.editTitle + ownerSuffix,
             )
         }
         IconButton(
@@ -464,7 +465,7 @@ private fun SavedStrategyCardHeader(
         ) {
             Icon(
                 if (saved.isPinned) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                contentDescription = if (saved.isPinned) labels.unpin else labels.pin,
+                contentDescription = (if (saved.isPinned) labels.unpin else labels.pin) + ownerSuffix,
                 tint = if (saved.isPinned) {
                     MaterialTheme.colorScheme.primary
                 } else {
