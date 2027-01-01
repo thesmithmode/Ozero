@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-artifact=org/jacoco/org.jacoco.cli/0.8.14/org.jacoco.cli-0.8.14-nodeps.jar
-expected=811c7f8c6b358c5d68a8973cfa867f6892be7a671b697a4b13c4b447e6daf75c
+artifact=org/jacoco/org.jacoco.cli/0.8.16/org.jacoco.cli-0.8.16-nodeps.jar
+expected=1f2a806225623fbd9f53d1ee0e42a6975323de0adebe01c12fc464ed147d756a
 output=${1:?output path required}
 temporary="${output}.download"
 trap 'rm -f "$temporary"' EXIT

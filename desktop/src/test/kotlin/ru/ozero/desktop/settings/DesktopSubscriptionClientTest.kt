@@ -2,6 +2,7 @@ package ru.ozero.desktop.settings
 
 import java.util.Base64
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -11,6 +12,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
@@ -18,6 +20,12 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 
 class DesktopSubscriptionClientTest {
+    @Test
+    fun `secure factory rejects an unverified hostname`() {
+        val session = SSLContext.getDefault().createSSLEngine().session
+        assertFalse(DesktopSubscriptionClient.buildSecureClient().hostnameVerifier.verify("example.org", session))
+    }
+
     @Test
     fun `cancellation during confirmation preserves the working profiles`() = runBlocking {
         val server = MockWebServer()

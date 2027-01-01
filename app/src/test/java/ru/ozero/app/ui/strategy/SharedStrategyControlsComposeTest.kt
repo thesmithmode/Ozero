@@ -75,6 +75,41 @@ class SharedStrategyControlsComposeTest : StrategyScreenFixture() {
     }
 
     @Test
+    fun evolutionWinnerActionsFollowEachCommandsAvailabilityAndRecoverAfterError() {
+        val events = mutableListOf<String>()
+        val presentation = mutableStateOf(
+            mapOf(
+                "first" to StrategyResultPresentation(false, true, true, "Save failed"),
+                "second" to StrategyResultPresentation(true, true, false, null),
+            ),
+        )
+        compose.setContent {
+            OzeroTheme {
+                SharedStrategyTestScaffold(
+                    isRunning = false, strategies = emptyList(), savedStrategies = emptyList(),
+                    evolutionState = EvolutionUiState(topChromosomes = listOf("first" to 0.9, "second" to 0.8)),
+                    runSummary = "", settings = StrategyTestSettings(evolutionMode = true),
+                    labels = scaffoldLabels, onBack = {}, onShowSheet = {}, onModeChange = {}, onRunToggle = {},
+                    onApply = { events += "apply:$it" }, onToggleSave = { events += "save:$it" },
+                    resultPresentation = presentation.value,
+                )
+            }
+        }
+        tag("evolution_apply_0").assertIsNotEnabled()
+        tag("evolution_save_0").assertIsNotEnabled()
+        tag("evolution_apply_1").assertIsEnabled()
+        tag("evolution_save_1").assertIsNotEnabled()
+        compose.onNodeWithText("Save failed").assertIsDisplayed()
+        click("evolution_apply_1")
+        update { presentation.value = mapOf("first" to StrategyResultPresentation(true, false, true, null)) }
+        compose.onNodeWithText("Save failed").assertDoesNotExist()
+        tag("evolution_apply_0").assertIsNotEnabled()
+        click("evolution_save_0")
+        click("evolution_save_1")
+        assertEquals(listOf("apply:second", "save:first", "save:second"), events)
+    }
+
+    @Test
     fun savedSheetDisablesMutationsAndActiveApplyUntilHostAllowsThem() {
         val editable = mutableStateOf(false)
         val active = mutableStateOf<String?>("first command")

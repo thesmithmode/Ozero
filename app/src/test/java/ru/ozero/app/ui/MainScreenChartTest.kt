@@ -74,7 +74,7 @@ class MainScreenChartTest {
             screenSource.contains("samples = speedHistory.map { HomeTrafficSample(it.tsMs, it.rxBps, it.txBps) }"),
         )
         assertTrue(status.contains("if (traffic != null) HomeTrafficCard(traffic, compact"))
-        assertTrue(shared.contains("rememberHomeTrafficState(model.sessionStartMs)"))
+        assertTrue(shared.contains("rememberHomeTrafficState(model.sessionStartMs, model.elapsedClock)"))
         assertTrue(adapter.contains("bucketizeTrafficSamples("))
         assertTrue(buckets.contains("samples.maxOfOrNull(timestamp)"))
         assertTrue(buckets.contains("Math.floorDiv(timestamp(sample) - firstBucketStart, bucketMs)"))

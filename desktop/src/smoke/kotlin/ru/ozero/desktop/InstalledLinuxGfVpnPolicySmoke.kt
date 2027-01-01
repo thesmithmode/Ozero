@@ -48,7 +48,7 @@ internal object InstalledLinuxGfVpnPolicySmoke {
     private const val UNUSED_CANDIDATE = "198.51.100.7"
     private const val MARKER = "policy-gfvpn"
     private const val PORT = 18080
-    private const val FIXTURE = "vless://b831381d-6324-4d53-ad4f-8cda48b30811@10.253.164.2:1082?type=tcp&security=none"
+    private val fixtureUuid by lazy { readGfVpnFixtureUuid(Path.of("/run/ozero-policy-lab/gfvpn-fixture-id")) }
 
     fun exercise(dependencies: RunDependencies) {
         BundledSingboxRuntime.extract().use { bundle ->
@@ -133,7 +133,7 @@ internal object InstalledLinuxGfVpnPolicySmoke {
             hysteriaFixture -> hysteriaSubscription()
             trojanFixture -> trojanSubscription()
             vmessFixture -> vmessSubscription()
-            else -> FIXTURE
+            else -> "vless://$fixtureUuid@$GF_PEER:1082?type=tcp&security=none"
         }
         return gfVpnPolicyTargetFactory(prepare = {
             DesktopGfVpnStartPlan(
@@ -212,7 +212,7 @@ internal object InstalledLinuxGfVpnPolicySmoke {
 
     private fun vmessSubscription(): String {
         val entry = JSONObject().put("v", "2").put("ps", "Fixture").put("add", "origin.fixture.test")
-            .put("port", "1084").put("id", "b831381d-6324-4d53-ad4f-8cda48b30811").put("aid", "0")
+            .put("port", "1084").put("id", fixtureUuid).put("aid", "0")
             .put("net", "ws").put("type", "none").put("host", "ws.fixture.test")
             .put("path", "/vmess-fixture").put("tls", "tls").put("sni", "tls.fixture.test")
         val link = "vmess://" + Base64.getEncoder().encodeToString(entry.toString().toByteArray())
@@ -281,7 +281,7 @@ internal object InstalledLinuxGfVpnPolicySmoke {
             val bean = VLESSBean().apply {
                 serverAddress = GF_PEER
                 serverPort = port
-                uuid = "b831381d-6324-4d53-ad4f-8cda48b30811"
+                uuid = fixtureUuid
                 type = "tcp"
                 security = "none"
             }

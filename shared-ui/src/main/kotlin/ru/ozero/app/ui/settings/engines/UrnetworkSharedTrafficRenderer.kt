@@ -140,7 +140,7 @@ private fun SharedTrafficChartCard(dailyBytes: List<SharedTrafficDay>, labels: S
                 }
             } else {
                 BarChart(dailyBytes = dailyBytes, maxBytes = maxBytes)
-                ChartXAxisLabels(dailyBytes = dailyBytes)
+                ChartXAxisLabels(dailyBytes.first().date, dailyBytes.last().date)
                 Text(
                     text = labels.peak(labels.formatBytes(maxBytes)),
                     style = MaterialTheme.typography.bodySmall,
@@ -182,11 +182,8 @@ private fun DrawScope.drawChart(dailyBytes: List<SharedTrafficDay>, maxBytes: Lo
 }
 
 @Composable
-private fun ChartXAxisLabels(dailyBytes: List<SharedTrafficDay>) {
+private fun ChartXAxisLabels(first: LocalDate, last: LocalDate) {
     val fmt = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
-    val first = dailyBytes.firstOrNull()?.date
-    val last = dailyBytes.lastOrNull()?.date
-    if (first == null || last == null) return
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,

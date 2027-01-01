@@ -2,6 +2,7 @@ package ru.ozero.app.ui.settings.engines.singbox
 
 import android.app.Application
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyAncestor
@@ -100,6 +101,27 @@ class SingboxMainStaleDialogsComposeTest : SingboxProfilesComposeFixture() {
         compose.onNodeWithTag("singbox_chain_choice_${remaining.id}").performClick()
         verify(exactly = 0) { model.onChainProfileAdd(removed) }
         verify(exactly = 1) { model.onChainProfileAdd(remaining) }
+    }
+
+    @Test
+    fun removedGroupCanOnlyBeDismissedFromOpenDeleteConfirmation() {
+        val remaining = group.copy(id = 9, name = "Remaining")
+        render(state.value.copy(groups = listOf(group, remaining)))
+        compose.onNodeWithTag("singbox_delete_group_${group.id}").performClick()
+        val message = hasText(app.getString(R.string.singbox_group_delete_confirm_message, group.name)) and
+            hasAnyAncestor(isDialog())
+        compose.onNode(message).assertIsDisplayed()
+
+        update { copy(groups = listOf(remaining)) }
+        compose.onNode(message).assertIsDisplayed()
+        compose.onNode(
+            hasText(app.getString(R.string.singbox_group_delete)) and hasAnyAncestor(isDialog()),
+        ).assertIsNotEnabled()
+        compose.onNode(
+            hasText(app.getString(R.string.singbox_cancel)) and hasAnyAncestor(isDialog()),
+        ).performClick()
+        compose.onNode(message).assertDoesNotExist()
+        verify(exactly = 0) { model.onDeleteGroup(any()) }
     }
 
     @Test

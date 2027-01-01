@@ -31,11 +31,15 @@ internal data class HomeTrafficModel(
     val chartTag: String = MainScreenTestTags.TRAFFIC_CHART,
     val periodsTag: String? = null,
     val wheelScroll: Boolean = false,
+    val elapsedClock: HomeSessionElapsedClock? = null,
 )
+
+private fun HomeTrafficModel.uptimeLabel(state: HomeTrafficState): String =
+    if (totalsAvailable) formatUptime(state.sessionDurationMs(sessionStartMs, elapsedClock)) else "—"
 
 @Composable
 internal fun HomeTrafficCard(model: HomeTrafficModel, compact: Boolean, modifier: Modifier = Modifier) {
-    val state = rememberHomeTrafficState(model.sessionStartMs)
+    val state = rememberHomeTrafficState(model.sessionStartMs, model.elapsedClock)
     val selected = state.timeframe
     val history = remember(model.samples, selected) {
         bucketizeTrafficSamples(
@@ -46,7 +50,7 @@ internal fun HomeTrafficCard(model: HomeTrafficModel, compact: Boolean, modifier
     TrafficCard(
         rxSpeed = if (model.speedAvailable) model.formatSpeed(model.rxBps) else "—",
         txSpeed = if (model.speedAvailable) model.formatSpeed(model.txBps) else "—",
-        uptime = if (model.totalsAvailable) model.formatUptime(state.sessionDurationMs(model.sessionStartMs)) else "—",
+        uptime = model.uptimeLabel(state),
         rxTotal = if (model.totalsAvailable) model.formatTotal(model.rxBytes) else "—",
         txTotal = if (model.totalsAvailable) model.formatTotal(model.txBytes) else "—",
         history = history,

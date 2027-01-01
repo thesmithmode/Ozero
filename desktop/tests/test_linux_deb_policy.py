@@ -1,6 +1,8 @@
 """Non-privileged tests of the isolated Debian policy peer protocol."""
 
 import io
+import os
+import stat
 from pathlib import Path
 import runpy
 import socket
@@ -8,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 from unittest import mock
 from types import SimpleNamespace
 
@@ -17,6 +20,27 @@ class LinuxPolicyPeerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.peer = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("smoke_linux_deb_policy.py"))))
+
+    def test_gfvpn_identity_is_fresh_private_and_never_reuses_a_prior_lab_file(self):
+        globals_ = self.peer.create_gf_fixture_identity.__globals__
+        owner = SimpleNamespace(pw_uid=os.getuid(), pw_gid=os.getgid())
+        with tempfile.TemporaryDirectory() as temporary:
+            first, second = Path(temporary) / "first", Path(temporary) / "second"
+            first.mkdir()
+            second.mkdir()
+            with mock.patch.dict(globals_, LAB=first):
+                identity = self.peer.create_gf_fixture_identity(owner)
+                file = first / "gfvpn-fixture-id"
+                self.assertEqual(uuid.UUID(identity).version, 4)
+                self.assertTrue(file.read_text(encoding="ascii") == identity)
+                self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
+                self.assertEqual(file.stat().st_uid, owner.pw_uid)
+                with self.assertRaises(FileExistsError):
+                    self.peer.create_gf_fixture_identity(owner)
+                self.assertTrue(file.read_text(encoding="ascii") == identity)
+            with mock.patch.dict(globals_, LAB=second):
+                replacement = self.peer.create_gf_fixture_identity(owner)
+                self.assertTrue(replacement != identity)
 
     def test_resolver_uses_resolved_backend_fixture_before_binding(self):
         globals_ = self.peer.install_private_resolver.__globals__

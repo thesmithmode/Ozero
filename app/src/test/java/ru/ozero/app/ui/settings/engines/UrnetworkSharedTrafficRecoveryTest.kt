@@ -20,10 +20,13 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.cancel
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -54,6 +57,11 @@ class UrnetworkSharedTrafficRecoveryTest {
     private var backs = 0
     private val app get() = ApplicationProvider.getApplicationContext<Application>()
     private val start = LocalDate.of(2026, 1, 25)
+
+    @After
+    fun stopSampling() {
+        if (::model.isInitialized) model.viewModelScope.cancel()
+    }
 
     private fun render() {
         rule.runOnUiThread { model = UrnetworkSharedTrafficViewModel(bridge, history) }
@@ -95,6 +103,30 @@ class UrnetworkSharedTrafficRecoveryTest {
         rule.onAllNodes(hasClickAction()).onFirst()
             .assertContentDescriptionEquals(app.getString(R.string.settings_back)).performClick()
         rule.runOnIdle { assertEquals(1, backs) }
+    }
+
+    @Test
+    fun failedRefreshDoesNotRecordZeroAfterNonzeroSample() {
+        history.days = listOf(DayBytes(start, 1024L))
+        bridge.unpaidBytes = 8192L
+        render()
+        rule.onNodeWithText(formatBytes(8192L)).assertIsDisplayed()
+
+        rule.runOnIdle {
+            bridge.fail = true
+            model.refresh()
+        }
+        rule.onNodeWithText(formatBytes(0L)).assertIsDisplayed()
+        rule.onNodeWithText(peak(1024L)).assertIsDisplayed()
+        assertEquals(listOf(8192L), history.records)
+
+        rule.runOnIdle {
+            bridge.fail = false
+            bridge.unpaidBytes = 16384L
+            model.refresh()
+        }
+        rule.onNodeWithText(formatBytes(16384L)).assertIsDisplayed()
+        assertEquals(listOf(8192L, 16384L), history.records)
     }
 
     @Test

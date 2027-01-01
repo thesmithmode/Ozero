@@ -40,7 +40,7 @@ extensions.configure<org.jlleitschuh.gradle.ktlint.KtlintExtension> {
 }
 
 jacoco {
-    toolVersion = "0.8.14"
+    toolVersion = "0.8.16"
 }
 
 // Only the installed-package acceptance workflow opts into embedding the harness.
@@ -114,6 +114,7 @@ val syncAndroidStrings = tasks.register<Sync>("syncAndroidStrings") {
     }
 }
 sourceSets.named("main") {
+    if (desktopPackageSmokes) resources.srcDir(layout.buildDirectory.dir("generated/windows-warp-smoke-binding"))
     resources.srcDir(files(androidStringsOutput).builtBy(syncAndroidStrings))
 }
 
@@ -612,6 +613,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Deb)
             modules("java.net.http")
+            if (desktopPackageSmokes) modules("jdk.crypto.ec")
             packageName = "Ozero"
             packageVersion = desktopPackageVersion.get()
             linux {
