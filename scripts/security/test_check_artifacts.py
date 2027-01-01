@@ -196,11 +196,13 @@ class ArtifactPrivacyTest(ArtifactPrivacyFixture):
             path = build / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"clean")
-        for idx, (rel, payload) in enumerate((
-            (None, b""),
-            (junit, TOKEN),
-            (bytecode, TOKEN),
-            (junit, b"private-name" + b"@contact.internal"),
+        for idx, (rel, payload, category) in enumerate((
+            (None, b"", None),
+            (junit, TOKEN, b"JUNIT"),
+            (bytecode, TOKEN, b"CLASS"),
+            (junit, b"private-name" + b"@contact.internal", b"JUNIT"),
+            ("jacoco/testDebugUnitTest.exec", TOKEN, b"EXECUTION"),
+            ("reports/jacoco/jacocoTestReport.xml", TOKEN, b"COVERAGE"),
         )):
             if rel:
                 (build / rel).write_bytes(payload)
@@ -212,6 +214,8 @@ class ArtifactPrivacyTest(ArtifactPrivacyFixture):
             if rel:
                 self.assertNotEqual(0, result.returncode)
                 self.assertIn(b"possible credential detected", result.stderr)
+                self.assertIn(b"Category: " + category, result.stderr)
+                self.assertNotIn(Path(rel).name.encode(), result.stderr + result.stdout)
                 self.assertNotIn(TOKEN, result.stderr + result.stdout)
                 self.assertNotIn(b"private-name", result.stderr + result.stdout)
                 (build / rel).write_bytes(b"clean")

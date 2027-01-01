@@ -8,6 +8,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -32,6 +33,29 @@ import ru.ozero.shared.routingui.RoutingConfig
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AndroidRoutingTransferRecoveryComposeTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun losingPolicyRevokesExportConsentEvenAfterRecovery() {
+        val config = mutableStateOf<RoutingConfig?>(RoutingConfig())
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    AndroidRoutingPolicyTransfer(config.value, true) {}
+                }
+            }
+        }
+        compose.onNodeWithText("Экспорт").performScrollTo().performClick()
+        compose.onNodeWithText("Показать JSON правил?").assertExists()
+        compose.runOnIdle { config.value = null }
+        compose.onNodeWithText("Показать JSON правил?").assertDoesNotExist()
+        compose.onNodeWithText("Экспорт").performScrollTo().assertIsNotEnabled()
+        compose.runOnIdle { config.value = RoutingConfig(dnsProvider = DnsProvider.QUAD9) }
+        compose.onNodeWithText("Показать JSON правил?").assertDoesNotExist()
+        compose.onNodeWithText("Скрыть экспорт").assertDoesNotExist()
+        compose.onNodeWithText("Экспорт").performScrollTo().performClick()
+        compose.onNodeWithText("Показать").performClick()
+        compose.onNodeWithText("Скрыть экспорт").assertExists()
+    }
 
     @Test
     fun cancellingExportKeepsInvalidInputAndAllowsCorrectionAndImport() {

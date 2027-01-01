@@ -162,6 +162,7 @@ class Scanner:
     def __init__(self, diagnostics=False):
         self.remaining = MAX_BYTES
         self.diagnostics = diagnostics
+        self.category = None
 
     def read(self, stream, size=BLOCK_SIZE):
         block = stream.read(min(size, self.remaining + 1))
@@ -249,6 +250,8 @@ class Scanner:
         self.inspect_tree(path)
 
     def inspect_tree(self, path):
+        if self.diagnostics:
+            self.category = report_category(path)
         inspect_bytes(path.name.encode("utf-8"), self.diagnostics)
         reject_link(path)
         if path.is_dir():
@@ -261,6 +264,14 @@ class Scanner:
         else:
             with path.open("rb") as stream:
                 self.inspect_file(stream, path.name, os.fstat(stream.fileno()).st_size)
+
+
+def report_category(path):
+    if path.name == "jacocoTestReport.xml":
+        return "COVERAGE"
+    if path.match("TEST-*.xml"):
+        return "JUNIT"
+    return {".class": "CLASS", ".exec": "EXECUTION"}.get(path.suffix.lower())
 
 
 def reject_link(path):
@@ -316,6 +327,8 @@ def main():
             inspect_pattern(scanner, pattern, args.optional)
     except SensitiveData as blocked:
         print(f"Artifact withheld: possible credential detected. Rule: {blocked.rule.name}", file=sys.stderr)
+        if scanner.category:
+            print(f"Category: {scanner.category}", file=sys.stderr)
         return 1
     except Exception:
         print("Artifact withheld: inspection incomplete.", file=sys.stderr)
