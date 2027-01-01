@@ -15,18 +15,18 @@ internal data class DesktopTrafficHistoryRead(val sessions: List<DesktopTrafficS
 
 /** One pending WARP boundary, serialized with every mutation of its owning store. */
 internal class DesktopWarpTerminal(private val store: DesktopTrafficStatsStore) {
-    private data class Finish(val id: String, val endedAt: Long, val failed: Boolean)
+    private data class Finish(val id: String, val endedAt: Long, val failed: Boolean, val elapsedEndedAt: Long?)
 
     private var pending: Finish? = null
 
-    fun remember(id: String, endedAt: Long, failed: Boolean) = synchronized(store) {
+    fun remember(id: String, endedAt: Long, failed: Boolean, elapsedEndedAt: Long? = null) = synchronized(store) {
         check(pending == null) { "A WARP session already awaits finalization" }
-        pending = Finish(id, endedAt, failed)
+        pending = Finish(id, endedAt, failed, elapsedEndedAt)
     }
 
     fun flush() = synchronized(store) {
         val finish = pending ?: return@synchronized
-        store.finishSession(finish.id, finish.endedAt, finish.failed)
+        store.finishSession(finish.id, finish.endedAt, finish.failed, finish.elapsedEndedAt)
         pending = null
     }
 }
@@ -46,6 +46,7 @@ internal class DesktopTrafficStatsStore(
     private var historyReadRevision = 0L
     private var recoveryChecked = false
     private val interruptedSessionIds = mutableSetOf<String>()
+    private val measuredRuns = DesktopMeasuredTrafficRuns()
 
     internal fun sessionRecorder(): DesktopTrafficSessionRecorder = trafficSessionRecorder
 
@@ -85,7 +86,7 @@ internal class DesktopTrafficStatsStore(
     fun loadForPublication(): DesktopTrafficHistoryRead = DesktopTrafficHistoryRead(load(), ++historyReadRevision)
 
     @Synchronized
-    fun startSession(engineId: String, startedAt: Long = now()): String {
+    fun startSession(engineId: String, startedAt: Long = now(), elapsedStartedAt: Long? = null): String {
         require(ENGINE_ID.matches(engineId)) { "Invalid desktop traffic engine id" }
         require(startedAt >= 0L) { "Invalid desktop traffic session timestamp" }
         val current = ensureLoaded()
@@ -106,6 +107,7 @@ internal class DesktopTrafficStatsStore(
         )
         trimSessions(current)
         persistOrRestore(current, before)
+        measuredRuns.started(id, elapsedStartedAt)
         return id
     }
 
@@ -135,24 +137,23 @@ internal class DesktopTrafficStatsStore(
     fun checkpoint() = persist(ensureLoaded())
 
     @Synchronized
-    fun finishSession(id: String, endedAt: Long = now(), failed: Boolean = false) {
+    fun finishSession(id: String, endedAt: Long = now(), failed: Boolean = false, elapsedEndedAt: Long? = null) {
         val current = ensureLoaded()
         val index = current.indexOfFirst { it.id == id && it.status == DesktopSessionStatus.RUNNING }
         if (index < 0) return
         val before = current.toList()
         val session = current[index]
-        val end = endedAt.coerceAtLeast(session.startedAt)
-        current[index] = session.copy(
-            endedAt = end,
-            durationMs = (end - session.startedAt).coerceAtLeast(0L),
-            status = if (failed) DesktopSessionStatus.FAILED else DesktopSessionStatus.DISCONNECTED,
-        )
+        val terminal = measuredRuns.terminal(id, DesktopTrafficFinish(endedAt, failed, elapsedEndedAt))
+        current[index] = measuredRuns.completedSession(session, terminal)
         persistOrRestore(current, before)
+        measuredRuns.finished(id)
     }
 
     @Synchronized
-    fun finishRunningSessions(endedAt: Long = now(), failed: Boolean = false) {
+    fun finishRunningSessions(endedAt: Long = now(), failed: Boolean = false, elapsedEndedAt: Long? = null) {
         require(endedAt >= 0L) { "Invalid desktop traffic session timestamp" }
+        val observed = DesktopTrafficFinish(endedAt, failed, elapsedEndedAt)
+        measuredRuns.rememberShutdown(observed)
         // Retry an already known boundary before assigning a shutdown time to other running rows.
         warpTerminal.flush()
         val current = ensureLoaded()
@@ -161,16 +162,26 @@ internal class DesktopTrafficStatsStore(
         current.indices.forEach { index ->
             val session = current[index]
             if (session.status == DesktopSessionStatus.RUNNING) {
-                val end = endedAt.coerceAtLeast(session.startedAt)
-                current[index] = session.copy(
-                    endedAt = end,
-                    durationMs = (end - session.startedAt).coerceAtLeast(0L),
-                    status = if (failed) DesktopSessionStatus.FAILED else DesktopSessionStatus.DISCONNECTED,
-                )
+                val terminal = measuredRuns.shutdownTerminal(session.id, observed)
+                current[index] = measuredRuns.completedSession(session, terminal)
                 changed = true
             }
         }
-        if (changed) persistOrRestore(current, before)
+        if (changed) {
+            persistOrRestore(current, before)
+            before.filter { it.status == DesktopSessionStatus.RUNNING }.forEach { measuredRuns.finished(it.id) }
+        }
+    }
+
+    internal fun finishOnShutdown(
+        failed: Boolean,
+        endedAt: Long = now(),
+        elapsedEndedAt: Long = DesktopTrafficElapsedClock.now(),
+    ) {
+        require(endedAt >= 0L) { "Invalid desktop traffic session timestamp" }
+        synchronized(this) { measuredRuns.rememberShutdown(DesktopTrafficFinish(endedAt, failed, elapsedEndedAt)) }
+        sessionRecorder().finishAllSessions(endedAt, failed, elapsedEndedAt)
+        finishRunningSessions(endedAt, failed, elapsedEndedAt)
     }
 
     @Synchronized
@@ -346,5 +357,54 @@ internal class DesktopTrafficStatsStore(
         const val MAX_FILE_BYTES = 2_097_152L
         val SESSION_ID = Regex("[0-9a-fA-F-]{36}")
         val ENGINE_ID = Regex("[A-Za-z0-9:_-]{1,64}")
+    }
+}
+
+private data class DesktopTrafficFinish(val endedAt: Long, val failed: Boolean, val elapsedEndedAt: Long?)
+
+private class DesktopMeasuredTrafficRuns {
+    private data class Run(val elapsedStartedAt: Long, var shutdown: DesktopTrafficFinish? = null)
+
+    private val active = mutableMapOf<String, Run>()
+
+    fun started(id: String, elapsedStartedAt: Long?) {
+        elapsedStartedAt?.let { active[id] = Run(it) }
+    }
+
+    fun finished(id: String) {
+        active.remove(id)
+    }
+
+    fun rememberShutdown(observed: DesktopTrafficFinish) {
+        if (observed.elapsedEndedAt == null) return
+        active.values.forEach { run ->
+            if (run.shutdown == null) run.shutdown = observed
+        }
+    }
+
+    fun terminal(id: String, observed: DesktopTrafficFinish): DesktopTrafficFinish {
+        val shutdown = active[id]?.shutdown ?: return observed
+        val shutdownElapsed = shutdown.elapsedEndedAt ?: return observed
+        val observedElapsed = observed.elapsedEndedAt
+        return if (observedElapsed == null || shutdownElapsed < observedElapsed) shutdown else observed
+    }
+
+    fun shutdownTerminal(id: String, observed: DesktopTrafficFinish): DesktopTrafficFinish =
+        active[id]?.shutdown ?: observed
+
+    fun completedSession(session: DesktopTrafficSession, terminal: DesktopTrafficFinish): DesktopTrafficSession {
+        val end = terminal.endedAt.coerceAtLeast(session.startedAt)
+        val elapsedStart = active[session.id]?.elapsedStartedAt
+        val elapsedEnd = terminal.elapsedEndedAt
+        val duration = if (elapsedStart != null && elapsedEnd != null) {
+            (elapsedEnd - elapsedStart).coerceAtLeast(0L)
+        } else {
+            (end - session.startedAt).coerceAtLeast(0L)
+        }
+        return session.copy(
+            endedAt = end,
+            durationMs = duration,
+            status = if (terminal.failed) DesktopSessionStatus.FAILED else DesktopSessionStatus.DISCONNECTED,
+        )
     }
 }

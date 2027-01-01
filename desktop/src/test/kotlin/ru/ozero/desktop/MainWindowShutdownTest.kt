@@ -49,7 +49,7 @@ internal class MainWindowShutdownTest : MainOrchestrationFixture() {
         onClose: () -> Unit = {},
     ) : AutoCloseable {
         val exits = AtomicInteger()
-        val traffic = DesktopTrafficStatsStore(home.resolve("traffic.json"))
+        val traffic = DesktopTrafficStatsStore(home.resolve("traffic.json"), now = { 1_500L })
         val coordinatorWorker = Executors.newSingleThreadExecutor()
         private val coordinator = DesktopAutoConnectCoordinator(coordinatorWorker)
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -75,6 +75,7 @@ internal class MainWindowShutdownTest : MainOrchestrationFixture() {
             traffic.sessionRecorder().observe(
                 listOf(DesktopTrafficSessionObservation("policy", "WARP", DesktopTrafficSessionPhase.ACTIVE, 71, 23)),
                 2_000L,
+                elapsedNow = 3_000L,
             )
             assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, ur.connect())
         }
@@ -101,11 +102,7 @@ internal class MainWindowShutdownTest : MainOrchestrationFixture() {
                         ur::stopAndClose,
                     ),
                     finishTrafficHistory = { stopped ->
-                        traffic.sessionRecorder().finishAllSessions(
-                            endedAt = System.currentTimeMillis(),
-                            failed = !stopped,
-                        )
-                        traffic.finishRunningSessions(failed = !stopped)
+                        traffic.finishOnShutdown(failed = !stopped, elapsedEndedAt = 10_000L)
                     },
                 ).stop()
             },
@@ -168,6 +165,7 @@ internal class MainWindowShutdownTest : MainOrchestrationFixture() {
             entered.countDown()
             check(release.await(15, TimeUnit.SECONDS))
         }.use { window ->
+            val started = window.traffic.load().associateBy { it.engineId }
             try {
                 window.dispatch("requestShutdown")
                 assertTrue(entered.await(5, TimeUnit.SECONDS))
@@ -190,6 +188,12 @@ internal class MainWindowShutdownTest : MainOrchestrationFixture() {
             val warp = sessions.single { it.engineId == "WARP" }
             assertEquals(71L, warp.rxBytes)
             assertEquals(23L, warp.txBytes)
+            assertEquals(started.getValue("WARP").id, warp.id)
+            assertEquals(2_000L, warp.endedAt)
+            assertEquals(7_000L, warp.durationMs)
+            val orphan = sessions.single { it.engineId == "FPTN" }
+            assertEquals(started.getValue("FPTN").id, orphan.id)
+            assertEquals(500L, orphan.durationMs)
         }
     }
 
