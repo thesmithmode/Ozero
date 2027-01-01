@@ -284,9 +284,14 @@ class StrategyTestViewModel @Inject constructor(
         }
     }
 
-    fun onEdit(id: String, name: String, command: String, onFinished: (Boolean) -> Unit = {}) {
+    fun onEdit(edit: SavedStrategyEdit, onFinished: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
-            onFinished(savedEditor.write(id, name, command, ioDispatcher))
+            val saved = if (edit.nameOnly) {
+                savedEditor.rename(edit.id, edit.name, ioDispatcher)
+            } else {
+                savedEditor.write(edit.id, edit.name, edit.command, ioDispatcher)
+            }
+            onFinished(saved)
         }
     }
 

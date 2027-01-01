@@ -3,6 +3,7 @@ package ru.ozero.app.ui
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.SystemClock
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
@@ -28,6 +29,7 @@ import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
+import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -36,6 +38,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
 import ru.ozero.app.R
 import ru.ozero.app.ui.components.BOTTOM_DOCK_TAB_TEST_TAG_PREFIX
 import ru.ozero.app.ui.components.PowerDiscState
@@ -45,6 +48,7 @@ import ru.ozero.commonnet.IpInfo
 import ru.ozero.commonvpn.BytesFormatter
 import ru.ozero.commonvpn.HealthMonitor
 import ru.ozero.commonvpn.SwitchingTransition
+import ru.ozero.commonvpn.TunnelController
 import ru.ozero.commonvpn.TunnelState
 import ru.ozero.commonvpn.TunnelStats
 import ru.ozero.enginescore.EngineId
@@ -104,6 +108,51 @@ class MainScreenRecoveryComposeTest {
     private fun update(next: ExpertMainState) {
         compose.runOnIdle { state.value = next }
         compose.waitForIdle()
+    }
+
+    @Test
+    fun acceptedSessionUptimeRetargetsReplacementAndRecreatedHome() {
+        val controller = TunnelController()
+        fun acceptSnapshot(): TunnelStats {
+            controller.reset()
+            controller.onProbing(EngineId.WARP)
+            controller.onConnecting(EngineId.WARP)
+            val owner = checkNotNull(controller.onEngineStarted(EngineId.WARP, 1080))
+            controller.updateStats(TunnelStats(1, 100, 1, 200, System.currentTimeMillis()), owner)
+            return checkNotNull(controller.stats.value)
+        }
+        fun visibleSession(stats: TunnelStats) = initial.copy(
+            tunnelState = controller.state.value, stats = stats, manualEngine = EngineId.WARP,
+        )
+        fun wakeAndCheck(stats: TunnelStats, seconds: Long): String {
+            ShadowSystemClock.simulateDeepSleep(Duration.ofSeconds(seconds))
+            val elapsed = SystemClock.elapsedRealtime() - checkNotNull(stats.sessionStartElapsedMs)
+            assertTrue(elapsed >= 1_000L)
+            val label = compose.activity.getString(R.string.stats_uptime, BytesFormatter.durationHms(elapsed))
+            compose.mainClock.advanceTimeBy(1_100)
+            compose.onNodeWithText(label).assertIsDisplayed()
+            return label
+        }
+        val first = acceptSnapshot()
+        state.value = visibleSession(first)
+        val restoration = renderExpert()
+        val oldUptime = wakeAndCheck(first, 23)
+
+        val replacement = acceptSnapshot()
+        assertTrue(checkNotNull(replacement.sessionStartElapsedMs) > checkNotNull(first.sessionStartElapsedMs))
+        update(visibleSession(replacement))
+        compose.onNodeWithText(oldUptime).assertDoesNotExist()
+        compose.onNodeWithText(compose.activity.getString(R.string.stats_uptime, "00:00")).assertIsDisplayed()
+        restoration.emulateSavedInstanceStateRestore()
+        assertTrue(wakeAndCheck(replacement, 7) != oldUptime)
+
+        controller.reset()
+        update(
+            initial.copy(
+                tunnelState = TunnelState.Idle, stats = null, powerState = PowerDiscState.Off, isConnected = false,
+            ),
+        )
+        compose.onNodeWithText(compose.activity.getString(R.string.stats_uptime, "00:00")).assertIsDisplayed()
     }
 
     @Test

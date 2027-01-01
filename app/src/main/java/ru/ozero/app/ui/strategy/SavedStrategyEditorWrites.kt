@@ -65,6 +65,11 @@ internal class SavedStrategyEditorWrites(
         return success
     }
 
+    suspend fun rename(id: String, name: String, dispatcher: CoroutineDispatcher): Boolean =
+        mutate(dispatcher, { committed ->
+            committed.any { it.id == id && it.name == name.takeIf { value -> value.isNotBlank() } }
+        }) { store.rename(id, name) }
+
     suspend fun setPinned(id: String, pin: Boolean, dispatcher: CoroutineDispatcher): Boolean =
         mutate(dispatcher) { if (pin) store.pin(id) else store.unpin(id) }
 

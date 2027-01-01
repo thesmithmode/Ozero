@@ -184,7 +184,7 @@ class SavedStrategyComposeTest : StrategyScreenFixture() {
         text(R.string.saved_strategy_cancel).performClick()
         fields.assertCountEquals(0)
         verify(exactly = 1) { model.onAddManual(any(), any(), any()) }
-        verify(exactly = 0) { model.onEdit(any(), any(), any(), any()) }
+        verify(exactly = 0) { model.onEdit(any<SavedStrategyEdit>(), any()) }
     }
 
     @Test
@@ -201,14 +201,14 @@ class SavedStrategyComposeTest : StrategyScreenFixture() {
         val fields = compose.onAllNodes(hasSetTextAction())
         fields[1].assertTextContains(longCommand)
         text(R.string.saved_strategy_cancel).performClick()
-        verify(exactly = 0) { model.onEdit(any(), any(), any(), any()) }
+        verify(exactly = 0) { model.onEdit(any<SavedStrategyEdit>(), any()) }
 
         click("saved_edit_named")
         fields[0].assertTextContains("Original name").performTextReplacement("Renamed")
         fields[1].assertTextContains("original").performTextReplacement("replacement")
         text(R.string.saved_strategy_save).performClick()
         fields.assertCountEquals(0)
-        verify(exactly = 1) { model.onEdit("named", "Renamed", "replacement", any()) }
+        verify(exactly = 1) { model.onEdit(SavedStrategyEdit("named", "Renamed", "replacement", false), any()) }
         verify(exactly = 0) { model.onAddManual(any(), any(), any()) }
     }
 

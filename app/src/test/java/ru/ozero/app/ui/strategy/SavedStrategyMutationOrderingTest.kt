@@ -60,7 +60,9 @@ internal class SavedStrategyMutationOrderingTest : StrategyViewModelFixture() {
         pool.asCoroutineDispatcher().use { worker ->
             vm.ioDispatcher = worker
             try {
-                vm.onEdit(first.id, edited.name.orEmpty(), edited.command) { receipts += it }
+                vm.onEdit(SavedStrategyEdit(first.id, edited.name.orEmpty(), edited.command, nameOnly = false)) {
+                    receipts += it
+                }
                 runCurrent()
                 assertTrue(
                     boundary.firstCommitted.await(4, TimeUnit.SECONDS),

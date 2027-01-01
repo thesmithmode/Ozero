@@ -38,6 +38,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.R
+import ru.ozero.app.di.StrategyBackupProviderImpl
 import ru.ozero.app.settings.SettingsRepositoryImpl
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.commonvpn.TunnelController
@@ -189,6 +190,31 @@ class StrategyPersistenceComposeTest {
         text(R.string.saved_strategies_empty).assertIsDisplayed()
         assertTrue(favorites.load().isEmpty())
         assertEquals(winner.command, history.load().single().command)
+    }
+
+    @Test
+    fun nameOnlyEditPreservesDurableRestoredFieldsWhileTheExistingModelStillShowsOldData() {
+        val restored = SavedStrategy("fixture", "restored label", "Original", isPinned = true, addedAt = 1)
+        favorites.save(listOf(restored))
+        val provider = StrategyBackupProviderImpl(preferences, domains, favorites)
+        val backup = runBlocking { provider.export() }
+        favorites.update { listOf(restored.copy(command = "previous label")) }
+        render()
+        compose.waitUntil(10_000) { model.savedStrategies.value.singleOrNull()?.command == "previous label" }
+
+        runBlocking { provider.import(backup) }
+        val committed = favorites.load().single()
+        assertEquals(restored.command, committed.command)
+        assertEquals("previous label", model.savedStrategies.value.single().command)
+        click("saved_strategies_btn")
+        click("saved_edit_fixture")
+        compose.onNodeWithTag("saved_strategy_command").assertTextContains("previous label")
+        compose.onNodeWithTag("saved_strategy_name").performTextReplacement("Renamed")
+        click("saved_strategy_confirm")
+
+        assertEquals(listOf(committed.copy(name = "Renamed")), favorites.load())
+        assertEquals(favorites.load(), model.savedStrategies.value)
+        compose.onNodeWithTag("saved_strategy_confirm").assertDoesNotExist()
     }
 
     @Test

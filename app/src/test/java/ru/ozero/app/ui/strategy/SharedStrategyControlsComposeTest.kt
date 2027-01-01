@@ -87,7 +87,7 @@ class SharedStrategyControlsComposeTest : StrategyScreenFixture() {
                     usageHistory = null, currentNetworkId = null,
                     onApply = { events += "apply:$it" }, onDelete = { events += "delete:$it" },
                     onPin = { id, pinned -> events += "pin:$id:$pinned" },
-                    onEdit = { _, _, _, receipt -> receipt(true) },
+                    onEdit = { _, receipt -> receipt(true) },
                     onAddManual = { _, _, receipt -> receipt(SavedStrategyAddResult.SAVED) },
                     editable = editable.value, activeCommand = active.value, actionError = "Read only",
                 )
@@ -117,7 +117,7 @@ class SharedStrategyControlsComposeTest : StrategyScreenFixture() {
                 SharedSavedStrategiesSheet(
                     onDismiss = {}, labels = savedLabels, strategies = emptyList(), usageHistory = null,
                     currentNetworkId = null, onApply = {}, onDelete = {}, onPin = { _, _ -> },
-                    onEdit = { _, _, _, receipt -> receipt(true) }, onAddManual = { name, command, receipt ->
+                    onEdit = { _, receipt -> receipt(true) }, onAddManual = { name, command, receipt ->
                         attempts += name to command
                         receipt(if (saved) SavedStrategyAddResult.SAVED else SavedStrategyAddResult.FAILED)
                     },
@@ -153,7 +153,7 @@ class SharedStrategyControlsComposeTest : StrategyScreenFixture() {
                     onDismiss = {}, labels = savedLabels,
                     strategies = listOf(SavedStrategy("first", "existing")), usageHistory = null,
                     currentNetworkId = null, onApply = {}, onDelete = {}, onPin = { _, _ -> },
-                    onEdit = { _, _, _, done -> done(true) }, onAddManual = { _, _, done -> receipt = done },
+                    onEdit = { _, done -> done(true) }, onAddManual = { _, _, done -> receipt = done },
                 )
             }
         }

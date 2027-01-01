@@ -51,7 +51,7 @@ abstract class StrategyScreenFixture {
             Unit
         }
         every { target.onSettingsChange(any()) } answers { options.value = firstArg() }
-        every { target.onEdit(any(), any(), any(), any()) } answers { lastArg<(Boolean) -> Unit>()(true) }
+        every { target.onEdit(any<SavedStrategyEdit>(), any()) } answers { lastArg<(Boolean) -> Unit>()(true) }
         every { target.onAddManual(any(), any(), any()) } answers {
             lastArg<(SavedStrategyAddResult) -> Unit>()(SavedStrategyAddResult.SAVED)
         }

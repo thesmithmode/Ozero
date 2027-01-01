@@ -139,6 +139,43 @@ internal class SavedStrategyEditorWritesTest {
     }
 
     @Test
+    fun `rename confirms the requested id and normalized name on latest durable rows`() = runTest {
+        val restored = initial.copy(command = "restored label", isPinned = true, lastVerifiedAtMs = 3)
+        val other = SavedStrategy("other", "distinct label", addedAt = 2)
+        val disk = FileSavedStrategyStore(root.toFile()).also { it.save(listOf(restored, other)) }
+        val rows = MutableStateFlow(listOf(initial))
+        val editor = SavedStrategyEditorWrites(disk, rows)
+
+        assertTrue(editor.rename(initial.id, "Renamed", Dispatchers.IO))
+        assertEquals(listOf(restored.copy(name = "Renamed"), other), rows.value)
+        assertTrue(editor.rename(initial.id, "  ", Dispatchers.IO))
+        val committed = listOf(restored.copy(name = null), other)
+        assertEquals(committed, FileSavedStrategyStore(root.toFile()).load())
+        assertFalse(editor.rename("missing", "Renamed", Dispatchers.IO))
+        assertEquals(committed, rows.value)
+        assertEquals(committed, disk.load())
+    }
+
+    @Test
+    fun `refused rename does not acknowledge a draft and successful retry preserves restored fields`() = runTest {
+        val restored = initial.copy(command = "restored label", isPinned = true)
+        val disk = FileSavedStrategyStore(root.toFile()).also { it.save(listOf(restored)) }
+        val file = root.resolve("saved_strategies.json")
+        val valid = Files.readAllBytes(file)
+        val refused = "{malformed local metadata}".toByteArray()
+        Files.write(file, refused)
+        val rows = MutableStateFlow(listOf(initial))
+        val editor = SavedStrategyEditorWrites(disk, rows)
+
+        assertFalse(editor.rename(initial.id, "Draft", Dispatchers.IO))
+        assertContentEquals(refused, Files.readAllBytes(file))
+        Files.write(file, valid)
+        assertTrue(editor.rename(initial.id, "Draft", Dispatchers.IO))
+        assertEquals(listOf(restored.copy(name = "Draft")), rows.value)
+        assertEquals(rows.value, disk.load())
+    }
+
+    @Test
     fun `clock rollback at the row limit does not report an evicted addition as saved`() = runTest {
         val disk = FileSavedStrategyStore(root.toFile(), maxUnpinned = 2)
         val tomorrow = System.currentTimeMillis() + TimeUnit.DAYS.toMillis(1)

@@ -65,8 +65,8 @@ class StrategyChoiceRecoveryTest : StrategyScreenFixture() {
         fields[0].assertTextContains("Edited")
         fields[1].assertTextContains("draft command")
         text(R.string.saved_strategy_save).performClick()
-        verify(exactly = 1) { model.onEdit("one", "Edited", "draft command", any()) }
-        verify(exactly = 0) { model.onEdit("two", any(), any(), any()) }
+        verify(exactly = 1) { model.onEdit(SavedStrategyEdit("one", "Edited", "draft command", false), any()) }
+        verify(exactly = 0) { model.onEdit(match { it.id == "two" }, any()) }
     }
 
     @Test

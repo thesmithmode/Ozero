@@ -57,6 +57,8 @@ data class StrategyEditorLimits(val name: Int, val command: Int)
 
 enum class SavedStrategyAddResult { SAVED, DUPLICATE, FAILED }
 
+data class SavedStrategyEdit(val id: String, val name: String, val command: String, val nameOnly: Boolean)
+
 private data class EditDialogState(val id: String?, val name: String, val command: String)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -70,7 +72,7 @@ fun SharedSavedStrategiesSheet(
     onApply: (String) -> Unit,
     onDelete: (String) -> Unit,
     onPin: (String, Boolean) -> Unit,
-    onEdit: (String, String, String, (Boolean) -> Unit) -> Unit,
+    onEdit: (SavedStrategyEdit, (Boolean) -> Unit) -> Unit,
     onAddManual: (String, String, (SavedStrategyAddResult) -> Unit) -> Unit,
     editable: Boolean = true,
     activeCommand: String? = null,
@@ -106,7 +108,8 @@ fun SharedSavedStrategiesSheet(
                             complete(it == SavedStrategyAddResult.SAVED, it == SavedStrategyAddResult.DUPLICATE)
                         }
                     } else {
-                        onEdit(state.id, name, command) { complete(it, false) }
+                        val nameOnly = name != state.name && command == state.command
+                        onEdit(SavedStrategyEdit(state.id, name, command, nameOnly)) { complete(it, false) }
                     }
                 },
             )
