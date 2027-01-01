@@ -278,7 +278,8 @@ private fun historyClockRows(
     emit(rows to now)
     if (active) {
         while (true) {
-            val next = nextHistoryBoundary(rows, now, period, segment)
+            val next =
+                nextTrafficHistoryBoundary(rows.asSequence().map(SessionStatsEntity::startedAt), now, period, segment)
             delay(next - now)
             val updated = nowMs()
             if (updated == now) break
@@ -286,18 +287,6 @@ private fun historyClockRows(
             emit(rows to now)
         }
     }
-}
-
-private fun nextHistoryBoundary(rows: List<SessionStatsEntity>, now: Long, period: Long, segment: Long): Long {
-    val nextSegment = now + segment - Math.floorMod(now, segment)
-    val nextRow = rows.mapNotNull { row ->
-        when {
-            row.startedAt > now -> row.startedAt
-            row.startedAt >= now - period && row.startedAt < Long.MAX_VALUE - period -> row.startedAt + period + 1
-            else -> null
-        }
-    }.minOrNull()
-    return if (nextRow == null) nextSegment else minOf(nextRow, nextSegment)
 }
 
 // The grid and totals use the same completed-query clock even if the hour changes before UI delivery.

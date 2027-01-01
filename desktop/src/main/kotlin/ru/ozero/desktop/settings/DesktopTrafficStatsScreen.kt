@@ -7,6 +7,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -16,6 +17,9 @@ import androidx.compose.ui.platform.LocalDensity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import ru.ozero.app.ui.components.chartAxisLabels
 import ru.ozero.app.ui.components.chartNiceMax
 import ru.ozero.app.ui.stats.SharedTrafficStatsScreen
@@ -35,6 +39,16 @@ private val ENGINE_ORDER =
 
 internal const val DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG = "desktop-traffic-stats-list"
 
+internal class DesktopTrafficWindowClock(
+    val nowMs: () -> Long,
+    val waitMs: suspend (Long) -> Unit,
+)
+
+private val SYSTEM_TRAFFIC_WINDOW_CLOCK = DesktopTrafficWindowClock(
+    nowMs = System::currentTimeMillis,
+    waitMs = { duration -> withContext(Dispatchers.Default) { delay(duration) } },
+)
+
 @Composable
 internal fun DesktopTrafficStatsScreen(
     modifier: Modifier = Modifier,
@@ -44,12 +58,13 @@ internal fun DesktopTrafficStatsScreen(
     error: String? = null,
     onDeleteSession: (String) -> Unit = {},
     onClearSessions: () -> Unit = {},
+    clock: DesktopTrafficWindowClock = SYSTEM_TRAFFIC_WINDOW_CLOCK,
 ) {
     var timeframe by remember { mutableStateOf(DesktopTrafficTimeframe.WEEK) }
     var engineFilter by remember { mutableStateOf(emptySet<String>()) }
     var sessionsExpanded by remember { mutableStateOf(false) }
     var sessionSort by remember { mutableStateOf(DesktopSessionSort.TIME_DESC) }
-    val nowMs = remember(sessions, timeframe, engineFilter, sessionSort) { System.currentTimeMillis() }
+    val nowMs = rememberTrafficWindowTime(sessions, timeframe, engineFilter, sessionSort, clock)
     val stats = remember(sessions, timeframe, engineFilter, sessionSort, nowMs) {
         DesktopTrafficStatsModel.build(sessions, timeframe, engineFilter, sessionSort, nowMs)
     }
@@ -111,6 +126,29 @@ internal fun DesktopTrafficStatsScreen(
         listState = listState,
         deleteTagPrefix = "desktop-traffic-session-delete-",
     )
+}
+
+@Composable
+private fun rememberTrafficWindowTime(
+    sessions: List<DesktopTrafficSession>,
+    timeframe: DesktopTrafficTimeframe,
+    engineFilter: Set<String>,
+    sort: DesktopSessionSort,
+    clock: DesktopTrafficWindowClock,
+): Long {
+    var now by remember(sessions, timeframe, engineFilter, sort, clock) {
+        mutableLongStateOf(clock.nowMs())
+    }
+    LaunchedEffect(sessions, timeframe, engineFilter, sort, clock) {
+        while (true) {
+            val next = DesktopTrafficStatsModel.nextWindowBoundary(sessions, timeframe, now) ?: break
+            clock.waitMs((next - clock.nowMs()).coerceAtLeast(1L))
+            val updated = clock.nowMs()
+            if (updated == now) break
+            now = updated
+        }
+    }
+    return now
 }
 
 @Composable

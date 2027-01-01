@@ -5,11 +5,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -260,7 +264,10 @@ class DesktopOnboardingScreenTest {
         onNodeWithText("Можно изменить позже в настройках").assertIsDisplayed()
         onNodeWithTag("onboarding_locale_system").assertIsSelected()
         DesktopStrings.SUPPORTED_TAGS.forEach {
-            onNodeWithTag("onboarding_locale_" + it.ifEmpty { "system" }).performScrollTo()
+            val row = "onboarding_locale_" + it.ifEmpty { "system" }
+            onNodeWithTag(row).performScrollTo()
+            onAllNodes(hasAnyAncestor(hasTestTag(row)) and hasClickAction(), useUnmergedTree = true)
+                .assertCountEquals(0)
         }
         onNodeWithTag("onboarding_locale_en").performScrollTo().performClick()
         onNodeWithTag("onboarding_locale_en").assertIsSelected()
