@@ -107,6 +107,7 @@ class BootReceiverTrafficModeTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val dataStore = FakePreferencesDataStore(null)
         val manager = BackupModule.provideAppBackupManager(
+            context = app,
             ozeroSettings = dataStore,
             warpSlotStore = mockk(),
             urnetworkStore = mockk(),
@@ -201,10 +202,18 @@ class BootReceiverTrafficModeTest {
             coroutineDispatcher = StandardTestDispatcher(testScheduler)
         }
         BootReceiver.setAutoStart(app, true)
+        ShadowVpnService.setPrepareResult(null)
         sendBroadcastTo(receiver, app, Intent(Intent.ACTION_BOOT_COMPLETED))
         advanceUntilIdle()
 
         assertTrue(shadowApplication.getAllStartedServices().isEmpty())
+
+        val repository = SettingsRepositoryImpl(dataStore, BootReceiverAutoStartGateway(app))
+        repository.confirmEngineSelection()
+        sendBroadcastTo(receiver, app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        advanceUntilIdle()
+        assertTrue(shadowApplication.getAllStartedServices().isEmpty())
+        assertFalse(repository.settings.first().autoStart)
     }
 
     @Test
@@ -212,6 +221,7 @@ class BootReceiverTrafficModeTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val store = FakePreferencesDataStore("PROXY")
         val manager = BackupModule.provideAppBackupManager(
+            context = app,
             ozeroSettings = store,
             warpSlotStore = mockk(),
             urnetworkStore = mockk(),

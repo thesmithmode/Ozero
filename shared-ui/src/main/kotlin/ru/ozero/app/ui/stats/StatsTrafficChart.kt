@@ -17,12 +17,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.ozero.app.ui.components.addPolyline
@@ -61,22 +64,7 @@ fun StatsTrafficChart(data: StatsChartData, modifier: Modifier = Modifier) {
                     }
                 }
                 Canvas(Modifier.testTag("traffic_chart_plot")) {
-                    val w = size.width
-                    val h = size.height
-                    val linePx = 1.dp.toPx()
-                    for (i in 1 until data.axisSteps) {
-                        val y = h * i / data.axisSteps.toFloat()
-                        drawLine(data.axisColor.copy(alpha = 0.2f), Offset(0f, y), Offset(w, y), linePx)
-                    }
-                    drawRect(data.axisColor.copy(alpha = 0.3f), style = Stroke(width = linePx))
-                    if (data.bucketCount < 2 || data.maximum <= 0f) return@Canvas
-                    val step = w / (data.bucketCount - 1)
-                    val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Butt, join = StrokeJoin.Miter)
-                    data.lines.forEach { (engineId, values) ->
-                        val path = Path()
-                        path.addPolyline(values.map { it.toFloat() }, step, h, data.maximum)
-                        drawPath(path, data.colors.getValue(engineId), style = stroke)
-                    }
+                    drawStatsPlot(data)
                 }
                 if (data.bucketLabels.isNotEmpty()) {
                     Row(
@@ -114,6 +102,28 @@ fun StatsTrafficChart(data: StatsChartData, modifier: Modifier = Modifier) {
                 plot.placeRelative(plotStart, 0)
                 bottom?.placeRelative(plotStart, plotHeight)
             }
+        }
+    }
+}
+
+private fun DrawScope.drawStatsPlot(data: StatsChartData) {
+    val w = size.width
+    val h = size.height
+    val linePx = 1.dp.toPx()
+    for (i in 1 until data.axisSteps) {
+        val y = h * i / data.axisSteps.toFloat()
+        drawLine(data.axisColor.copy(alpha = 0.2f), Offset(0f, y), Offset(w, y), linePx)
+    }
+    drawRect(data.axisColor.copy(alpha = 0.3f), style = Stroke(width = linePx))
+    if (data.bucketCount < 2 || data.maximum <= 0f) return
+    val step = w / (data.bucketCount - 1)
+    val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Butt, join = StrokeJoin.Miter)
+    val xScale = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f
+    scale(scaleX = xScale, scaleY = 1f) {
+        data.lines.forEach { (engineId, values) ->
+            val path = Path()
+            path.addPolyline(values.map { it.toFloat() }, step, h, data.maximum)
+            drawPath(path, data.colors.getValue(engineId), style = stroke)
         }
     }
 }

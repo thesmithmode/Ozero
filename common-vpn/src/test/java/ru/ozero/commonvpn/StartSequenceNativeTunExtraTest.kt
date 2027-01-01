@@ -234,6 +234,7 @@ class StartSequenceNativeTunExtraTest : StartSequenceExtraFixture() {
 
         assertEquals(1, engine.startedConfigs.size)
         assertEquals(-1L, fixture.state.sessionIdRef.get())
+        assertEquals(null, fixture.state.elapsedAnchorRef.get())
         assertIs<TunnelState.Connected>(fixture.tunnelController.state.value)
         verify(exactly = 1) { fixture.engineWatchdog.startHealthKillswitchWatcher(EngineId.BYEDPI) }
         verify(exactly = 1) { fixture.engineWatchdog.startStagnationWatchdog(EngineId.BYEDPI) }
@@ -338,6 +339,10 @@ class StartSequenceNativeTunExtraTest : StartSequenceExtraFixture() {
 
         assertEquals(listOf("BYEDPI"), recorder.startedEngines)
         assertEquals(1L, fixture.state.sessionIdRef.get())
+        assertEquals(
+            SessionElapsedAnchor(1L, requireNotNull(fixture.tunnelController.connectedSession.value).elapsedStartMs),
+            fixture.state.elapsedAnchorRef.get(),
+        )
         verify(exactly = 1) { fixture.engineWatchdog.startHealthKillswitchWatcher(EngineId.BYEDPI) }
         verify(exactly = 0) { fixture.engineWatchdog.startPeerWatchdog(any()) }
         verify(exactly = 1) { fixture.engineWatchdog.startStagnationWatchdog(EngineId.BYEDPI) }

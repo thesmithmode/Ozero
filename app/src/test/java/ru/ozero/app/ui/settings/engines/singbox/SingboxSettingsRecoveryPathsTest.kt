@@ -7,6 +7,7 @@ import io.mockk.coVerify
 import io.mockk.coVerifyOrder
 import io.mockk.coVerifySequence
 import io.mockk.every
+import kotlin.coroutines.suspendCoroutine
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -85,6 +86,31 @@ class SingboxSettingsRecoveryPathsTest : SingboxSettingsRecoveryFixture() {
         assertTrue(vm.state.value.showAddGroupDialog)
         assertEquals("New", vm.state.value.addGroupName)
         assertEquals(CyberportalCatalog.CATALOG_URL, vm.state.value.addGroupUrl)
+    }
+
+    @Test
+    fun invalidatedCatalogStorageFailureDoesNotReachAReplacementDraft() = runTest(dispatcher) {
+        val started = CompletableDeferred<Unit>()
+        val failure = ru.ozero.app.di.CyberportalStorageException(IllegalStateException("fixture"))
+        lateinit var finish: () -> Unit
+        coEvery { catalog.importCatalog() } coAnswers {
+            suspendCoroutine<Unit> { continuation ->
+                finish = { continuation.resumeWith(Result.failure(failure)) }
+                started.complete(Unit)
+            }
+        }
+        vm.onAddGroupDialog(true)
+        vm.onAddGroupFieldChanged(name = "Original", url = CyberportalCatalog.CATALOG_URL)
+        vm.onAddGroupConfirm()
+        started.await()
+        vm.onAddGroupFieldChanged(name = "Replacement", url = "https://example.test/local")
+        finish()
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.showAddGroupDialog)
+        assertEquals("Replacement", vm.state.value.addGroupName)
+        assertEquals("https://example.test/local", vm.state.value.addGroupUrl)
+        assertNull(vm.state.value.addGroupError)
     }
 
     @Test

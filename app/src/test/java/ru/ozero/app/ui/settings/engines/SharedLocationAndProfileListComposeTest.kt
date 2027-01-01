@@ -61,7 +61,7 @@ class SharedLocationAndProfileListComposeTest {
         rule.onNodeWithText("Primary").assertIsNotSelected().performClick().assertIsSelected()
         rule.onNodeWithText("Active details").assertIsDisplayed()
         rule.onNodeWithContentDescription("Edit profile").performClick()
-        rule.onNodeWithText("Delete profile").performClick()
+        rule.onNodeWithContentDescription("Delete profile: Primary").performClick()
         assertEquals(listOf("select:p1", "edit:p1", "delete:p1"), events)
     }
 
@@ -85,7 +85,7 @@ class SharedLocationAndProfileListComposeTest {
         }
         rule.onNodeWithText("Unavailable").assertIsSelected().assertIsNotEnabled()
         rule.onNodeWithContentDescription("Edit unavailable").assertIsNotEnabled()
-        rule.onNodeWithText("Delete unavailable").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Delete unavailable: Unavailable").assertIsNotEnabled()
         assertEquals(emptyList<String>(), events)
     }
 }

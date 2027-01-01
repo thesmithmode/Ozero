@@ -29,10 +29,10 @@ internal class SplitTunnelModeRefreshConsistencyTest : SplitTunnelViewModelFixtu
         val started = CompletableDeferred<Unit>()
         val finish = CompletableDeferred<Unit>()
         val delayed = object : SettingsRepository by legacy {
-            override suspend fun setSplitMode(mode: SplitTunnelMode) {
+            override suspend fun migrateLegacySplitMode() {
                 started.complete(Unit)
                 finish.await()
-                legacy.setSplitMode(mode)
+                legacy.migrateLegacySplitMode()
             }
         }
         val vm = SplitTunnelViewModel(SplitTunnelTestApps(sample), SplitTunnelTestRuleDao(), delayed, tunnelController)

@@ -256,10 +256,11 @@ class TrafficStatsPersistenceComposeTest {
             val format = SimpleDateFormat(pattern, Locale.getDefault())
             val full = axisLabels()
             assertEquals(5, full.size)
-            assertEquals(format.format(Date(buckets.first())), full.first())
-            assertEquals(format.format(Date(buckets[4 * (buckets.size / 5)])), full.last())
+            val landmarks = listOf(buckets.first(), buckets[buckets.lastIndex / 2], buckets.last())
+                .map { format.format(Date(it)) }
+            assertEquals(landmarks, listOf(full.first(), full[2], full.last()))
             compose.runOnIdle { scale.value = 1.4f }
-            assertEquals(listOf(full.first(), full[2], full.last()), axisLabels())
+            assertEquals(landmarks, axisLabels())
         }
         expand(3)
         compose.onNodeWithTag("sort_menu").assertIsDisplayed()

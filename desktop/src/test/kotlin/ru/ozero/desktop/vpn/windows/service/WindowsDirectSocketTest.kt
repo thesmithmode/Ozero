@@ -5,6 +5,7 @@ import com.sun.jna.Native
 import com.sun.jna.ptr.IntByReference
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -199,6 +200,282 @@ class WindowsDirectSocketTest {
         socket.close()
         assertEquals(1, api.events.count { it == "socket-close" })
         assertEquals(2, api.events.count { it == "cleanup" })
+    }
+
+    @Test
+    fun `pending connect checks socket result after readiness and does not treat refusal as connected`() {
+        for (nativeError in listOf(0, 10061)) {
+            val backing = FakeWinsock().apply { pendingConnect = true }
+            var polls = 0
+            var resultQueries = 0
+            val api = object : WindowsDirectWinsock by backing {
+                override fun select(
+                    count: Int,
+                    read: Pointer?,
+                    write: Pointer?,
+                    except: Pointer?,
+                    timeout: Pointer,
+                ): Int {
+                    assertTrue(read == null && write != null)
+                    except?.setInt(0, 0)
+                    return if (++polls == 1) 0 else 1
+                }
+
+                override fun getsockopt(
+                    socket: Pointer,
+                    level: Int,
+                    option: Int,
+                    value: Pointer,
+                    length: IntByReference,
+                ): Int {
+                    if (option != 0x1007) return backing.getsockopt(socket, level, option, value, length)
+                    resultQueries++
+                    value.setInt(0, nativeError)
+                    return 0
+                }
+            }
+            WindowsDirectSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) {}.use { socket ->
+                if (nativeError == 0) {
+                    socket.connect()
+                    assertEquals(-1, socket.read(ByteArray(1), 0, 1))
+                } else {
+                    val failure = assertThrows(IOException::class.java) { socket.connect() }
+                    assertEquals("Direct TCP connect failed (10061)", failure.message)
+                    assertThrows(IllegalStateException::class.java) { socket.read(ByteArray(1), 0, 1) }
+                }
+                assertEquals(2, polls)
+                assertEquals(1, resultQueries)
+            }
+            assertEquals(listOf("shutdown", "socket-close", "cleanup"), backing.events.takeLast(3))
+        }
+    }
+
+    @Test
+    fun `stream retries would-block reads and writes only after the matching readiness poll`() {
+        val backing = FakeWinsock().apply { received = byteArrayOf(21, 22) }
+        val polls = mutableListOf<String>()
+        var reads = 0
+        var writes = 0
+        val api = object : WindowsDirectWinsock by backing {
+            override fun recv(socket: Pointer, buffer: Pointer, length: Int, flags: Int): Int {
+                if (++reads > 1) return backing.recv(socket, buffer, length, flags)
+                Native.setLastError(10035)
+                return -1
+            }
+
+            override fun send(socket: Pointer, buffer: Pointer, length: Int, flags: Int): Int {
+                if (++writes > 1) return backing.send(socket, buffer, length, flags)
+                Native.setLastError(10035)
+                return -1
+            }
+
+            override fun select(count: Int, read: Pointer?, write: Pointer?, except: Pointer?, timeout: Pointer): Int {
+                assertTrue((read == null) != (write == null))
+                polls += if (read != null) "read" else "write"
+                except?.setInt(0, 0)
+                return 1
+            }
+        }
+        WindowsDirectSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) {}.use { socket ->
+            socket.connect()
+            val response = ByteArray(3)
+            assertEquals(2, socket.read(response, 1, 2))
+            socket.write(byteArrayOf(99, 32, 33), 1, 2)
+            assertEquals(listOf<Byte>(0, 21, 22), response.toList())
+            assertEquals(listOf<Byte>(32, 33), backing.sent)
+            assertEquals(listOf("read", "write"), polls)
+        }
+    }
+
+    @Test
+    fun `write shutdown preserves inbound data and failures do not lose the cleanup path`() {
+        val backing = FakeWinsock().apply { received = byteArrayOf(7) }
+        val howValues = mutableListOf<Int>()
+        var refuseHalfClose = true
+        val api = object : WindowsDirectWinsock by backing {
+            override fun shutdown(socket: Pointer, how: Int): Int {
+                howValues += how
+                if (how == 1 && refuseHalfClose) {
+                    Native.setLastError(10013)
+                    return -1
+                }
+                return backing.shutdown(socket, how)
+            }
+        }
+        val socket = WindowsDirectSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) {}
+        socket.use {
+            socket.connect()
+            assertThrows(IOException::class.java) { socket.shutdownWrite() }
+            refuseHalfClose = false
+            socket.shutdownWrite()
+            val response = ByteArray(1)
+            assertEquals(1, socket.read(response, 0, response.size))
+            assertEquals(7.toByte(), response.single())
+        }
+        socket.close()
+        assertEquals(listOf(1, 1, 2), howValues)
+        assertEquals(1, backing.events.count { it == "socket-close" })
+        assertEquals(1, backing.events.count { it == "cleanup" })
+    }
+
+    @Test
+    fun `close interrupts a blocked read before releasing the native socket`() {
+        val backing = FakeWinsock()
+        val readWaiting = CountDownLatch(1)
+        val shutdownCalled = CountDownLatch(1)
+        val resumeRead = CountDownLatch(1)
+        val handleClosed = CountDownLatch(1)
+        val api = object : WindowsDirectWinsock by backing {
+            override fun recv(socket: Pointer, buffer: Pointer, length: Int, flags: Int): Int {
+                Native.setLastError(10035)
+                return -1
+            }
+
+            override fun select(count: Int, read: Pointer?, write: Pointer?, except: Pointer?, timeout: Pointer): Int {
+                readWaiting.countDown()
+                check(resumeRead.await(3, TimeUnit.SECONDS))
+                return 0
+            }
+
+            override fun shutdown(socket: Pointer, how: Int): Int {
+                shutdownCalled.countDown()
+                return backing.shutdown(socket, how)
+            }
+
+            override fun closesocket(socket: Pointer): Int {
+                handleClosed.countDown()
+                return backing.closesocket(socket)
+            }
+        }
+        val socket = WindowsDirectSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) {}
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            socket.connect()
+            val reader = executor.submit<Int> { socket.read(ByteArray(1), 0, 1) }
+            assertTrue(readWaiting.await(3, TimeUnit.SECONDS))
+            val closer = executor.submit { socket.close() }
+            assertTrue(shutdownCalled.await(3, TimeUnit.SECONDS))
+            assertEquals(1L, handleClosed.count)
+            resumeRead.countDown()
+            val cancellation = assertThrows(ExecutionException::class.java) { reader.get(3, TimeUnit.SECONDS) }
+            assertTrue(cancellation.cause is IllegalStateException)
+            closer.get(3, TimeUnit.SECONDS)
+            assertEquals(0L, handleClosed.count)
+        } finally {
+            resumeRead.countDown()
+            try {
+                socket.close()
+            } finally {
+                executor.shutdownNow()
+            }
+        }
+    }
+
+    @Test
+    fun `failed Winsock startup does not try to create or release a native handle`() {
+        val backing = FakeWinsock()
+        val api = object : WindowsDirectWinsock by backing {
+            override fun wsaStartup(version: Int, data: Pointer): Int {
+                backing.events += "startup"
+                return 10091
+            }
+        }
+        val failure = assertThrows(IOException::class.java) {
+            WindowsDirectSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) {
+                error("Startup did not succeed")
+            }
+        }
+        assertEquals("Winsock startup failed (10091)", failure.message)
+        assertEquals(listOf("startup"), backing.events)
+    }
+
+    @Test
+    fun `missing socket handle only releases Winsock and retains a failed cleanup for retry`() {
+        for (invalidHandle in listOf(null, Pointer.createConstant(-1L))) {
+            val backing = FakeWinsock().apply { cleanupFailure = true }
+            val api = object : WindowsDirectWinsock by backing {
+                override fun socket(family: Int, type: Int, protocol: Int): Pointer? {
+                    backing.events += "socket"
+                    Native.setLastError(10055)
+                    return invalidHandle
+                }
+            }
+            val failure = assertThrows(WindowsDirectFlowStartFailure::class.java) {
+                WindowsDirectSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) {
+                    error("No handle was acquired")
+                }
+            }
+            assertEquals(listOf("startup", "socket", "cleanup"), backing.events)
+            assertEquals(1, failure.cause?.suppressed?.size)
+            backing.cleanupFailure = false
+            failure.retained.close()
+            failure.retained.close()
+            assertEquals(listOf("startup", "socket", "cleanup", "cleanup"), backing.events)
+        }
+    }
+
+    @Test
+    fun `inconsistent native binding results close the handle before publishing any flow`() {
+        for (fault in BindingFault.entries) {
+            val backing = FakeWinsock()
+            val api = object : WindowsDirectWinsock by backing {
+                override fun setsockopt(
+                    socket: Pointer,
+                    level: Int,
+                    option: Int,
+                    value: Pointer,
+                    length: Int,
+                ): Int = if (fault == BindingFault.OPTION_WRITE) {
+                    -1
+                } else {
+                    backing.setsockopt(socket, level, option, value, length)
+                }
+
+                override fun ioctlsocket(socket: Pointer, command: Int, value: IntByReference): Int =
+                    if (fault == BindingFault.NONBLOCKING) -1 else backing.ioctlsocket(socket, command, value)
+
+                override fun getsockopt(
+                    socket: Pointer,
+                    level: Int,
+                    option: Int,
+                    value: Pointer,
+                    length: IntByReference,
+                ): Int {
+                    val result = backing.getsockopt(socket, level, option, value, length)
+                    if (fault == BindingFault.OPTION_SIZE) length.value = 0
+                    if (fault == BindingFault.NOT_EXCLUSIVE && level != 0) value.setInt(0, 0)
+                    return result
+                }
+
+                override fun getsockname(socket: Pointer, address: Pointer, length: IntByReference): Int {
+                    val result = backing.getsockname(socket, address, length)
+                    return when (fault) {
+                        BindingFault.BOUND_ADDRESS_UNAVAILABLE -> -1
+                        BindingFault.BOUND_ADDRESS_LENGTH -> result.also { length.value = 8 }
+                        BindingFault.BOUND_ADDRESS_FAMILY -> result.also { address.setShort(0, 23) }
+                        BindingFault.BOUND_ADDRESS_SOURCE -> result.also { address.setByte(4, 10) }
+                        else -> result
+                    }
+                }
+            }
+            assertThrows(IOException::class.java) {
+                WindowsDirectSocket.openBound(api, 42, "192.168.1.10", "8.8.8.8", 443) {
+                    error("Unverified native binding must not be published: $fault")
+                }
+            }
+            assertEquals(listOf("socket-close", "cleanup"), backing.events.takeLast(2), fault.name)
+        }
+    }
+
+    private enum class BindingFault {
+        OPTION_WRITE,
+        NONBLOCKING,
+        OPTION_SIZE,
+        NOT_EXCLUSIVE,
+        BOUND_ADDRESS_UNAVAILABLE,
+        BOUND_ADDRESS_LENGTH,
+        BOUND_ADDRESS_FAMILY,
+        BOUND_ADDRESS_SOURCE,
     }
 
     private class FakeWinsock : WindowsDirectWinsock {

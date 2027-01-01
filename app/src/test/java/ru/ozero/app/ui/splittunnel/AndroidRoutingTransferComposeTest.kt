@@ -106,6 +106,38 @@ class AndroidRoutingTransferComposeTest {
     }
 
     @Test
+    fun failedExportDoesNotFollowANewImportOrReturnAfterEditingIsLocked() {
+        val broken = RoutingConfig(finalAction = RoutingGroupAction.engine("masterdns"))
+        val enabled = mutableStateOf(true)
+        val imports = mutableListOf<RoutingConfig>()
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    AndroidRoutingPolicyTransfer(broken, enabled.value) { imports += it }
+                }
+            }
+        }
+        val failed = compose.onNodeWithText("Не удалось подготовить экспорт.")
+        fun failExport() {
+            compose.onNodeWithText("Экспорт").performScrollTo().performClick()
+            compose.onNodeWithText("Показать").performClick()
+            failed.performScrollTo().assertExists()
+        }
+
+        failExport()
+        compose.onNodeWithText("Импорт").performScrollTo().performClick()
+        compose.onNodeWithText("Вставьте JSON правил").performScrollTo().assertExists()
+        failed.assertDoesNotExist()
+        failExport()
+        compose.runOnIdle { enabled.value = false }
+        failed.assertDoesNotExist()
+        compose.onNodeWithText("Экспорт").assertIsNotEnabled()
+        compose.runOnIdle { enabled.value = true }
+        failed.assertDoesNotExist()
+        compose.runOnIdle { assertEquals(emptyList<RoutingConfig>(), imports) }
+    }
+
+    @Test
     fun unsupportedDesktopPolicyIsExplainedWithoutReplacingAndroidSettings() {
         val initial = RoutingConfig()
         val desktop = RoutingConfig(

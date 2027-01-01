@@ -40,6 +40,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.R
 import ru.ozero.shared.routing.RoutingDraftFailure
+import ru.ozero.shared.routing.RoutingDraftFeedback
 import ru.ozero.shared.routing.RoutingGroupDraft
 import ru.ozero.shared.routing.RoutingListField
 import ru.ozero.shared.routing.RoutingPolicyDefaultLabels
@@ -72,10 +73,13 @@ internal fun AndroidRoutingPolicyScreen(
     onBack: () -> Unit,
     onChange: (RoutingConfig) -> Unit,
     onReset: () -> Unit,
+    currentWriteAttempt: () -> Long = { state.writeAttempt },
 ) {
     val editor = remember { RoutingPolicyDraftState() }
     val editorRequester = remember { BringIntoViewRequester() }
-    val enabled = editable && !state.saving && editor.submitted == null
+    val enabled = editable &&
+        !state.saving &&
+        (editor.submitted == null || (state.lastWrite?.attempt ?: 0) > editor.submittedAfterAttempt)
     val languageTag = LocalConfiguration.current.locales[0].toLanguageTag()
     val text: (String) -> String = { routingEditorText(it, languageTag) }
     val actionLabel: (ru.ozero.shared.routingui.RoutingGroupAction) -> String = { androidActionLabel(it, languageTag) }
@@ -134,7 +138,9 @@ internal fun AndroidRoutingPolicyScreen(
                 addTag = "android_routing_add",
             ),
             actions = androidRoutingActions(config, editor, state.writeAttempt, languageTag, onChange),
-            slots = androidRoutingSlots(state, apps, editable, enabled, editor, languageTag, text, onChange, onReset),
+            slots = androidRoutingSlots(
+                state, apps, editable, enabled, editor, languageTag, text, onChange, onReset, currentWriteAttempt,
+            ),
         )
     }
 }
@@ -191,8 +197,10 @@ private fun androidRoutingActions(
     onToggle = { group, value -> onChange(RoutingGroupOps.setEnabled(requireNotNull(config), group.id, value)) },
     onMove = { group, delta -> onChange(RoutingGroupOps.move(requireNotNull(config), group.id, delta)) },
     onRemove = { group ->
-        onChange(RoutingGroupOps.remove(requireNotNull(config), group.id))
-        true
+        val next = RoutingGroupOps.remove(requireNotNull(config), group.id)
+        if (editor.draft?.original?.id == group.id) editor.submit(next, writeAttempt)
+        onChange(next)
+        false // Android writes asynchronously; only the confirmed configuration can close this draft.
     },
     onSave = { draft, _ ->
         submitAndroidDraft(editor, requireNotNull(config), draft, writeAttempt, languageTag, onChange)
@@ -202,7 +210,7 @@ private fun androidRoutingActions(
 private fun androidRoutingSlots(
     state: AndroidRoutingPolicyState, apps: List<InstalledApp>, editable: Boolean, enabled: Boolean,
     editor: RoutingPolicyDraftState, languageTag: String, text: (String) -> String,
-    onChange: (RoutingConfig) -> Unit, onReset: () -> Unit,
+    onChange: (RoutingConfig) -> Unit, onReset: () -> Unit, currentWriteAttempt: () -> Long,
 ): RoutingPolicyScreenSlots {
     val config = state.config
     return RoutingPolicyScreenSlots(
@@ -234,6 +242,7 @@ private fun androidRoutingSlots(
                     config = config,
                     enabled = enabled,
                     languageTag = languageTag,
+                    writes = AndroidRoutingImportWrites(state, editable, currentWriteAttempt),
                     onImport = { next ->
                         if (enabled) {
                             if (next == config) {
@@ -295,9 +304,10 @@ private fun AndroidRoutingEditorEffects(
         }
     }
     LaunchedEffect(
-        editor.submitted, editor.submittedAfterAttempt, state.config, state.saving, state.error, state.writeAttempt,
+        editor.submitted, editor.submittedAfterAttempt, state,
     ) {
-        editor.observe(state.config, state.saving, state.error, state.writeAttempt)
+        val writeError = state.lastWrite?.takeIf { it.attempt == state.writeAttempt }?.error
+        editor.observe(state.config, state.saving, writeError ?: state.error, state.writeAttempt)
     }
 }
 
@@ -306,15 +316,15 @@ private fun saveAndroidDraft(
     draft: RoutingGroupDraft,
     creating: Boolean,
     languageTag: String,
-    result: (RoutingConfig?, String?) -> Unit,
+    result: (RoutingConfig?, RoutingDraftFeedback?) -> Unit,
 ) {
     val next = try {
         androidDraftUpdate(config, draft, creating, languageTag)
     } catch (failure: RoutingDraftFailure) {
-        result(null, failure.message)
+        result(null, RoutingDraftFeedback.Label(failure.key))
         return
     } catch (_: IllegalArgumentException) {
-        result(null, routingEditorText("group_invalid", languageTag))
+        result(null, RoutingDraftFeedback.Label("group_invalid"))
         return
     }
     result(next, null)
@@ -330,7 +340,7 @@ private fun androidDraftUpdate(
     validateAndroidGroup(group, Build.VERSION.SDK_INT)
     if (creating) return config.copy(groups = config.groups + group)
     if (config.groups.firstOrNull { it.id == draft.original.id } != draft.original) {
-        throw RoutingDraftFailure(routingEditorText("group_changed", languageTag))
+        throw RoutingDraftFailure("group_changed", languageTag)
     }
     return RoutingGroupOps.update(config, group)
 }

@@ -4,9 +4,18 @@ import java.io.IOException
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardWatchEventKinds.ENTRY_CREATE
+import java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY
+import java.nio.file.StandardWatchEventKinds.OVERFLOW
+import java.nio.file.WatchEvent
+import java.nio.file.WatchService
+import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 
 class DesktopSettingsExportBoundaryTest {
@@ -46,6 +55,35 @@ class DesktopSettingsExportBoundaryTest {
             assertEquals("Filesystem does not support private settings ACLs", error.message)
             assertEquals("original", Files.readString(destination))
             Files.list(directory).use { assertEquals(listOf(destination), it.toList()) }
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `replacing a saved backup publishes the private completed file without later changes`() {
+        val target = root.resolve("previous.ozbk")
+        val existing = data.copy(preferences = DesktopUserPreferences(languageTag = "en"))
+        val updated = data.copy(preferences = DesktopUserPreferences(languageTag = "ru"))
+        DesktopBackupArchive.write(target, existing, password)
+        root.fileSystem.newWatchService().use { watch ->
+            root.register(watch, ENTRY_CREATE, ENTRY_MODIFY)
+            DesktopBackupArchive.write(target, updated, password)
+            val fence = Files.createFile(root.resolve("end")).fileName
+            assertEquals(listOf(ENTRY_CREATE), watch.eventsBeforeFence(target.fileName, fence))
+        }
+        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(target)))
+        assertEquals("ru", DesktopBackupArchive.read(target, password).preferences.languageTag)
+    }
+
+    private fun WatchService.eventsBeforeFence(target: Path, fence: Path): List<WatchEvent.Kind<*>> {
+        val observed = mutableListOf<WatchEvent.Kind<*>>()
+        while (true) {
+            val key = checkNotNull(poll(5, TimeUnit.SECONDS)) { "Missing filesystem fence" }
+            val events = key.pollEvents()
+            check(events.none { it.kind() == OVERFLOW })
+            observed += events.filter { it.context() == target }.map { it.kind() }
+            if (events.any { it.context() == fence }) return observed
+            check(key.reset())
         }
     }
 

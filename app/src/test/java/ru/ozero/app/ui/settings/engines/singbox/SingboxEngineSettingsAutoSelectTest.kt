@@ -3,9 +3,11 @@ package ru.ozero.app.ui.settings.engines.singbox
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.byteArrayPreferencesKey
+import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
@@ -19,6 +21,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import kotlinx.coroutines.flow.map
+import ru.ozero.app.di.withSingboxStorageCoordination
 import ru.ozero.singboxroom.dao.ChainEditorStep
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
@@ -26,6 +29,7 @@ import ru.ozero.singboxroom.dao.SubscriptionGroupDao
 import ru.ozero.singboxroom.entity.ProxyChainStep
 import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.SubscriptionGroup
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -184,6 +188,38 @@ class SingboxEngineSettingsAutoSelectTest {
         vm.onSetAutoSelect(true)
         advanceUntilIdle()
 
+        assertNull(prefsFlow.value[beanKey])
+    }
+
+    @Test
+    fun `global auto selection waits for a pending storage restore and remains the latest choice`() = runTest {
+        prefsFlow.value = mutablePreferencesOf(selectedProfileKey to 5L)
+        val vm = buildViewModel()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val restore = launch {
+            withSingboxStorageCoordination {
+                entered.complete(Unit)
+                release.await()
+                dataStore.edit {
+                    it[selectedProfileKey] = 42L
+                    it[beanKey] = byteArrayOf(4, 2)
+                }
+            }
+        }
+        entered.await()
+        val selectionWhileRestorePending = try {
+            vm.onSetAutoSelect(true)
+            advanceUntilIdle()
+            prefsFlow.value[selectedProfileKey]
+        } finally {
+            release.complete(Unit)
+        }
+        restore.join()
+        advanceUntilIdle()
+
+        assertEquals(-1L, prefsFlow.value[selectedProfileKey])
+        assertEquals(5L, selectionWhileRestorePending)
         assertNull(prefsFlow.value[beanKey])
     }
 

@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import ru.ozero.app.ui.theme.LocalCountryFlagFont
 import ru.ozero.commonnet.CountryFlag
 
 /** Preserve the empty flag for absent or invalid country codes on both platforms. */
@@ -115,7 +116,7 @@ internal fun FptnServerRow(
         RadioButton(selected = selected, onClick = null)
         if (flag.isNotEmpty()) {
             Spacer(modifier = Modifier.width(8.dp))
-            Text(text = flag, style = MaterialTheme.typography.bodyLarge)
+            Text(text = flag, style = MaterialTheme.typography.bodyLarge, fontFamily = LocalCountryFlagFont.current)
         }
         Text(
             text = label,

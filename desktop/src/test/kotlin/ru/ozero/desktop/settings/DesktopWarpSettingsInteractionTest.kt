@@ -1,19 +1,29 @@
 package ru.ozero.desktop.settings
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -43,17 +53,21 @@ internal class DesktopWarpSettingsInteractionTest : WarpProfileSettingsScreenTes
             assertTrue(setText(AnnotatedString("192.0.2.53")))
         }
         val tag = "warp_dns_preset_google"
-        onNodeWithTag(tag).assertIsNotSelected()
-        onNode(hasAnyAncestor(hasTestTag(tag)) and hasClickAction(), useUnmergedTree = true)
-            .performSemanticsAction(SemanticsActions.OnClick)
-        onNodeWithTag(tag).assertIsSelected()
+        val preset = DnsPresets.ALL.first { it.id == "google" }
+        val expected = preset.servers.joinToString(", ")
+        val row = onNodeWithTag(tag).performScrollTo().assertIsDisplayed().assertIsNotSelected().assertHasClickAction()
+        val semantics = row.fetchSemanticsNode().config
+        assertEquals(Role.RadioButton, semantics[SemanticsProperties.Role])
+        assertEquals(listOf(AnnotatedString("${preset.name}\n$expected")), semantics[SemanticsProperties.Text])
+        onAllNodes(hasAnyAncestor(hasTestTag(tag)) and hasClickAction(), useUnmergedTree = true).assertCountEquals(0)
+        row.performMouseInput { click(Offset(24.dp.toPx(), center.y)) }
+        row.assertIsSelected()
         update(state.copy(registering = true))
         onNodeWithText("Сохранить").assertIsNotEnabled()
         assertTrue(calls.edits.isEmpty())
         update(state)
         onNodeWithText("Сохранить").performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
-        val expected = DnsPresets.ALL.first { it.id == "google" }.servers.joinToString(", ")
         assertEquals(expected, calls.edits.single().dns)
     }
 }

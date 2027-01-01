@@ -74,16 +74,13 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun onUiLocaleSelect(tag: String?) {
-        save {
-            repository.setUiLocaleTag(tag)
-            LocaleApplier.apply(tag)
-        }
+        save { LocaleApplier.select(repository, tag) }
     }
 
     fun onMoveAutoPriority(current: List<EngineId>, engine: EngineId, delta: Int) {
         val next = moveTransportPriority(current, engine, delta)
         if (next == current) return
-        save { repository.setEngineAutoPriority(next) }
+        save { repository.setEngineAutoPriorityIfCurrent(current, next) }
     }
 
     private companion object {

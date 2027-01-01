@@ -32,6 +32,7 @@ class OperaEngineSettingsScreenMatrixTest {
     @Test
     fun `server loading matrix covers stale loading failure empty and grouped results`() {
         val vm = mockk<OperaEngineSettingsViewModel>(relaxed = true)
+        every { vm.saveFailure } returns MutableStateFlow(null)
         val model = MutableStateFlow(SettingsModel.DEFAULT.copy(operaRegion = "EU", operaServerAddress = null))
         val servers = MutableStateFlow(OperaEngineSettingsViewModel.ServerListState(region = "EU", loading = true))
         every { vm.settings } returns model

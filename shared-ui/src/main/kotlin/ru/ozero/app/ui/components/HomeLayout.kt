@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -69,7 +70,7 @@ internal fun SharedHomeScreen(
         if (compact) {
             CompactHomeLayout(scrollState, status, power, cards, dock, engineSelector)
         } else {
-            RegularHomeLayout(status, power, cards, dock, engineSliderVisible, engineSelector)
+            RegularHomeLayout(scrollState, status, power, cards, dock, engineSliderVisible, engineSelector)
         }
     }
 }
@@ -100,6 +101,7 @@ private fun CompactHomeLayout(
 
 @Composable
 private fun RegularHomeLayout(
+    scrollState: ScrollState,
     status: HomeConnectionStatusModel,
     power: HomePowerControl,
     cards: HomeCardsModel,
@@ -110,24 +112,29 @@ private fun RegularHomeLayout(
     Column(
         modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Spacer(modifier = Modifier.height(16.dp))
-        HomeConnectionStatus(status, compact = false)
-        HomePowerPlacement(power, compact = false)
-        Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().verticalScroll(scrollState).heightIn(min = maxHeight),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                HomeCards(cards, compact = false)
-                engineSelector(false)
+                Spacer(modifier = Modifier.height(16.dp))
+                HomeConnectionStatus(status, compact = false)
+                HomePowerPlacement(power, compact = false)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    HomeCards(cards, compact = false)
+                    engineSelector(false)
+                }
             }
-            Spacer(Modifier.height(if (engineSliderVisible) 2.dp else 8.dp))
-            if (dock != null) HomeDockContent(dock, compact = false)
-            Spacer(modifier = Modifier.height(16.dp))
         }
+        Spacer(Modifier.height(if (engineSliderVisible) 2.dp else 8.dp))
+        if (dock != null) HomeDockContent(dock, compact = false)
+        Spacer(modifier = Modifier.height(16.dp))
     }
 }
 

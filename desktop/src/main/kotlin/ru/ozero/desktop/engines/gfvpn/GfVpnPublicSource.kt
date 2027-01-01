@@ -15,7 +15,10 @@ internal object GfVpnPublicSource {
     fun isCyberportalPackUrl(value: String): Boolean = CyberportalCatalog.packId(value) != null
 
     private fun isPawdroidUrl(value: String): Boolean =
-        CyberportalCatalog.matchesPublicUri(value, "raw.githubusercontent.com") { it == "/Pawdroid/Free-servers/main/sub" }
+        CyberportalCatalog.matchesPublicUri(value, "raw.githubusercontent.com") {
+            it ==
+                "/Pawdroid/Free-servers/main/sub"
+        }
 
     private fun isCyberportalCatalogUrl(value: String): Boolean =
         CyberportalCatalog.matchesPublicUri(value, "warp-gen.cyb-portal.org") { it == "/api/subscriptions" }

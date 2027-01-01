@@ -99,6 +99,31 @@ class TrafficStatsScreenInteractionTest {
     }
 
     @Test
+    fun newEngineSessionKeepsAnOpenClearConfirmationUntilUserDecision() {
+        val first = session(1, "WARP", 1024)
+        val next = session(2, "SINGBOX", 2048)
+        val running = session(3, "WARP", 0).copy(endedAt = null, finalStatus = SessionStatsEntity.STATUS_RUNNING)
+        render(listOf(first))
+        expand(1)
+        rule.onNodeWithTag("clear_sessions").performClick()
+        val message = rule.onNodeWithText(label(R.string.stats_history_clear_message))
+        message.assertIsDisplayed()
+        rule.runOnIdle { dao.flow.value = listOf(first, next, running) }
+        rule.waitForIdle()
+        rule.waitUntil(5_000) { model.sessions.value.size == 3 }
+        message.assertIsDisplayed()
+        rule.onNodeWithText(label(R.string.stats_history_clear_cancel)).performClick()
+        assertEquals(0, dao.clearCompletedCalls)
+        assertEquals(listOf(first, next, running), dao.flow.value)
+        rule.onNodeWithTag("clear_sessions").performScrollTo().performClick()
+        message.assertIsDisplayed()
+        rule.onNodeWithText(label(R.string.stats_history_clear_confirm)).performClick()
+        rule.waitForIdle()
+        assertEquals(1, dao.clearCompletedCalls)
+        assertEquals(listOf(running), dao.flow.value)
+    }
+
+    @Test
     fun emptyHistoryCanExpandAndCollapseWithoutOfferingDestructiveActions() {
         render(emptyList())
         rule.onNodeWithTag(TrafficStatsTestTags.CHART).assertDoesNotExist()

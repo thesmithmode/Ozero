@@ -46,9 +46,15 @@ class SingboxDesktopProxyEngine(
 
     override fun start(configJson: String): ProxyEngineSession = start(configJson) { _, _ -> }
 
+    internal fun start(
+        configJson: String,
+        onRouteError: (RouteNetwork, RouteOutbound) -> Unit,
+    ): ProxyEngineSession = start(configJson, null, onRouteError)
+
     @Synchronized
     internal fun start(
         configJson: String,
+        onObservation: ((DesktopSingboxRoutes.Observation) -> Unit)?,
         onRouteError: (RouteNetwork, RouteOutbound) -> Unit,
     ): ProxyEngineSession {
         check(activeExitSignal == null || runtime.state() !is DesktopSingboxProcess.State.ProcessRunning) {
@@ -66,7 +72,7 @@ class SingboxDesktopProxyEngine(
             readinessTimeoutMillis = startupTimeoutMillis,
             onStartupOutput = { line ->
                 if (isSingboxRealityRejection(line)) rejectedReality.set(true)
-                routes.accept(line)
+                routes.acceptWithObservation(line, onObservation)
             },
         )
         check(processState is DesktopSingboxProcess.State.ProcessRunning) {

@@ -20,7 +20,7 @@ internal class DesktopTrafficSessionRecorder(
     private val store: DesktopTrafficStatsStore,
     private val checkpointIntervalMs: Long = 15_000L,
 ) {
-    private data class SessionEnd(val at: Long, val failed: Boolean)
+    private data class SessionEnd(val at: Long, val failed: Boolean, val elapsedAt: Long?)
 
     private data class ActiveSession(
         val id: String,
@@ -36,20 +36,24 @@ internal class DesktopTrafficSessionRecorder(
     private val sessions = mutableMapOf<String, ActiveSession>()
 
     @Synchronized
-    fun observe(observations: List<DesktopTrafficSessionObservation>, now: Long): Boolean {
+    fun observe(
+        observations: List<DesktopTrafficSessionObservation>,
+        now: Long,
+        elapsedNow: Long? = null,
+    ): Boolean {
         require(now >= 0L) { "Invalid desktop traffic session timestamp" }
         validateObservations(observations)
-        observations.forEach { observeExistingSession(it, now) }
+        observations.forEach { observeExistingSession(it, now, elapsedNow) }
         val finished = finishPendingSessions()
-        startNewSessions(observations, now)
+        startNewSessions(observations, now, elapsedNow)
         checkpointSessionsIfDue(now)
         return finished
     }
 
     @Synchronized
-    fun finishAllSessions(endedAt: Long, failed: Boolean) {
+    fun finishAllSessions(endedAt: Long, failed: Boolean, elapsedEndedAt: Long? = null) {
         require(endedAt >= 0L) { "Invalid desktop traffic session timestamp" }
-        sessions.values.forEach { if (it.end == null) it.end = SessionEnd(endedAt, failed) }
+        sessions.values.forEach { if (it.end == null) it.end = SessionEnd(endedAt, failed, elapsedEndedAt) }
         finishPendingSessions()
     }
 
@@ -71,13 +75,13 @@ internal class DesktopTrafficSessionRecorder(
 
     // Latch the observed boundary before any disk write. A reconnect of the same engine
     // must not overwrite the old counters, failure status, or disconnection time on retry.
-    private fun observeExistingSession(observation: DesktopTrafficSessionObservation, now: Long) {
+    private fun observeExistingSession(observation: DesktopTrafficSessionObservation, now: Long, elapsedNow: Long?) {
         val session = sessions[observation.sourceId] ?: return
         if (session.end != null) return
         val phase = observation.phase
         val replaced = phase == DesktopTrafficSessionPhase.ACTIVE && session.engineId != observation.engineId
         if (replaced || phase == DesktopTrafficSessionPhase.STOPPED || phase == DesktopTrafficSessionPhase.FAILED) {
-            session.end = SessionEnd(now, phase == DesktopTrafficSessionPhase.FAILED)
+            session.end = SessionEnd(now, phase == DesktopTrafficSessionPhase.FAILED, elapsedNow)
         } else if (phase == DesktopTrafficSessionPhase.ACTIVE) {
             cacheTraffic(session, observation.receivedBytes, observation.sentBytes)
         }
@@ -90,21 +94,21 @@ internal class DesktopTrafficSessionRecorder(
             val session = iterator.next()
             val end = session.end ?: continue
             flushTraffic(session)
-            store.finishSession(session.id, endedAt = end.at, failed = end.failed)
+            store.finishSession(session.id, endedAt = end.at, failed = end.failed, elapsedEndedAt = end.elapsedAt)
             iterator.remove()
             finished = true
         }
         return finished
     }
 
-    private fun startNewSessions(observations: List<DesktopTrafficSessionObservation>, now: Long) {
-        observations.forEach { startNewSession(it, now) }
+    private fun startNewSessions(observations: List<DesktopTrafficSessionObservation>, now: Long, elapsedNow: Long?) {
+        observations.forEach { startNewSession(it, now, elapsedNow) }
     }
 
-    private fun startNewSession(observation: DesktopTrafficSessionObservation, now: Long) {
+    private fun startNewSession(observation: DesktopTrafficSessionObservation, now: Long, elapsedNow: Long?) {
         if (observation.phase != DesktopTrafficSessionPhase.ACTIVE || observation.sourceId in sessions) return
         val session = ActiveSession(
-            id = store.startSession(observation.engineId, now),
+            id = store.startSession(observation.engineId, now, elapsedStartedAt = elapsedNow),
             engineId = observation.engineId,
             lastCheckpointAt = now,
         )

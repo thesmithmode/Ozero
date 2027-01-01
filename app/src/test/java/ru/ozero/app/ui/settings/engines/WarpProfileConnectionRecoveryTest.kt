@@ -5,8 +5,10 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -20,6 +22,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -104,7 +107,8 @@ class WarpProfileConnectionRecoveryTest {
     fun lostSlotKeepsDraftAndRetryRestoresOnlyItsOwnMetadata() = runTest {
         runCurrent()
         model.onStartEdit(original.id)
-        val draft = assertNotNull(model.uiState.value.editDraft).copy(name = "  ")
+        val editedMtu = config.mtu + 1
+        val draft = assertNotNull(model.uiState.value.editDraft).copy(name = "  ", mtu = editedMtu.toString())
         model.onEditDraftChange(draft)
         val other = original.copy(id = "other", config = replacement)
         slots.value = listOf(other)
@@ -119,7 +123,11 @@ class WarpProfileConnectionRecoveryTest {
             store.updateSlot(
                 original.id,
                 "WARP",
-                match { it.accountLicense.isEmpty() && it.allowedIps == WarpConfig.DEFAULT_ALLOWED_IPS },
+                match {
+                    it.mtu == editedMtu &&
+                        it.accountLicense.isEmpty() &&
+                        it.allowedIps == WarpConfig.DEFAULT_ALLOWED_IPS
+                },
                 null,
                 listOf(config.peerEndpoint),
             )
@@ -138,11 +146,16 @@ class WarpProfileConnectionRecoveryTest {
             store.updateSlot(
                 original.id,
                 "WARP",
-                match { it.accountLicense == config.accountLicense && it.allowedIps == config.allowedIps },
+                match {
+                    it.mtu == editedMtu &&
+                        it.accountLicense == config.accountLicense &&
+                        it.allowedIps == config.allowedIps
+                },
                 null,
                 original.endpointList,
             )
         }
+        coVerify(exactly = 0) { store.rename(any(), any()) }
         assertEquals(other.id, model.uiState.value.activeSlotId)
     }
 
@@ -224,6 +237,47 @@ class WarpProfileConnectionRecoveryTest {
         assertEquals(2, attempts)
         assertFalse(model.uiState.value.isRegistering)
         coVerify(exactly = 1) { store.addSlot(any(), replacement, "generated", any()) }
+    }
+
+    @Test
+    fun cancelledRegistrationCannotClearOrCancelItsReplacement() = runTest {
+        val oldCleanup = CompletableDeferred<Unit>()
+        var starts = 0
+        var stops = 0
+        val pending = object : WarpAutoConfig by registration {
+            override suspend fun register(onProgress: ((String) -> Unit)?): Result<RegisteredWarpConfig> {
+                val attempt = ++starts
+                onProgress?.invoke("$attempt/3")
+                try {
+                    awaitCancellation()
+                } finally {
+                    if (attempt == 1) withContext(NonCancellable) { oldCleanup.await() }
+                    stops++
+                }
+            }
+        }
+        model.viewModelScope.cancel()
+        model = WarpEngineSettingsViewModel(store, pending, importer)
+        model.onGenerate()
+        runCurrent()
+        model.onCancelGenerate()
+        model.onGenerate()
+        runCurrent()
+        assertEquals("2/3", model.uiState.value.progressMirror)
+
+        oldCleanup.complete(Unit)
+        runCurrent()
+        assertTrue(model.uiState.value.isRegistering)
+        assertEquals("2/3", model.uiState.value.progressMirror)
+        model.onGenerate()
+        runCurrent()
+        assertEquals(2, starts)
+        model.onCancelGenerate()
+        runCurrent()
+        assertEquals(2, stops)
+        assertFalse(model.uiState.value.isRegistering)
+        assertNull(model.uiState.value.progressMirror)
+        coVerify(exactly = 0) { store.addSlot(any(), any(), any(), any()) }
     }
 
     @Test

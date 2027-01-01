@@ -491,7 +491,7 @@ class GfVpnV2Engine(
         private fun createPrivateDirectory(parent: Path): Path =
             Files.createTempDirectory(parent, "gfvpn2-").let(::secureNewGfVpnDirectory)
 
-        private fun deleteTree(root: Path) {
+        internal fun deleteTree(root: Path) {
             if (!Files.exists(root)) return
             Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
         }

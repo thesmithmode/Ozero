@@ -207,6 +207,42 @@ class SingboxEngineSettingsViewModelRefreshTest : SingboxSettingsViewModelTestFi
     }
 
     @Test
+    fun `reopening at refresh completion retains ownership of the replacement automatic refresh`() = runTest {
+        val harness = Harness(initialGroups = listOf(group(id = 1L, userOrder = 0)))
+        val releaseReplacement = CompletableDeferred<Unit>()
+        var calls = 0
+        coEvery { harness.rawUpdater.refresh(any()) } coAnswers {
+            if (++calls == 1) {
+                // Deliver a collapse/reopen before the just-finishing refresh retires its job entry.
+                harness.viewModel.onGroupExpand(1L)
+                harness.viewModel.onGroupExpand(1L)
+            } else {
+                releaseReplacement.await()
+            }
+            Result.success(0)
+        }
+        harness.startStateCollection(backgroundScope)
+        advanceUntilIdle()
+
+        try {
+            harness.viewModel.onGroupExpand(1L)
+            runCurrent()
+            assertEquals(2, calls)
+            assertEquals(setOf(1L), harness.viewModel.state.value.isRefreshing)
+
+            harness.viewModel.onGroupExpand(1L)
+            harness.viewModel.onGroupExpand(1L)
+            runCurrent()
+            assertEquals(2, calls)
+            assertEquals(setOf(1L), harness.viewModel.state.value.isRefreshing)
+        } finally {
+            releaseReplacement.complete(Unit)
+        }
+        advanceUntilIdle()
+        assertTrue(harness.viewModel.state.value.isRefreshing.isEmpty())
+    }
+
+    @Test
     fun `explicit cancellation stops automatic empty group refresh and permits a new expansion`() = runTest {
         val harness = Harness(initialGroups = listOf(group(id = 1L, userOrder = 0)))
         var cancelled = 0

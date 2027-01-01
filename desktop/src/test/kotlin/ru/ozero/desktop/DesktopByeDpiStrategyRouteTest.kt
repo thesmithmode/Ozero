@@ -30,8 +30,7 @@ internal class DesktopByeDpiStrategyRouteTest : OzeroDesktopAppNavigationTestFix
             onNodeWithTag("scan_mode_fast").performClick()
             onNodeWithTag("strategy_settings_btn").performClick()
             settle()
-            onNodeWithTag("strategy_settings_sheet").performSemanticsAction(SemanticsActions.Dismiss)
-            settle()
+            dismissStrategySettingsSheet { settle() }
             onAllNodesWithContentDescription("Назад").assertCountEquals(1)
             onNodeWithContentDescription("Назад").performClick()
             settle()

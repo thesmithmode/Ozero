@@ -1,5 +1,8 @@
 package ru.ozero.desktop
 
+import java.security.KeyPairGenerator
+import java.security.interfaces.XECPrivateKey
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 import ru.ozero.desktop.engines.warp.DesktopWarpAutoConfig
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -195,20 +198,30 @@ internal object DesktopWarpPackageSmoke {
 
     private object GeneratedProfileTransport : DesktopWarpRegistrationTransport {
         override suspend fun postJson(url: String, body: String, userAgent: String): Result<String> =
-            Result.success(generatedIpv4OnlyProfile)
+            Result.success(generatedIpv4OnlyProfile())
     }
 
-    private val generatedIpv4OnlyProfile = """
+    private fun generatedIpv4OnlyProfile() = """
         [Interface]
-        PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+        PrivateKey = ${freshWarpSmokePrivateKey()}
         Address = 10.64.0.2/32
         DNS = 1.1.1.1
 
         [Peer]
-        PublicKey = bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=
+        PublicKey = ${DesktopWarpAutoConfig.CLOUDFLARE_WARP_PEER_PUBKEY}
         AllowedIPs = 0.0.0.0/0
         Endpoint = engage.cloudflareclient.com:2408
     """.trimIndent()
 
     private const val WINDOWS_RUNTIME_TIMEOUT_SECONDS = 120L
+}
+
+internal fun freshWarpSmokePrivateKey(): String {
+    val key = KeyPairGenerator.getInstance("X25519").generateKeyPair().private as XECPrivateKey
+    val scalar = key.scalar.orElseThrow()
+    return try {
+        Base64.getEncoder().encodeToString(scalar)
+    } finally {
+        scalar.fill(0)
+    }
 }

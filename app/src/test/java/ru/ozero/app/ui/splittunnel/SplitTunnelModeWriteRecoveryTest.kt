@@ -108,6 +108,12 @@ internal class SplitTunnelModeWriteRecoveryTest : SplitTunnelViewModelFixture() 
     private class ModeStore(private val stored: SettingsRepository) : SettingsRepository by stored {
         val attempts = mutableListOf<SplitTunnelMode>()
         var beforeWrite: suspend (SplitTunnelMode) -> Unit = {}
+        override suspend fun migrateLegacySplitMode() {
+            attempts += SplitTunnelMode.ALL
+            beforeWrite(SplitTunnelMode.ALL)
+            stored.migrateLegacySplitMode()
+        }
+
         override suspend fun setSplitMode(mode: SplitTunnelMode) {
             attempts += mode
             beforeWrite(mode)

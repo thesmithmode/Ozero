@@ -7,6 +7,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -16,13 +17,20 @@ import androidx.compose.ui.platform.LocalDensity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import ru.ozero.app.ui.components.chartAxisLabels
 import ru.ozero.app.ui.components.chartNiceMax
 import ru.ozero.app.ui.stats.SharedTrafficStatsScreen
 import ru.ozero.app.ui.stats.StatsChartData
 import ru.ozero.app.ui.stats.TrafficStatsEngineItem
+import ru.ozero.app.ui.stats.TrafficStatsFilters
+import ru.ozero.app.ui.stats.TrafficStatsHistory
 import ru.ozero.app.ui.stats.TrafficStatsLabels
+import ru.ozero.app.ui.stats.TrafficStatsOverview
 import ru.ozero.app.ui.stats.TrafficStatsSessionItem
+import ru.ozero.app.ui.stats.formatTrafficBucketLabels
 import ru.ozero.commonvpn.BytesFormatter
 import ru.ozero.desktop.OzeroDesktopPalette
 
@@ -30,6 +38,16 @@ private val ENGINE_ORDER =
     listOf("BYEDPI", "URNETWORK", "WARP", "SINGBOX", "FPTN", "OPERA", "MASQUE", "GFVPN")
 
 internal const val DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG = "desktop-traffic-stats-list"
+
+internal class DesktopTrafficWindowClock(
+    val nowMs: () -> Long,
+    val waitMs: suspend (Long) -> Unit,
+)
+
+private val SYSTEM_TRAFFIC_WINDOW_CLOCK = DesktopTrafficWindowClock(
+    nowMs = System::currentTimeMillis,
+    waitMs = { duration -> withContext(Dispatchers.Default) { delay(duration) } },
+)
 
 @Composable
 internal fun DesktopTrafficStatsScreen(
@@ -40,12 +58,13 @@ internal fun DesktopTrafficStatsScreen(
     error: String? = null,
     onDeleteSession: (String) -> Unit = {},
     onClearSessions: () -> Unit = {},
+    clock: DesktopTrafficWindowClock = SYSTEM_TRAFFIC_WINDOW_CLOCK,
 ) {
     var timeframe by remember { mutableStateOf(DesktopTrafficTimeframe.WEEK) }
     var engineFilter by remember { mutableStateOf(emptySet<String>()) }
     var sessionsExpanded by remember { mutableStateOf(false) }
     var sessionSort by remember { mutableStateOf(DesktopSessionSort.TIME_DESC) }
-    val nowMs = remember(sessions, timeframe, engineFilter, sessionSort) { System.currentTimeMillis() }
+    val nowMs = rememberTrafficWindowTime(sessions, timeframe, engineFilter, sessionSort, clock)
     val stats = remember(sessions, timeframe, engineFilter, sessionSort, nowMs) {
         DesktopTrafficStatsModel.build(sessions, timeframe, engineFilter, sessionSort, nowMs)
     }
@@ -68,38 +87,68 @@ internal fun DesktopTrafficStatsScreen(
     SharedTrafficStatsScreen(
         onBack = onBack,
         snackbarHostState = snackbar,
-        periodLabels = DesktopTrafficTimeframe.entries.associateWith {
-            desktopString("stats_tf_" + it.name.lowercase())
-        },
-        period = timeframe,
-        onPeriod = {
-            timeframe = it
-            engineFilter = emptySet()
-        },
-        engines = stats.availableEngines, selectedEngines = engineFilter,
-        onEngine = { engineFilter = toggleEngineFilter(engineFilter, it) },
-        onClearEngines = { engineFilter = emptySet() }, colorForEngine = { engineColor(it, engineColors) },
-        received = if (countersUnavailable) "—" else BytesFormatter.humanReadable(stats.totalRxBytes),
-        sent = if (countersUnavailable) "—" else BytesFormatter.humanReadable(stats.totalTxBytes),
-        sessionCountText = "${stats.sessionCount} ${labels.sessions}",
-        chart = if (stats.chartBuckets.size >= 2) desktopChartData(stats, timeframe, engineColors) else null,
-        engineSummaries = stats.engineSummaries.map {
-            TrafficStatsEngineItem(
-                it.engineId, BytesFormatter.humanReadable(it.rxBytes), BytesFormatter.humanReadable(it.txBytes),
-            )
-        },
-        sessions = sessionItems,
-        sessionsExpanded = sessionsExpanded,
-        onToggleSessions = { sessionsExpanded = !sessionsExpanded },
-        sortLabels = DesktopSessionSort.entries.associateWith { sortLabel(it) },
-        sort = sessionSort,
-        onSort = { sessionSort = it },
-        onClearSessions = onClearSessions, onDeleteSession = onDeleteSession, labels = labels,
+        filters = TrafficStatsFilters(
+            periodLabels = DesktopTrafficTimeframe.entries.associateWith {
+                desktopString("stats_tf_" + it.name.lowercase())
+            },
+            period = timeframe,
+            onPeriod = {
+                timeframe = it
+                engineFilter = emptySet()
+            },
+            engines = stats.availableEngines, selectedEngines = engineFilter,
+            onEngine = { engineFilter = toggleEngineFilter(engineFilter, it) },
+            onClearEngines = { engineFilter = emptySet() },
+        ),
+        overview = TrafficStatsOverview(
+            received = if (countersUnavailable) "—" else BytesFormatter.humanReadable(stats.totalRxBytes),
+            sent = if (countersUnavailable) "—" else BytesFormatter.humanReadable(stats.totalTxBytes),
+            sessionCountText = "${stats.sessionCount} ${labels.sessions}",
+            chart = if (stats.chartBuckets.size >= 2) desktopChartData(stats, timeframe, engineColors) else null,
+            engineSummaries = stats.engineSummaries.map {
+                TrafficStatsEngineItem(
+                    it.engineId, BytesFormatter.humanReadable(it.rxBytes), BytesFormatter.humanReadable(it.txBytes),
+                )
+            },
+        ),
+        history = TrafficStatsHistory(
+            sessions = sessionItems,
+            expanded = sessionsExpanded,
+            onToggle = { sessionsExpanded = !sessionsExpanded },
+            sortLabels = DesktopSessionSort.entries.associateWith { sortLabel(it) },
+            sort = sessionSort,
+            onSort = { sessionSort = it }, onClear = onClearSessions, onDelete = onDeleteSession,
+        ),
+        colorForEngine = { engineColor(it, engineColors) },
+        labels = labels,
         modifier = modifier,
         listTag = DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG,
         listState = listState,
         deleteTagPrefix = "desktop-traffic-session-delete-",
     )
+}
+
+@Composable
+private fun rememberTrafficWindowTime(
+    sessions: List<DesktopTrafficSession>,
+    timeframe: DesktopTrafficTimeframe,
+    engineFilter: Set<String>,
+    sort: DesktopSessionSort,
+    clock: DesktopTrafficWindowClock,
+): Long {
+    var now by remember(sessions, timeframe, engineFilter, sort, clock) {
+        mutableLongStateOf(clock.nowMs())
+    }
+    LaunchedEffect(sessions, timeframe, engineFilter, sort, clock) {
+        while (true) {
+            val next = DesktopTrafficStatsModel.nextWindowBoundary(sessions, timeframe, now) ?: break
+            clock.waitMs((next - clock.nowMs()).coerceAtLeast(1L))
+            val updated = clock.nowMs()
+            if (updated == now) break
+            now = updated
+        }
+    }
+    return now
 }
 
 @Composable
@@ -172,15 +221,12 @@ private fun engineColor(engineId: String, engineColors: List<Color>): Color {
 }
 
 internal fun chartLabels(buckets: List<Long>, timeframe: DesktopTrafficTimeframe): List<String> {
-    if (buckets.isEmpty()) return emptyList()
-    val indices = if (buckets.size <= 5) buckets.indices.toList() else (0..4).map { it * (buckets.lastIndex) / 4 }
     val pattern = when (timeframe) {
         DesktopTrafficTimeframe.DAY -> "HH:mm"
         DesktopTrafficTimeframe.WEEK, DesktopTrafficTimeframe.MONTH -> "dd.MM"
         DesktopTrafficTimeframe.YEAR, DesktopTrafficTimeframe.ALL -> "MM.yy"
     }
-    val format = SimpleDateFormat(pattern, Locale.getDefault())
-    return indices.map { format.format(Date(buckets[it])) }
+    return formatTrafficBucketLabels(buckets, pattern)
 }
 
 @Composable

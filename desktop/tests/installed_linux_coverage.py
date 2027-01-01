@@ -48,6 +48,10 @@ SCENARIOS = {
                    "OZERO_INSTALLED_OPERA_AUTO_POLICY_TUN_FIXTURE_HTTPS_OK", "InstalledLinuxNativeProxyPolicySmoke"),
     "opera-handover": ("handover-installed-linux-opera-policy-https-smoke.log",
                        "OZERO_INSTALLED_OPERA_POLICY_TUN_FIXTURE_HTTPS_OK", "InstalledLinuxFixtureHandoverSmoke"),
+    "masque-h2-fixture": ("installed-linux-masque-h2-policy-https-coverage.log",
+                         "OZERO_INSTALLED_MASQUE_H2_POLICY_TUN_FIXTURE_HTTPS_OK", "InstalledLinuxNativeProxyPolicySmoke"),
+    "masque-h3-fixture": ("installed-linux-masque-h3-policy-https-coverage.log",
+                         "OZERO_INSTALLED_MASQUE_H3_POLICY_TUN_FIXTURE_HTTPS_OK", "InstalledLinuxNativeProxyPolicySmoke"),
     "warp-fixture": ("installed-linux-warp-policy-https-smoke.log",
                      "OZERO_INSTALLED_WARP_POLICY_TUN_FIXTURE_HTTPS_OK", "InstalledLinuxWarpPolicyFixtureSmoke"),
     "warp-handover": ("handover-installed-linux-warp-policy-https-smoke.log",
@@ -56,6 +60,16 @@ SCENARIOS = {
                       "OZERO_GFVPN_HTTPS_TUN_VLESS_OK", "InstalledLinuxGfVpnPolicySmoke"),
     "gfvpn-handover": ("handover-installed-linux-gfvpn-https-smoke.log",
                        "OZERO_GFVPN_HTTPS_TUN_VLESS_OK", "InstalledLinuxFixtureHandoverSmoke"),
+    "gfvpn-single-vmess": ("installed-linux-gfvpn-single-vmess-coverage.log",
+        "OZERO_GFVPN_SINGLE_VMESS_HTTPS_FIXTURE_OK", "InstalledLinuxGfVpnPolicySmoke"),
+    "gfvpn-single-trojan": ("installed-linux-gfvpn-single-trojan-coverage.log",
+        "OZERO_GFVPN_SINGLE_TROJAN_HTTPS_FIXTURE_OK", "InstalledLinuxGfVpnPolicySmoke"),
+    "gfvpn-single-hysteria": ("installed-linux-gfvpn-single-hysteria-coverage.log",
+        "OZERO_GFVPN_SINGLE_HYSTERIA2_HTTPS_FIXTURE_OK", "InstalledLinuxGfVpnPolicySmoke"),
+    "gfvpn-single-vmess-handover": ("handover-installed-linux-gfvpn-single-vmess-coverage.log",
+        "OZERO_GFVPN_SINGLE_VMESS_HTTPS_FIXTURE_OK", "InstalledLinuxFixtureHandoverSmoke"),
+    "gfvpn-vmess-fixture": ("installed-linux-gfvpn-vmess-coverage.log",
+        "OZERO_GFVPN_HTTPS_TUN_VMESS_WS_TLS_FIXTURE_OK", "InstalledLinuxGfVpnPolicySmoke"),
     "byedpi-fixture": ("installed-linux-bye-https-smoke.log",
                        "OZERO_INSTALLED_BYEDPI_POLICY_TUN_HTTPS_OK", "InstalledLinuxByeDpiPolicySmoke"),
     "byedpi-handover": ("handover-installed-linux-bye-https-smoke.log",
@@ -68,6 +82,8 @@ SCENARIOS = {
 
 
 BASE_SCENARIOS = frozenset({"policy-ordinary", "policy-groups", "policy-direct-nft", "policy-gfvpn", "fptn", "ipv6-block"})
+MASQUE_RECEIPT_TRANSPORTS = {"masque-h2-fixture": "H2", "masque-h3-fixture": "H3"}
+MASQUE_TRANSPORT_MARKER = "OZERO_INSTALLED_MASQUE_TRANSPORT_CONFIRMED="
 
 
 def required_scenarios():
@@ -80,10 +96,41 @@ def required_scenarios():
     return SCENARIOS if full else {name: SCENARIOS[name] for name in SCENARIOS if name in BASE_SCENARIOS}
 
 
+def gfvpn_coverage_scenario(vmess, handover, single_vmess, single_trojan, single_hysteria):
+    if not any((vmess, single_vmess, single_trojan, single_hysteria)):
+        return "gfvpn-handover" if handover else "gfvpn-fixture"
+    # The existing TLS validation remains on the uninstrumented package unless
+    # CI explicitly requests an additional isolated coverage replay.
+    if not os.environ.get(ROOT_ENV):
+        return None
+    modes = {
+        (True, False, True, False, False): "gfvpn-single-vmess",
+        (False, False, False, True, False): "gfvpn-single-trojan",
+        (False, False, False, False, True): "gfvpn-single-hysteria",
+        (True, True, True, False, False): "gfvpn-single-vmess-handover",
+        (True, False, False, False, False): "gfvpn-vmess-fixture",
+    }
+    scenario = modes.get((vmess, handover, single_vmess, single_trojan, single_hysteria))
+    require(scenario is not None, "Unsupported gfVPN TLS coverage workload")
+    return scenario
+
+
+def native_proxy_coverage_scenario(engine, transport, handover, automatic):
+    if engine == "opera":
+        return "opera-auto" if automatic else "opera-handover" if handover else "opera-fixture"
+    require(engine == "masque" and transport in ("h2", "h3") and not automatic,
+            "Unsupported native proxy coverage workload")
+    # Only the two ordinary MASQUE replays request coverage; the original
+    # uninstrumented transport and handover validations remain independent.
+    if handover or not os.environ.get(ROOT_ENV):
+        return None
+    return f"masque-{transport}-fixture"
+
+
 def handover_evidence(lines, scenario):
     if not scenario.endswith("-handover"):
         return True
-    engine = scenario.removesuffix("-handover")
+    engine = "gfvpn" if scenario == "gfvpn-single-vmess-handover" else scenario.removesuffix("-handover")
     pattern = re.compile(
         r"OZERO_FIXTURE_HANDOVER_(OWNER_REJECTED|RELEASED|HTTPS_OK|RESTORED|CLEANUP) engine=" +
         re.escape(engine) + r" attempt=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
@@ -102,7 +149,13 @@ def workload_evidence(lines, scenario, marker):
     fptn_https = scenario not in {"fptn-fixture", "fptn-handover"} or (
         lines.count("OZERO_INSTALLED_FPTN_NATIVE_TUN_FIXTURE_HTTPS_OK") == 1
     )
-    return (lines.count(marker) == 1 and fptn_https and
+    transport = MASQUE_RECEIPT_TRANSPORTS.get(scenario)
+    masque_https = transport is None or (
+        lines.count(MASQUE_TRANSPORT_MARKER + transport) == 1 and
+        sum(line.startswith(MASQUE_TRANSPORT_MARKER) for line in lines) == 1 and
+        sum(lines.count(SCENARIOS[name][1]) for name in MASQUE_RECEIPT_TRANSPORTS) == 1
+    )
+    return (lines.count(marker) == 1 and fptn_https and masque_https and
             lines.count("OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=" + scenario) == 1 and
             handover_evidence(lines, scenario))
 

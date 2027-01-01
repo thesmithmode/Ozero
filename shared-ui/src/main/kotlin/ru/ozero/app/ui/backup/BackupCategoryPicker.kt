@@ -21,20 +21,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-
-internal class BackupPicker<T : Enum<*>>(
-    val title: String,
-    val labels: Map<T, String>,
-    val available: Set<T>,
-    val initiallySelected: Set<T>,
-    val confirmLabel: String,
-    val cancelLabel: String,
-    val onConfirm: (Set<T>) -> Unit,
-    val onDismiss: () -> Unit = {},
-    val confirmEnabled: Boolean = true,
-    val replacementWarnings: Map<T, String> = emptyMap(),
-)
 
 @Composable
 internal fun <T : Enum<*>> BackupCategoryPicker(picker: BackupPicker<T>, onClose: () -> Unit = {}) {
@@ -78,7 +67,8 @@ internal fun <T : Enum<*>> BackupCategoryPicker(picker: BackupPicker<T>, onClose
                             onCheckedChange = { isChecked ->
                                 selected = if (isChecked) selected + category else selected - category
                             },
-                            modifier = Modifier.testTag(BackupTestTags.CATEGORY_CHECKBOX_PREFIX + category.name),
+                            modifier = Modifier.testTag(BackupTestTags.CATEGORY_CHECKBOX_PREFIX + category.name)
+                                .semantics { contentDescription = label },
                         )
                         Spacer(Modifier.padding(end = 8.dp))
                         Text(

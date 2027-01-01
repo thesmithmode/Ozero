@@ -94,6 +94,90 @@ class StaticSystemDnsProofTest(unittest.TestCase):
                 with self.assertRaises(helper.HelperError):
                     helper.require_static_dns_packet_path(route, 1000, ['192.168.1.1'])
 
+    def test_classifier_auxiliary_inventory_is_rechecked_after_malformed_output(self):
+        invalid = [({}, []), ([None], []), ([], {}), ([], [None])]
+        for family in (4, 6):
+            for routes, rules in invalid:
+                with self.subTest(family=family, routes=routes, rules=rules), \
+                        mock.patch.object(helper, 'query_ip_json', side_effect=[routes, rules, [], []]) as query:
+                    with self.assertRaisesRegex(helper.HelperError, 'auxiliary network state could not be inspected'):
+                        helper.classifier_auxiliary_state(family)
+                    self.assertEqual(helper.classifier_auxiliary_state(family), ([], []))
+                    self.assertEqual(query.call_count, 4)
+
+    def test_dns_proof_retries_after_legacy_kernel_inventory_is_readable(self):
+        route = {'plan': {'dnsServers': ['198.51.100.53']}}
+        legacy_path = '/proc/net/ip_tables_names'
+        other_table = '/proc/net/ip6_tables_names'
+        missing = {legacy_path: False, other_table: False}
+        readable = False
+
+        def resolver(path):
+            if path == legacy_path and not readable:
+                raise helper.ResolverInspectionError('fixture kernel inventory not readable')
+            return []
+
+        def query(arguments):
+            if arguments == ['-d', 'link', 'show']:
+                return [{'ifname': 'eth0'}, {'ifname': helper.POLICY_TUN_INTERFACE}]
+            device = helper.POLICY_TUN_INTERFACE if arguments[3] == '198.51.100.53' else 'eth0'
+            return [{'dev': device}]
+
+        nft = SimpleNamespace(returncode=0, stdout=b'{"nftables":[]}')
+        with mock.patch.object(helper, 'read_resolver_config', side_effect=resolver), \
+                mock.patch.object(helper.os.path, 'exists', side_effect=lambda path: not missing[path]), \
+                mock.patch.object(helper, 'run_nft', return_value=nft) as ruleset, \
+                mock.patch.object(helper, 'query_ip_json', side_effect=query) as inventory:
+            with self.assertRaisesRegex(helper.HelperError, 'System DNS proof is unavailable'):
+                helper.require_static_dns_packet_path(route, 1000, ['192.0.2.53'])
+            ruleset.assert_not_called()
+            inventory.assert_not_called()
+
+            readable = True
+            helper.require_static_dns_packet_path(route, 1000, ['192.0.2.53'])
+            ruleset.assert_called_once()
+            self.assertEqual(inventory.call_count, 3)
+
+            # A host without the legacy inventory is also inspected through a fresh nftables snapshot.
+            readable = False
+            missing[legacy_path] = True
+            helper.require_static_dns_packet_path(route, 1000, ['192.0.2.53'])
+            self.assertEqual(ruleset.call_count, 2)
+            self.assertEqual(inventory.call_count, 6)
+
+    def test_dns_proof_rejects_partial_network_observation_until_fresh_inventory_arrives(self):
+        route = {'plan': {'dnsServers': ['198.51.100.53']}}
+        links = [{'ifname': 'eth0'}, {'ifname': helper.POLICY_TUN_INTERFACE}, {'ifname': 'owned-parent'}]
+        healthy = [links, [{'dev': 'eth0'}], [{'dev': helper.POLICY_TUN_INTERFACE}]]
+        broken_snapshots = (
+            [{}, healthy[1], healthy[2]],
+            [[{}], healthy[1], healthy[2]],
+            [links[:-1], healthy[1], healthy[2]],
+            [links, [], healthy[2]],
+            [links, [None], healthy[2]],
+            [links, [{}], healthy[2]],
+            [links, [{'dev': 'eth0', 'type': 'blackhole'}], healthy[2]],
+            [links, healthy[1], [{'dev': 'eth0'}]],
+        )
+        nft = SimpleNamespace(returncode=0, stdout=b'{"nftables":[]}')
+        for broken in broken_snapshots:
+            current = broken
+
+            def query(arguments):
+                if arguments == ['-d', 'link', 'show']:
+                    return current[0]
+                return current[1] if arguments[3] == '192.0.2.53' else current[2]
+
+            with self.subTest(observation=broken), \
+                    mock.patch.object(helper, 'read_resolver_config', return_value=[]), \
+                    mock.patch.object(helper, 'run_nft', return_value=nft) as ruleset, \
+                    mock.patch.object(helper, 'query_ip_json', side_effect=query):
+                with self.assertRaisesRegex(helper.HelperError, 'System DNS proof is unavailable'):
+                    helper.require_static_dns_packet_path(route, 1000, ['192.0.2.53'], ['owned-parent'])
+                current = healthy
+                helper.require_static_dns_packet_path(route, 1000, ['192.0.2.53'], ['owned-parent'])
+                self.assertEqual(ruleset.call_count, 2)
+
     def test_device_owned_by_another_uid_is_not_a_dns_proof(self):
         state = {'uuid': DEVICE, 'mode': 'singbox-tun', 'phase': 'active', 'uid': 2000,
                  'interfaceName': helper.POLICY_TUN_INTERFACE}

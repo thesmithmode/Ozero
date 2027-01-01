@@ -1,5 +1,11 @@
 package ru.ozero.app.ui.splittunnel
 
+import androidx.lifecycle.viewModelScope
+import java.io.IOException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import ru.ozero.enginescore.settings.SettingsRepository
 import android.database.sqlite.SQLiteDiskIOException
 import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteFullException
@@ -45,6 +51,46 @@ internal class SplitTunnelRuleWriteRecoveryTest : SplitTunnelViewModelFixture() 
         assertEquals(listOf(existing.packageName), selected(vm))
     }
 
+    @Test
+    fun changingListBeforeACheckIsStoredDoesNotSelectTheAppInTheNewList() = runTest {
+        settings.setSplitMode(SplitTunnelMode.ALLOWLIST)
+        advanceUntilIdle()
+        val displayed = viewModel.uiState.value as SplitTunnelUiState.Content
+        assertEquals(SplitTunnelMode.ALLOWLIST, displayed.mode)
+        val rule = displayed.apps.first()
+        viewModel.onToggleApp(rule.packageName, checked = true)
+        settings.setSplitMode(SplitTunnelMode.BLOCKLIST)
+        advanceUntilIdle()
+        assertEquals(emptyList<AppSplitRule>(), dao.flow.value)
+    }
+
+    @Test
+    fun checkingAfterASettingsReadFailureLeavesTheRuleUnchangedUntilRetry() = runTest {
+        var failNextRead = false
+        val storage = object : SettingsRepository by settings {
+            override val settings = flow {
+                if (failNextRead) {
+                    failNextRead = false
+                    throw IOException("Settings unavailable")
+                }
+                emitAll(this@SplitTunnelRuleWriteRecoveryTest.settings.settings)
+            }
+        }
+        val vm = SplitTunnelViewModel(apps, dao, storage, tunnelController)
+        try {
+            advanceUntilIdle()
+            failNextRead = true
+            vm.onToggleApp("com.user.foo", true)
+            advanceUntilIdle()
+            assertEquals(emptyList<AppSplitRule>(), dao.flow.value)
+            vm.onToggleApp("com.user.foo", true)
+            advanceUntilIdle()
+            assertEquals(listOf(AppSplitRule("com.user.foo")), dao.flow.value)
+        } finally {
+            vm.viewModelScope.cancel()
+        }
+    }
+
     private fun selected(vm: SplitTunnelViewModel) =
         assertIs<SplitTunnelUiState.Content>(vm.uiState.value).apps.filter { it.included }.map { it.packageName }
 
@@ -54,9 +100,9 @@ internal class SplitTunnelRuleWriteRecoveryTest : SplitTunnelViewModelFixture() 
             failOnce()
             stored.upsert(rule)
         }
-        override suspend fun delete(packageName: String) {
+        override suspend fun deleteForModeAndPackages(isExcluded: Boolean, packageNames: List<String>) {
             failOnce()
-            stored.delete(packageName)
+            stored.deleteForModeAndPackages(isExcluded, packageNames)
         }
         private fun failOnce() {
             val pending = failure ?: return

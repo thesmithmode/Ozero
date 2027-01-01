@@ -40,12 +40,10 @@ class OnboardingViewModel @Inject constructor(
         if (!_state.value.completion.acceptsInput) return
         viewModelScope.launch {
             try {
-                settingsRepository.setUiLocaleTag(tag)
+                LocaleApplier.select(settingsRepository, tag)
             } catch (_: IOException) {
                 PersistentLoggers.warn("OnboardingViewModel", "locale write failed")
-                return@launch
             }
-            LocaleApplier.apply(tag)
         }
     }
 

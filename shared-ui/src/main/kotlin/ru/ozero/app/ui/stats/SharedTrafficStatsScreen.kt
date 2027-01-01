@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,40 +89,53 @@ data class TrafficStatsSessionItem(
 
 data class TrafficStatsEngineItem(val id: String, val received: String, val sent: String)
 
+data class TrafficStatsFilters<P : Enum<P>>(
+    val periodLabels: Map<P, String>,
+    val period: P,
+    val onPeriod: (P) -> Unit,
+    val engines: List<String>,
+    val selectedEngines: Set<String>,
+    val onEngine: (String) -> Unit,
+    val onClearEngines: () -> Unit,
+)
+
+data class TrafficStatsOverview(
+    val received: String,
+    val sent: String,
+    val sessionCountText: String,
+    val chart: StatsChartData?,
+    val engineSummaries: List<TrafficStatsEngineItem>,
+)
+
+data class TrafficStatsHistory<S>(
+    val sessions: List<TrafficStatsSessionItem>,
+    val expanded: Boolean,
+    val onToggle: () -> Unit,
+    val sortLabels: Map<S, String>,
+    val sort: S,
+    val onSort: (S) -> Unit,
+    val onClear: () -> Unit,
+    val onDelete: (String) -> Unit,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun <P : Enum<P>, S> SharedTrafficStatsScreen(
     onBack: () -> Unit,
     snackbarHostState: SnackbarHostState,
-    periodLabels: Map<P, String>,
-    period: P,
-    onPeriod: (P) -> Unit,
-    engines: List<String>,
-    selectedEngines: Set<String>,
-    onEngine: (String) -> Unit,
-    onClearEngines: () -> Unit,
+    filters: TrafficStatsFilters<P>,
+    overview: TrafficStatsOverview,
+    history: TrafficStatsHistory<S>,
     colorForEngine: (String) -> Color,
-    received: String,
-    sent: String,
-    sessionCountText: String,
-    chart: StatsChartData?,
-    engineSummaries: List<TrafficStatsEngineItem>,
-    sessions: List<TrafficStatsSessionItem>,
-    sessionsExpanded: Boolean,
-    onToggleSessions: () -> Unit,
-    sortLabels: Map<S, String>,
-    sort: S,
-    onSort: (S) -> Unit,
-    onClearSessions: () -> Unit,
-    onDeleteSession: (String) -> Unit,
     labels: TrafficStatsLabels,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
     listTag: String = "traffic_stats_list",
     deleteTagPrefix: String = "delete_session_",
     chartTag: String = TrafficStatsTestTags.CHART,
-    historyKey: Any? = period,
+    historyKey: Any? = filters.period,
 ) {
+    val confirmClear = remember(historyKey) { mutableStateOf(false) }
     val chartHeight = if (LocalDensity.current.fontScale > 1f) 216.dp else 180.dp
     Scaffold(
         modifier = modifier.testTag(TrafficStatsTestTags.ROOT),
@@ -141,30 +155,36 @@ fun <P : Enum<P>, S> SharedTrafficStatsScreen(
             modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp).testTag(listTag),
             state = listState,
         ) {
-            item { StatsPeriods(periodLabels.keys.toList(), period, onPeriod) { periodLabels.getValue(it) } }
+            item {
+                StatsPeriods(filters.periodLabels.keys.toList(), filters.period, filters.onPeriod) {
+                    filters.periodLabels.getValue(it)
+                }
+            }
             trafficEngineFilterItems(
-                engines, selectedEngines, onEngine, onClearEngines, labels.clearFilter, colorForEngine,
+                filters.engines, filters.selectedEngines, filters.onEngine, filters.onClearEngines,
+                labels.clearFilter, colorForEngine,
             )
-            item { StatsSummary(received, sent, sessionCountText) }
-            trafficChartItems(chart, chartHeight, chartTag, labels.allEngines, colorForEngine)
-            if (engineSummaries.size > 1) {
-                item { TrafficEngineBreakdown(engineSummaries, colorForEngine) }
+            item { StatsSummary(overview.received, overview.sent, overview.sessionCountText) }
+            trafficChartItems(overview.chart, chartHeight, chartTag, labels.allEngines, colorForEngine)
+            if (overview.engineSummaries.size > 1) {
+                item { TrafficEngineBreakdown(overview.engineSummaries, colorForEngine) }
             }
             item {
                 TrafficSessionsHeader(
-                    sessions.size, sessionsExpanded, onToggleSessions, sortLabels, sort,
-                    onSort, onClearSessions, labels, historyKey,
+                    history.sessions.size, history.expanded, history.onToggle, history.sortLabels, history.sort,
+                    history.onSort, { confirmClear.value = true }, labels,
                 )
             }
-            if (sessionsExpanded) {
-                items(sessions, key = { it.id }) { session ->
+            if (history.expanded) {
+                items(history.sessions, key = { it.id }) { session ->
                     TrafficSessionCard(session, labels.deleteDescription, deleteTagPrefix) {
-                        onDeleteSession(session.id)
+                        history.onDelete(session.id)
                     }
                 }
             }
             item { Spacer(Modifier.height(16.dp)) }
         }
+        TrafficClearConfirmation(confirmClear, labels, history.onClear)
     }
 }
 
@@ -246,9 +266,8 @@ private fun TrafficEngineBreakdown(items: List<TrafficStatsEngineItem>, color: (
 private fun <S> TrafficSessionsHeader(
     count: Int, expanded: Boolean, toggle: () -> Unit,
     sortLabels: Map<S, String>, sort: S, onSort: (S) -> Unit,
-    onClear: () -> Unit, labels: TrafficStatsLabels, historyKey: Any?,
+    onRequestClear: () -> Unit, labels: TrafficStatsLabels,
 ) {
-    var confirm by remember(historyKey) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     val title: @Composable () -> Unit = {
         TextButton(onClick = toggle, modifier = Modifier.testTag("sessions_toggle")) {
@@ -265,7 +284,7 @@ private fun <S> TrafficSessionsHeader(
         if (expanded) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (count > 0) {
-                    IconButton(onClick = { confirm = true }, modifier = Modifier.testTag("clear_sessions")) {
+                    IconButton(onClick = onRequestClear, modifier = Modifier.testTag("clear_sessions")) {
                         Icon(Icons.Filled.Delete, labels.clearDescription)
                     }
                 }
@@ -307,20 +326,31 @@ private fun <S> TrafficSessionsHeader(
             actions()
         }
     }
-    if (confirm) {
-        AlertDialog(
-            onDismissRequest = { confirm = false }, title = { Text(labels.clearTitle) },
-            text = { Text(labels.clearMessage) }, confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirm = false
-                        onClear()
-                    },
-                    colors = ButtonDefaults.textButtonColors(contentColor = OzeroPalette.StateDanger),
-                ) { Text(labels.clearConfirm) }
-            }, dismissButton = { TextButton(onClick = { confirm = false }) { Text(labels.clearCancel) } },
-        )
-    }
+}
+
+@Composable
+private fun TrafficClearConfirmation(
+    confirmation: MutableState<Boolean>,
+    labels: TrafficStatsLabels,
+    onClear: () -> Unit,
+) {
+    if (!confirmation.value) return
+    val onDismiss = { confirmation.value = false }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(labels.clearTitle) },
+        text = { Text(labels.clearMessage) },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onDismiss()
+                    onClear()
+                },
+                colors = ButtonDefaults.textButtonColors(contentColor = OzeroPalette.StateDanger),
+            ) { Text(labels.clearConfirm) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(labels.clearCancel) } },
+    )
 }
 
 @Composable

@@ -242,6 +242,38 @@ class EngineDraftRecoveryComposeTest {
     }
 
     @Test
+    fun tokenWriteCanRetryWhileFailureFeedbackIsStillVisible() {
+        val model = mockk<FptnEngineSettingsViewModel>()
+        val draft = token()
+        val state = MutableStateFlow(FptnSettingsUiState())
+        every { model.uiState } returns state
+        coEvery { model.onTokenSave(draft) } throws IOException("disk temporarily unavailable")
+        rule.setContent { OzeroTheme { FptnEngineSettingsScreen(onBack = {}, viewModel = model) } }
+        edit("fptn_token_field", draft)
+        click("fptn_token_save")
+        text(R.string.fptn_token_save_error).assertExists()
+        tag("fptn_token_field").assertIsEnabled()
+        tag("fptn_token_save").assertIsEnabled()
+
+        val retry = CompletableDeferred<Unit>()
+        coEvery { model.onTokenSave(draft) } coAnswers {
+            retry.await()
+            state.value = FptnSettingsUiState(savedToken = draft, tokenData = requireNotNull(FptnToken.parse(draft)))
+        }
+        click("fptn_token_save")
+        tag("fptn_token_field").assertIsNotEnabled()
+        tag("fptn_token_save").assertIsNotEnabled()
+        text(R.string.fptn_token_save_error).assertDoesNotExist()
+        coVerify(exactly = 2) { model.onTokenSave(draft) }
+
+        rule.runOnIdle { retry.complete(Unit) }
+        text(R.string.fptn_token_save_error).assertDoesNotExist()
+        text(R.string.fptn_token_saved).assertExists()
+        tag("fptn_token_edit").assertIsEnabled()
+        coVerify(exactly = 2) { model.onTokenSave(draft) }
+    }
+
+    @Test
     fun bypassSheetSelectsVariantsAndCommitsOnlyNonblankTrimmedDomain() {
         val model = mockk<FptnEngineSettingsViewModel>(relaxed = true)
         val state = MutableStateFlow(FptnSettingsUiState(bypassMethod = FptnBypassMethod.OBFUSCATION))

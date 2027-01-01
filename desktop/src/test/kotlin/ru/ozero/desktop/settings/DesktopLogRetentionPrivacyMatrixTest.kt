@@ -95,21 +95,21 @@ class DesktopLogRetentionPrivacyMatrixTest {
         assertFalse(exported.contains("user:pass"))
         assertFalse(exported.contains("private.example"))
         assertFalse(exported.contains("second-secret"))
-        assertTrue(exported.contains("token=<redacted> <redacted-uri> "))
-        assertTrue(exported.contains("password=<redacted>\n"))
-        assertTrue(exported.endsWith("\n"))
+        assertEquals("token=<redacted> <redacted-uri>\n\npassword=<redacted>\n", exported)
         val remainingFiles = Files.list(directory).use { paths -> paths.map { it.fileName.toString() }.toList() }
         assertEquals(listOf("export.log"), remainingFiles)
     }
 
     @Test
-    fun `export sanitize preserves blank lines and exact final newline state`() {
+    fun `export normalizes line separators without adding spaces or dropping blank lines`() {
         val cases = listOf(
             "" to "",
             "\n" to "\n",
             "one\n\n" to "one\n\n",
-            "one\r\ntwo" to "one \ntwo",
-            "one\r\n" to "one \n",
+            "one\r\ntwo" to "one\ntwo",
+            "one\r\n" to "one\n",
+            "one\r\rthree" to "one\n\nthree",
+            "one \r\n\r\n" to "one \n\n",
         )
         cases.forEach { (source, expected) ->
             val label = "source=${source.toByteArray().contentToString()}"

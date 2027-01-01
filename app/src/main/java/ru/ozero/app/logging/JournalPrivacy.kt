@@ -14,34 +14,56 @@ internal fun sanitizeRecord(text: String): String {
 
 private const val CONTEXT_BYTES = 4096L
 
-/** Keep the byte window bounded while inspecting the header just before a folded value. */
+/** Retry with one extra page only when the first window cannot establish the visible record's context. */
 internal fun readJournalTail(current: File?, previous: File?, maxBytes: Long): String {
     if (maxBytes <= 0) return ""
-    val window = maxBytes.coerceAtMost(Long.MAX_VALUE - CONTEXT_BYTES) + CONTEXT_BYTES
-    val raw = LogTailReader.readTail(current, previous, window, separateRecords = true)
-    val bytes = raw.toByteArray()
-    if (bytes.size <= maxBytes) return sanitizeJournal(raw)
+    fun read(context: Long, proveSparsePrefix: Boolean): JournalTail {
+        val window = maxBytes.coerceAtMost(Long.MAX_VALUE - context) + context
+        val bounded = LogTailReader.window(
+            current, previous, window, separateRecords = true, proveSparsePrefix = proveSparsePrefix,
+        )
+        return formatJournalTail(bounded, maxBytes)
+    }
+    val first = read(CONTEXT_BYTES, proveSparsePrefix = false)
+    return if (first.ambiguous) read(CONTEXT_BYTES * 2, proveSparsePrefix = true).text else first.text
+}
 
-    val offset = bytes.size - maxBytes.toInt()
-    val prefix = bytes.decodeToString(0, offset)
-    val tail = bytes.decodeToString(offset)
-    val truncated = bytes.size >= window
-    val privacy = LegacyLogRedaction(foldedHeader = truncated)
-    val history = prefix.split('\n')
-    history.drop(if (truncated) 1 else 0).dropLast(1).forEach { privacy.line(it.trimEnd('\r')) }
+private data class JournalTail(val text: String, val ambiguous: Boolean)
+
+private fun formatJournalTail(bounded: LogTailReader.Window, maxBytes: Long): JournalTail {
+    if (bounded.text.isEmpty()) return JournalTail("", false)
+    val bytes = bounded.text.toByteArray()
+    if (bytes.size <= maxBytes &&
+        !bounded.mayHaveOmittedPrefix
+    ) {
+        return JournalTail(sanitizeJournal(bounded.text), false)
+    }
+    val offset = (bytes.size - maxBytes).coerceAtLeast(0).toInt()
+    val history = bytes.decodeToString(0, offset).lines()
+    val lines = bytes.decodeToString(offset).lineSequence().iterator()
+    val truncated = bounded.mayHaveOmittedPrefix
+    val redact: (String) -> String? =
+        if (truncated) LegacyLogRedaction.UnknownRotation()::line else LegacyLogRedaction()::line
+    history.drop(if (truncated) 1 else 0).dropLast(1).forEach { redact(it.trimEnd('\r')) }
+
+    var ambiguous = false
+    fun display(line: String?): String {
+        if (line != null) return LogSanitizer.sanitize(line)
+        ambiguous = true
+        return "<redacted>"
+    }
     val partial = history.last().trimStart('\u0000')
-    val lines = tail.lineSequence().iterator()
     val first = lines.next()
-    val safeFirst = LogSanitizer.sanitize(privacy.line(partial + first))
-    return buildString {
+    val safeFirst = display(if (truncated && history.size == 1) null else redact(partial + first))
+    val result = buildString {
         append(
             when {
                 partial.isEmpty() -> safeFirst
-                truncated && history.size == 1 -> "<redacted>"
-                safeFirst.endsWith(first) -> first
+                safeFirst.endsWith(first) && !ambiguous -> first
                 else -> "<redacted>"
             },
         )
-        for (line in lines) append('\n').append(LogSanitizer.sanitize(privacy.line(line)))
+        for (line in lines) append('\n').append(display(redact(line)))
     }
+    return JournalTail(result, ambiguous)
 }

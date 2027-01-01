@@ -6,10 +6,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.SemanticsNodeInteractionsProvider
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -26,6 +29,7 @@ internal class SharedSettingsChoicesChecks(
     fun choices(runOnIdle: (() -> Unit) -> Unit) {
         val selected = mutableStateOf(false)
         val checked = mutableStateOf(false)
+        var toggleChanges = 0
         val choice = mutableStateOf("first")
         val enabled = mutableStateOf(true)
         render {
@@ -38,7 +42,10 @@ internal class SharedSettingsChoicesChecks(
                         { selected.value = true },
                         Modifier.testTag("card"),
                     )
-                    SettingsToggle("Toggle", checked.value, enabled.value) { checked.value = it }
+                    SettingsToggle("Toggle", checked.value, enabled.value) {
+                        toggleChanges++
+                        checked.value = it
+                    }
                     SettingsDropdown(
                         "Choice",
                         choice.value,
@@ -51,13 +58,15 @@ internal class SharedSettingsChoicesChecks(
             }
         }
         ui.onNodeWithTag("card").performClick().assertIsSelected()
-        ui.onNode(isToggleable()).assertIsOff().performClick().assertIsOn()
+        val toggle = ui.onNode(isToggleable()).assert(hasText("Toggle") or hasContentDescription("Toggle"))
+        toggle.assertIsOff().performClick().assertIsOn()
+        runOnIdle { check(toggleChanges == 1) }
         ui.onNodeWithText("First").performClick()
         ui.onNodeWithText("Second").performClick()
         ui.onNodeWithText("Second").assertExists()
         runOnIdle { enabled.value = false }
         ui.onNodeWithTag("card").assertIsNotEnabled()
-        ui.onNode(isToggleable()).assertIsNotEnabled()
+        toggle.assertIsNotEnabled()
         ui.onNodeWithText("Second").assertIsNotEnabled()
     }
 }

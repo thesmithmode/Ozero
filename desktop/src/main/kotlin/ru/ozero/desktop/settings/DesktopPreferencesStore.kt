@@ -417,8 +417,8 @@ class DesktopPreferencesStore(
             throw IOException("Desktop preferences path is not a regular file")
         }
         if (contents == null) {
-            preferencesWriteStarted()
             try {
+                preferencesWriteStarted()
                 Files.deleteIfExists(settingsFile)
             } finally {
                 preferencesWriteFinished()
@@ -440,8 +440,8 @@ class DesktopPreferencesStore(
         if (contents.size > MAX_FILE_SIZE_BYTES) {
             throw IOException("Desktop preferences file exceeds the size limit")
         }
-        preferencesWriteStarted()
         try {
+            preferencesWriteStarted()
             Files.createDirectories(directory)
             DesktopPrivateFiles.restrictDirectory(directory)
             val temporaryFile = DesktopPrivateFiles.temporary(directory, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX)
@@ -699,13 +699,23 @@ class DesktopPreferencesStore(
         private fun preferencesWriteStarted() {
             activeWrites.incrementAndGet()
             changeRevision.incrementAndGet()
-            changeListeners.forEach { it() }
+            notifyChangeListeners()
         }
 
         private fun preferencesWriteFinished() {
             changeRevision.incrementAndGet()
             activeWrites.decrementAndGet()
-            changeListeners.forEach { it() }
+            notifyChangeListeners()
+        }
+
+        private fun notifyChangeListeners() {
+            for (listener in changeListeners) {
+                try {
+                    listener()
+                } catch (_: Exception) {
+                    // Observers invalidate cached state; they do not participate in the file transaction.
+                }
+            }
         }
 
         internal fun hasLegacySetupMarker(): Boolean =

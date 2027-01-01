@@ -347,6 +347,10 @@ class StartSequenceCustomTunExtraTest : StartSequenceExtraFixture() {
 
         assertEquals(listOf("WARP"), recorder.startedEngines)
         assertEquals(1L, fixture.state.sessionIdRef.get())
+        assertEquals(
+            SessionElapsedAnchor(1L, requireNotNull(fixture.tunnelController.connectedSession.value).elapsedStartMs),
+            fixture.state.elapsedAnchorRef.get(),
+        )
         coVerify(exactly = 0) { fixture.healthMonitor.start(any()) }
         verify(exactly = 0) { fixture.engineWatchdog.startHealthKillswitchWatcher(any()) }
         verify(exactly = 1) { fixture.engineWatchdog.startPeerWatchdog(EngineId.WARP) }
@@ -374,6 +378,7 @@ class StartSequenceCustomTunExtraTest : StartSequenceExtraFixture() {
         fixture.coordinator.run()
 
         assertEquals(-1L, fixture.state.sessionIdRef.get())
+        assertEquals(null, fixture.state.elapsedAnchorRef.get())
         assertIs<TunnelState.Connected>(fixture.tunnelController.state.value)
         verify(exactly = 1) { fixture.statsLogger.start() }
     }

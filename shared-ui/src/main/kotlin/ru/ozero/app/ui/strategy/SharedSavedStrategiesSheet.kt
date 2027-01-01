@@ -57,7 +57,18 @@ data class StrategyEditorLimits(val name: Int, val command: Int)
 
 enum class SavedStrategyAddResult { SAVED, DUPLICATE, FAILED }
 
+enum class SavedStrategyEditIntent { UNCHANGED, NAME_ONLY, COMMAND_ONLY, FULL }
+
+data class SavedStrategyEdit(val id: String, val name: String, val command: String, val intent: SavedStrategyEditIntent)
+
 private data class EditDialogState(val id: String?, val name: String, val command: String)
+
+private fun EditDialogState.intent(name: String, command: String): SavedStrategyEditIntent = when {
+    name == this.name && command == this.command -> SavedStrategyEditIntent.UNCHANGED
+    command == this.command -> SavedStrategyEditIntent.NAME_ONLY
+    name == this.name -> SavedStrategyEditIntent.COMMAND_ONLY
+    else -> SavedStrategyEditIntent.FULL
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,7 +81,7 @@ fun SharedSavedStrategiesSheet(
     onApply: (String) -> Unit,
     onDelete: (String) -> Unit,
     onPin: (String, Boolean) -> Unit,
-    onEdit: (String, String, String, (Boolean) -> Unit) -> Unit,
+    onEdit: (SavedStrategyEdit, (Boolean) -> Unit) -> Unit,
     onAddManual: (String, String, (SavedStrategyAddResult) -> Unit) -> Unit,
     editable: Boolean = true,
     activeCommand: String? = null,
@@ -106,7 +117,8 @@ fun SharedSavedStrategiesSheet(
                             complete(it == SavedStrategyAddResult.SAVED, it == SavedStrategyAddResult.DUPLICATE)
                         }
                     } else {
-                        onEdit(state.id, name, command) { complete(it, false) }
+                        val intent = state.intent(name, command)
+                        onEdit(SavedStrategyEdit(state.id, name, command, intent)) { complete(it, false) }
                     }
                 },
             )
@@ -423,6 +435,7 @@ private fun SavedStrategyCardHeader(
     labels: StrategySavedLabels, saved: SavedStrategy, editable: Boolean,
     onEdit: () -> Unit, onPin: () -> Unit,
 ) {
+    val ownerSuffix = if (saved.name.isNullOrBlank()) "" else ": ${saved.name}"
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -442,7 +455,7 @@ private fun SavedStrategyCardHeader(
         ) {
             Icon(
                 Icons.Filled.Edit,
-                contentDescription = labels.editTitle,
+                contentDescription = labels.editTitle + ownerSuffix,
             )
         }
         IconButton(

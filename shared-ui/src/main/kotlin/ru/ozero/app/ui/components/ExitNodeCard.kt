@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import ru.ozero.app.ui.theme.LocalCountryFlagFont
 import ru.ozero.app.ui.theme.OzeroPalette
 
 @Composable
@@ -76,7 +77,7 @@ internal fun ExitNodeValue(ip: String, country: String?, city: String?, flag: St
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (flag != null) {
-            Text(text = flag, style = MaterialTheme.typography.titleMedium)
+            Text(text = flag, style = MaterialTheme.typography.titleMedium, fontFamily = LocalCountryFlagFont.current)
         }
         Text(
             text = ip.ifBlank { country?.takeIf(String::isNotBlank) ?: unknown },

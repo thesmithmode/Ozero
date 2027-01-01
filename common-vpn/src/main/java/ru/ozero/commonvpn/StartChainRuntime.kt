@@ -47,6 +47,7 @@ internal class StartChainRuntime(
         deps.statsLogger.cancel()
         val record = deps.sessionStatsRecorder.claimSessionEnd(
             state.sessionIdRef, state.sessionStartMsRef, deps.tunnelController, SessionStatsRecorder.Status.FAILED,
+            state.elapsedAnchorRef,
         )
         if (record != null) withContext(NonCancellable) { record.writeWithRetry() }
     }

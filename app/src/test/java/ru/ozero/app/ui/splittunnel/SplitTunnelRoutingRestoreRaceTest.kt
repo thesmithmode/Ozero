@@ -19,12 +19,17 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.app.settings.SettingsRepositoryImpl
+import ru.ozero.corebackup.AppBackupData
 import ru.ozero.corebackup.AppBackupManager
 import ru.ozero.corebackup.BackupCategory
 import ru.ozero.enginescore.settings.AutoStartGateway
@@ -36,6 +41,7 @@ import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -100,7 +106,10 @@ internal class SplitTunnelRoutingRestoreRaceTest : SplitTunnelViewModelFixture()
             assertEquals("Не удалось сохранить правила.", failed.error)
             assertEquals(imported, failed.config)
 
-            val retry = imported.copy(privateDirect = false)
+            val nextRestore = imported.copy(dnsProvider = DnsProvider.QUAD9)
+            restoreAfterFailure(backup, archive, vm, nextRestore)
+
+            val retry = nextRestore.copy(privateDirect = false)
             vm.onRoutingConfigChange(retry)
             advanceUntilIdle()
             assertEquals(RoutingConfigCodec.toJson(retry), store.data.first()[SettingsKeys.ROUTING_CONFIG_JSON])
@@ -172,6 +181,83 @@ internal class SplitTunnelRoutingRestoreRaceTest : SplitTunnelViewModelFixture()
             scope.cancel()
             runCurrent()
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun latestRestoreRemainsEditableWhenUiObserverMissesTheIntermediateSave(restoreOriginal: Boolean) = runTest {
+        val previous = RoutingConfig(dnsProvider = DnsProvider.QUAD9)
+        val attempted = RoutingConfig(dnsProvider = DnsProvider.CLOUDFLARE)
+        val imported = if (restoreOriginal) previous else RoutingConfig(dnsProvider = DnsProvider.GOOGLE)
+        val attemptedJson = RoutingConfigCodec.toJson(attempted)
+        val restoredJson = RoutingConfigCodec.toJson(imported)
+        val disk = GatedRoutingStorage(restoredJson, attemptedJson, failLocalWrite = false)
+        disk.releaseRestore.complete(Unit)
+        val storageClock = TestCoroutineScheduler()
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(storageClock))
+        val store = PreferenceDataStoreFactory.create(storage = disk, scope = scope)
+        val repository = SettingsRepositoryImpl(
+            store,
+            object : AutoStartGateway {
+                override fun setAutoStart(enabled: Boolean) = Unit
+            },
+        )
+        val split = setOf(BackupCategory.SPLIT_TUNNEL)
+        val backup = AppBackupManager(store, mockk(), mockk(), dao)
+        val create = scope.async {
+            repository.setRoutingConfigJson(RoutingConfigCodec.toJson(previous))
+            backup.export(split).let { it.copy(settings = it.settings.copy(routingConfigJson = restoredJson)) }
+        }
+        storageClock.advanceUntilIdle()
+        val archive = create.getCompleted()
+        val vm = SplitTunnelViewModel(apps, dao, repository, tunnelController)
+        try {
+            repeat(5) {
+                runCurrent()
+                storageClock.advanceUntilIdle()
+            }
+            assertEquals(previous, vm.routingPolicy.value.config)
+            vm.onRoutingConfigChange(attempted)
+            repeat(5) {
+                runCurrent()
+                storageClock.advanceUntilIdle()
+            }
+            assertTrue(disk.localWriteEntered.isCompleted)
+            assertTrue(vm.routingPolicy.value.saving)
+            val restoring = scope.async { backup.import(archive, split) }
+            disk.releaseLocal.complete(Unit)
+            storageClock.advanceUntilIdle()
+            assertTrue(disk.restoreWriteEntered.isCompleted)
+            restoring.getCompleted()
+            assertEquals(restoredJson, disk.committed[SettingsKeys.ROUTING_CONFIG_JSON])
+            repeat(5) {
+                runCurrent()
+                storageClock.advanceUntilIdle()
+            }
+            assertEquals(imported, vm.routingPolicy.value.config)
+            assertFalse(vm.routingPolicy.value.saving)
+        } finally {
+            disk.releaseLocal.complete(Unit)
+            disk.releaseRestore.complete(Unit)
+            vm.viewModelScope.cancel()
+            scope.cancel()
+            runCurrent()
+            storageClock.advanceUntilIdle()
+        }
+    }
+
+    private suspend fun TestScope.restoreAfterFailure(
+        backup: AppBackupManager, archive: AppBackupData, vm: SplitTunnelViewModel, next: RoutingConfig,
+    ) {
+        val failed = vm.routingPolicy.value
+        val settings = archive.settings.copy(routingConfigJson = RoutingConfigCodec.toJson(next))
+        val nextArchive = archive.copy(settings = settings)
+        backup.import(nextArchive, setOf(BackupCategory.SPLIT_TUNNEL))
+        advanceUntilIdle()
+        val observed = vm.routingPolicy.value
+        assertEquals(next, observed.config)
+        assertNull(observed.error)
+        assertEquals(AndroidRoutingWriteResult(failed.writeAttempt, failed.error), observed.lastWrite)
     }
 
     /** Real Preferences DataStore owns the actor and coordinator; only its storage writes are gated. */

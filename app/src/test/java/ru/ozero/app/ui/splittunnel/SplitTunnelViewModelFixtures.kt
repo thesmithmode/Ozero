@@ -70,6 +70,10 @@ internal class SplitTunnelTestSettings : SettingsRepository {
     private val state = MutableStateFlow(SettingsModel.DEFAULT)
     override val settings: Flow<SettingsModel> = state.asStateFlow()
 
+    override suspend fun migrateLegacySplitMode() {
+        if (state.value.splitMode == SplitTunnelMode.BYPASS_LAN) setSplitMode(SplitTunnelMode.ALL)
+    }
+
     override suspend fun setSplitMode(mode: SplitTunnelMode) {
         modeUpdates += mode
         state.value = state.value.copy(splitMode = mode)

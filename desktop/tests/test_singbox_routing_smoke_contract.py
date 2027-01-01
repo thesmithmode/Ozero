@@ -28,6 +28,30 @@ class SingboxRoutingSmokeContractTest(unittest.TestCase):
         smoke.powershell = Mock(return_value=SimpleNamespace(stdout=stdout, stderr=stderr, returncode=returncode))
         return smoke
 
+    def test_observation_returns_only_fixture_state_and_never_native_output(self):
+        smoke = self.windows_smoke("")
+        for candidate in (b"no-adapter", b"no-address", b"multiple", b"other-prefix", b"preferred",
+                          b"tentative", b"duplicate", b"other-state", b"unrelated host text"):
+            with self.subTest(candidate=candidate), patch.object(smoke.subprocess, "run") as run:
+                run.return_value = SimpleNamespace(stdout=candidate + b"\r\n", returncode=0)
+                state = smoke.windows_fixture_tun_state()
+                self.assertEqual("unavailable" if candidate.startswith(b"unrelated") else candidate.decode(), state)
+                script = run.call_args.args[0][-1]
+                self.assertIn("Get-NetAdapter -Name $alias -IncludeHidden", script)
+                self.assertIn("Get-NetIPAddress -InterfaceIndex $adapter[0].ifIndex -IPAddress $address", script)
+                self.assertNotRegex(script, r"(?i)(Remove|Set|New)-Net")
+                self.assertEqual(5, run.call_args.kwargs["timeout"])
+                self.assertEqual(smoke.subprocess.DEVNULL, run.call_args.kwargs["stderr"])
+        for error in (OSError(), smoke.subprocess.TimeoutExpired("powershell", 5)):
+            with patch.object(smoke.subprocess, "run", side_effect=error):
+                self.assertEqual("unavailable", smoke.windows_fixture_tun_state())
+        with patch.object(smoke.subprocess, "run", return_value=SimpleNamespace(stdout=b"preferred", returncode=1)):
+            self.assertEqual("unavailable", smoke.windows_fixture_tun_state())
+        smoke.INTERFACE = "not-our-fixture"
+        with patch.object(smoke.subprocess, "run") as run:
+            self.assertEqual("unavailable", smoke.windows_fixture_tun_state())
+            run.assert_not_called()
+
     def test_address_creation_waits_for_ipv4_and_confirms_active_store_before_success(self):
         smoke = self.windows_smoke("TUN_OWNED|42\nTUN_ADDRESS|created|42\n")
         owned = []
@@ -208,6 +232,7 @@ class SingboxRoutingSmokeContractTest(unittest.TestCase):
                 smoke.assert_interface_unused = step("interface checked")
                 smoke.assert_route_unused = step("route checked")
                 smoke.run = step("check")
+                smoke.observe_fixture_tun = lambda phase: events.append(phase)
                 smoke.interface_ready = step("ready")
                 smoke.open_windows_tun_adapter = Mock(side_effect=step("open", owner))
                 smoke.install_route = install
@@ -230,6 +255,10 @@ class SingboxRoutingSmokeContractTest(unittest.TestCase):
                         smoke.run_routing_smoke("singbox", "wintun", "curl", {}, {})
                 setup = ["check", "start", "ready", "open", "install", "verify"]
                 reached = setup[:setup.index(failing) + 1] if failing else setup
+                if "start" in reached:
+                    reached.insert(reached.index("start"), "before-start")
+                if "ready" in reached:
+                    reached.insert(reached.index("ready") + 1, "after-start")
                 cleanup = ["stop"]
                 if "install" in reached:
                     cleanup += ["route", "address"]

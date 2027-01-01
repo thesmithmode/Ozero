@@ -91,6 +91,9 @@ internal data class SingboxMainState(
     val virtualizeProfiles: Boolean = false,
 )
 
+internal val SingboxMainState.canStartBulkProbe: Boolean
+    get() = !pinging && groups.isNotEmpty() && pingAllEnabled
+
 @Suppress("LongParameterList")
 internal data class SingboxMainLabels(
     val title: String, val autoTitle: String,

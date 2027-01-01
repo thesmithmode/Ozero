@@ -1,11 +1,14 @@
 package ru.ozero.commonvpn
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -61,6 +64,27 @@ class OzeroVpnServiceLocksRuntimeTest : OzeroVpnServiceRuntimeFixture() {
         service.callAcquireLocks()
 
         assertEquals(null, service.getWakeLock())
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+    fun `absence of a wifi manager does not prevent releasing the service wake lock`() {
+        val service = spyk(preparedService())
+        val noWifi = object : ContextWrapper(service.applicationContext) {
+            override fun getSystemService(name: String): Any? =
+                if (name == Context.WIFI_SERVICE) null else super.getSystemService(name)
+        }
+        every { service.applicationContext } returns noWifi
+
+        val wakeLock = try {
+            service.callAcquireLocks()
+            assertNull(service.getWifiLock())
+            requireNotNull(service.getWakeLock()).also { assertTrue(it.isHeld) }
+        } finally {
+            service.callReleaseLocks()
+        }
+        assertFalse(wakeLock.isHeld)
+        assertNull(service.getWakeLock())
     }
 
     @Test

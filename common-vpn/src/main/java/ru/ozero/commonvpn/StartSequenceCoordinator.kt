@@ -62,6 +62,10 @@ class StartSequenceState(
     val sessionStartMsRef: AtomicReference<Long>,
     val sessionIdRef: AtomicReference<Long>,
     val stopping: AtomicBoolean,
+    val elapsedAnchorRef: AtomicReference<SessionElapsedAnchor?> = AtomicReference(null),
+    internal val sessionStartAccounting: SessionStartAccounting = SessionStartAccounting(
+        sessionIdRef, sessionStartMsRef, elapsedAnchorRef,
+    ),
 ) {
     internal val platformRequest = PlatformVpnRequest()
 }
@@ -451,6 +455,15 @@ class StartSequenceCoordinator(
         )
     }
 
+    private suspend fun recordSessionStart(engine: String, session: TunnelController.ConnectedSession?) {
+        currentCoroutineContext().ensureActive()
+        if (session == null) return
+        state.sessionStartAccounting.recordStart(
+            deps.sessionStatsRecorder, engine, System.currentTimeMillis(), session.elapsedStartMs,
+        ) { !state.stopping.get() && deps.tunnelController.connectedSession.value === session }
+        currentCoroutineContext().ensureActive()
+    }
+
     private suspend fun finishTunStartup(
         activeEngineId: EngineId,
         socksPort: Int,
@@ -458,12 +471,9 @@ class StartSequenceCoordinator(
         routingEngineId: EngineId,
         chained: Boolean,
     ): Boolean {
-        deps.tunnelController.onEngineStarted(activeEngineId, socksPort)
-        val nowMs = System.currentTimeMillis()
-        state.sessionStartMsRef.set(nowMs)
-        state.sessionIdRef.set(
-            runCatching { deps.sessionStatsRecorder.startSession(activeEngineId.name, nowMs) }.getOrDefault(-1L),
-        )
+        val session = deps.tunnelController.onEngineStarted(activeEngineId, socksPort)
+        recordSessionStart(activeEngineId.name, session)
+        if (state.stopping.get()) return false
         if (!usesCustomTun) {
             runCatching { deps.healthMonitor.start(socksPort) }
                 .onFailure { t ->
@@ -534,12 +544,9 @@ class StartSequenceCoordinator(
             chainRuntime.reportEngineFailure(engineId, "proxy awaitReady fail", notifyFailure)
             return false
         }
-        deps.tunnelController.onEngineStarted(engineId, socksPort)
-        val nowMs = System.currentTimeMillis()
-        state.sessionStartMsRef.set(nowMs)
-        state.sessionIdRef.set(
-            runCatching { deps.sessionStatsRecorder.startSession("${engineId.name}:PROXY", nowMs) }.getOrDefault(-1L),
-        )
+        val session = deps.tunnelController.onEngineStarted(engineId, socksPort)
+        recordSessionStart("${engineId.name}:PROXY", session)
+        if (state.stopping.get()) return false
         runCatching { deps.healthMonitor.start(socksPort) }
             .onFailure { t ->
                 if (t is CancellationException) throw t

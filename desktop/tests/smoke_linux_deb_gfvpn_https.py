@@ -178,7 +178,7 @@ def install_https_peer_rules(peer, mode):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=10)
 
 
-def start_policy_peers(stack, client, peer, uid, user, mode):
+def start_policy_peers(stack, client, peer, uid, user, mode, fixture_uuid):
     upstream = None if mode.single else policy.start_service(stack, peer, user.pw_name, 'gf_primary_peer', uid)
     marker_action = 'gf_single_marker_peer' if mode.single else 'gf_marker_peer'
     marker = policy.start_service(stack, peer, user.pw_name, marker_action, uid)
@@ -191,7 +191,7 @@ def start_policy_peers(stack, client, peer, uid, user, mode):
         engine_peer = policy.start_gf_hysteria_peer(stack, peer, user, tls_dir)
     else:
         engine_peer = policy.start_gf_xray_peer(
-            stack, peer, user, allow_https=True,
+            stack, peer, user, fixture_uuid=fixture_uuid, allow_https=True,
             vmess_tls=tls_dir if mode.vmess else None, trojan_tls=tls_dir if mode.single_trojan else None,
         )
     policy.start_service(stack, client, user.pw_name, 'stub', uid)
@@ -323,9 +323,11 @@ def exercise(uid, launcher, channel, vmess_fixture=False, handover_fixture=False
     stage = 'topology'
     client, peer = lab.create_pair()
     policy.LAB.mkdir()
+    fixture_uuid = policy.create_gf_fixture_identity(user)
     namespace = lab.command(*lab.netns(client), '/usr/bin/readlink', '/proc/self/ns/net')
     (policy.LAB / 'client-netns').write_text(namespace)
-    scenario = None if mode.tls else 'gfvpn-handover' if mode.handover else 'gfvpn-fixture'
+    scenario = policy.installed_coverage.gfvpn_coverage_scenario(
+        mode.vmess, mode.handover, mode.single_vmess, mode.single_trojan, mode.single_hysteria)
     runtime_environment = policy.isolated_native_workspace_environment(user, scenario)
     calls, state = policy.install_private_resolver()
     policy.configure_direct_peer(client, peer)
@@ -337,7 +339,8 @@ def exercise(uid, launcher, channel, vmess_fixture=False, handover_fixture=False
         os.chown(directory, user.pw_uid, user.pw_gid)
     with ExitStack() as stack:
         stage = 'peer'
-        upstream, marker, engine_peer, handover = start_policy_peers(stack, client, peer, uid, user, mode)
+        upstream, marker, engine_peer, handover = start_policy_peers(
+            stack, client, peer, uid, user, mode, fixture_uuid)
         relay = start_https_relay(stack, peer, uid, channel)
         stage = 'direct-before'
         assert_direct_blocked(client, peer, user.pw_name)

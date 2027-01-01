@@ -30,12 +30,14 @@ internal class DesktopByeDpiScanOwnershipRegressionTest {
             resolve = { error("unsupported catalogue must not resolve sites") },
             idleNetwork = { true },
         )
-        val results = mutableListOf<DesktopByeDpiStrategyResult>()
-        scanner.run(listOf(unsupported), hosts, 1, results::add)
-        assertEquals(listOf(DesktopByeDpiStrategyResult(unsupported)), results)
-        assertFalse(scanner.busy)
-        assertFalse(scanner.cancel())
-        assertTrue(scanner.retryCleanup())
+        for (timeout in listOf(1, 11, 15)) {
+            val results = mutableListOf<DesktopByeDpiStrategyResult>()
+            scanner.run(listOf(unsupported), hosts, timeout, results::add)
+            assertEquals(listOf(DesktopByeDpiStrategyResult(unsupported)), results)
+            assertFalse(scanner.busy)
+            assertFalse(scanner.cancel())
+            assertTrue(scanner.retryCleanup())
+        }
     }
 
     @Test
@@ -54,7 +56,7 @@ internal class DesktopByeDpiScanOwnershipRegressionTest {
         assertThrows(IllegalArgumentException::class.java) {
             scanner.run(listOf(valid), listOf("https://site.example"), 1) {}
         }
-        for (timeout in listOf(0, 11)) {
+        for (timeout in listOf(0, 16)) {
             assertThrows(IllegalArgumentException::class.java) { scanner.run(listOf(valid), hosts, timeout) {} }
         }
         assertFalse(scanner.busy)

@@ -134,36 +134,44 @@ internal fun TrafficStatsScreenContent(
     SharedTrafficStatsScreen(
         onBack = callbacks.onBack,
         snackbarHostState = snackbarHostState,
-        periodLabels = TrafficTimeframe.entries.associateWith { stringResource(it.labelRes) },
-        period = state.timeframe,
-        onPeriod = callbacks.onTimeframeSelect,
-        engines = state.availableEngines, selectedEngines = state.engineFilter,
-        onEngine = callbacks.onEngineToggle, onClearEngines = callbacks.onEngineClear,
+        filters = TrafficStatsFilters(
+            periodLabels = TrafficTimeframe.entries.associateWith { stringResource(it.labelRes) },
+            period = state.timeframe,
+            onPeriod = callbacks.onTimeframeSelect,
+            engines = state.availableEngines, selectedEngines = state.engineFilter,
+            onEngine = callbacks.onEngineToggle, onClearEngines = callbacks.onEngineClear,
+        ),
+        overview = TrafficStatsOverview(
+            received = BytesFormatter.humanReadable(state.summary.totalRx),
+            sent = BytesFormatter.humanReadable(state.summary.totalTx),
+            sessionCountText = "${state.summary.sessionCount} ${labels.sessions}",
+            chart = chart,
+            engineSummaries = state.engineSummaries.map {
+                TrafficStatsEngineItem(
+                    it.engineId, BytesFormatter.humanReadable(it.rx), BytesFormatter.humanReadable(it.tx),
+                )
+            },
+        ),
+        history = TrafficStatsHistory(
+            sessions = sessionItems,
+            expanded = state.sessionsExpanded,
+            onToggle = { callbacks.onSessionsExpandedChange(!state.sessionsExpanded) },
+            sort = state.sessionSort,
+            sortLabels = SessionSort.entries.associateWith { sort ->
+                stringResource(
+                    when (sort) {
+                        SessionSort.TIME_DESC -> R.string.stats_history_sort_time_desc
+                        SessionSort.TIME_ASC -> R.string.stats_history_sort_time_asc
+                        SessionSort.TRAFFIC_DESC -> R.string.stats_history_sort_traffic_desc
+                        SessionSort.DURATION_DESC -> R.string.stats_history_sort_duration_desc
+                    },
+                )
+            },
+            onSort = callbacks.onSessionSortSelect, onClear = callbacks.onClearSessions,
+            onDelete = { callbacks.onDeleteSession(it.toLong()) },
+        ),
         colorForEngine = ::engineLineColor,
-        received = BytesFormatter.humanReadable(state.summary.totalRx),
-        sent = BytesFormatter.humanReadable(state.summary.totalTx),
-        sessionCountText = "${state.summary.sessionCount} ${labels.sessions}",
-        chart = chart,
-        engineSummaries = state.engineSummaries.map {
-            TrafficStatsEngineItem(
-                it.engineId, BytesFormatter.humanReadable(it.rx), BytesFormatter.humanReadable(it.tx),
-            )
-        },
-        sessions = sessionItems, sessionsExpanded = state.sessionsExpanded,
-        onToggleSessions = { callbacks.onSessionsExpandedChange(!state.sessionsExpanded) },
-        sort = state.sessionSort,
-        sortLabels = SessionSort.entries.associateWith { sort ->
-            stringResource(
-                when (sort) {
-                    SessionSort.TIME_DESC -> R.string.stats_history_sort_time_desc
-                    SessionSort.TIME_ASC -> R.string.stats_history_sort_time_asc
-                    SessionSort.TRAFFIC_DESC -> R.string.stats_history_sort_traffic_desc
-                    SessionSort.DURATION_DESC -> R.string.stats_history_sort_duration_desc
-                },
-            )
-        },
-        onSort = callbacks.onSessionSortSelect, onClearSessions = callbacks.onClearSessions,
-        onDeleteSession = { callbacks.onDeleteSession(it.toLong()) }, labels = labels,
+        labels = labels,
         historyKey = state.historyRequestId,
     )
 }
@@ -191,20 +199,13 @@ private fun trafficChartData(data: TrafficChartData, timeframe: TrafficTimeframe
     )
 }
 
-private fun buildBucketLabels(
-    buckets: List<Long>,
-    timeframe: TrafficTimeframe,
-): List<String> {
-    if (buckets.isEmpty()) return emptyList()
-    val targetCount = 5
-    val step = (buckets.size / targetCount).coerceAtLeast(1)
-    val indices = (0 until buckets.size step step).take(targetCount)
-    val fmt = when (timeframe) {
-        TrafficTimeframe.DAY -> SimpleDateFormat("HH:mm", Locale.getDefault())
-        TrafficTimeframe.WEEK, TrafficTimeframe.MONTH -> SimpleDateFormat("dd.MM", Locale.getDefault())
-        TrafficTimeframe.YEAR, TrafficTimeframe.ALL -> SimpleDateFormat("MM.yy", Locale.getDefault())
+internal fun buildBucketLabels(buckets: List<Long>, timeframe: TrafficTimeframe): List<String> {
+    val pattern = when (timeframe) {
+        TrafficTimeframe.DAY -> "HH:mm"
+        TrafficTimeframe.WEEK, TrafficTimeframe.MONTH -> "dd.MM"
+        TrafficTimeframe.YEAR, TrafficTimeframe.ALL -> "MM.yy"
     }
-    return indices.map { i -> fmt.format(Date(buckets[i])) }
+    return formatTrafficBucketLabels(buckets, pattern)
 }
 
 private const val CHART_AXIS_STEPS = 5

@@ -57,9 +57,12 @@ class AndroidOfflineCatalogTest : SingboxBackupStoreTestFixture() {
                 .joinToString("") { "%02x".format(it.toInt() and 255) }
             BundledSubscriptionProfiles.Release(version, bytes.size, hash)
         }
-        return BundledSubscriptionProfiles(trusted, supplied.mapValues { (_, text) ->
-            BundledSubscriptionProfiles.Payload(version, text.encodeToByteArray())
-        })
+        return BundledSubscriptionProfiles(
+            trusted,
+            supplied.mapValues { (_, text) ->
+                BundledSubscriptionProfiles.Payload(version, text.encodeToByteArray())
+            }
+        )
     }
 
     // Freeport alive.txt layout, entirely synthetic UUIDs, hosts and labels.

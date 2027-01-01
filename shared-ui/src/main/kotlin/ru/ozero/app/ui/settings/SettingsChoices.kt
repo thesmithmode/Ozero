@@ -27,8 +27,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -41,7 +44,10 @@ internal fun SettingsToggle(
 ) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled, modifier = modifier)
+        Switch(
+            checked = checked, onCheckedChange = onChange, enabled = enabled,
+            modifier = modifier.semantics { contentDescription = label },
+        )
     }
 }
 
@@ -81,6 +87,16 @@ internal fun SettingsDropdown(
 @Composable
 internal fun SettingsOptionCard(
     label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) = SettingsOptionCard(AnnotatedString(label), selected, enabled, onClick, modifier, compact)
+
+@Composable
+internal fun SettingsOptionCard(
+    label: AnnotatedString,
     selected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,

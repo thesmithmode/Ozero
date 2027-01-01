@@ -1,5 +1,8 @@
 package ru.ozero.desktop
 
+import ru.ozero.desktop.settings.LocalDesktopLanguageTag
+import ru.ozero.shared.routing.routingEditorText
+
 import ru.ozero.desktop.settings.DesktopEngineOption
 
 internal fun desktopNavigationTarget(
@@ -50,6 +53,9 @@ internal fun DesktopTab.dockTitleKey(): String = when (this) {
  */
 @androidx.compose.runtime.Composable
 internal fun desktopScreenTitle(tab: DesktopTab, destination: SettingsDestination?): String {
+    if (tab == DesktopTab.SplitTunnel && destination == null) {
+        return routingEditorText("policy_title", LocalDesktopLanguageTag.current)
+    }
     val key = destination?.titleKey ?: if (destination == null) tab.screenTitleKey else null
     return key?.let { ru.ozero.desktop.settings.desktopString(it) } ?: destination?.title ?: tab.screenTitle
 }

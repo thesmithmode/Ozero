@@ -152,6 +152,38 @@ class SingboxBackupPolicyBoundaryTest {
     }
 
     @Test
+    fun `prepare rejects an inconsistent pin before changing saved preferences or catalog`() = runBlocking<Unit> {
+        val saved = row(11L, 1L, "saved")
+        val other = row(12L, 1L, "other")
+        val preferences = mutablePreferencesOf(SingboxProbeService.SELECTED_PROFILE_KEY to saved.id)
+        lateinit var valid: String
+        withExportStore(preferences, rows = listOf(saved, other)) { backup ->
+            valid = requireNotNull(backup.export()).json
+        }
+        val context = mockk<Context>()
+        val assets = mockk<AssetManager>()
+        every { context.assets } returns assets
+        every { assets.open("singbox/preset_groups.json") } answers { """{"groups":[]}""".byteInputStream() }
+        val db = mockk<SingboxDatabase>()
+        val data = MemoryPrefs(preferences)
+        val store = SingboxBackupStore(db, data, context, mockk(), mockk())
+
+        for (selected in listOf<Long?>(null, -1L, other.id)) {
+            val inconsistent = JSONObject(valid).put("pinnedProfile", saved.id)
+            if (selected == null) inconsistent.remove("selected") else inconsistent.put("selected", selected)
+            val error = assertFailsWith<IllegalArgumentException> {
+                store.prepareRestore(BackupSingbox(inconsistent.toString()))
+            }
+            assertEquals("Invalid sing-box pinned selection", error.message)
+        }
+        val pinned = JSONObject(valid).put("pinnedProfile", saved.id)
+        store.prepareRestore(BackupSingbox(pinned.toString()))
+        assertEquals(preferences, data.data.value)
+        assertEquals(0, data.writes)
+        coVerify { db wasNot Called }
+    }
+
+    @Test
     fun `restart recovery rolls back only state that still belongs to the failed restore`() = runBlocking<Unit> {
         val previous = row(11L, 1L, "previous")
         val attempted = row(22L, 2L, "attempted")

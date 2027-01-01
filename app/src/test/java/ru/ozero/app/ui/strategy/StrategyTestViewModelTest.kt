@@ -1,5 +1,6 @@
 package ru.ozero.app.ui.strategy
 
+import ru.ozero.app.ui.strategy.SavedStrategyEditIntent as EditIntent
 import android.content.Context
 import io.mockk.mockk
 import io.mockk.verify
@@ -350,7 +351,7 @@ internal class StrategyFavoritesAndHistoryTest : StrategyViewModelFixture() {
         vm.onToggleSave("-Ku -An")
         advanceUntilIdle()
         val id = vm.savedStrategies.value.first().id
-        vm.onEdit(id, "Для ютуба", "-Ku -An")
+        vm.onEdit(SavedStrategyEdit(id, "Для ютуба", "-Ku -An", intent = EditIntent.FULL))
         advanceUntilIdle()
         assertEquals("Для ютуба", vm.savedStrategies.value.first().name)
     }
@@ -362,7 +363,7 @@ internal class StrategyFavoritesAndHistoryTest : StrategyViewModelFixture() {
         vm.onToggleSave("-old")
         advanceUntilIdle()
         val id = vm.savedStrategies.value.first().id
-        vm.onEdit(id, "Renamed", "-new")
+        vm.onEdit(SavedStrategyEdit(id, "Renamed", "-new", intent = EditIntent.FULL))
         advanceUntilIdle()
         val saved = vm.savedStrategies.value.first()
         assertEquals("Renamed", saved.name)
@@ -417,7 +418,7 @@ internal class StrategyFavoritesAndHistoryTest : StrategyViewModelFixture() {
         vm.onToggleSave("-Ku -An")
         advanceUntilIdle()
         val id = vm.savedStrategies.value.first().id
-        vm.onEdit(id, "Мой VPN", "-Ku -An")
+        vm.onEdit(SavedStrategyEdit(id, "Мой VPN", "-Ku -An", intent = EditIntent.FULL))
         advanceUntilIdle()
         vm.onApply("-Ku -An")
         advanceUntilIdle()
@@ -435,7 +436,7 @@ internal class StrategyFavoritesAndHistoryTest : StrategyViewModelFixture() {
         val mutations = listOf<() -> Unit>(
             { vm.onToggleSave("-Ku") },
             { vm.onAddManual("Other", "-Ku") { addReceipts += it } },
-            { vm.onEdit(original.id, "Edited", "-Ku") { receipts += it } },
+            { vm.onEdit(SavedStrategyEdit(original.id, "Edited", "-Ku", intent = EditIntent.FULL)) { receipts += it } },
             { vm.onPinSaved(original.id, true) },
             { vm.onDeleteSaved(original.id) },
         )
@@ -451,7 +452,9 @@ internal class StrategyFavoritesAndHistoryTest : StrategyViewModelFixture() {
         }
         assertEquals(listOf(SavedStrategyAddResult.FAILED), addReceipts)
         assertEquals(listOf(false), receipts)
-        vm.onEdit(original.id, "Retried title", "local retry text") { receipts += it }
+        vm.onEdit(SavedStrategyEdit(original.id, "Retried title", "local retry text", intent = EditIntent.FULL)) {
+            receipts += it
+        }
         advanceUntilIdle()
         assertEquals(listOf(false, true), receipts)
         assertEquals("Retried title", vm.savedStrategies.value.single().name)

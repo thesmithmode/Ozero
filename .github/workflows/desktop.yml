@@ -37,6 +37,12 @@ permissions:
 
 env:
   ORG_GRADLE_PROJECT_desktopPackageSmokes: 'true'
+  OZERO_REPOSITORY_COVERAGE: >-
+    ${{ inputs.desktop-ref == '' && (
+      (github.event_name == 'push' &&
+       (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+      (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC' &&
+       github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot2')) }}
 
 jobs:
   android-ci:
@@ -52,7 +58,12 @@ jobs:
       actions: read
 
   repository-native-coverage:
-    if: github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')
+    if: >-
+      inputs.desktop-ref == '' && (
+        (github.event_name == 'push' &&
+         (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+        (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC' &&
+         github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot2'))
     uses: ./.github/workflows/coverage-only.yml
     permissions:
       contents: read
@@ -110,16 +121,17 @@ jobs:
         if: always()
         run: |
           python -m coverage xml
-          python -m coverage json -o coverage.json
+          python -m coverage json -o "$RUNNER_TEMP/python-coverage-raw.json"
+          python3 -m scripts.coverage.stage_python_helper_report "$RUNNER_TEMP/python-coverage-raw.json" coverage.json
       - name: Record Python coverage origin
         if: always()
         run: printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > coverage-origin.txt
       - name: Inspect Python coverage for credentials
         id: privacy-python-coverage
-        if: always() && github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')
-        run: python3 scripts/security/check_artifacts.py --diagnostics --optional .coverage coverage.xml coverage.json coverage-origin.txt
+        if: always() && env.OZERO_REPOSITORY_COVERAGE == 'true'
+        run: python3 scripts/security/check_artifacts.py --diagnostics .coverage coverage.xml coverage.json coverage-origin.txt
       - name: Upload Python coverage
-        if: always() && github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot') && steps.privacy-python-coverage.outcome == 'success'
+        if: always() && env.OZERO_REPOSITORY_COVERAGE == 'true' && steps.privacy-python-coverage.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-python
@@ -827,10 +839,10 @@ jobs:
         run: printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > coverage-origin.txt
       - name: Inspect repository Desktop coverage for credentials
         id: privacy-desktop-coverage
-        if: always() && github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')
+        if: always() && env.OZERO_REPOSITORY_COVERAGE == 'true'
         run: python3 scripts/security/check_artifacts.py --diagnostics --optional "desktop/**/build/reports/jacoco" "desktop/**/build/jacoco" "desktop/**/build/classes" shared-routing-ui/build/jacoco shared-routing-ui/build/classes shared-routing-ui/build/test-results "desktop/**/build/test-results" coverage-origin.txt
       - name: Upload repository Desktop coverage
-        if: always() && github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot') && steps.privacy-desktop-coverage.outcome == 'success'
+        if: always() && env.OZERO_REPOSITORY_COVERAGE == 'true' && steps.privacy-desktop-coverage.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-desktop
@@ -2715,6 +2727,38 @@ jobs:
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine masque \
             --peer "$RUNNER_TEMP/ozero-masque-https-peer/peer" --transport h3 --handover-fixture 2>&1 | tee "$log"
           grep -Fqx 'OZERO_INSTALLED_MASQUE_H3_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
+      - name: Replay installed MASQUE coverage workload masque-h2-fixture
+        if: ${{ !cancelled() && steps.masque-https-peer.outcome == 'success' }}
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          : "${OZERO_CI_INSTALLED_COVERAGE_ROOT:?verified installed coverage workspace is required}"
+          log="$RUNNER_TEMP/installed-linux-masque-h2-policy-https-coverage.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="$OZERO_CI_INSTALLED_COVERAGE_ROOT" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine masque \
+            --peer "$RUNNER_TEMP/ozero-masque-https-peer/peer" --transport h2 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_MASQUE_H2_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
+          grep -Fqx 'OZERO_INSTALLED_MASQUE_TRANSPORT_CONFIRMED=H2' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=masque-h2-fixture' >> "$log"
+      - name: Replay installed MASQUE coverage workload masque-h3-fixture
+        if: ${{ !cancelled() && steps.masque-https-peer.outcome == 'success' }}
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          : "${OZERO_CI_INSTALLED_COVERAGE_ROOT:?verified installed coverage workspace is required}"
+          log="$RUNNER_TEMP/installed-linux-masque-h3-policy-https-coverage.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="$OZERO_CI_INSTALLED_COVERAGE_ROOT" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine masque \
+            --peer "$RUNNER_TEMP/ozero-masque-https-peer/peer" --transport h3 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_MASQUE_H3_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
+          grep -Fqx 'OZERO_INSTALLED_MASQUE_TRANSPORT_CONFIRMED=H3' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=masque-h3-fixture' >> "$log"
       - name: Remove isolated MASQUE HTTPS fixture peer
         if: ${{ always() && steps.masque-https-peer.outcome != 'skipped' }}
         run: rm -rf -- "$RUNNER_TEMP/ozero-masque-https-peer"
@@ -2872,6 +2916,86 @@ jobs:
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
           sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --vmess-fixture
+      - name: Replay installed TLS coverage workload gfvpn-single-vmess
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 7
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          : "${OZERO_CI_INSTALLED_COVERAGE_ROOT:?verified installed coverage workspace is required}"
+          log="$RUNNER_TEMP/installed-linux-gfvpn-single-vmess-coverage.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="$OZERO_CI_INSTALLED_COVERAGE_ROOT" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --single-vmess 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_GFVPN_SINGLE_VMESS_HTTPS_FIXTURE_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=gfvpn-single-vmess' >> "$log"
+      - name: Replay installed TLS coverage workload gfvpn-single-trojan
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 7
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          : "${OZERO_CI_INSTALLED_COVERAGE_ROOT:?verified installed coverage workspace is required}"
+          log="$RUNNER_TEMP/installed-linux-gfvpn-single-trojan-coverage.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="$OZERO_CI_INSTALLED_COVERAGE_ROOT" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --single-trojan 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_GFVPN_SINGLE_TROJAN_HTTPS_FIXTURE_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=gfvpn-single-trojan' >> "$log"
+      - name: Replay installed TLS coverage workload gfvpn-single-hysteria
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 7
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          : "${OZERO_CI_INSTALLED_COVERAGE_ROOT:?verified installed coverage workspace is required}"
+          log="$RUNNER_TEMP/installed-linux-gfvpn-single-hysteria-coverage.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="$OZERO_CI_INSTALLED_COVERAGE_ROOT" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --single-hysteria 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_GFVPN_SINGLE_HYSTERIA2_HTTPS_FIXTURE_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=gfvpn-single-hysteria' >> "$log"
+      - name: Replay installed TLS coverage workload gfvpn-single-vmess-handover
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 7
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          : "${OZERO_CI_INSTALLED_COVERAGE_ROOT:?verified installed coverage workspace is required}"
+          log="$RUNNER_TEMP/handover-installed-linux-gfvpn-single-vmess-coverage.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="$OZERO_CI_INSTALLED_COVERAGE_ROOT" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --single-vmess --handover-fixture 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_GFVPN_SINGLE_VMESS_HTTPS_FIXTURE_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=gfvpn-single-vmess-handover' >> "$log"
+      - name: Replay installed TLS coverage workload gfvpn-vmess-fixture
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 6
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          : "${OZERO_CI_INSTALLED_COVERAGE_ROOT:?verified installed coverage workspace is required}"
+          log="$RUNNER_TEMP/installed-linux-gfvpn-vmess-coverage.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="$OZERO_CI_INSTALLED_COVERAGE_ROOT" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --vmess-fixture 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_GFVPN_HTTPS_TUN_VMESS_WS_TLS_FIXTURE_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=gfvpn-vmess-fixture' >> "$log"
       - name: Collect genuine installed workload coverage only after successful traffic markers
         id: installed-coverage-collect
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
@@ -3786,6 +3910,10 @@ jobs:
         uses: ./.github/actions/stage-manual-runtimes
         with:
           target: windows-x86_64
+      - name: Provision one-use Windows WARP acceptance identity
+        id: warp-smoke-identity
+        shell: pwsh
+        run: ./desktop/tests/Invoke-WarpSmokeIdentity.ps1 -Mode prepare
       - name: Build Windows executable
         shell: pwsh
         run: |
@@ -3990,6 +4118,7 @@ jobs:
             # modifying it or creating the network service.
             $msiProducts = @(Get-OzeroMsiProducts)
             if ($msiProducts.Count -ne 1) { throw 'The generated MSI registration is missing or ambiguous.' }
+            & 'desktop/tests/Invoke-WarpSmokeIdentity.ps1' -Mode verify -InstalledAppRoot $installedAppRoot
             $originalLauncherHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installedLauncher).Hash
             & (Join-Path $smokeRoot 'Build-ServiceBootstrapper.ps1') -PackageRoot $smokeRoot -PublisherThumbprint $thumbprint
             $separateSetup = Join-Path $smokeRoot 'Ozero-Service-Setup.exe'
@@ -4090,6 +4219,7 @@ jobs:
               param($scriptPath, $directory)
               & $scriptPath -Directory $directory
             }
+            $env:OZERO_WINDOWS_WARP_IDENTITY_FILE = & 'desktop/tests/Invoke-WarpSmokeIdentity.ps1' -Mode client-path
             $env:OZERO_WINDOWS_PACKAGE_SMOKE_RESULT = $smokeResultPath
             $env:OZERO_WINDOWS_HEALTHCHECK_STAGE = $healthcheckStagePath
             try {
@@ -4097,6 +4227,7 @@ jobs:
                 -ArgumentList '--windows-package-smoke' `
                 -TimeoutSeconds 300
             } finally {
+              Remove-Item Env:OZERO_WINDOWS_WARP_IDENTITY_FILE -ErrorAction SilentlyContinue
               Remove-Item Env:OZERO_WINDOWS_HEALTHCHECK_STAGE -ErrorAction SilentlyContinue
               Remove-Item Env:OZERO_WINDOWS_ROUTE_OBSERVER_DIRECTORY -ErrorAction SilentlyContinue
               if ($routeObserverJob) {
@@ -4220,6 +4351,10 @@ jobs:
             Write-Host "::error title=Windows installed lifecycle cleanup failure::$cleanupMessage"
             throw $cleanupFailure
           }
+      - name: Remove one-use Windows WARP acceptance inputs
+        if: ${{ always() && steps.warp-smoke-identity.outcome == 'success' }}
+        shell: pwsh
+        run: ./desktop/tests/Invoke-WarpSmokeIdentity.ps1 -Mode cleanup
       - name: Inspect Windows health RPC diagnostics for credentials
         id: privacy-rpc
         if: always()
@@ -4381,7 +4516,7 @@ jobs:
           UI_COMPARISON_REQUIRED: ${{ (github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC') }}
           REPOSITORY_NATIVE_RESULT: ${{ needs.repository-native-coverage.result }}
           WHOLE_REPOSITORY_RESULT: ${{ needs.whole-repository-coverage.result }}
-          REPOSITORY_COVERAGE_REQUIRED: ${{ github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot') }}
+          REPOSITORY_COVERAGE_REQUIRED: ${{ inputs.desktop-ref == '' && ( (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot2')) }}
           HELPER_RESULT: ${{ needs.desktop-linux-helper-tests.result }}
           COVERAGE_SCOPE_RESULT: ${{ needs.desktop-coverage-scope.result }}
           KOTLIN_COVERAGE_RESULT: ${{ needs.desktop-kotlin-coverage.result }}
@@ -4504,8 +4639,12 @@ jobs:
   whole-repository-coverage:
     name: Whole-repository line and branch coverage summary
     if: >-
-      always() && !cancelled() && github.event_name == 'push' && inputs.desktop-ref == '' &&
-      (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')
+      always() && !cancelled() && (
+        inputs.desktop-ref == '' && (
+          (github.event_name == 'push' &&
+           (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC' &&
+           github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot2')))
     needs: [android-ci, repository-native-coverage, desktop-kotlin-coverage, desktop-linux-helper-tests]
     permissions:
       contents: read

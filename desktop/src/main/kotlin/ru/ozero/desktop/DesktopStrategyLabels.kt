@@ -18,6 +18,7 @@ internal fun strategyLabels() = StrategyScaffoldLabels(
     generation = { current, max -> desktopString("evolution_phase_generation_fmt", current, max) },
     finished = desktopString("evolution_phase_finished"), stagnating = desktopString("evolution_stagnating"),
     population = desktopString("evolution_population_label"),
+    settingsTitle = desktopString("strategy_settings_title"),
 )
 
 @Composable

@@ -47,6 +47,7 @@ class AppBackupManager(
     private val masqueStore: MasqueProfileStore? = null,
     private val autoStartGateway: AutoStartGateway? = null,
     private val singboxProvider: SingboxBackupProvider? = null,
+    private val onLocaleRestored: (suspend (String) -> Unit)? = null,
 ) {
     private val backupOperation = Mutex()
 
@@ -197,6 +198,9 @@ class AppBackupManager(
         if (BackupCategory.SPLIT_TUNNEL in categories) importSplitTunnel(data)
         if (masque != null && masqueTransport != null) {
             masqueStore?.restore(masqueProfile, masqueTransport, masque.autoEnabled)
+        }
+        if (BackupCategory.GENERAL_SETTINGS in categories) {
+            importedSettings.uiLocaleTag?.let { onLocaleRestored?.invoke(it) }
         }
     }
 

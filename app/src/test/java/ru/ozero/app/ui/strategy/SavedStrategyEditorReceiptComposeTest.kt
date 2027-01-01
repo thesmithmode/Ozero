@@ -1,5 +1,6 @@
 package ru.ozero.app.ui.strategy
 
+import ru.ozero.app.ui.strategy.SavedStrategyEditIntent as EditIntent
 import android.app.Application
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -8,6 +9,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.espresso.Espresso.pressBack
 import io.mockk.every
+import io.mockk.verify
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,7 +27,7 @@ class SavedStrategyEditorReceiptComposeTest : StrategyScreenFixture() {
     private fun openLibrary() {
         saved.value = listOf(SavedStrategy("fixture", "previous local text", name = "Previous title"))
         render()
-        every { model.onEdit(any(), any(), any(), any()) } answers { receipts += lastArg<(Boolean) -> Unit>() }
+        every { model.onEdit(any<SavedStrategyEdit>(), any()) } answers { receipts += lastArg<(Boolean) -> Unit>() }
         every { model.onAddManual(any(), any(), any()) } answers {
             val callback = lastArg<(SavedStrategyAddResult) -> Unit>()
             receipts += { callback(if (it) SavedStrategyAddResult.SAVED else SavedStrategyAddResult.FAILED) }
@@ -61,6 +63,72 @@ class SavedStrategyEditorReceiptComposeTest : StrategyScreenFixture() {
 
     @Test
     fun failedManualEditRetainsDraftAndRetriesWithOwnedReceipt() = retryFailure("saved_edit_fixture")
+
+    @Test
+    fun failedNameOnlyEditRetainsDraftAndRetriesNameOnly() {
+        openLibrary()
+        click("saved_edit_fixture")
+        tag("saved_strategy_name").performTextReplacement("New title")
+        click("saved_strategy_confirm")
+        tag("saved_strategy_confirm").assertIsNotEnabled()
+        update { receipts.single()(false) }
+        tag("saved_strategy_name").assertTextContains("New title")
+        tag("saved_strategy_command").assertTextContains("previous local text")
+        tag("saved_strategy_confirm").assertIsEnabled()
+        click("saved_strategy_confirm")
+        assertEquals(2, receipts.size)
+        update { receipts.last()(true) }
+        tag("saved_strategy_confirm").assertDoesNotExist()
+        verify(exactly = 2) {
+            model.onEdit(SavedStrategyEdit("fixture", "New title", "previous local text", EditIntent.NAME_ONLY), any())
+        }
+        verify(exactly = 0) { model.onEdit(match { it.intent != EditIntent.NAME_ONLY }, any()) }
+    }
+
+    @Test
+    fun failedCommandOnlyEditRetainsDraftAndRetriesCommandOnly() {
+        openLibrary()
+        click("saved_edit_fixture")
+        tag("saved_strategy_command").performTextReplacement("Updated local text")
+        click("saved_strategy_confirm")
+        tag("saved_strategy_confirm").assertIsNotEnabled()
+        update { receipts.single()(false) }
+        tag("saved_strategy_name").assertTextContains("Previous title")
+        tag("saved_strategy_command").assertTextContains("Updated local text")
+        tag("saved_strategy_confirm").assertIsEnabled()
+        click("saved_strategy_confirm")
+        assertEquals(2, receipts.size)
+        update { receipts.last()(true) }
+        tag("saved_strategy_confirm").assertDoesNotExist()
+        verify(exactly = 2) {
+            model.onEdit(
+                SavedStrategyEdit("fixture", "Previous title", "Updated local text", EditIntent.COMMAND_ONLY), any(),
+            )
+        }
+        verify(exactly = 0) { model.onEdit(match { it.intent != EditIntent.COMMAND_ONLY }, any()) }
+    }
+
+    @Test
+    fun unchangedEditUsesReadOnlyConfirmationAndRetriesRefusedReceipt() {
+        openLibrary()
+        click("saved_edit_fixture")
+        click("saved_strategy_confirm")
+        assertEquals(1, receipts.size)
+        update { receipts.single()(false) }
+        tag("saved_strategy_name").assertTextContains("Previous title")
+        tag("saved_strategy_command").assertTextContains("previous local text")
+        tag("saved_strategy_confirm").assertIsEnabled()
+        click("saved_strategy_confirm")
+        assertEquals(2, receipts.size)
+        update { receipts.last()(true) }
+        tag("saved_strategy_confirm").assertDoesNotExist()
+        verify(exactly = 2) {
+            model.onEdit(
+                SavedStrategyEdit("fixture", "Previous title", "previous local text", EditIntent.UNCHANGED), any(),
+            )
+        }
+        verify(exactly = 0) { model.onEdit(match { it.intent != EditIntent.UNCHANGED }, any()) }
+    }
 
     @Test
     fun pendingManualAddCannotBeDismissedOrEdited() = pendingDialogCannotBeDismissedOrEdited("add_manual_button")

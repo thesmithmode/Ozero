@@ -11,8 +11,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.IOException
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -107,6 +109,20 @@ data class SingboxSettingsUiState(
 )
 
 internal val SubscriptionGroup.hasRefreshSource: Boolean get() = subscriptionUrl.isNotBlank()
+
+private fun CoroutineScope.saveAdvancedPreference(
+    dataStore: DataStore<Preferences>,
+    logTag: String,
+    update: (MutablePreferences) -> Unit,
+) {
+    launch {
+        try {
+            dataStore.edit { update(it) }
+        } catch (_: IOException) {
+            PersistentLoggers.warn(logTag, "settings write failed")
+        }
+    }
+}
 
 private fun MutablePreferences.clearPin() {
     remove(SINGBOX_PINNED_PROFILE_KEY)
@@ -390,21 +406,21 @@ class SingboxEngineSettingsViewModel @Inject constructor(
             SingboxProbeService.MIN_PROBE_TIMEOUT_MS / 1_000,
             SingboxProbeService.MAX_PROBE_TIMEOUT_MS / 1_000,
         )
-        viewModelScope.launch {
-            dataStore.edit { prefs ->
-                prefs[SingboxProbeService.PROBE_TIMEOUT_MS_KEY] = normalizedSeconds * 1_000
-            }
+        viewModelScope.saveAdvancedPreference(dataStore, TAG) { prefs ->
+            prefs[SingboxProbeService.PROBE_TIMEOUT_MS_KEY] = normalizedSeconds * 1_000
         }
     }
 
     fun onSetAutoSelect(enabled: Boolean) {
         if (!enabled) return
         viewModelScope.launch {
-            dataStore.edit { prefs ->
-                prefs[SingboxProbeService.SELECTED_PROFILE_KEY] = -1L
-                prefs.remove(SINGBOX_AUTO_GROUP_KEY)
-                prefs.clearPin()
-                prefs.remove(SingboxProbeService.BEAN_KEY)
+            withSingboxStorageCoordination {
+                dataStore.edit { prefs ->
+                    prefs[SingboxProbeService.SELECTED_PROFILE_KEY] = -1L
+                    prefs.remove(SINGBOX_AUTO_GROUP_KEY)
+                    prefs.clearPin()
+                    prefs.remove(SingboxProbeService.BEAN_KEY)
+                }
             }
         }
     }
@@ -453,7 +469,11 @@ class SingboxEngineSettingsViewModel @Inject constructor(
         }
         var errorMsg: String? = null
         try {
-            val result = rawUpdater.refresh(group, allowInsecureRetry)
+            val result = try {
+                rawUpdater.refresh(group, allowInsecureRetry)
+            } finally {
+                refreshOwners.resultReady(groupId, owner)
+            }
             val code = result.exceptionOrNull()?.let { failure ->
                 SubscriptionRefreshErrorCode.safeCode(
                     groupDao.getById(groupId)?.lastRefreshErrorCode ?: failure.message,
@@ -483,7 +503,7 @@ class SingboxEngineSettingsViewModel @Inject constructor(
         currentCoroutineContext().ensureActive()
         val visibleProfiles = profileDao.getByGroupIdLimited(groupId, MAX_VISIBLE_PROFILES)
         currentCoroutineContext().ensureActive()
-        if (!refreshOwners.owns(groupId, owner)) return
+        if (!refreshOwners.claimPublication(groupId, owner)) return
         _uiState.update {
             it.copy(
                 groupProfiles = it.groupProfiles + (groupId to visibleProfiles),
@@ -588,15 +608,15 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     fun onShowAddMenu(show: Boolean) = _uiState.update { it.copy(showAddMenu = show) }
 
     fun onSortOrderChanged(order: SortOrder) {
-        viewModelScope.launch {
-            dataStore.edit { prefs -> prefs[SORT_ORDER_KEY] = order.ordinal }
+        viewModelScope.saveAdvancedPreference(dataStore, TAG) { prefs ->
+            prefs[SORT_ORDER_KEY] = order.ordinal
         }
     }
 
     fun onDnsPresetChanged(presetId: String) {
         val preset = DnsPresets.ALL.firstOrNull { it.id == presetId } ?: return
-        viewModelScope.launch {
-            dataStore.edit { prefs -> prefs[SINGBOX_DNS_SERVERS_KEY] = preset.servers.toSet() }
+        viewModelScope.saveAdvancedPreference(dataStore, TAG) { prefs ->
+            prefs[SINGBOX_DNS_SERVERS_KEY] = preset.servers.toSet()
         }
     }
 

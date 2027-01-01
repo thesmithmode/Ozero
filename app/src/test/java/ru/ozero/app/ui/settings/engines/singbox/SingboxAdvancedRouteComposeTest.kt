@@ -5,6 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
@@ -162,12 +164,18 @@ class SingboxAdvancedRouteComposeTest {
         render()
         rule.onNodeWithTag("singbox-sort-name").performScrollTo().performClick()
         rule.waitUntil(5_000) { model.state.value.sortOrder == SortOrder.BY_NAME }
-        val dns = DnsPresets.ALL.last()
-        rule.onNodeWithText(dns.name).performScrollTo().performClick()
+        val current = DnsPresets.ALL.single { it.id == model.state.value.dnsPresetId }
+        val previous = rule.onNodeWithText(current.name)
+        val dns = DnsPresets.ALL.last { it.id != current.id }
+        previous.performScrollTo().assertIsSelected()
+        val next = rule.onNodeWithText(dns.name)
+        next.performScrollTo().assertIsNotSelected().performClick()
         rule.waitUntil(5_000) { model.state.value.dnsPresetId == dns.id }
         rule.runOnIdle {
             assertEquals(dns.servers.toSet(), model.state.value.dnsServers.toSet())
         }
+        next.assertIsSelected()
+        previous.performScrollTo().assertIsNotSelected()
         rule.onNodeWithTag("singbox-sort-latency").performScrollTo().performClick()
         rule.waitUntil(5_000) { model.state.value.sortOrder == SortOrder.BY_LATENCY }
         rule.onNodeWithTag("singbox_advanced_back").performClick()

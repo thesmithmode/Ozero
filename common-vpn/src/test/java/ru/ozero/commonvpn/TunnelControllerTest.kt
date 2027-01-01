@@ -616,6 +616,39 @@ class TunnelControllerStatsSmoothingTest : TunnelControllerTestBase() {
     }
 }
 
+class TunnelControllerStatsClockTest : TunnelControllerTestBase() {
+    @Test
+    fun clockRollbackRebasesRateWithoutLosingSessionBytes() {
+        controller.onProbing(EngineId.WARP)
+        controller.onConnecting(EngineId.WARP)
+        controller.onEngineStarted(EngineId.WARP, 1080)
+        val session = assertNotNull(controller.connectedSession.value)
+        val start = 1_798_720_000_000L
+        controller.updateStats(TunnelStats(1, 100, 2, 200, start))
+        controller.updateStats(TunnelStats(2, 200, 4, 400, start + 1_000L))
+        val before = assertNotNull(controller.stats.value)
+        assertEquals(80.0, before.bpsIn, 0.001)
+        assertEquals(40.0, before.bpsOut, 0.001)
+
+        val corrected = start + 1_000L - 120_000L
+        controller.updateStats(TunnelStats(3, 300, 6, 600, corrected))
+        val rebased = assertNotNull(controller.stats.value)
+        assertEquals(0.0, rebased.bpsIn)
+        assertEquals(0.0, rebased.bpsOut)
+        assertEquals(400L, rebased.rxBytes)
+        assertEquals(200L, rebased.txBytes)
+        assertEquals(before.sessionStartMs, rebased.sessionStartMs)
+        assertTrue(controller.connectedSession.value === session)
+
+        controller.updateStats(TunnelStats(4, 400, 8, 800, corrected + 1_000L))
+        val recovered = assertNotNull(controller.stats.value)
+        assertEquals(80.0, recovered.bpsIn, 0.001)
+        assertEquals(40.0, recovered.bpsOut, 0.001)
+        assertEquals(600L, recovered.rxBytes)
+        assertEquals(300L, recovered.txBytes)
+    }
+}
+
 class TunnelControllerSwitchingTest : TunnelControllerTestBase() {
     @Test
     fun switchingStartedSetsTransitionAndPersistsThroughIdle() {

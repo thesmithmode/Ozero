@@ -4,9 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -54,6 +56,9 @@ class WarpEngineSettingsViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(WarpSettingsUiState())
     val uiState: StateFlow<WarpSettingsUiState> = _uiState.asStateFlow()
     private var registerJob: Job? = null
+    private var editOrigin: WarpEditDraft? = null
+    private var latestDelete: Any? = null
+    private var deleteErrorId: String? = null
     init {
         viewModelScope.launch {
             runCatching { store.migrateIfNeeded() }
@@ -102,9 +107,10 @@ class WarpEngineSettingsViewModel @Inject constructor(
             errorMessageRes = null,
             progressMirror = null,
         )
-        registerJob = viewModelScope.launch {
+        registerJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
                 val result = autoConfig.register(onProgress = { progress ->
+                    ensureActive()
                     val parts = progress.split("/")
                     val current = parts.getOrNull(0)?.toIntOrNull() ?: 0
                     val total = parts.getOrNull(1)?.toIntOrNull() ?: 0
@@ -114,6 +120,7 @@ class WarpEngineSettingsViewModel @Inject constructor(
                         progressTotal = total,
                     )
                 })
+                ensureActive()
                 result.fold(
                     onSuccess = { registered ->
                         val saveError = try {
@@ -128,6 +135,7 @@ class WarpEngineSettingsViewModel @Inject constructor(
                             PersistentLoggers.warn(TAG, "generated addSlot failed: ${e.javaClass.simpleName}")
                             R.string.warp_save_error_hint
                         }
+                        ensureActive()
                         _uiState.value = _uiState.value.copy(
                             isRegistering = false,
                             errorMessage = null,
@@ -145,19 +153,20 @@ class WarpEngineSettingsViewModel @Inject constructor(
                         )
                     },
                 )
-            } catch (ce: CancellationException) {
-                _uiState.value = _uiState.value.copy(isRegistering = false, progressMirror = null)
-                throw ce
             } finally {
-                registerJob = null
+                if (registerJob === coroutineContext[Job]) {
+                    registerJob = null
+                    _uiState.update { it.copy(isRegistering = false, progressMirror = null) }
+                }
             }
         }
+        registerJob?.start()
     }
 
     fun onCancelGenerate() {
         registerJob?.cancel()
         registerJob = null
-        _uiState.value = _uiState.value.copy(isRegistering = false)
+        _uiState.update { it.copy(isRegistering = false, progressMirror = null) }
     }
 
     fun onImportFile(open: () -> InputStream?, displayName: String? = null) {
@@ -200,7 +209,7 @@ class WarpEngineSettingsViewModel @Inject constructor(
         }
         if (!activateSlot(id)) return
         if (!isImportedSlotActive(id)) {
-            _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.error_generic) }
+            publishStorageResult(saved = false)
             return
         }
         _uiState.update {
@@ -227,6 +236,16 @@ class WarpEngineSettingsViewModel @Inject constructor(
         }
     }
 
+    fun onImportPickerLaunch(available: Boolean) {
+        _uiState.update {
+            when {
+                !available -> it.copy(errorMessage = null, errorMessageRes = R.string.warp_import_error)
+                it.errorMessageRes == R.string.warp_import_error -> it.copy(errorMessageRes = null)
+                else -> it
+            }
+        }
+    }
+
     fun onImportOpenFailed(t: Throwable) {
         _uiState.update { it.copy(errorMessage = t.message ?: "import failed", errorMessageRes = null) }
     }
@@ -236,42 +255,37 @@ class WarpEngineSettingsViewModel @Inject constructor(
     }
 
     private suspend fun activateSlot(id: String): Boolean {
-        val failure = try {
-            store.setActive(id)
-            null
-        } catch (io: IOException) {
-            io
-        } catch (security: GeneralSecurityException) {
-            security
-        } catch (provider: ProviderException) {
-            provider
-        }
-        if (failure != null) {
-            PersistentLoggers.warn(TAG, "activate slot failed: ${failure.javaClass.simpleName}")
-            _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.error_generic) }
-            return false
-        }
+        val saved = trySlotWrite("activate") { store.setActive(id) }
+        publishStorageResult(saved)
+        return saved
+    }
+
+    private fun publishStorageResult(saved: Boolean, deleteId: String? = null) {
+        deleteErrorId = if (saved) null else deleteId
         _uiState.update {
-            if (it.errorMessageRes == R.string.error_generic) {
-                it.copy(errorMessage = null, errorMessageRes = null)
-            } else {
-                it
+            when {
+                !saved -> it.copy(errorMessage = null, errorMessageRes = R.string.error_generic)
+                it.errorMessageRes == R.string.error_generic -> it.copy(errorMessage = null, errorMessageRes = null)
+                else -> it
             }
         }
-        return true
     }
 
     fun onDeleteSlot(id: String) {
+        val attempt = Any()
+        latestDelete = attempt
         viewModelScope.launch {
-            store.delete(id)
+            val deleted = trySlotWrite("delete") { store.delete(id) }
+            if (latestDelete !== attempt) return@launch
+            if (!deleted || deleteErrorId == id) publishStorageResult(deleted, id)
         }
     }
 
     fun onStartEdit(id: String) {
         val slot = _uiState.value.slots.firstOrNull { it.id == id } ?: return
-        _uiState.value = _uiState.value.copy(
-            editDraft = draftFromSlot(slot),
-        )
+        val draft = draftFromSlot(slot)
+        editOrigin = draft
+        _uiState.value = _uiState.value.copy(editDraft = draft)
     }
 
     fun onEditDraftChange(draft: WarpEditDraft) {
@@ -287,7 +301,19 @@ class WarpEngineSettingsViewModel @Inject constructor(
             )
             return
         }
-        val existingSlot = _uiState.value.slots.firstOrNull { it.id == draft.slotId }
+        val slotId = draft.slotId
+        val name = draft.name.trim().ifBlank { "WARP" }
+        val origin = editOrigin
+        if (origin != null && draft.name != origin.name && draft.copy(name = origin.name) == origin) {
+            saveEdit(draft) {
+                store.rename(slotId, name)
+                if (store.slots().first().firstOrNull { it.id == slotId }?.name != name) {
+                    throw WarpSlotMissingException()
+                }
+            }
+            return
+        }
+        val existingSlot = _uiState.value.slots.firstOrNull { it.id == slotId }
         val existingConfig = existingSlot?.config
         val basAwg = existingConfig?.awgParams ?: AwgParams()
         val config = try {
@@ -299,19 +325,22 @@ class WarpEngineSettingsViewModel @Inject constructor(
             _uiState.update { it.copy(errorMessage = invalid.message, errorMessageRes = null) }
             return
         }
-        val slotId = draft.slotId
-        val name = draft.name.trim().ifBlank { "WARP" }
         val rawIni = existingSlot?.rawIniOverride?.let { WarpIniBuilder.build(config, it) }
         val endpointList = if (existingSlot != null && existingSlot.config.peerEndpoint.trim() == config.peerEndpoint) {
             existingSlot.endpointList
         } else {
             listOf(config.peerEndpoint)
         }
+        saveEdit(draft) { store.updateSlot(slotId, name, config, rawIni, endpointList) }
+    }
+
+    private fun saveEdit(draft: WarpEditDraft, write: suspend () -> Unit) {
         viewModelScope.launch {
-            val result = runCatching { store.updateSlot(slotId, name, config, rawIni, endpointList) }
+            val result = runCatching { write() }
             if (_uiState.value.editDraft !== draft) return@launch
             result
                 .onSuccess {
+                    editOrigin = null
                     _uiState.value = _uiState.value.copy(
                         editDraft = null,
                         errorMessage = null,
@@ -319,23 +348,38 @@ class WarpEngineSettingsViewModel @Inject constructor(
                     )
                 }
                 .onFailure { t ->
-                    _uiState.update {
-                        if (t is WarpSlotMissingException) {
-                            it.copy(errorMessage = null, errorMessageRes = R.string.error_generic)
-                        } else {
-                            it.copy(errorMessage = t.message ?: "save failed", errorMessageRes = null)
-                        }
+                    if (t is WarpSlotMissingException) {
+                        publishStorageResult(saved = false)
+                    } else {
+                        _uiState.update { it.copy(errorMessage = t.message ?: "save failed", errorMessageRes = null) }
                     }
                 }
         }
     }
 
     fun onEditCancel() {
+        editOrigin = null
         _uiState.value = _uiState.value.copy(editDraft = null)
     }
 
     private companion object {
         const val COOLDOWN_POLL_INTERVAL_MS = 1_000L
-        const val TAG = "WarpSettingsVM"
     }
+}
+
+private const val TAG = "WarpSettingsVM"
+
+private suspend fun trySlotWrite(operation: String, write: suspend () -> Unit): Boolean {
+    val failure = try {
+        write()
+        return true
+    } catch (io: IOException) {
+        io
+    } catch (security: GeneralSecurityException) {
+        security
+    } catch (provider: ProviderException) {
+        provider
+    }
+    PersistentLoggers.warn(TAG, "$operation slot failed: ${failure.javaClass.simpleName}")
+    return false
 }

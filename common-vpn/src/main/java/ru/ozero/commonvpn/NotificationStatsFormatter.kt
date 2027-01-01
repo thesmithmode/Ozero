@@ -1,13 +1,22 @@
 package ru.ozero.commonvpn
 
+import android.os.SystemClock
+
 object NotificationStatsFormatter {
 
-    fun format(snapshot: TunnelStats, extras: String, nowMs: Long = System.currentTimeMillis()): String {
+    fun format(
+        snapshot: TunnelStats,
+        extras: String,
+        nowMs: Long = System.currentTimeMillis(),
+        elapsedNowMs: Long? = null,
+    ): String {
         val rxRate = BytesFormatter.humanReadablePerSec(snapshot.bpsIn)
         val txRate = BytesFormatter.humanReadablePerSec(snapshot.bpsOut)
         val rxTotal = BytesFormatter.humanReadable(snapshot.rxBytes)
         val txTotal = BytesFormatter.humanReadable(snapshot.txBytes)
-        val durationMs = if (snapshot.sessionStartMs > 0L) {
+        val durationMs = snapshot.sessionStartElapsedMs?.let {
+            ((elapsedNowMs ?: SystemClock.elapsedRealtime()) - it).coerceAtLeast(0L)
+        } ?: if (snapshot.sessionStartMs > 0L) {
             (nowMs - snapshot.sessionStartMs).coerceAtLeast(0L)
         } else {
             0L

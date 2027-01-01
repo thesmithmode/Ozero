@@ -9,10 +9,8 @@ import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.net.SocketException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -31,8 +29,7 @@ import ru.ozero.desktop.vpn.windows.service.WindowsDirectTransport
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerProtocol.DirectDestination
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerProtocol.DirectIdentity
 
-class WindowsDirectSocksServerTest {
-    private val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+internal class WindowsDirectSocksServerTest : WindowsDirectSocksTestSupport() {
 
     @Test
     fun `listener is closed before activation and rejects a different classifier before negotiation`() {
@@ -457,26 +454,6 @@ class WindowsDirectSocksServerTest {
         assertTrue(closed.get())
     }
 
-    private fun server() =
-        WindowsDirectSocksServer(ownsPair = { _, _, _, _ -> true }, ownsUdp = { _, _ -> true })
-
-    private fun authenticate(input: DataInputStream, output: DataOutputStream, endpoint: WindowsDirectSocksEndpoint) {
-        output.write(byteArrayOf(5, 1, 2))
-        output.flush()
-        assertEquals(5, input.readUnsignedByte())
-        assertEquals(2, input.readUnsignedByte())
-        val username = endpoint.credentials.username.toByteArray()
-        val password = endpoint.credentials.password.toByteArray()
-        output.writeByte(1)
-        output.writeByte(username.size)
-        output.write(username)
-        output.writeByte(password.size)
-        output.write(password)
-        output.flush()
-        assertEquals(1, input.readUnsignedByte())
-        assertEquals(0, input.readUnsignedByte())
-    }
-
     private fun checkUdpFlow(
         udp: DatagramSocket,
         target: InetSocketAddress,
@@ -529,59 +506,6 @@ class WindowsDirectSocksServerTest {
     private fun assertNoDatagram(socket: DatagramSocket) {
         assertThrows(java.net.SocketTimeoutException::class.java) {
             socket.receive(DatagramPacket(ByteArray(128), 128))
-        }
-    }
-
-    private fun assertDisconnected(input: DataInputStream) {
-        try {
-            assertEquals(-1, input.read())
-        } catch (_: SocketException) {
-            // A peer may reset a connection with unread request bytes.
-        }
-    }
-
-    private fun assertReply(input: DataInputStream): Int {
-        assertEquals(5, input.readUnsignedByte())
-        assertEquals(0, input.readUnsignedByte())
-        assertEquals(0, input.readUnsignedByte())
-        assertEquals(1, input.readUnsignedByte())
-        assertArrayEquals(loopback.address, ByteArray(4).also(input::readFully))
-        return input.readUnsignedShort()
-    }
-
-    private class EchoFlow(datagram: Boolean = false) : WindowsDirectClientFlow {
-        private val incoming = PipedInputStream(65_536)
-        private val serverOutput = PipedOutputStream(incoming)
-        private val serverInput = PipedInputStream(65_536)
-        private val outgoing = PipedOutputStream(serverInput)
-        override val input = DataInputStream(incoming)
-        override val output = DataOutputStream(outgoing)
-        private val worker = Thread({
-            val source = DataInputStream(serverInput)
-            val target = DataOutputStream(serverOutput)
-            try {
-                while (true) {
-                    val length = source.readUnsignedShort()
-                    val bytes = ByteArray(length).also(source::readFully)
-                    target.writeShort(length)
-                    target.write(bytes)
-                    target.flush()
-                    if (!datagram && length == 0) break
-                }
-            } catch (_: IOException) {
-                // Closing the fixture ends its worker.
-            }
-        }, "direct-test-echo").apply {
-            isDaemon = true
-            start()
-        }
-
-        override fun close() {
-            incoming.close()
-            outgoing.close()
-            serverInput.close()
-            serverOutput.close()
-            worker.join(1_000)
         }
     }
 }

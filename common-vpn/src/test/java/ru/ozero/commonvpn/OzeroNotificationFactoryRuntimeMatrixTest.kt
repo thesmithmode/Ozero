@@ -1,18 +1,24 @@
 package ru.ozero.commonvpn
 
+import android.app.Activity
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
+import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.os.IBinder
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -97,6 +103,67 @@ class OzeroNotificationFactoryRuntimeMatrixTest {
         assertEquals("Legacy", notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         assertEquals("Legacy\nDetails", notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
         assertTrue(notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
+    }
+
+    @Test
+    @Config(sdk = [24])
+    fun `legacy foreground notification stays tappable when the first statistics arrive`() {
+        val context = RuntimeEnvironment.getApplication()
+        val launcher = ComponentName(context, NotificationLauncher::class.java)
+        val packageManager = shadowOf(context.packageManager)
+        packageManager.addActivityIfNotPresent(launcher)
+        packageManager.addIntentFilterForActivity(
+            launcher, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) },
+        )
+        assertEquals(launcher, context.packageManager.getLaunchIntentForPackage(context.packageName)?.component)
+        val service = Robolectric.buildService(NotificationOnlyService::class.java).create()
+        val factory = OzeroNotificationFactory(context)
+        val manager = shadowOf(context.getSystemService(NotificationManager::class.java))
+        try {
+            assertTrue(factory.enterForeground(service.get()))
+            val foreground = shadowOf(service.get())
+            assertEquals(OzeroNotificationFactory.NOTIFICATION_ID, foreground.lastForegroundNotificationId)
+            val initial = assertNotNull(foreground.lastForegroundNotification)
+            assertEquals("Ozero VPN активен", initial.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+            assertNull(initial.extras.getCharSequence(Notification.EXTRA_TEXT))
+            assertNull(initial.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+            val target = assertNotNull(initial.contentIntent)
+            assertEquals(1, manager.allNotifications.size)
+            assertEquals(
+                target, assertNotNull(manager.getNotification(OzeroNotificationFactory.NOTIFICATION_ID)).contentIntent,
+            )
+            val pending = shadowOf(target)
+            assertEquals(launcher, pending.savedIntent.component)
+            assertTrue(pending.flags and PendingIntent.FLAG_IMMUTABLE != 0)
+            assertTrue(pending.flags and PendingIntent.FLAG_UPDATE_CURRENT != 0)
+            assertTrue(initial.flags and Notification.FLAG_ONGOING_EVENT != 0)
+            assertTrue(initial.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+
+            val sample = TunnelStats(1, 1024, 2, 2048, 16_000, 128.0, 256.0, sessionStartMs = 1_000)
+            val text = NotificationStatsFormatter.format(sample, "", nowMs = 16_000)
+            factory.notifyStats(text)
+            val updated = assertNotNull(manager.getNotification(OzeroNotificationFactory.NOTIFICATION_ID))
+            assertEquals(1, manager.allNotifications.size)
+            assertEquals("↓ 128 B/s  ↑ 256 B/s", updated.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+            assertEquals(
+                "↓ 128 B/s  ↑ 256 B/s\n↓ 2.0 KB / ↑ 1.0 KB  00:15",
+                updated.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString(),
+            )
+            assertEquals(target, updated.contentIntent)
+            assertEquals(launcher, shadowOf(updated.contentIntent).savedIntent.component)
+            assertTrue(updated.flags and Notification.FLAG_ONGOING_EVENT != 0)
+            assertTrue(updated.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+            updated.contentIntent.send()
+            assertEquals(launcher, shadowOf(context).nextStartedActivity.component)
+        } finally {
+            service.destroy()
+        }
+    }
+
+    class NotificationLauncher : Activity()
+
+    class NotificationOnlyService : Service() {
+        override fun onBind(intent: Intent?): IBinder? = null
     }
 
     @Test

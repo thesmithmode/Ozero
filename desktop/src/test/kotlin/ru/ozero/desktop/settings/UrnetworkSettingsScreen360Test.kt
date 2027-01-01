@@ -8,12 +8,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -26,6 +29,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.app.ui.UrnetworkLocationsComparisonFixture
 import ru.ozero.app.ui.UrnetworkSettingsComparisonFixture
@@ -60,10 +64,21 @@ class UrnetworkSettingsScreen360Test {
         val viewport = onNodeWithTag("urnetwork_locations_viewport").assertIsDisplayed()
         assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().right - viewport.getUnclippedBoundsInRoot().left)
         saveComparisonScreenshot(viewport, "urnetwork-locations-shared-360.png")
+        assertFlagHasColor("🇩🇪") { it.red > 0.7f && it.green > 0.45f && it.blue < 0.3f }
+        assertFlagHasColor("🇯🇵") { it.red > 0.65f && it.green < 0.35f && it.blue < 0.45f }
+
         onNodeWithTag("urnetwork_fixture_Japan").performClick().assertIsSelected()
         runOnIdle { names.value = names.value.reversed() }
         onNodeWithTag("urnetwork_fixture_Japan").assertIsSelected()
         assertEquals("Japan", selected.value)
+    }
+
+    private fun ComposeUiTest.assertFlagHasColor(flag: String, matches: (Color) -> Boolean) {
+        val pixels = onNodeWithText(flag, useUnmergedTree = true).assertIsDisplayed().captureToImage().toPixelMap()
+        assertTrue(
+            (0 until pixels.height).any { y -> (0 until pixels.width).any { x -> matches(pixels[x, y]) } },
+            "Missing country colors in $flag",
+        )
     }
 
     @Test

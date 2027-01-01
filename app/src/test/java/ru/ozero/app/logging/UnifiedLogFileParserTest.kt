@@ -187,6 +187,23 @@ class UnifiedLogFileParserTest {
     }
 
     @Test
+    fun emptyMessagesStillSetTheLevelOfTheirFollowingLines() {
+        val errorHeader = "2026-05-25 10:00:01.000 ERROR [IO] Import: "
+        val nextHeader = "2026-05-25 10:00:02.000 DEBUG [IO] Import: "
+        val detail = "java.io.IOException: file unavailable"
+        val text = listOf(
+            "2026-05-25 10:00:00.000 INFO [main] Import: starting",
+            errorHeader,
+            detail,
+            nextHeader,
+            "retry is scheduled",
+        ).joinToString("\n")
+
+        assertEquals(listOf("starting", "", ""), UnifiedLogFileParser.parseAll(text).map { it.message })
+        assertEquals("$errorHeader\n$detail\n", UnifiedLogFileParser.filterByLevel(text, LogLevel.ERROR))
+    }
+
+    @Test
     fun `LogLevel severity order is correct`() {
         assertTrue(LogLevel.TRACE.severity < LogLevel.DEBUG.severity)
         assertTrue(LogLevel.DEBUG.severity < LogLevel.INFO.severity)

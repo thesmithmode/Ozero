@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 import zipfile
 from types import SimpleNamespace
 
@@ -44,7 +45,6 @@ GF_DEST = "203.0.113.14"
 # Xray only permits plain VLESS on a private IP or domain. The peer is RFC1918 and isolated.
 GF_PEER = "10.253.164.2"
 GF_PORT = 1082
-GF_UUID = "b831381d-6324-4d53-ad4f-8cda48b30811"
 GF_MARKER = b"policy-gfvpn"
 XRAY_RESOURCE = "native/gfvpn/linux-x86_64/xray"
 POLICY_DOMAIN_IPS = {
@@ -333,7 +333,19 @@ def gf_single_marker_peer():
     gf_marker_peer(single=True)
 
 
-def start_gf_xray_peer(stack, namespace, user, *, allow_https=False, vmess_tls=None, trojan_tls=None):
+def create_gf_fixture_identity(user):
+    # This file is created only in the root-owned private lab, never in the Debian package.
+    # Both the app and the corresponding local peer receive this session's identity.
+    fixture_uuid = str(uuid.uuid4())
+    path = LAB / "gfvpn-fixture-id"
+    descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "w", encoding="ascii") as identity:
+        os.fchown(identity.fileno(), user.pw_uid, user.pw_gid)
+        identity.write(fixture_uuid)
+    return fixture_uuid
+
+
+def start_gf_xray_peer(stack, namespace, user, *, fixture_uuid, allow_https=False, vmess_tls=None, trojan_tls=None):
     directory = LAB / "gfvpn"
     directory.mkdir(mode=0o700)
     binary = directory / "xray"
@@ -350,9 +362,9 @@ def start_gf_xray_peer(stack, namespace, user, *, allow_https=False, vmess_tls=N
     config.write_text(json.dumps({
         "log": {"loglevel": "none"},
         "inbounds": [{"listen": GF_PEER, "port": GF_PORT, "protocol": "vless",
-                      "settings": {"clients": [{"id": GF_UUID}], "decryption": "none"}},
+                      "settings": {"clients": [{"id": fixture_uuid}], "decryption": "none"}},
                      *([{"listen": GF_PEER, "port": 1084, "protocol": "vmess",
-                         "settings": {"clients": [{"id": GF_UUID, "alterId": 0}]},
+                         "settings": {"clients": [{"id": fixture_uuid, "alterId": 0}]},
                          "streamSettings": {"network": "ws", "security": "tls",
                              "wsSettings": {"path": "/vmess-fixture", "host": "ws.fixture.test"},
                              "tlsSettings": {"rejectUnknownSni": True, "certificates": [{
@@ -668,7 +680,7 @@ def verify_policy_guards(client, helper, static, groups, gfvpn):
                 "The JVM startup packet guard survived completed controller Stop")
 
 
-def start_policy_peers(stack, uid, client, server, user, groups, gfvpn, prepare_https):
+def start_policy_peers(stack, uid, client, server, user, groups, gfvpn, prepare_https, fixture_uuid):
     require(prepare_https is None or not (groups or gfvpn), "HTTPS fixture requires the ordinary policy scenario")
     https_fixture = prepare_https(uid, client, server, stack) if prepare_https is not None else None
     peer_action = "gf_primary_peer" if gfvpn else "group_peer" if groups else "peer"
@@ -676,7 +688,7 @@ def start_policy_peers(stack, uid, client, server, user, groups, gfvpn, prepare_
         start_service(stack, server, user.pw_name, peer_action, uid)
     direct_peer = start_service(stack, server, user.pw_name, "direct", uid) if groups else None
     gf_marker = start_service(stack, server, user.pw_name, "gf_marker_peer", uid) if gfvpn else None
-    gf_xray = start_gf_xray_peer(stack, server, user) if gfvpn else None
+    gf_xray = start_gf_xray_peer(stack, server, user, fixture_uuid=fixture_uuid) if gfvpn else None
     resolver = start_service(stack, client, user.pw_name, "stub", uid)
     wait_ipv6_ready(client)
     return https_fixture, upstream, direct_peer, gf_marker, gf_xray, resolver
@@ -703,6 +715,7 @@ def exercise(uid, launcher, groups=False, gfvpn=False, prepare_https=None, cover
     user = pwd.getpwuid(uid)
     client, server = lab.create_pair()
     LAB.mkdir()
+    fixture_uuid = create_gf_fixture_identity(user) if gfvpn else None
     namespace = lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net")
     (LAB / "client-netns").write_text(namespace)
     scenario = "policy-direct-nft" if static else (coverage_scenario or ("policy-groups" if groups else "policy-gfvpn" if gfvpn else "policy-ordinary"))
@@ -718,7 +731,7 @@ def exercise(uid, launcher, groups=False, gfvpn=False, prepare_https=None, cover
         lab.deb.run_ip(server, "address", "add", GF_PEER + "/32", "dev", "lab1")
     with ExitStack() as stack:
         https_fixture, upstream, direct_peer, gf_marker, gf_xray, resolver = start_policy_peers(
-            stack, uid, client, server, user, groups, gfvpn, prepare_https)
+            stack, uid, client, server, user, groups, gfvpn, prepare_https, fixture_uuid)
         result = run_policy_application(client, user, runtime_environment, static, groups, gfvpn,
                                         https_fixture, launcher)
         print(result.stdout, flush=True)

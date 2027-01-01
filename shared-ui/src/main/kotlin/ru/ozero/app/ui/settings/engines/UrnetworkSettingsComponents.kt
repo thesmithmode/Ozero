@@ -3,8 +3,11 @@ package ru.ozero.app.ui.settings.engines
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
@@ -29,7 +32,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import ru.ozero.app.ui.theme.LocalCountryFlagFont
 import ru.ozero.app.ui.theme.OzeroPalette
 
 data class UrnetworkModeLabels(
@@ -110,7 +116,7 @@ private fun UrnetworkToggleRow(
             checked = checked,
             onCheckedChange = onChange,
             enabled = enabled,
-            modifier = if (tagControl) Modifier.testTag(tag) else Modifier,
+            modifier = (if (tagControl) Modifier.testTag(tag) else Modifier).semantics { contentDescription = label },
         )
     }
 }
@@ -136,7 +142,10 @@ fun UrnetworkLocationRow(
     ) {
         RadioButton(selected = selected, onClick = null, enabled = enabled)
         if (flag.isNotEmpty()) {
-            Text(flag, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(end = 8.dp))
+            Text(
+                flag, modifier = Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodyLarge,
+                fontFamily = LocalCountryFlagFont.current,
+            )
         }
         Text(name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
         if (!isStable) {
@@ -278,9 +287,10 @@ fun UrnetworkProvideNetworkSection(
 ) {
     Text(title.uppercase(), style = MaterialTheme.typography.labelSmall, color = OzeroPalette.Text3)
     Text(modeTitle.uppercase(), style = MaterialTheme.typography.labelSmall, color = OzeroPalette.Text3)
-    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(IntrinsicSize.Min)) {
         choices.forEachIndexed { index, (value, label) ->
             SegmentedButton(
+                modifier = Modifier.fillMaxHeight(),
                 selected = value == selected,
                 onClick = { onSelect(value) },
                 shape = SegmentedButtonDefaults.itemShape(index = index, count = choices.size),

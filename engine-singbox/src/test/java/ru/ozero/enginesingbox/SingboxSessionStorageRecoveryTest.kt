@@ -78,10 +78,12 @@ class SingboxSessionStorageRecoveryTest {
     fun `removal between snapshot reads rejects both the old row and a recoverable saved bean`() = runTest {
         val saved = byteArrayPreferencesKey("singbox_vless_bean")
         val selected = longPreferencesKey("singbox_selected_profile_id")
-        val blob = KryoSerializer.serialize(TrojanBean().apply {
-            serverAddress = "edge.example"
-            password = "pw"
-        })
+        val blob = KryoSerializer.serialize(
+            TrojanBean().apply {
+                serverAddress = "edge.example"
+                password = "pw"
+            }
+        )
         val row = ProxyProfile(
             id = 42, groupId = 1, name = "old", beanBlob = blob, protocolType = SingboxEngine.PROTOCOL_TROJAN,
         )

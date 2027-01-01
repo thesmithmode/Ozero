@@ -2,6 +2,7 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -47,6 +48,7 @@ class DesktopRoutingScreenRecoveryTest {
     private fun ComposeUiTest.show(
         state: DesktopRoutingEditorState,
         mode: DesktopSplitTunnelMode = DesktopSplitTunnelMode.ALL,
+        language: () -> String = { "ru" },
         processes: () -> List<DesktopRunningProcess> = { emptyList() },
     ) {
         val lists =
@@ -57,7 +59,7 @@ class DesktopRoutingScreenRecoveryTest {
                 { RuleSetValidator {} },
             )
         setContent {
-            OzeroDesktopTheme(languageTag = "ru") {
+            OzeroDesktopTheme(languageTag = language()) {
                 Box(Modifier.size(1000.dp, 700.dp)) {
                     DesktopRoutingScreen(
                         state = state,
@@ -73,6 +75,32 @@ class DesktopRoutingScreenRecoveryTest {
             }
         }
         waitForIdle()
+    }
+
+    @Test
+    fun `changing language keeps an invalid group draft and its correction saves once`() = runComposeUiTest {
+        val original = RoutingPresets.fullTunnel()
+        store().saveConfig(original)
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        val locale = mutableStateOf("ru")
+        show(state, language = { locale.value })
+        onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performScrollTo().performClick()
+        val name = onNode(hasSetTextAction() and hasText("Название группы"))
+        name.performScrollTo().performTextReplacement("Retained")
+        onNodeWithText("Порты (443 или 1000:2000)").performScrollTo().performTextReplacement("100001")
+        onNodeWithText("Сохранить").performScrollTo().performClick()
+        onNodeWithText("Проверьте порт. Допустимы значения от 1 до 65535.").performScrollTo().assertExists()
+        runOnIdle { locale.value = "en" }
+        onNodeWithText("Enter a port from 1 to 65535.").performScrollTo().assertExists()
+        onNodeWithText("Проверьте порт. Допустимы значения от 1 до 65535.").assertDoesNotExist()
+        assertEquals(original, store().loadConfig())
+        onNodeWithText("Ports (443 or 1000:2000)").performScrollTo().performTextReplacement("8443")
+        onNodeWithText("Save").performScrollTo().performClick()
+        waitForIdle()
+        val saved = store().loadConfig()
+        assertEquals(original.groups.size + 1, saved.groups.size)
+        assertEquals("Retained", saved.groups.last().name)
+        assertEquals(listOf(8443), saved.groups.last().sources.ports)
     }
 
     @Test
