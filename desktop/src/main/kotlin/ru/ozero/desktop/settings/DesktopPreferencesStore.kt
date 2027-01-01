@@ -186,7 +186,7 @@ class DesktopPreferencesStore(
         readProperties = { rejectMalformed ->
             readSettingsProperties(rejectMalformed = rejectMalformed, requireKnownPresence = true)
         },
-        writeProperties = { replacePreferencesBytes(localPreferencesBytes(it)) },
+        writeProperties = { replacePreferencesBytes(DesktopPreferencesFile.encode(it)) },
     )
 
     /** Loads known keys only; missing or malformed values fall back to defaults. */
@@ -244,8 +244,7 @@ class DesktopPreferencesStore(
             return null to DesktopUserPreferences()
         }
         val preferences = preferencesFrom(properties)
-        initialReadFailed = properties?.values?.none { it.toString().isNotBlank() }
-            ?: !Files.notExists(settingsFile, LinkOption.NOFOLLOW_LINKS)
+        initialReadFailed = properties == null && !Files.notExists(settingsFile, LinkOption.NOFOLLOW_LINKS)
         return properties to preferences
     }
 
@@ -417,7 +416,7 @@ class DesktopPreferencesStore(
             if (onboardingPending) setProperty(KEY_ONBOARDING_PENDING, "true")
             pendingDisable?.let { setProperty(DesktopAutoStartDisableReceiptStore.KEY, it.encode()) }
         }
-        replacePreferencesBytes(localPreferencesBytes(properties))
+        replacePreferencesBytes(DesktopPreferencesFile.encode(properties))
     }
 
     internal fun snapshot(): ByteArray? =
@@ -754,9 +753,5 @@ class DesktopPreferencesStore(
         private const val TEMP_FILE_SUFFIX = ".tmp"
     }
 }
-
-private fun localPreferencesBytes(properties: Properties): ByteArray = ByteArrayOutputStream().also {
-    properties.store(it, "Ozero desktop user preferences; non-secret allowlisted values only")
-}.toByteArray()
 
 private const val MAX_FILE_SIZE_BYTES = 16 * 1024L
