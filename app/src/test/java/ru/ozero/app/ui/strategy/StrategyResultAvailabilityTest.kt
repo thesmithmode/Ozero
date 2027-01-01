@@ -27,7 +27,7 @@ class StrategyResultAvailabilityTest {
 
     private val labels = StrategyScaffoldLabels(
         "Results", "Back", "Lists", "Saved", "Fast", "Deep", "Start", "Stop", "Save", "Apply",
-        "Building", "Initial", { i, total -> "$i/$total" }, "Finished", "Stagnating", "Population",
+        "Building", "Initial", { i, total -> "$i/$total" }, "Finished", "Stagnating", "Population", "Test settings",
     )
 
     @Test
