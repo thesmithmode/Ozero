@@ -20,15 +20,20 @@ internal fun removeGfVpnRuntimeDirectory(
     val entries = Files.walk(root).use { it.sorted(Comparator.reverseOrder()).toList() }
     var retries = if (windows) WINDOWS_RELEASE_RETRIES else 0
     for (entry in entries) {
-        while (true) {
-            try {
-                delete(entry)
-                break
-            } catch (failure: FileSystemException) {
-                if (retries == 0 || failure is AccessDeniedException) throw failure
-                retries--
-                waitForWindowsHandleRelease()
-            }
+        retries = deleteRuntimeEntry(entry, retries, delete)
+    }
+}
+
+private fun deleteRuntimeEntry(entry: Path, remaining: Int, delete: (Path) -> Boolean): Int {
+    var retries = remaining
+    while (true) {
+        try {
+            delete(entry)
+            return retries
+        } catch (failure: FileSystemException) {
+            if (retries == 0 || failure is AccessDeniedException) throw failure
+            retries--
+            waitForWindowsHandleRelease()
         }
     }
 }
