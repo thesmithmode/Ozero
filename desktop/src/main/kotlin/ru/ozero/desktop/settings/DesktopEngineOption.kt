@@ -78,7 +78,10 @@ internal fun desktopVisibleEngineId(engineId: String?): String? =
 internal fun desktopEngineForSelection(choice: String?, current: String?): String? =
     if (choice == DesktopEngineOption.WARP.name && current == DesktopEngineOption.MASQUE.name) current else choice
 
-internal fun DesktopUserPreferences.withAutoEngine(option: DesktopEngineOption, enabled: Boolean): DesktopUserPreferences {
+internal fun DesktopUserPreferences.withAutoEngine(
+    option: DesktopEngineOption,
+    enabled: Boolean,
+): DesktopUserPreferences {
     val priority = if (enabled) {
         (engineAutoPriority + option.name).distinct()
     } else {

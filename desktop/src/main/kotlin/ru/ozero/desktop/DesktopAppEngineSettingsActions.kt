@@ -157,13 +157,12 @@ private fun DesktopAppState.saveFptnServerSelection(server: FptnDesktopServer?) 
         fptnServerPreferenceErrorMessage.setResource("desktop_engine_fptn_busy_server")
         return
     }
-    if (saveLocalizedPreferenceChange(
+    val saved = saveLocalizedPreferenceChange(
         { it.copy(fptnServerId = server?.let(FptnDesktopServerSelection::serverId)) },
         "desktop_engine_fptn_server_save",
         fptnServerPreferenceErrorMessage,
-    )) {
-        selectedFptnServer = server ?: fptnToken?.servers?.firstOrNull()
-    }
+    )
+    if (saved) selectedFptnServer = server ?: fptnToken?.servers?.firstOrNull()
 }
 
 internal fun DesktopAppState.updateFptnBypassMethod(method: FptnBypassMethod) {
