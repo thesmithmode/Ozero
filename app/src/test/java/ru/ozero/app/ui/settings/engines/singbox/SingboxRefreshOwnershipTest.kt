@@ -36,6 +36,8 @@ class SingboxRefreshOwnershipTest {
         val old = tracker.begin(1L)
         tracker.cancelAll()
         assertFalse(tracker.owns(1L, old))
+        tracker.resultReady(1L, old)
+        assertFalse(tracker.claimPublication(1L, old))
         assertTrue(idle.isEmpty())
 
         val current = tracker.begin(1L)
