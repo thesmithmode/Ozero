@@ -92,7 +92,7 @@ internal fun SingboxMainTopActions(
     } else {
         TextButton(
             onClick = onProbe,
-            enabled = state.groups.isNotEmpty() && state.pingAllEnabled,
+            enabled = state.canStartBulkProbe,
             modifier = Modifier.testTag("singbox_ping_all_button"),
         ) {
             Text(labels.pingAll, style = MaterialTheme.typography.labelMedium)

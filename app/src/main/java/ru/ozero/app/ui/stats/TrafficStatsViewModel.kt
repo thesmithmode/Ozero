@@ -213,6 +213,7 @@ class TrafficStatsViewModel internal constructor(
 
     internal companion object {
         const val DRILLDOWN_SESSION_LIMIT = 200
+        private const val MAX_CHART_BUCKETS = 1_200
 
         fun buildChartData(
             sessions: List<SessionStatsEntity>,
@@ -224,18 +225,14 @@ class TrafficStatsViewModel internal constructor(
             val bucketMs = timeframe.bucketMs
             val minTs = sessions.minOf { it.startedAt }
             val maxTs = sessions.maxOf { it.startedAt }
-            val firstBucket = timeframe.periodMs
-                ?.let { ((nowMs - it) / bucketMs) * bucketMs }
-                ?: ((minTs / bucketMs) * bucketMs)
-            val lastBucket = timeframe.periodMs
-                ?.let { (nowMs / bucketMs) * bucketMs }
-                ?: ((maxTs / bucketMs) * bucketMs)
-            val rawBuckets = generateSequence(firstBucket) { it + bucketMs }
-                .takeWhile { it <= lastBucket }
-                .toList()
-            val buckets = if (rawBuckets.size >= 2) rawBuckets else rawBuckets + (firstBucket + bucketMs)
-
-            if (buckets.isEmpty()) return TrafficChartData.Empty
+            val firstIndex = (timeframe.periodMs?.let { nowMs - it } ?: minTs) / bucketMs
+            val lastIndex = (timeframe.periodMs?.let { nowMs } ?: maxTs) / bucketMs
+            val span = lastIndex - firstIndex + 1L
+            val count = span.coerceIn(2L, MAX_CHART_BUCKETS.toLong()).toInt()
+            val requestedStart = if (span > MAX_CHART_BUCKETS) lastIndex - count + 1L else firstIndex
+            // Keep the chart grid bounded like Desktop without limiting history rows or totals.
+            val startIndex = requestedStart.coerceAtMost(Long.MAX_VALUE / bucketMs - (count - 1L))
+            val buckets = List(count) { (startIndex + it) * bucketMs }
 
             val bucketIndex: Map<Long, Int> = buckets.withIndex().associate { (i, b) -> b to i }
 

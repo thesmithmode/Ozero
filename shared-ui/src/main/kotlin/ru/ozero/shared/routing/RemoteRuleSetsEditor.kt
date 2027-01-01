@@ -23,13 +23,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import ru.ozero.shared.routingui.RuleSetKind
 
-internal data class RemoteRuleSetForm(
-    val previousId: String? = null,
-    val id: String = "",
-    val url: String = "",
-    val kind: RuleSetKind = RuleSetKind.DOMAIN,
-)
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RemoteRuleSetsEditor(
@@ -39,7 +32,7 @@ internal fun RemoteRuleSetsEditor(
     onFormChange: (RemoteRuleSetForm?) -> Unit,
     onDraftChange: (RoutingGroupDraft) -> Unit,
 ) {
-    var error by remember { mutableStateOf<String?>(null) }
+    var errorKey by remember { mutableStateOf<String?>(null) }
     Text(routingEditorText("remote_title", languageTag))
     Text(
         routingEditorText("remote_hint", languageTag),
@@ -59,7 +52,7 @@ internal fun RemoteRuleSetsEditor(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(
                     onClick = {
-                        error = null
+                        errorKey = null
                         onFormChange(RemoteRuleSetForm(ruleSet.id, ruleSet.id, ruleSet.url, ruleSet.kind))
                     },
                     enabled = form == null,
@@ -73,29 +66,29 @@ internal fun RemoteRuleSetsEditor(
     }
     if (form == null) {
         TextButton(onClick = {
-            error = null
+            errorKey = null
             onFormChange(RemoteRuleSetForm())
         }) { Text(routingEditorText("remote_add", languageTag)) }
         return
     }
     RemoteRuleSetFields(form, languageTag) {
-        error = null
+        errorKey = null
         onFormChange(it)
     }
-    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    errorKey?.let { Text(routingEditorText(it, languageTag), color = MaterialTheme.colorScheme.error) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = {
             try {
                 val next = draft.saveRemoteRuleSet(form.previousId, form.id, form.url, form.kind, languageTag)
                 onDraftChange(next)
                 onFormChange(null)
-                error = null
+                errorKey = null
             } catch (failure: RoutingDraftFailure) {
-                error = failure.message
+                errorKey = failure.key
             }
         }) { Text(routingEditorText("remote_apply", languageTag)) }
         TextButton(onClick = {
-            error = null
+            errorKey = null
             onFormChange(null)
         }) { Text(routingEditorText("remote_cancel", languageTag)) }
     }

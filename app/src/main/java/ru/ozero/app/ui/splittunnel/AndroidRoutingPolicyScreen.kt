@@ -40,6 +40,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.R
 import ru.ozero.shared.routing.RoutingDraftFailure
+import ru.ozero.shared.routing.RoutingDraftFeedback
 import ru.ozero.shared.routing.RoutingGroupDraft
 import ru.ozero.shared.routing.RoutingListField
 import ru.ozero.shared.routing.RoutingPolicyDefaultLabels
@@ -191,8 +192,10 @@ private fun androidRoutingActions(
     onToggle = { group, value -> onChange(RoutingGroupOps.setEnabled(requireNotNull(config), group.id, value)) },
     onMove = { group, delta -> onChange(RoutingGroupOps.move(requireNotNull(config), group.id, delta)) },
     onRemove = { group ->
-        onChange(RoutingGroupOps.remove(requireNotNull(config), group.id))
-        true
+        val next = RoutingGroupOps.remove(requireNotNull(config), group.id)
+        if (editor.draft?.original?.id == group.id) editor.submit(next, writeAttempt)
+        onChange(next)
+        false // Android writes asynchronously; only the confirmed configuration can close this draft.
     },
     onSave = { draft, _ ->
         submitAndroidDraft(editor, requireNotNull(config), draft, writeAttempt, languageTag, onChange)
@@ -306,15 +309,15 @@ private fun saveAndroidDraft(
     draft: RoutingGroupDraft,
     creating: Boolean,
     languageTag: String,
-    result: (RoutingConfig?, String?) -> Unit,
+    result: (RoutingConfig?, RoutingDraftFeedback?) -> Unit,
 ) {
     val next = try {
         androidDraftUpdate(config, draft, creating, languageTag)
     } catch (failure: RoutingDraftFailure) {
-        result(null, failure.message)
+        result(null, RoutingDraftFeedback.Label(failure.key))
         return
     } catch (_: IllegalArgumentException) {
-        result(null, routingEditorText("group_invalid", languageTag))
+        result(null, RoutingDraftFeedback.Label("group_invalid"))
         return
     }
     result(next, null)
@@ -330,7 +333,7 @@ private fun androidDraftUpdate(
     validateAndroidGroup(group, Build.VERSION.SDK_INT)
     if (creating) return config.copy(groups = config.groups + group)
     if (config.groups.firstOrNull { it.id == draft.original.id } != draft.original) {
-        throw RoutingDraftFailure(routingEditorText("group_changed", languageTag))
+        throw RoutingDraftFailure("group_changed", languageTag)
     }
     return RoutingGroupOps.update(config, group)
 }

@@ -23,10 +23,12 @@ internal object DesktopBackupFiles {
         }
         val archive = DesktopBackupArchive.encrypt(data, password)
         val temporary = DesktopPrivateFiles.temporary(parent, ".ozero-backup-", ".tmp")
+        var published = false
         try {
             FileChannel.open(temporary, StandardOpenOption.WRITE).use { channel ->
                 val buffer = ByteBuffer.wrap(archive)
                 while (buffer.hasRemaining()) channel.write(buffer)
+                DesktopPrivateFiles.restrictFile(temporary)
                 channel.force(true)
             }
             try {
@@ -34,10 +36,10 @@ internal object DesktopBackupFiles {
             } catch (unsupported: AtomicMoveNotSupportedException) {
                 throw IOException("Filesystem does not support atomic backup replacement", unsupported)
             }
-            DesktopPrivateFiles.restrictFile(target)
+            published = true
         } finally {
             Arrays.fill(archive, 0)
-            Files.deleteIfExists(temporary)
+            if (!published) Files.deleteIfExists(temporary)
         }
     }
 

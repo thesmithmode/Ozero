@@ -88,7 +88,7 @@ class SplitTunnelViewModel @Inject constructor(
             query,
             tunnelController.state.map { it is TunnelState.Idle },
         ) { appsList, rules, persistedMode, q, editable ->
-            val mode = if (persistedMode == SplitTunnelMode.BYPASS_LAN) SplitTunnelMode.ALL else persistedMode
+            val mode = displayedSplitMode(persistedMode)
             val isBlocklist = mode == SplitTunnelMode.BLOCKLIST
             val included = rules.filter { it.isExcluded == isBlocklist }.map { it.packageName }.toSet()
             val filtered = if (q.isBlank()) appsList else appsList.filter { it.matches(q) }
@@ -195,18 +195,25 @@ class SplitTunnelViewModel @Inject constructor(
         }
     }
 
-    fun onToggleApp(packageName: String, checked: Boolean) {
-        if (tunnelController.state.value !is TunnelState.Idle) return
+    fun onToggleApp(
+        packageName: String,
+        checked: Boolean,
+        displayedMode: SplitTunnelMode? = (_uiState.value as? SplitTunnelUiState.Content)?.mode,
+    ) {
+        if (displayedMode == null || tunnelController.state.value !is TunnelState.Idle) return
         viewModelScope.launch {
             try {
                 if (tunnelController.state.value !is TunnelState.Idle) return@launch
+                val excluded = displayedMode == SplitTunnelMode.BLOCKLIST
                 if (checked) {
-                    val mode = settingsRepository.settings.map { it.splitMode }.first()
-                    if (tunnelController.state.value !is TunnelState.Idle) return@launch
-                    dao.upsert(AppSplitRule(packageName = packageName, isExcluded = mode == SplitTunnelMode.BLOCKLIST))
+                    val mode = settingsRepository.settings.map { displayedSplitMode(it.splitMode) }.first()
+                    if (mode != displayedMode || tunnelController.state.value !is TunnelState.Idle) return@launch
+                    dao.upsert(AppSplitRule(packageName = packageName, isExcluded = excluded))
                 } else {
-                    dao.delete(packageName)
+                    dao.deleteForModeAndPackages(excluded, listOf(packageName))
                 }
+            } catch (failure: IOException) {
+                AppLogger.w("SplitTunnel", "Could not read app rule mode: ${failure.javaClass.simpleName}")
             } catch (failure: SQLiteDiskIOException) {
                 AppLogger.w("SplitTunnel", "Could not save app rule: ${failure.javaClass.simpleName}")
             } catch (failure: SQLiteFullException) {
@@ -227,14 +234,15 @@ class SplitTunnelViewModel @Inject constructor(
         loadApps(refresh = true)
     }
 
-    fun onClearAll() {
-        if (tunnelController.state.value !is TunnelState.Idle) return
+    fun onClearAll(displayedMode: SplitTunnelMode? = (_uiState.value as? SplitTunnelUiState.Content)?.mode) {
+        if (displayedMode == null || tunnelController.state.value !is TunnelState.Idle) return
         viewModelScope.launch {
-            val mode = settingsRepository.settings.map { it.splitMode }.first()
-            val isBlocklist = mode == SplitTunnelMode.BLOCKLIST
-            if (tunnelController.state.value !is TunnelState.Idle) return@launch
             try {
-                dao.clearModeSnapshot(isBlocklist) { tunnelController.state.value is TunnelState.Idle }
+                val mode = settingsRepository.settings.map { displayedSplitMode(it.splitMode) }.first()
+                if (mode != displayedMode || tunnelController.state.value !is TunnelState.Idle) return@launch
+                dao.clearModeSnapshot(mode == SplitTunnelMode.BLOCKLIST) {
+                    tunnelController.state.value is TunnelState.Idle
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -308,3 +316,6 @@ private fun RuntimeException.appListFailureCause(): Throwable? {
 }
 
 private data class PendingRoutingWrite(val json: String?)
+
+private fun displayedSplitMode(mode: SplitTunnelMode): SplitTunnelMode =
+    if (mode == SplitTunnelMode.BYPASS_LAN) SplitTunnelMode.ALL else mode

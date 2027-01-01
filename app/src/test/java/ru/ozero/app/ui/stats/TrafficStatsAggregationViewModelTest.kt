@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import java.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TrafficStatsAggregationViewModelTest : TrafficStatsViewModelFixture() {
@@ -23,6 +24,35 @@ class TrafficStatsAggregationViewModelTest : TrafficStatsViewModelFixture() {
         assertEquals(130L, vm.summary.value.totalTx)
         assertEquals(2, vm.summary.value.sessionCount)
         assertEquals(3000L, vm.summary.value.totalDurationMs)
+    }
+
+    @Test
+    fun `ALL history bounds chart but retains every session and total after clock changes`() = runTest {
+        val frame = TrafficTimeframe.ALL
+        val step = frame.bucketMs
+        val old = Instant.parse("1970-01-01T00:00:00Z").toEpochMilli()
+        val latest = Instant.parse("2090-01-01T00:00:00Z").toEpochMilli()
+        val last = latest / step * step
+        dao.flow.value = listOf(
+            sample(1L, engineId = "warp", startedAt = old, rxBytes = 5, txBytes = 0),
+            sample(2L, startedAt = last - step, rxBytes = 8, txBytes = 0),
+            sample(3L, startedAt = latest, rxBytes = 13, txBytes = 0),
+        )
+        val vm = vm()
+        vm.setTimeframe(frame)
+        advanceUntilIdle()
+
+        val chart = vm.chartData.value
+        assertEquals(1_200, chart.buckets.size)
+        assertEquals(last - 1_199 * step, chart.buckets.first())
+        assertEquals(last, chart.buckets.last())
+        assertEquals(listOf(8L, 13L), chart.lines.getValue(ENGINE_ID_ALL).takeLast(2))
+        assertEquals(setOf(ENGINE_ID_ALL, "byedpi"), chart.lines.keys)
+        assertEquals(21L, chart.lines.getValue(ENGINE_ID_ALL).sum())
+        assertEquals(26L, vm.summary.value.totalRx)
+        assertEquals(3, vm.summary.value.sessionCount)
+        assertEquals(listOf(3L, 2L, 1L), vm.sessions.value.map { it.id })
+        assertEquals(setOf("byedpi", "warp"), vm.availableEngines.value.toSet())
     }
 
     @Test

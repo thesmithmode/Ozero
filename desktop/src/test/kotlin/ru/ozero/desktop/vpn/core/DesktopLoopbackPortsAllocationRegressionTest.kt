@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.IOException
 import java.net.BindException
 import java.net.DatagramSocket
@@ -49,12 +51,45 @@ class DesktopLoopbackPortsAllocationRegressionTest {
         assertEquals(2, udpCalls)
     }
 
-    @Test
-    fun `TCP collision falls back to the real UDP probe`() {
-        val port = DesktopLoopbackPorts.allocate(tcpProbe = { throw BindException("UDP occupied") })
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `TCP collision uses real UDP probes within its attempt budget`(keepUdpOccupied: Boolean) {
         val address = InetAddress.getByName("127.0.0.1")
-        DatagramSocket(port, address).use {
-            ServerSocket(port, 1, address).use { tcp -> assertFalse(tcp.isClosed) }
+        val candidate = DesktopLoopbackPorts.allocate()
+        ServerSocket(candidate, 1, address).use { heldTcp ->
+            DatagramSocket(candidate, address).use { heldUdp ->
+                verifyFallback(heldTcp, heldUdp, keepUdpOccupied)
+            }
+        }
+    }
+
+    private fun verifyFallback(heldTcp: ServerSocket, heldUdp: DatagramSocket, keepUdpOccupied: Boolean) {
+        val candidate = heldTcp.localPort
+        val address = heldTcp.inetAddress
+        var udpCalls = 0
+        fun allocate(): Int = DesktopLoopbackPorts.allocate(
+            tcpProbe = { ServerSocket(candidate, 1, address).use { it.localPort } },
+            udpProbe = {
+                udpCalls++
+                when {
+                    udpCalls == 1 && keepUdpOccupied -> heldTcp.close()
+                    udpCalls == 1 -> heldUdp.close()
+                    !keepUdpOccupied -> heldTcp.close()
+                }
+                DesktopLoopbackPorts.probeUdpFirst(candidate)
+            },
+        )
+        if (keepUdpOccupied) {
+            assertThrows(BindException::class.java) { allocate() }
+            assertFalse(heldUdp.isClosed)
+            assertThrows(BindException::class.java) { DatagramSocket(candidate, address).close() }
+            heldUdp.close()
+        } else {
+            assertEquals(candidate, allocate())
+        }
+        assertEquals(2, udpCalls)
+        DatagramSocket(candidate, address).use {
+            ServerSocket(candidate, 1, address).use { tcp -> assertFalse(tcp.isClosed) }
         }
     }
 

@@ -104,7 +104,11 @@ fun RoutingPolicyGroups(
             onDraftChange = editor::change,
             onCancel = editor::cancel,
             onSave = { onSave(draft, editor.creating) },
-            error = editor.error?.let(options.errorText),
+            error = when (val issue = editor.feedback) {
+                is RoutingDraftFeedback.Label -> routingEditorText(issue.key, options.languageTag)
+                is RoutingDraftFeedback.Message -> options.errorText(issue.value)
+                null -> null
+            },
             tags = options.editorTags,
             nameFieldModifier = nameFieldModifier,
             title = options.labels.editorTitle,

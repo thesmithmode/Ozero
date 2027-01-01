@@ -17,6 +17,25 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class SplitTunnelClearAllOwnershipTest : SplitTunnelViewModelFixture() {
     @Test
+    fun clearingAnOldListDoesNotDeleteRulesFromTheNewMode() = runTest {
+        val both = listOf(AppSplitRule("com.user.foo"), AppSplitRule("com.user.bar", isExcluded = true))
+        dao.emit(both)
+        settings.setSplitMode(SplitTunnelMode.ALLOWLIST)
+        advanceUntilIdle()
+        val displayed = viewModel.uiState.value as SplitTunnelUiState.Content
+        assertEquals(SplitTunnelMode.ALLOWLIST, displayed.mode)
+        assertEquals(1, displayed.selectedCount)
+        viewModel.onClearAll()
+        settings.setSplitMode(SplitTunnelMode.BLOCKLIST)
+        advanceUntilIdle()
+        assertEquals(both, dao.flow.value)
+
+        viewModel.onClearAll()
+        advanceUntilIdle()
+        assertEquals(both.take(1), dao.flow.value)
+    }
+
+    @Test
     fun `clear does not delete when tunnel starts during snapshot`() = runTest {
         val rule = AppSplitRule("com.user.foo")
         dao.emit(listOf(rule))

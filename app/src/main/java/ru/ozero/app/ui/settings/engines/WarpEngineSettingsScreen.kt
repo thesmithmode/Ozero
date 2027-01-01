@@ -1,5 +1,6 @@
 package ru.ozero.app.ui.settings.engines
 
+import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
@@ -85,7 +86,9 @@ internal fun androidWarpProfile(
         editor = editor,
         onGenerate = viewModel::onGenerate,
         onCancelGenerate = viewModel::onCancelGenerate,
-        onImport = { filePickerLauncher.launch("*/*") },
+        onImport = {
+            viewModel.onImportPickerLaunch(launchWarpDocumentPicker { filePickerLauncher.launch("*/*") })
+        },
         importSuccessCount = state.importSuccessCount,
         provingProgress = state.provingProgress.takeIf { state.isProvingEndpoints },
         info = WarpInfoLabels(
@@ -136,6 +139,15 @@ private fun androidWarpProfileLabels(cooldownRemainingMs: Long) = WarpProfileScr
         null
     },
 )
+
+private fun launchWarpDocumentPicker(launch: () -> Unit): Boolean = try {
+    launch()
+    true
+} catch (_: ActivityNotFoundException) {
+    false
+} catch (_: SecurityException) {
+    false
+}
 
 private suspend fun warpImportDisplayName(resolver: ContentResolver, uri: Uri): String =
     runInterruptible(Dispatchers.IO) {

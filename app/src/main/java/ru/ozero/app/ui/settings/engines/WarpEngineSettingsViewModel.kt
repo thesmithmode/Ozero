@@ -233,6 +233,16 @@ class WarpEngineSettingsViewModel @Inject constructor(
         }
     }
 
+    fun onImportPickerLaunch(available: Boolean) {
+        _uiState.update {
+            when {
+                !available -> it.copy(errorMessage = null, errorMessageRes = R.string.warp_import_error)
+                it.errorMessageRes == R.string.warp_import_error -> it.copy(errorMessageRes = null)
+                else -> it
+            }
+        }
+    }
+
     fun onImportOpenFailed(t: Throwable) {
         _uiState.update { it.copy(errorMessage = t.message ?: "import failed", errorMessageRes = null) }
     }

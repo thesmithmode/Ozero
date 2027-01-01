@@ -70,13 +70,14 @@ fun SplitTunnelScreen(
         )
         return
     }
+    val displayedMode = (state as? SplitTunnelUiState.Content)?.mode
     SplitTunnelScreenContent(
         state = state,
         onBack = onBack,
         onModeChange = viewModel::onModeChange,
-        onToggleApp = viewModel::onToggleApp,
+        onToggleApp = { pkg, checked -> viewModel.onToggleApp(pkg, checked, displayedMode) },
         onQuery = viewModel::onQuery,
-        onClearAll = viewModel::onClearAll,
+        onClearAll = { viewModel.onClearAll(displayedMode) },
         iconLoader = viewModel::loadIcon,
         onOpenRouting = { routingOpen = true },
     )

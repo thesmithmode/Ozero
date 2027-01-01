@@ -6,12 +6,17 @@ import androidx.compose.runtime.setValue
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 
+sealed interface RoutingDraftFeedback {
+    data class Label(val key: String) : RoutingDraftFeedback
+    data class Message(val value: String) : RoutingDraftFeedback
+}
+
 class RoutingPolicyDraftState {
     var draft by mutableStateOf<RoutingGroupDraft?>(null)
         private set
     var creating by mutableStateOf(false)
         private set
-    var error by mutableStateOf<String?>(null)
+    var feedback by mutableStateOf<RoutingDraftFeedback?>(null)
         private set
     var submitted by mutableStateOf<RoutingConfig?>(null)
         private set
@@ -24,7 +29,7 @@ class RoutingPolicyDraftState {
         if (creating || draft?.original != group) {
             creating = false
             draft = RoutingGroupDraft(group)
-            error = null
+            feedback = null
         }
         openRequest++
     }
@@ -32,29 +37,29 @@ class RoutingPolicyDraftState {
     fun create(group: RoutingGroup) {
         creating = true
         draft = RoutingGroupDraft(group)
-        error = null
+        feedback = null
         openRequest++
     }
 
     fun change(value: RoutingGroupDraft) {
         draft = value
-        error = null
+        feedback = null
     }
 
     fun cancel() {
         draft = null
-        error = null
+        feedback = null
         creating = false
     }
 
-    fun fail(message: String?) {
-        error = message
+    fun fail(value: RoutingDraftFeedback?) {
+        feedback = value
     }
 
     fun submit(value: RoutingConfig, writeAttempt: Long) {
         submittedAfterAttempt = writeAttempt
         submitted = value
-        error = null
+        feedback = null
     }
 
     fun observe(config: RoutingConfig?, saving: Boolean, error: String?, writeAttempt: Long) {
@@ -64,7 +69,7 @@ class RoutingPolicyDraftState {
             cancel()
         } else if (writeAttempt > submittedAfterAttempt && !saving && error != null) {
             submitted = null
-            this.error = error
+            feedback = RoutingDraftFeedback.Message(error)
         }
     }
 }

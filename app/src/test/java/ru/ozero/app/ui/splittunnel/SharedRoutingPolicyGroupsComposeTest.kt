@@ -25,6 +25,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.shared.routing.RoutingGroupDraft
+import ru.ozero.shared.routing.RoutingDraftFeedback
 import ru.ozero.shared.routing.RoutingPolicyDraftState
 import ru.ozero.shared.routing.RoutingPolicyGroupLabels
 import ru.ozero.shared.routing.RoutingPolicyGroupOptions
@@ -98,7 +99,7 @@ class SharedRoutingPolicyGroupsComposeTest {
             assertEquals(group, opened)
             assertEquals(group, removed)
             assertEquals("Draft", editor.draft?.name)
-            editor.fail("storage")
+            editor.fail(RoutingDraftFeedback.Message("storage"))
             showGroups.value = false
         }
         compose.onNodeWithTag("group_work").assertDoesNotExist()
