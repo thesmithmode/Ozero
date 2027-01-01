@@ -2,6 +2,7 @@ package ru.ozero.app.ui.settings.engines
 
 import android.app.Application
 import android.os.Looper
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.DisposableEffect
@@ -9,9 +10,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -19,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.activity.ComponentActivity
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -33,6 +40,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -135,13 +143,22 @@ class OperaSettingsPersistenceComposeTest {
             runBlocking { repository.setOperaAutoEnabled(false) }
             rule.setContent { OzeroTheme { OperaEngineSettingsScreen(onBack = {}, viewModel = model) } }
             awaitText(activity.getString(R.string.opera_servers_empty))
-            val toggle = rule.onNode(isToggleable())
+            val autoLabel = activity.getString(R.string.masque_auto_enabled)
+            val toggle = rule.onNode(isToggleable() and hasContentDescription(autoLabel))
             toggle.assertIsOff()
             val older = store.nextWrite(reject = true)
             rule.onNodeWithText(asia).performScrollTo().performClick()
             waitFor { older.arrived.isCompleted }
             val newer = store.nextWrite(reject = false)
-            toggle.performClick()
+            val node = toggle.fetchSemanticsNode()
+            assertEquals(Role.Switch, node.config[SemanticsProperties.Role])
+            rule.runOnIdle {
+                val provider = (checkNotNull(node.root) as ViewRootForTest).view.accessibilityNodeProvider!!
+                val info = checkNotNull(provider.createAccessibilityNodeInfo(node.id))
+                assertTrue(info.isVisibleToUser && info.isFocusable && info.isCheckable && !info.isChecked)
+                assertEquals(1, info.actionList.count { it.id == AccessibilityNodeInfo.ACTION_CLICK })
+                assertTrue(provider.performAction(node.id, AccessibilityNodeInfo.ACTION_CLICK, null))
+            }
             older.release.complete(Unit)
             waitFor { newer.arrived.isCompleted }
             rule.onNodeWithText(generalFailure).assertDoesNotExist()
@@ -157,7 +174,7 @@ class OperaSettingsPersistenceComposeTest {
             awaitText(autoFailure)
             toggle.assertIsOn()
             rule.onNodeWithText(generalFailure).assertDoesNotExist()
-            toggle.performClick()
+            toggle.performTouchInput { click(center) }
             waitFor { EngineId.OPERA !in model.settings.value.engineAutoPriority }
             toggle.assertIsOff()
             rule.onNodeWithText(autoFailure).assertDoesNotExist()

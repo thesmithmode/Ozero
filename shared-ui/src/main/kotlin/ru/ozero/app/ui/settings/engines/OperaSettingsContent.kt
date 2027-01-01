@@ -25,13 +25,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import ru.ozero.app.ui.settings.SettingsToggle
 
 internal data class OperaServerItem(
     val country: String,
@@ -137,10 +137,7 @@ internal fun OperaSettingsContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(labels.summary, style = MaterialTheme.typography.bodyMedium)
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(labels.auto, modifier = Modifier.weight(1f))
-            Switch(checked = autoEnabled, onCheckedChange = onAuto)
-        }
+        SettingsToggle(label = labels.auto, checked = autoEnabled, enabled = true, onChange = onAuto)
         HorizontalDivider()
         Text(labels.region, style = MaterialTheme.typography.titleMedium)
         Row(
