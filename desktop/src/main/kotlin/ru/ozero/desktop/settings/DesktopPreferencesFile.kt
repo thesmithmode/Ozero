@@ -49,6 +49,10 @@ internal object DesktopPreferencesFile {
             it.readNBytes(maxSize.toInt() + 1)
         }
         checkSize(bytes.size.toLong(), maxSize)
+        return decode(bytes, rejectMalformed)
+    }
+
+    fun decode(bytes: ByteArray, rejectMalformed: Boolean = true): Properties? {
         val properties = Properties()
         try {
             checkComplete(bytes)

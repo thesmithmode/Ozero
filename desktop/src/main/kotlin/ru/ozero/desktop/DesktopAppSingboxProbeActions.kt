@@ -132,10 +132,11 @@ internal fun DesktopAppState.stopSingboxServerProbe() {
 }
 
 internal fun DesktopAppState.saveSingboxProbeTimeout(seconds: Int) {
-    if (seconds !in 1..10 || userPreferences.singboxProbeTimeoutSeconds == seconds) return
+    if (seconds !in 1..10) return
+    if (!preferencesStore.initialReadFailed && userPreferences.singboxProbeTimeoutSeconds == seconds) return
     if (settingsChangeBlocked || desktopBackupRestoring || subscriptionCatalogCommitting) return
     saveLocalizedPreferenceChange(
-        userPreferences.copy(singboxProbeTimeoutSeconds = seconds),
+        { it.copy(singboxProbeTimeoutSeconds = seconds) },
         "desktop_pref_probe",
     )
 }

@@ -7,6 +7,21 @@ import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.singboxfmt.VLESSBean
 
+internal fun DesktopAppState.loadSelectedSingboxProfile(): SingboxDesktopProfile? =
+    if (userPreferences.isLocalSingboxSelection()) {
+        try {
+            singboxProfileStore.load()?.takeIf { userPreferences.singboxSelectionId == it.desktopSelectionId() }
+        } catch (_: Exception) {
+            singboxImportError = "Не удалось загрузить сохранённый профиль sing-box."
+            null
+        }
+    } else {
+        val id = userPreferences.selectedSingboxSubscriptionId()
+        subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }
+            .firstOrNull { it.id == id }
+            ?.let { runCatching { SingboxDesktopProfile.parse(it.profileJson) }.getOrNull() }
+    }
+
 internal fun selectedImportedXhttp(
     groups: List<DesktopSubscriptionGroup>, selectedId: String?, pinnedId: String?, automatic: Boolean,
     manualSingbox: Boolean, chainEnabled: Boolean, chainIds: List<String>,

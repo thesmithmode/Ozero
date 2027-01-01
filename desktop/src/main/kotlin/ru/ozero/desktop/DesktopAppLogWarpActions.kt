@@ -47,10 +47,9 @@ internal val DesktopAppState.desktopDnsSettings get() = desktopDnsSettings(dnsSa
 internal fun DesktopAppState.desktopDnsSettings(error: DesktopLocalizedMessageState) = DesktopDnsSettings(
     selectedPresetId = userPreferences.dnsPresetId,
     onPresetSelected = { presetId ->
-        val updated = userPreferences.copy(dnsPresetId = presetId)
-        runCatching { preferencesStore.save(updated) }
-            .onSuccess {
-                userPreferences = updated
+        runCatching { preferencesStore.saveChange(userPreferences) { it.copy(dnsPresetId = presetId) } }
+            .onSuccess { saved ->
+                applySavedPreferences(saved)
                 dnsSaveError = null
                 profileSaveErrorMessage.clearOwnedResource("dns")
             }

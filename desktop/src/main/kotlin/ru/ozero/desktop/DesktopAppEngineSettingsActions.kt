@@ -21,7 +21,6 @@ import ru.ozero.desktop.engines.singbox.DesktopPolicyEnginePlan
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession
 import ru.ozero.desktop.engines.singbox.DesktopProxyTargetAvailability
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
-import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DEFAULT_FPTN_SNI_DOMAIN
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopFptnSniSettings
@@ -29,6 +28,7 @@ import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.FptnDesktopServerSelection
 import ru.ozero.desktop.settings.FptnSniSaveError
 import ru.ozero.desktop.settings.canSelectFptnServer
+import ru.ozero.desktop.settings.withAutoEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -157,49 +157,46 @@ private fun DesktopAppState.saveFptnServerSelection(server: FptnDesktopServer?) 
         fptnServerPreferenceErrorMessage.setResource("desktop_engine_fptn_busy_server")
         return
     }
-    val updated = userPreferences.copy(fptnServerId = server?.let(FptnDesktopServerSelection::serverId))
-    runCatching { preferencesStore.save(updated) }
-        .onSuccess {
-            userPreferences = updated
-            selectedFptnServer = server ?: fptnToken?.servers?.firstOrNull()
-            fptnServerPreferenceError = null
-        }
-        .onFailure { fptnServerPreferenceErrorMessage.setResource("desktop_engine_fptn_server_save") }
+    if (saveLocalizedPreferenceChange(
+        { it.copy(fptnServerId = server?.let(FptnDesktopServerSelection::serverId)) },
+        "desktop_engine_fptn_server_save",
+        fptnServerPreferenceErrorMessage,
+    )) {
+        selectedFptnServer = server ?: fptnToken?.servers?.firstOrNull()
+    }
 }
 
 internal fun DesktopAppState.updateFptnBypassMethod(method: FptnBypassMethod) {
     if (fptnSettingsChangeBlocked()) return
-    val updated = userPreferences.copy(fptnBypassMethod = method)
-    runCatching { preferencesStore.save(updated) }
-        .onSuccess {
-            userPreferences = updated
-            fptnServerPreferenceError = null
-        }
-        .onFailure { fptnServerPreferenceErrorMessage.setResource("desktop_engine_fptn_bypass_save") }
+    saveLocalizedPreferenceChange(
+        { it.copy(fptnBypassMethod = method) },
+        "desktop_engine_fptn_bypass_save",
+        fptnServerPreferenceErrorMessage,
+    )
 }
 
 internal fun DesktopAppState.updateFptnExperimentalSettings(
     network: Boolean, ip: Boolean, attempts: Int, pause: Int, reset: Boolean,
 ) {
     if (desktopBackupBusy || preferenceGenerationBlocked) return
-    val updated = userPreferences.copy(
-        fptnReconnectOnNetworkChange = network, fptnReconnectOnIpChange = ip,
-        fptnMaxReconnectAttempts = attempts, fptnReconnectPauseSeconds = pause,
-        fptnResetServerOnDisconnect = reset,
+    saveLocalizedPreferenceChange(
+        {
+            it.copy(
+                fptnReconnectOnNetworkChange = network, fptnReconnectOnIpChange = ip,
+                fptnMaxReconnectAttempts = attempts, fptnReconnectPauseSeconds = pause,
+                fptnResetServerOnDisconnect = reset,
+            )
+        },
+        "desktop_engine_fptn_settings_save",
+        fptnServerPreferenceErrorMessage,
     )
-    runCatching { preferencesStore.save(updated) }
-        .onSuccess {
-            userPreferences = updated
-            fptnServerPreferenceError = null
-        }
-        .onFailure { fptnServerPreferenceErrorMessage.setResource("desktop_engine_fptn_settings_save") }
 }
 
 internal val DesktopAppState.updateFptnSni: (String) -> Unit get() = save@{ candidate ->
     if (desktopBackupBusy || preferenceGenerationBlocked) return@save
     val result = DesktopFptnSniSettings.save(preferencesStore, userPreferences, candidate)
     result.preferences?.let { updated ->
-        userPreferences = updated
+        applySavedPreferences(updated)
         fptnSni = updated.fptnSniDomain
         fptnSniDraft = updated.fptnSniDomain
     }
@@ -347,20 +344,11 @@ internal val DesktopAppState.saveMasqueTransport: (MasqueTransport) -> Unit get(
 
 internal val DesktopAppState.setMasqueAutoEnabled: (Boolean) -> Unit get() = save@{ enabled ->
     if (desktopBackupBusy || preferenceGenerationBlocked) return@save
-    val priority = if (enabled) {
-        (userPreferences.engineAutoPriority + DesktopEngineOption.MASQUE.name).distinct()
-    } else {
-        userPreferences.engineAutoPriority
-            .filterNot { it == DesktopEngineOption.MASQUE.name }
-            .ifEmpty { DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY }
-    }
-    val updated = userPreferences.copy(engineAutoPriority = priority)
-    runCatching { preferencesStore.save(updated) }
-        .onSuccess {
-            userPreferences = updated
-            masqueError = null
-        }
-        .onFailure { masqueErrorMessage.setResource("desktop_engine_masque_priority") }
+    saveLocalizedPreferenceChange(
+        { it.withAutoEngine(DesktopEngineOption.MASQUE, enabled) },
+        "desktop_engine_masque_priority",
+        masqueErrorMessage,
+    )
 }
 
 internal val DesktopAppState.gfVpnNodes get() = gfVpnController.nodes(gfVpnSettings)
@@ -567,20 +555,11 @@ internal val DesktopAppState.selectGfVpnNode: (String) -> Unit get() = { selecti
 
 internal val DesktopAppState.setGfVpnAutoEnabled: (Boolean) -> Unit get() = save@{ enabled ->
     if (desktopBackupBusy || preferenceGenerationBlocked) return@save
-    val priority = if (enabled) {
-        (userPreferences.engineAutoPriority + DesktopEngineOption.GFVPN.name).distinct()
-    } else {
-        userPreferences.engineAutoPriority
-            .filterNot { it == DesktopEngineOption.GFVPN.name }
-            .ifEmpty { DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY }
-    }
-    val updated = userPreferences.copy(engineAutoPriority = priority)
-    runCatching { preferencesStore.save(updated) }
-        .onSuccess {
-            userPreferences = updated
-            gfVpnError = null
-        }
-        .onFailure { gfVpnErrorMessage.setResource("desktop_engine_gfvpn_priority") }
+    saveLocalizedPreferenceChange(
+        { it.withAutoEngine(DesktopEngineOption.GFVPN, enabled) },
+        "desktop_engine_gfvpn_priority",
+        gfVpnErrorMessage,
+    )
 }
 
 internal val DesktopAppState.gfVpnSessionActive get() = proxyConnectionSnapshot.engineId == GFVPN_ENGINE_ID
