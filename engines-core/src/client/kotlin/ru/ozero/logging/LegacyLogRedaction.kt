@@ -32,6 +32,23 @@ internal class LegacyLogRedaction(private var foldedHeader: Boolean = false) {
         (waitingForValue && content.startsWith('[')) ||
             (hostArray && (content.startsWith('"') || content.startsWith(']')) && !record.containsMatchIn(content))
 
+    /** A missing rotation may end in any continuation state. Return a line only if all states agree. */
+    internal class UnknownRotation {
+        private var states = List(8) { flags ->
+            LegacyLogRedaction(foldedHeader = flags and 1 != 0).apply {
+                hostArray = flags and 2 != 0
+                waitingForValue = flags and 4 != 0
+            }
+        }
+
+        fun line(raw: String): String? {
+            if (states.size == 1) return states.single().line(raw)
+            val outputs = states.map { it.line(raw) }
+            states = states.distinctBy { Triple(it.foldedHeader, it.hostArray, it.waitingForValue) }
+            return outputs.first().takeIf { first -> outputs.all { it == first } }
+        }
+    }
+
     fun journal(text: String, sanitize: (String) -> String): String =
         text.lineSequence().joinToString("\n") { sanitize(line(it)) }
 
