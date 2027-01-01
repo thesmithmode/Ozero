@@ -53,7 +53,7 @@ class SingboxStateTransitionMatrixTest {
 
     @After fun close() = db.close()
 
-    @Test fun upgradeKeepsEmptyAndSealedUrlsWhileProtectingLegacyUrl() = runBlocking {
+    @Test fun upgradeKeepsEmptyAndSealedUrlsWhileProtectingLegacyUrl() = runBlocking<Unit> {
         val raw = db.subscriptionGroupDao()
         val empty = raw.insert(SubscriptionGroup(name = "empty", subscriptionUrl = ""))
         val legacyUrl = "https://example.invalid/legacy"
@@ -87,7 +87,7 @@ class SingboxStateTransitionMatrixTest {
         assertTrue(RestoredAutoPolicy.read(malformed).excluded.isEmpty())
     }
 
-    @Test fun invalidPinIdentityDoesNotAdoptReusedProfile() = runBlocking {
+    @Test fun invalidPinIdentityDoesNotAdoptReusedProfile() = runBlocking<Unit> {
         val store = MemoryStore()
         val profile = profile(42)
         val dao = mockk<ProxyProfileDao>()
@@ -107,7 +107,7 @@ class SingboxStateTransitionMatrixTest {
         coVerify(exactly = 0) { dao.getByGroupId(any()) }
     }
 
-    @Test fun trustedHistoryNormalizesCatalogWhitespaceAndRejectsBlankLookup() = runBlocking {
+    @Test fun trustedHistoryNormalizesCatalogWhitespaceAndRejectsBlankLookup() = runBlocking<Unit> {
         val url = "https://example.invalid/sub"
         val store = MemoryStore()
         val history = SingboxPresetSeedHistory(store) { listOf("  $url  ") }
@@ -118,7 +118,7 @@ class SingboxStateTransitionMatrixTest {
         assertEquals(setOf(expected), history.keys())
     }
 
-    @Test fun fingerprintResolvesMissingRowsOnceAndRejectsIncompleteChain() = runBlocking {
+    @Test fun fingerprintResolvesMissingRowsOnceAndRejectsIncompleteChain() = runBlocking<Unit> {
         val selected = profile(1)
         val chained = profile(2)
         val prefs = mutablePreferencesOf(SingboxProbeService.SELECTED_PROFILE_KEY to 1L)

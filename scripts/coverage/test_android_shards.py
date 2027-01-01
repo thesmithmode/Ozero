@@ -1,5 +1,5 @@
 from pathlib import Path
-from contextlib import redirect_stdout
+from contextlib import chdir, redirect_stdout
 from io import StringIO
 import subprocess
 import tempfile
@@ -8,7 +8,7 @@ from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 from scripts.coverage.aggregate_coverage import ANDROID_MODULES, class_roots
-from scripts.coverage.android_shards import JOBS, assemble, summarize_app_files, summary
+from scripts.coverage.android_shards import JOBS, assemble, stage, summarize_app_files, summary
 
 
 def artifacts(root: Path) -> None:
@@ -22,6 +22,45 @@ def artifacts(root: Path) -> None:
 
 
 class AndroidShardsTest(unittest.TestCase):
+    def test_stage_publishes_only_required_reports_and_preserves_execution_inputs(self):
+        required = (
+            "app/build/reports/jacoco/jacocoTestReport/jacocoTestReport.xml",
+            "app/build/jacoco/testDebugUnitTest.exec",
+            "app/build/tmp/kotlin-classes/debug/example/App.class",
+            "app/build/test-results/testDebugUnitTest/TEST-example.AppTest.xml",
+        )
+        unrelated = (
+            "app/build/reports/jacoco/html/example/App.kt.html",
+            "app/build/test-results/testDebugUnitTest/binary/output.bin",
+            "app/build/test-results/testDebugUnitTest/log.xml",
+        )
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp), patch.dict(
+            "os.environ", GITHUB_RUN_ID="124", GITHUB_SHA="abc",
+        ):
+            for name in required + unrelated:
+                path = Path(name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"fixture")
+            output = Path("stage")
+            stage("test-app", output)
+            files = {str(f.relative_to(output)) for f in output.rglob("*") if f.is_file()}
+            self.assertEqual(files, {*required, "coverage-origin.txt"})
+            self.assertEqual((output / "coverage-origin.txt").read_text(), "124 abc")
+            for name in required:
+                self.assertEqual((output / name).read_bytes(), b"fixture")
+
+    def test_stage_rejects_symlink_even_in_unpublished_html(self):
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp), patch.dict(
+            "os.environ", GITHUB_RUN_ID="124", GITHUB_SHA="abc",
+        ):
+            for name in ("reports/jacoco/jacocoTestReport.xml", "jacoco/testDebugUnitTest.exec"):
+                path = Path("app/build") / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"fixture")
+            Path("app/build/reports/jacoco/index.html").symlink_to("jacocoTestReport.xml")
+            with self.assertRaisesRegex(ValueError, "Unsafe coverage directory"):
+                stage("test-app", Path("stage"))
+
     def test_summary_keeps_small_branch_gaps_beyond_the_first_thirty_files(self):
         package = ET.Element("package", name="p")
         for index in range(32):

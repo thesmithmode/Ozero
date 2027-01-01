@@ -28,6 +28,10 @@ JOBS = {
     "test-shared-warp-settings": ("shared-warp-settings",),
     "test-engine-masque": ("engine-masque",),
 }
+REPORT_FILES = {
+    "build/reports/jacoco": "jacocoTestReport.xml",
+    "build/test-results": "TEST-*.xml",
+}
 STAGED_PATHS = (
     "build/reports/jacoco", "build/jacoco",
     "build/intermediates/javac/**/classes",
@@ -71,6 +75,13 @@ def stage(job: str, destination: Path) -> None:
             for path in source.glob(pattern):
                 if not regular_tree(path):
                     raise ValueError(f"Unsafe coverage directory: {path}")
+                # Aggregation needs XML, not rendered sources or raw Gradle output.
+                if pattern in REPORT_FILES:
+                    for report in path.rglob(REPORT_FILES[pattern]):
+                        if report.is_file():
+                            (destination / report).parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copy2(report, destination / report)
+                    continue
                 target = destination / path
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copytree(path, target)
