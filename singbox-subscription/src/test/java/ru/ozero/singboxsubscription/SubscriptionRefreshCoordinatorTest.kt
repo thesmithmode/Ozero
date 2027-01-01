@@ -200,8 +200,8 @@ class SubscriptionRefreshCoordinatorTest {
             }
             assertEquals(id.toInt(), result.getOrThrow())
         }
-        val field = SubscriptionRefreshCoordinator::class.java.getDeclaredField("flights").apply { isAccessible = true }
-        assertEquals(1, (field.get(coordinator) as Map<*, *>).size)
+        val field = SubscriptionRefreshCoordinator::class.java.getDeclaredField("groups").apply { isAccessible = true }
+        assertEquals<Set<*>>(setOf(group.id), (field.get(coordinator) as Map<*, *>).keys)
         blocked.complete(Unit)
         assertEquals(1, withTimeout(5_000) { first.await().getOrThrow() })
         assertTrue((field.get(coordinator) as Map<*, *>).isEmpty())
