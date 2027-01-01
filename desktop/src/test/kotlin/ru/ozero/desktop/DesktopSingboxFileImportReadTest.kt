@@ -64,9 +64,20 @@ internal class DesktopSingboxFileImportReadTest : MainOrchestrationFixture() {
             state.proxyConnectionSnapshot = idle
             fixture.singboxProfileFile = file.toFile()
             state.ui = state.ui.copy(chooseSingboxProfileFile = { fixture.singboxProfileFile })
-            SwingUtilities.invokeAndWait {
-                assertFalse(state.importSingboxProfile())
-                checkNotNull(state.singboxProfileImportJob).cancel()
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            try {
+                SwingUtilities.invokeAndWait {
+                    assertFalse(state.startSingboxProfileImport(readGroupFile = {
+                        entered.countDown()
+                        check(release.await(10, TimeUnit.SECONDS))
+                        readDesktopSingboxGroupFile(it)
+                    }))
+                }
+                assertTrue(entered.await(10, TimeUnit.SECONDS))
+                SwingUtilities.invokeAndWait { checkNotNull(state.singboxProfileImportJob).cancel() }
+            } finally {
+                release.countDown()
             }
             runBlocking { withTimeout(10_000) { checkNotNull(state.singboxProfileImportJob).join() } }
             assertEquals(emptyList<Any>(), state.subscriptionStore.load())
