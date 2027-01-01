@@ -465,7 +465,7 @@ private fun SavedStrategyCardHeader(
         ) {
             Icon(
                 if (saved.isPinned) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                contentDescription = (if (saved.isPinned) labels.unpin else labels.pin) + ownerSuffix,
+                contentDescription = if (saved.isPinned) labels.unpin else labels.pin,
                 tint = if (saved.isPinned) {
                     MaterialTheme.colorScheme.primary
                 } else {

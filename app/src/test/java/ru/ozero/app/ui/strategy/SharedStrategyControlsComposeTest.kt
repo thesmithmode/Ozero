@@ -131,8 +131,8 @@ class SharedStrategyControlsComposeTest : StrategyScreenFixture() {
             }
         }
         val expected = listOf(
-            Triple("morning", "Edit: Morning plan", "Unpin: Morning plan"),
-            Triple("evening", "Edit: Evening plan", "Pin: Evening plan"),
+            Triple("morning", "Edit: Morning plan", "Unpin"),
+            Triple("evening", "Edit: Evening plan", "Pin"),
             Triple("blank", "Edit", "Unpin"),
             Triple("unnamed", "Edit", "Pin"),
         )
