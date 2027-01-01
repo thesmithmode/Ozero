@@ -3,6 +3,7 @@ package ru.ozero.app.ui.settings.engines
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -22,7 +23,7 @@ fun UrnetworkEngineSettingsScreen(
     locationsVm: UrnetworkLocationsViewModel = hiltViewModel(),
 ) {
     BackHandler(onBack = onBack)
-    val state by locationsVm.uiState.collectAsStateWithLifecycle()
+    val state by key(locationsVm) { locationsVm.uiState.collectAsStateWithLifecycle() }
     val insufficientBalance by settingsVm.insufficientBalance.collectAsStateWithLifecycle()
     UrnetworkSettingsScreen(
         title = stringResource(R.string.urnetwork_settings_title),
@@ -89,8 +90,7 @@ private fun locationCatalog(
     onSearchQueryChange: (String) -> Unit,
     onSelect: (UrnetworkSdkBridge.LocationToken?) -> Unit,
 ): UrnetworkLocationCatalog {
-    val selectedLocation = ready.selectedLocation
-    val isBestAvailable = selectedLocation == null || selectedLocation.bestAvailable
+    val selectedLocation = ready.selectedLocation?.takeUnless { it.bestAvailable }
     val targets = mutableMapOf<String, UrnetworkSdkBridge.LocationToken>()
     fun rows(
         prefix: String,
@@ -109,34 +109,34 @@ private fun locationCatalog(
         regionsTitle = stringResource(R.string.urnetwork_location_regions),
         citiesTitle = stringResource(R.string.urnetwork_location_cities),
         bestMatches = rows("bm", ready.bestMatches) { item ->
-            !isBestAvailable &&
-                selectedLocation?.countryCode == item.location.countryCode &&
-                selectedLocation?.region == item.location.region &&
-                selectedLocation?.city == item.location.city
+            selectedLocation != null &&
+                selectedLocation.countryCode == item.location.countryCode &&
+                selectedLocation.region == item.location.region &&
+                selectedLocation.city == item.location.city
         },
         countries = rows("c", ready.countries) { item ->
-            !isBestAvailable &&
-                selectedLocation?.countryCode == item.location.countryCode &&
-                selectedLocation?.region == null &&
-                selectedLocation?.city == null
+            selectedLocation != null &&
+                selectedLocation.countryCode == item.location.countryCode &&
+                selectedLocation.region == null &&
+                selectedLocation.city == null
         },
         regions = rows("r", ready.regions) { item ->
-            !isBestAvailable &&
-                selectedLocation?.countryCode == item.location.countryCode &&
-                selectedLocation?.region == item.location.region &&
-                selectedLocation?.city == null
+            selectedLocation != null &&
+                selectedLocation.countryCode == item.location.countryCode &&
+                selectedLocation.region == item.location.region &&
+                selectedLocation.city == null
         },
         cities = rows("ct", ready.cities) { item ->
-            !isBestAvailable &&
-                selectedLocation?.countryCode == item.location.countryCode &&
-                selectedLocation?.city == item.location.city
+            selectedLocation != null &&
+                selectedLocation.countryCode == item.location.countryCode &&
+                selectedLocation.city == item.location.city
         },
         header = UrnetworkLocationHeaderState(
             title = stringResource(R.string.urnetwork_location_title),
             searchHint = stringResource(R.string.urnetwork_search_hint),
             query = searchQuery,
             bestAvailable = stringResource(R.string.urnetwork_location_best_available),
-            bestSelected = isBestAvailable,
+            bestSelected = selectedLocation == null,
         ),
         onQueryChange = onSearchQueryChange,
         onSelectBest = { onSelect(null) },

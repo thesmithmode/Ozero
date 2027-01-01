@@ -128,6 +128,30 @@ class SingboxProbeGenerationTest {
     }
 
     @Test
+    fun overlappingMeasurementsKeepTheProfileBusyUntilTheLastOneFinishes() = runTest(dispatcher) {
+        lateinit var progress: (Long, Boolean) -> Unit
+        coEvery { probe.probeAndAutoSelect(any(), any(), any(), false) } coAnswers {
+            progress = arg(1)
+            awaitCancellation()
+        }
+
+        vm.onPing(group.id)
+        advanceUntilIdle()
+        progress(row.id, true)
+        progress(row.id, true)
+        progress(row.id, false)
+        advanceUntilIdle()
+        assertEquals(setOf(row.id), vm.state.value.testingProfileIds)
+        assertTrue(vm.state.value.pendingProfileIds.isEmpty())
+
+        progress(row.id, false)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.testingProfileIds.isEmpty())
+        assertEquals(setOf(group.id), vm.state.value.isPinging)
+        vm.onCancel(ping = true)
+    }
+
+    @Test
     fun duplicateAndUnknownCompletionsCannotFinishAnotherPendingProfile() = runTest(dispatcher) {
         val second = row.copy(id = 22, name = "second")
         coEvery { profiles.getByGroupId(group.id) } returns listOf(row, second)

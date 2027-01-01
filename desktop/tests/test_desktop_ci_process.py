@@ -27,6 +27,17 @@ class DesktopCiProcessTest(unittest.TestCase):
         end = match.end() + next_job.start() if next_job else len(self.desktop_workflow)
         return self.desktop_workflow[match.start() : end]
 
+    def test_kotlin_jobs_survive_failures_but_release_cancelled_runs(self):
+        for job in ("desktop-kotlin-tests", "desktop-kotlin-lint", "desktop-kotlin-coverage"):
+            with self.subTest(job=job):
+                header = self.job_block(job).split("    steps:", 1)[0]
+                condition = re.search(r"(?m)^    if: >-\n((?:      .+\n)+)", header)
+                self.assertIsNotNone(condition)
+                self.assertEqual(
+                    " ".join(condition.group(1).split()),
+                    "always() && !cancelled() && needs.desktop-coverage-scope.outputs.required == 'true'",
+                )
+
     def test_screenshot_comparison_requires_finished_producers_and_is_a_desktop_gate(self):
         comparison = self.job_block("compare-ui")
         self.assertIn("needs: [android-ci, desktop-kotlin-tests, windows-tests]", comparison)
