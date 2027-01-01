@@ -19,7 +19,7 @@ import zipfile
 
 
 ROOT_ENV = "OZERO_CI_INSTALLED_COVERAGE_ROOT"
-AGENT_SHA256 = "3fb76eea65f81bd9415202bab34b6571728841dff1ab8e6bbe81adc2e299face"
+AGENT_SHA256 = "37ae2f374ad77e85c59c6e5b46565226c3ac3cb460ac19de0bcb844ac2f43e33"
 APP_DIRECTORY = Path("/opt/ozero/lib/app")
 MAX_EXEC_BYTES = 16 * 1024 * 1024
 PREFIX = "ru/ozero/desktop/"
@@ -241,7 +241,7 @@ def varint(stream):
 
 
 def executed_classes(content, session):
-    """Read JaCoCo 0.8.14's header/session/execution blocks, not arbitrary strings.
+    """Read JaCoCo 0.8.16's header/session/execution blocks, not arbitrary strings.
 
     Count no coverage ourselves: Gradle's original JaCoCo verifier will merge
     the genuine binary execution data. This only verifies that each expected
@@ -285,7 +285,7 @@ def check_execution(path, scenario, manifest):
 
 
 def crc_table():
-    # Class ID algorithm from JaCoCo v0.8.14 CRC64.classId. It is a short
+    # Class ID algorithm from JaCoCo v0.8.16 CRC64.classId. It is a short
     # provenance check, not a substitute for the original JaCoCo verifier.
     polynomial = 0xd800000000000000
     values = []

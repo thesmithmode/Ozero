@@ -150,7 +150,7 @@ class RuntimeConfigRestartMatrixTest {
         runCurrent()
         first.join()
 
-        assertEquals(List(2) { OzeroVpnService.ACTION_RESTART_RUNTIME_CONFIG }, actions)
+        assertEquals(List<String?>(2) { OzeroVpnService.ACTION_RESTART_RUNTIME_CONFIG }, actions)
         assertTrue(coordinator.restartQueue().isEmpty())
         assertFalse(coordinator.restartInProgress())
         assertNull(controller.switching.value)

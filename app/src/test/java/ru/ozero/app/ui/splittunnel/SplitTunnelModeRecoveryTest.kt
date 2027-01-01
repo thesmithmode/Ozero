@@ -25,14 +25,15 @@ internal class SplitTunnelModeRecoveryTest : SplitTunnelViewModelFixture() {
         dao.emit(rules)
         val release = CompletableDeferred<Unit>()
         val attempts = mutableListOf<SplitTunnelMode>()
-        val storage = object : SettingsRepository by settings {
+        val backing = settings
+        val storage = object : SettingsRepository by backing {
             override suspend fun setSplitMode(mode: SplitTunnelMode) {
                 attempts += mode
                 if (mode == SplitTunnelMode.ALL) {
                     release.await()
                     throw IOException("fixture disk unavailable")
                 }
-                settings.setSplitMode(mode)
+                backing.setSplitMode(mode)
             }
         }
         val vm = SplitTunnelViewModel(apps, dao, storage, tunnelController)
