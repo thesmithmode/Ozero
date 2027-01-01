@@ -30,6 +30,7 @@ class OperaServerRefreshComposeTest {
     @Test
     fun refreshedServerRowsSelectTheirCurrentAddress() {
         val viewModel = mockk<OperaEngineSettingsViewModel>(relaxed = true)
+        every { viewModel.saveFailure } returns MutableStateFlow(null)
         val settings = MutableStateFlow(SettingsModel.DEFAULT.copy(operaRegion = "EU", operaServerAddress = null))
         val first = OperaProxyServer("DE", "Germany", "old.example", "192.0.2.1", 443, 12L)
         val replacement = OperaProxyServer("DE", "Germany", "new.example", "192.0.2.2", 443, 30L)

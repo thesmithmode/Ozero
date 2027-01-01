@@ -1,6 +1,5 @@
 package ru.ozero.app.ui.settings.engines
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -113,7 +112,12 @@ internal fun SingboxAdvancedDnsSection(
             label = name,
             selected = id == selectedId,
             enabled = enabled,
-            modifier = Modifier.clickable(enabled = enabled) { onSelect(id) },
+            modifier = Modifier.selectable(
+                selected = id == selectedId,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onClick = { onSelect(id) },
+            ),
         )
     }
 }

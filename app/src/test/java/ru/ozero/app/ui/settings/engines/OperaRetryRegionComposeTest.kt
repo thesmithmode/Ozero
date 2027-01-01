@@ -30,6 +30,7 @@ class OperaRetryRegionComposeTest {
     @Test
     fun retryUsesSelectedRegionAndLoadingHidesRetry() {
         val vm = mockk<OperaEngineSettingsViewModel>(relaxed = true)
+        every { vm.saveFailure } returns MutableStateFlow(null)
         val settings = MutableStateFlow(SettingsModel.DEFAULT.copy(operaRegion = "AS"))
         val servers = MutableStateFlow(OperaEngineSettingsViewModel.ServerListState(region = "AS", failed = true))
         every { vm.settings } returns settings

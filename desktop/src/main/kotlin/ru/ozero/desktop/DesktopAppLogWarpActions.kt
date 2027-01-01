@@ -48,13 +48,14 @@ internal fun DesktopAppState.desktopDnsSettings(error: DesktopLocalizedMessageSt
     selectedPresetId = userPreferences.dnsPresetId,
     onPresetSelected = { presetId ->
         val updated = userPreferences.copy(dnsPresetId = presetId)
-        runCatching { preferencesStore.save(updated) }
-            .onSuccess {
-                userPreferences = updated
+        savePreferenceChange(updated, "desktop_action_dns_save_failed") { failure ->
+            if (failure == null) {
                 dnsSaveError = null
                 profileSaveErrorMessage.clearOwnedResource("dns")
+            } else {
+                error.setOwnedResource("dns", failure)
             }
-            .onFailure { error.setOwnedResource("dns", "desktop_action_dns_save_failed") }
+        }
     },
 )
 

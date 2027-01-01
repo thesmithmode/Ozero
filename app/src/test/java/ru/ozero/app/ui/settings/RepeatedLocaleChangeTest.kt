@@ -22,6 +22,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import ru.ozero.app.settings.SettingsRepositoryImpl
+import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.SettingsRepository
 import java.io.File
 
@@ -60,8 +61,10 @@ class RepeatedLocaleChangeTest {
             LocaleApplier.restore(app, "ar") { repo.settings.first().uiLocaleTag }
             write.complete(Unit)
             sampled.await()
-            val system = launch(start = CoroutineStart.UNDISPATCHED) { LocaleApplier.select(repo, null) }
-            repo.settings.first { it.uiLocaleTag == null }
+            val committed = CompletableDeferred<SettingsModel>()
+            val systemSettings = returningLocaleSettings(repo, committed)
+            val system = launch(start = CoroutineStart.UNDISPATCHED) { LocaleApplier.select(systemSettings, null) }
+            committed.await()
             release.complete(Unit)
             joinAll(first, system)
             assertEquals(null, repo.settings.first().uiLocaleTag)
@@ -72,3 +75,13 @@ class RepeatedLocaleChangeTest {
         }
     }
 }
+
+internal fun returningLocaleSettings(repo: SettingsRepository, committed: CompletableDeferred<SettingsModel>) =
+    object : SettingsRepository by repo {
+        override suspend fun setUiLocaleTag(tag: String?) {
+            repo.setUiLocaleTag(tag)
+            committed.complete(repo.settings.first())
+        }
+
+        override val settings = flow { emit(committed.await()) }
+    }

@@ -162,6 +162,7 @@ class RootNavigationScreensFlowTest {
         every { masque.state } returns MutableStateFlow(MasqueSettingsUiState())
         fixture.register(masque)
         val opera = mockk<OperaEngineSettingsViewModel>(relaxed = true)
+        every { opera.saveFailure } returns MutableStateFlow(null)
         every { opera.settings } returns MutableStateFlow(SettingsModel.DEFAULT)
         val servers = OperaEngineSettingsViewModel.ServerListState(region = SettingsModel.DEFAULT.operaRegion)
         every { opera.servers } returns MutableStateFlow(servers)

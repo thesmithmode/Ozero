@@ -19,6 +19,7 @@ fun OperaEngineSettingsScreen(
 ) {
     val model by viewModel.settings.collectAsStateWithLifecycle()
     val serverState by viewModel.servers.collectAsStateWithLifecycle()
+    val saveFailure by viewModel.saveFailure.collectAsStateWithLifecycle()
     LaunchedEffect(model.operaRegion, serverState.region) {
         if (serverState.region != model.operaRegion) viewModel.checkServers(model.operaRegion)
     }
@@ -47,6 +48,11 @@ fun OperaEngineSettingsScreen(
         onSelection = viewModel::selectServer,
         onAddress = { address -> viewModel.selectServerAddress(address, model.operaRegion) },
         onRetry = { viewModel.checkServers(model.operaRegion) },
+        saveError = when (saveFailure) {
+            OperaEngineSettingsViewModel.SaveFailure.SETTINGS -> stringResource(R.string.desktop_pref_opera)
+            OperaEngineSettingsViewModel.SaveFailure.AUTO_PRIORITY -> stringResource(R.string.desktop_pref_opera_auto)
+            null -> null
+        },
     )
 }
 

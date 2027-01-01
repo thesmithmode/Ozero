@@ -27,6 +27,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import ru.ozero.app.settings.SettingsRepositoryImpl
 import ru.ozero.enginescore.settings.SettingsKeys
+import ru.ozero.enginescore.settings.SettingsModel
 import java.io.File
 import java.io.IOException
 
@@ -108,8 +109,10 @@ class RestoredAppLocaleTest {
             }
             sampled.await()
             val repo = SettingsRepositoryImpl(store, mockk())
-            val manual = launch(start = CoroutineStart.UNDISPATCHED) { LocaleApplier.select(repo, "fr") }
-            store.data.first { it[SettingsKeys.UI_LOCALE_TAG] == "fr" }
+            val committed = CompletableDeferred<SettingsModel>()
+            val later = returningLocaleSettings(repo, committed)
+            val manual = launch(start = CoroutineStart.UNDISPATCHED) { LocaleApplier.select(later, "fr") }
+            committed.await()
             release.complete(Unit)
             joinAll(restore, manual)
             assertEquals("fr", AppCompatDelegate.getApplicationLocales().toLanguageTags())

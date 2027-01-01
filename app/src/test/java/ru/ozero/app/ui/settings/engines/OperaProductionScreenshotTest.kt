@@ -37,6 +37,7 @@ class OperaProductionScreenshotTest {
     fun emptyEuropeanServerListAt360Dp() {
         lateinit var view: View
         val model = mockk<OperaEngineSettingsViewModel>(relaxed = true) {
+            every { saveFailure } returns MutableStateFlow(null)
             every { settings } returns MutableStateFlow(SettingsModel.DEFAULT.copy(engineAutoPriority = emptyList()))
             every { servers } returns MutableStateFlow(OperaEngineSettingsViewModel.ServerListState(region = "EU"))
         }

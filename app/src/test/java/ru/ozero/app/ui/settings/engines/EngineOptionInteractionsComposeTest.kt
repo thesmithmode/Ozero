@@ -235,6 +235,7 @@ class EngineOptionInteractionsComposeTest {
     @Test
     fun operaRetainsUnreachableRowsAfterFailureAndRestoresPoliciesAfterClearingTheManualAddress() {
         val model = mockk<OperaEngineSettingsViewModel>(relaxed = true)
+        every { model.saveFailure } returns MutableStateFlow(null)
         val server = OperaProxyServer("DE", "", "", "192.0.2.15", 443, null)
         val settings = MutableStateFlow(
             SettingsModel.DEFAULT.copy(operaRegion = "EU", operaServerAddress = server.selection),
@@ -278,6 +279,7 @@ class EngineOptionInteractionsComposeTest {
     @Test
     fun operaAutomaticEngineParticipationIsIndependentOfServerPolicy() {
         val model = mockk<OperaEngineSettingsViewModel>(relaxed = true)
+        every { model.saveFailure } returns MutableStateFlow(null)
         val settings = MutableStateFlow(
             SettingsModel.DEFAULT.copy(operaRegion = "EU", engineAutoPriority = listOf(EngineId.WARP)),
         )
