@@ -146,6 +146,44 @@ class SubscriptionRefreshCoordinatorTest {
     }
 
     @Test
+    fun `late waiter cannot publish an older result after a new refresh`() = runBlocking {
+        val coordinator = SubscriptionRefreshCoordinator()
+        val releaseOwner = CompletableDeferred<Unit>()
+        val checkingCurrent = CompletableDeferred<Unit>()
+        val releaseCurrent = CompletableDeferred<Unit>()
+        var published = 0
+        val owner = async(start = CoroutineStart.UNDISPATCHED) {
+            coordinator.refresh(group, true, false, { group }) { _, _ ->
+                releaseOwner.await()
+                SubscriptionRefreshCoordinator.Outcome(Result.success(1), group)
+            }
+        }
+        val waiter = async(start = CoroutineStart.UNDISPATCHED) {
+            coordinator.refresh(group, false, false, {
+                checkingCurrent.complete(Unit)
+                releaseCurrent.await()
+                group
+            }) { _, waited ->
+                assertTrue(waited)
+                SubscriptionRefreshCoordinator.Outcome(Result.success(3), group)
+            }.onSuccess { published = it }
+        }
+        releaseOwner.complete(Unit)
+        withTimeout(5_000) {
+            assertEquals(1, owner.await().getOrThrow())
+            checkingCurrent.await()
+            val newer = coordinator.refresh(group, false, false, { group }) { _, _ ->
+                SubscriptionRefreshCoordinator.Outcome(Result.success(2), group)
+            }.onSuccess { published = it }
+            assertEquals(2, newer.getOrThrow())
+            assertEquals(2, published)
+            releaseCurrent.complete(Unit)
+            assertEquals(3, waiter.await().getOrThrow())
+            assertEquals(3, published)
+        }
+    }
+
+    @Test
     fun `different groups run independently and completed entries are removed`() = runBlocking {
         val coordinator = SubscriptionRefreshCoordinator()
         val blocked = CompletableDeferred<Unit>()

@@ -46,4 +46,64 @@ class SingboxRefreshOwnershipTest {
         tracker.finish(1L, current)
         assertEquals(listOf(1L), idle)
     }
+
+    @Test
+    fun `newer publication supersedes older snapshot without ending its busy ownership`() {
+        val idle = mutableListOf<Long>()
+        val tracker = SingboxRefreshOwnership { idle += it }
+        val older = tracker.begin(1L)
+        val newer = tracker.begin(1L)
+        val other = tracker.begin(2L)
+
+        assertFalse(tracker.claimPublication(1L, older))
+        tracker.resultReady(1L, older)
+        tracker.resultReady(2L, other)
+        tracker.resultReady(1L, newer)
+        assertTrue(tracker.claimPublication(1L, older))
+        assertTrue(tracker.claimPublication(2L, other))
+        assertTrue(tracker.claimPublication(1L, newer))
+        tracker.finish(1L, newer)
+        assertFalse(tracker.claimPublication(1L, older))
+        assertFalse(tracker.claimPublication(1L, newer))
+        assertTrue(tracker.owns(1L, older))
+        assertTrue(idle.isEmpty())
+        tracker.finish(1L, older)
+        tracker.finish(2L, other)
+        assertEquals(listOf(1L, 2L), idle)
+    }
+
+    @Test
+    fun `new refresh that never published cannot suppress an older valid result`() {
+        val tracker = SingboxRefreshOwnership {}
+        val older = tracker.begin(1L)
+        val discarded = tracker.begin(1L)
+        tracker.resultReady(1L, older)
+        tracker.resultReady(1L, discarded)
+        tracker.finish(1L, discarded)
+        assertTrue(tracker.claimPublication(1L, older))
+        tracker.cancelAll()
+        val current = tracker.begin(1L)
+        tracker.resultReady(1L, older)
+        tracker.resultReady(1L, current)
+        assertFalse(tracker.claimPublication(1L, older))
+        assertTrue(tracker.claimPublication(1L, current))
+    }
+
+    @Test
+    fun `three overlapping owners publish according to observed results not request order`() {
+        val tracker = SingboxRefreshOwnership {}
+        val firstRequest = tracker.begin(1L)
+        val secondRequest = tracker.begin(1L)
+        val thirdRequest = tracker.begin(1L)
+
+        tracker.resultReady(1L, secondRequest)
+        tracker.resultReady(1L, thirdRequest)
+        assertTrue(tracker.claimPublication(1L, thirdRequest))
+        assertFalse(tracker.claimPublication(1L, secondRequest))
+
+        tracker.resultReady(1L, firstRequest)
+        assertTrue(tracker.claimPublication(1L, firstRequest))
+        tracker.resultReady(1L, secondRequest)
+        assertFalse(tracker.claimPublication(1L, secondRequest))
+    }
 }

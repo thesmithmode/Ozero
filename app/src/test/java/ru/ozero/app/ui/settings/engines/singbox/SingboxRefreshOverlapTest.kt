@@ -90,6 +90,46 @@ class SingboxRefreshOverlapTest {
     }
 
     @Test
+    fun deletedGroupCannotStartRefreshFromLateGroupLookup() = runTest(dispatcher) {
+        val lookupStarted = CompletableDeferred<Unit>()
+        val releaseLookup = CompletableDeferred<Unit>()
+        val remaining = kotlinx.coroutines.flow.MutableStateFlow(listOf(first, second))
+        var deleted = false
+        var firstLookup = true
+        every { groups.getAllFlow() } returns remaining
+        coEvery { groups.getById(first.id) } coAnswers {
+            if (firstLookup) {
+                firstLookup = false
+                lookupStarted.complete(Unit)
+                releaseLookup.await()
+                first
+            } else {
+                if (deleted) null else first
+            }
+        }
+        coEvery { seeder.deleteGroup(first, any()) } coAnswers {
+            deleted = true
+            remaining.value = listOf(second)
+        }
+        coEvery { updater.refresh(any(), any()) } returns Result.failure(IOException(certificate))
+
+        model.onRefresh(first.id)
+        advanceUntilIdle()
+        assertTrue(lookupStarted.isCompleted)
+        model.onDeleteGroup(first)
+        advanceUntilIdle()
+        assertTrue(deleted)
+        assertEquals(listOf(second.id), state.groups.map { it.id })
+        releaseLookup.complete(Unit)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { seeder.deleteGroup(first, any()) }
+        coVerify(exactly = 0) { updater.refresh(any(), any()) }
+        assertNull(state.pendingInsecureRefreshGroupId)
+        assertTrue(state.isRefreshing.isEmpty())
+    }
+
+    @Test
     fun switchingGroupsDuringDeliveryIgnoresThePreviousObserversLateSnapshot() = runTest(dispatcher) {
         val old = ProxyProfile(1L, first.id, "Old", byteArrayOf(1), 0)
         val current = ProxyProfile(2L, second.id, "Current", byteArrayOf(2), 0)
@@ -130,6 +170,124 @@ class SingboxRefreshOverlapTest {
         assertTrue(oldCancelled)
         assertTrue(state.isRefreshing.isEmpty())
         assertEquals(mapOf(second.id to SubscriptionRefreshErrorCode.UNKNOWN), state.groupRefreshErrors)
+    }
+
+    @Test
+    fun lateAutomaticPublicationCannotReplaceNewerCompletedManualResult() = runTest(dispatcher) {
+        val old = ProxyProfile(10L, first.id, "Old", byteArrayOf(1), 0)
+        val latest = ProxyProfile(11L, first.id, "Latest", byteArrayOf(2), 0)
+        val oldSnapshotReady = CompletableDeferred<Unit>()
+        val releaseOldSnapshot = CompletableDeferred<Unit>()
+        var reads = 0
+        var refreshes = 0
+        coEvery { updater.refresh(first, false) } coAnswers {
+            if (++refreshes == 1) Result.failure(IOException("timeout")) else Result.success(1)
+        }
+        coEvery { profiles.getByGroupIdLimited(first.id, any()) } coAnswers {
+            if (++reads == 1) {
+                oldSnapshotReady.complete(Unit)
+                releaseOldSnapshot.await()
+                listOf(old)
+            } else {
+                listOf(latest)
+            }
+        }
+
+        try {
+            model.onGroupExpand(first.id)
+            advanceUntilIdle()
+            assertTrue(oldSnapshotReady.isCompleted)
+            model.onRefresh(first.id)
+            advanceUntilIdle()
+            assertEquals(2, refreshes)
+            assertEquals(listOf(latest), state.groupProfiles[first.id])
+            assertTrue(state.groupRefreshErrors.isEmpty())
+            assertEquals(setOf(first.id), state.isRefreshing)
+        } finally {
+            releaseOldSnapshot.complete(Unit)
+        }
+        advanceUntilIdle()
+        assertEquals(listOf(latest), state.groupProfiles[first.id])
+        assertTrue(state.groupRefreshErrors.isEmpty())
+        assertTrue(state.isRefreshing.isEmpty())
+    }
+
+    @Test
+    fun earlierWaiterCanRequestTlsConsentForItsLaterRefreshResult() = runTest(dispatcher) {
+        val earlierStarted = CompletableDeferred<Unit>()
+        val releaseEarlier = CompletableDeferred<Unit>()
+        var secureCalls = 0
+        coEvery { updater.refresh(first, false) } coAnswers {
+            if (++secureCalls == 1) {
+                earlierStarted.complete(Unit)
+                releaseEarlier.await()
+                Result.failure(IOException(certificate))
+            } else {
+                Result.success(1)
+            }
+        }
+        coEvery { updater.refresh(first, true) } returns Result.success(1)
+
+        try {
+            model.onGroupExpand(first.id)
+            advanceUntilIdle()
+            assertTrue(earlierStarted.isCompleted)
+            model.onRefresh(first.id)
+            advanceUntilIdle()
+            assertEquals(2, secureCalls)
+            assertNull(state.pendingInsecureRefreshGroupId)
+        } finally {
+            releaseEarlier.complete(Unit)
+        }
+        advanceUntilIdle()
+        assertEquals(certificate, state.groupRefreshErrors[first.id])
+        assertEquals(first.id, state.pendingInsecureRefreshGroupId)
+        model.onConfirmInsecureRefresh(true)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { updater.refresh(first, true) }
+        assertNull(state.pendingInsecureRefreshGroupId)
+        assertFalse(first.id in state.groupRefreshErrors)
+    }
+
+    @Test
+    fun earlierStartedRefreshMayPublishAfterLaterStartedRefreshHasCompleted() = runTest(dispatcher) {
+        val firstResult = ProxyProfile(10L, first.id, "First result", byteArrayOf(1), 0)
+        val latestResult = ProxyProfile(11L, first.id, "Latest result", byteArrayOf(2), 0)
+        val releaseEarlier = CompletableDeferred<Unit>()
+        var stored = listOf(firstResult)
+        var refreshes = 0
+        coEvery { updater.refresh(first, false) } coAnswers {
+            if (++refreshes == 1) {
+                releaseEarlier.await()
+                stored = listOf(latestResult)
+                Result.success(1)
+            } else {
+                Result.failure(IOException(certificate))
+            }
+        }
+        coEvery { profiles.getByGroupIdLimited(first.id, any()) } answers { stored }
+
+        try {
+            model.onGroupExpand(first.id)
+            advanceUntilIdle()
+            model.onRefresh(first.id)
+            advanceUntilIdle()
+            assertEquals(2, refreshes)
+            assertEquals(listOf(firstResult), state.groupProfiles[first.id])
+            assertEquals(certificate, state.groupRefreshErrors[first.id])
+            assertEquals(first.id, state.pendingInsecureRefreshGroupId)
+            assertEquals(setOf(first.id), state.isRefreshing)
+        } finally {
+            releaseEarlier.complete(Unit)
+        }
+        advanceUntilIdle()
+        assertEquals(listOf(latestResult), state.groupProfiles[first.id])
+        assertTrue(state.groupRefreshErrors.isEmpty())
+        assertTrue(state.isRefreshing.isEmpty())
+        assertNull(state.pendingInsecureRefreshGroupId)
+        model.onConfirmInsecureRefresh(true)
+        advanceUntilIdle()
+        coVerify(exactly = 0) { updater.refresh(first, true) }
     }
 
     @Test
@@ -238,6 +396,69 @@ class SingboxRefreshOverlapTest {
             coVerify(exactly = 0) { updater.refresh(first, true) }
             model.onGroupExpand(first.id)
         }
+    }
+
+    @Test
+    fun newSecureSuccessRevokesConfirmedRetryWaitingForGroupLookup() = runTest(dispatcher) {
+        coEvery { updater.refresh(first, false) } returns Result.failure(IOException(certificate))
+        model.onRefresh(first.id)
+        advanceUntilIdle()
+        assertEquals(first.id, state.pendingInsecureRefreshGroupId)
+
+        val lookupStarted = CompletableDeferred<Unit>()
+        val releaseLookup = CompletableDeferred<Unit>()
+        var pauseNextLookup = true
+        coEvery { groups.getById(first.id) } coAnswers {
+            if (pauseNextLookup) {
+                pauseNextLookup = false
+                lookupStarted.complete(Unit)
+                withContext(NonCancellable) { releaseLookup.await() }
+            }
+            first
+        }
+        coEvery { updater.refresh(first, true) } returns Result.success(1)
+        model.onConfirmInsecureRefresh(true)
+        advanceUntilIdle()
+        assertTrue(lookupStarted.isCompleted)
+        coEvery { updater.refresh(first, false) } returns Result.success(1)
+        model.onRefresh(first.id)
+        advanceUntilIdle()
+        releaseLookup.complete(Unit)
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { updater.refresh(first, true) }
+        assertNull(state.pendingInsecureRefreshGroupId)
+        assertFalse(first.id in state.groupRefreshErrors)
+        assertTrue(state.isRefreshing.isEmpty())
+    }
+
+    @Test
+    fun revokedActiveInsecureRetryCannotOverwriteNewTlsFailure() = runTest(dispatcher) {
+        val retryStarted = CompletableDeferred<Unit>()
+        val releaseRetry = CompletableDeferred<Unit>()
+        coEvery { updater.refresh(first, false) } returns Result.failure(IOException(certificate))
+        coEvery { updater.refresh(first, true) } coAnswers {
+            retryStarted.complete(Unit)
+            withContext(NonCancellable) { releaseRetry.await() }
+            Result.success(1)
+        }
+        model.onRefresh(first.id)
+        advanceUntilIdle()
+        assertEquals(first.id, state.pendingInsecureRefreshGroupId)
+        model.onConfirmInsecureRefresh(true)
+        advanceUntilIdle()
+        assertTrue(retryStarted.isCompleted)
+
+        model.onRefresh(first.id)
+        advanceUntilIdle()
+        assertEquals(first.id, state.pendingInsecureRefreshGroupId)
+        assertEquals(certificate, state.groupRefreshErrors[first.id])
+        releaseRetry.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(first.id, state.pendingInsecureRefreshGroupId)
+        assertEquals(certificate, state.groupRefreshErrors[first.id])
+        assertTrue(state.isRefreshing.isEmpty())
     }
 
     @Test
