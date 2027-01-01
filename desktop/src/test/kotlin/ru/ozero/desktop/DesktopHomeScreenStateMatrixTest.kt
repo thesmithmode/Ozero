@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -206,6 +207,66 @@ class DesktopHomeScreenStateMatrixTest {
                 .assertIsSelected().assertIsDisplayed().getUnclippedBoundsInRoot()
             assertTrue(selected.left >= row.left && selected.right <= row.right, "$selected outside $row")
         }
+    }
+
+    @Test
+    fun `connected home preserves dock captions and scrolls to engine controls at 360 by 720 dp`() = runComposeUiTest {
+        val scroll = ScrollState(0)
+        val metadata = DesktopConnectionIpMetadata(
+            "WARP", DesktopIpInfo("192.0.2.7", "Example", "DE", "Town"),
+            session = DesktopPolicyRuntime.PolicySession(
+                DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()), "WARP", "1.1.1.1",
+            ),
+        )
+        fun unexpected(): Nothing = error("Unexpected action in a passive Home layout test")
+        setContent {
+            OzeroDesktopTheme(languageTag = "ru") {
+                Box(Modifier.size(360.dp, 720.dp)) {
+                    HomePage(
+                        model = comparisonModel(connected = true, metadata = metadata),
+                        actions = DesktopHomePageActions(
+                            onAutoConnectHandled = { unexpected() }, onAutoConnectUnavailable = { unexpected() },
+                            onManualEngineSelect = { unexpected() }, onCancelConnect = { unexpected() },
+                            onConnect = { unexpected() }, onDisconnect = { unexpected() },
+                            onDisconnectOther = { unexpected() }, onOpenManualEngineSettings = { unexpected() },
+                            onAutoConnect = { unexpected() }, onRefreshIp = { unexpected() },
+                        ),
+                        homeScrollState = scroll,
+                        dock = desktopHomeDock(DesktopTab.Home) { unexpected() },
+                    )
+                }
+            }
+        }
+        val dockNode = onNodeWithTag("bottom_dock").assertIsDisplayed()
+        val dock = dockNode.getUnclippedBoundsInRoot()
+        val labels = listOf(
+            "home" to "Главная", "servers" to "Параметры",
+            "split_tunnel" to "Туннелирование", "settings" to "Настройки",
+        )
+        for ((id, label) in labels) {
+            val tab = onNodeWithTag("bottom_dock_tab_$id").assertIsDisplayed().getUnclippedBoundsInRoot()
+            val text = onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue(tab.bottom - tab.top >= 48.dp)
+            assertEquals(16.dp, text.bottom - text.top)
+            assertTrue(text.top >= tab.top && text.bottom <= tab.bottom)
+            assertTrue(tab.top >= dock.top && tab.bottom <= dock.bottom && dock.bottom <= 720.dp)
+        }
+        val status = onNodeWithText("Подключено").assertIsDisplayed()
+        onNodeWithText("192.0.2.7").assertIsDisplayed()
+        onNodeWithTag("desktop_traffic_stats").assertIsDisplayed()
+        status.performMouseInput { scroll(100f) }
+        val thumb = onNodeWithTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val chip = onNodeWithTag(DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX + "WARP").assertIsDisplayed().assertIsSelected()
+            .getUnclippedBoundsInRoot()
+        runOnIdle { assertTrue(scroll.value > 0) }
+        assertTrue(chip.bottom <= thumb.top && thumb.bottom <= dock.top)
+        assertEquals(dock, dockNode.getUnclippedBoundsInRoot())
+        labels.forEach { (_, label) -> onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed() }
+        onNodeWithTag("power_disc").performMouseInput { scroll(-100f) }
+        runOnIdle { assertEquals(0, scroll.value) }
+        status.assertIsDisplayed()
+        onNodeWithText("192.0.2.7").assertIsDisplayed()
+        assertEquals(dock, dockNode.getUnclippedBoundsInRoot())
     }
 
     @Test
