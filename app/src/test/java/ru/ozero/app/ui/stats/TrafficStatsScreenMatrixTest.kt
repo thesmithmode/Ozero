@@ -67,21 +67,30 @@ class TrafficStatsScreenMatrixTest {
             OzeroTheme {
                 SharedTrafficStatsScreen(
                     onBack = {}, snackbarHostState = snackbar,
-                    periodLabels = mapOf(TrafficTimeframe.DAY to "Day", TrafficTimeframe.ALL to "All time"),
-                    period = period.value, onPeriod = { period.value = it },
-                    engines = emptyList(), selectedEngines = emptySet(), onEngine = {}, onClearEngines = {},
-                    colorForEngine = { Color.Cyan }, received = "1 KB", sent = "0 B",
-                    sessionCountText = "${sessions.value.size} sessions",
-                    chart = StatsChartData(
-                        bucketCount = samples.value.size, lines = mapOf(ENGINE_ID_ALL to samples.value),
-                        maximum = 1024f, axisSteps = 1, axisLabels = listOf("1 KB", "0 B"),
-                        bucketLabels = emptyList(), colors = mapOf(ENGINE_ID_ALL to Color.Cyan), axisColor = Color.Gray,
+                    filters = TrafficStatsFilters(
+                        periodLabels = mapOf(TrafficTimeframe.DAY to "Day", TrafficTimeframe.ALL to "All time"),
+                        period = period.value, onPeriod = { period.value = it },
+                        engines = emptyList(), selectedEngines = emptySet(), onEngine = {}, onClearEngines = {},
                     ),
-                    engineSummaries = emptyList(), sessions = sessions.value,
-                    sessionsExpanded = true, onToggleSessions = {},
-                    sortLabels = mapOf("time" to "Newest"), sort = "time", onSort = {},
-                    onClearSessions = { clearedPeriods += period.value },
-                    onDeleteSession = { deletedIds += it }, labels = labels,
+                    overview = TrafficStatsOverview(
+                        received = "1 KB", sent = "0 B",
+                        sessionCountText = "${sessions.value.size} sessions",
+                        chart = StatsChartData(
+                            bucketCount = samples.value.size, lines = mapOf(ENGINE_ID_ALL to samples.value),
+                            maximum = 1024f, axisSteps = 1, axisLabels = listOf("1 KB", "0 B"),
+                            bucketLabels = emptyList(), colors = mapOf(ENGINE_ID_ALL to Color.Cyan),
+                            axisColor = Color.Gray,
+                        ),
+                        engineSummaries = emptyList(),
+                    ),
+                    history = TrafficStatsHistory(
+                        sessions = sessions.value, expanded = true, onToggle = {},
+                        sortLabels = mapOf("time" to "Newest"), sort = "time", onSort = {},
+                        onClear = { clearedPeriods += period.value },
+                        onDelete = { deletedIds += it },
+                    ),
+                    colorForEngine = { Color.Cyan },
+                    labels = labels,
                     listState = list, listTag = "history", deleteTagPrefix = "remove-", chartTag = "usage",
                 )
             }

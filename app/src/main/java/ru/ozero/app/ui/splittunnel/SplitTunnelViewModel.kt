@@ -71,7 +71,7 @@ class SplitTunnelViewModel @Inject constructor(
         writeMode {
             val current = settingsRepository.settings.map { it.splitMode }.first()
             if (current == SplitTunnelMode.BYPASS_LAN) {
-                settingsRepository.setSplitMode(SplitTunnelMode.ALL)
+                settingsRepository.migrateLegacySplitMode()
             }
         }
         combine(

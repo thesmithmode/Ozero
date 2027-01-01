@@ -35,6 +35,14 @@ class SettingsRepositoryImpl @Inject constructor(
         dataStore.edit { it[SettingsKeys.SPLIT_MODE] = mode.name }
     }
 
+    override suspend fun migrateLegacySplitMode() {
+        dataStore.edit { prefs ->
+            if (prefs[SettingsKeys.SPLIT_MODE] == SplitTunnelMode.BYPASS_LAN.name) {
+                prefs[SettingsKeys.SPLIT_MODE] = SplitTunnelMode.ALL.name
+            }
+        }
+    }
+
     override suspend fun setRoutingConfigJson(json: String?) {
         require(json == null || json.toByteArray(Charsets.UTF_8).size <= MAX_ROUTING_CONFIG_BYTES)
         dataStore.edit { prefs ->
@@ -60,20 +68,6 @@ class SettingsRepositoryImpl @Inject constructor(
 
     override suspend fun confirmEngineSelection() {
         dataStore.edit { it.confirmSelection() }
-    }
-
-    private fun MutablePreferences.confirmSelection() {
-        remove(SettingsKeys.ENGINE_CONFIRMATION_REQUIRED)
-        if (!hasRetiredSelection()) return
-        this[SettingsKeys.AUTO_START] = false
-        remove(SettingsKeys.MANUAL_ENGINE)
-        val priority = this[SettingsKeys.ENGINE_AUTO_PRIORITY] ?: return
-        val cleaned = LegacyEngineMigration.cleanPriority(priority)
-        if (cleaned == null) {
-            remove(SettingsKeys.ENGINE_AUTO_PRIORITY)
-        } else {
-            this[SettingsKeys.ENGINE_AUTO_PRIORITY] = cleaned
-        }
     }
 
     override suspend fun setTrafficMode(mode: TrafficMode) {
@@ -168,5 +162,19 @@ private fun MutablePreferences.putCustomDnsServers(servers: List<String>) {
         remove(SettingsKeys.CUSTOM_DNS_SERVERS)
     } else {
         this[SettingsKeys.CUSTOM_DNS_SERVERS] = cleaned.joinToString(",")
+    }
+}
+
+private fun MutablePreferences.confirmSelection() {
+    remove(SettingsKeys.ENGINE_CONFIRMATION_REQUIRED)
+    if (!hasRetiredSelection()) return
+    this[SettingsKeys.AUTO_START] = false
+    remove(SettingsKeys.MANUAL_ENGINE)
+    val priority = this[SettingsKeys.ENGINE_AUTO_PRIORITY] ?: return
+    val cleaned = LegacyEngineMigration.cleanPriority(priority)
+    if (cleaned == null) {
+        remove(SettingsKeys.ENGINE_AUTO_PRIORITY)
+    } else {
+        this[SettingsKeys.ENGINE_AUTO_PRIORITY] = cleaned
     }
 }

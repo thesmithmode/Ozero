@@ -49,6 +49,16 @@ class OzeroDatabaseMigrationTest {
                     VALUES ('legacy', 'US', 'entry', 'vless', 'legacy.example', 443, 7, 1, 123)
                 """.trimIndent(),
             )
+            legacy.execSQL(
+                """CREATE TABLE connection_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, engineId TEXT NOT NULL, connectedAt INTEGER NOT NULL,
+                    disconnectedAt INTEGER, bytesIn INTEGER NOT NULL, bytesOut INTEGER NOT NULL, disconnectReason TEXT
+                )
+                """.trimIndent(),
+            )
+            legacy.execSQL(
+                "INSERT INTO connection_logs (engineId, connectedAt, bytesIn, bytesOut) VALUES ('fixture', 1, 0, 0)",
+            )
             legacy.setVersion(1)
         }
     }
@@ -126,6 +136,10 @@ class OzeroDatabaseMigrationTest {
         }
         context.openOrCreateDatabase(OzeroDatabase.DATABASE_NAME, Context.MODE_PRIVATE, null).use { legacy ->
             assertEquals(1, legacy.version)
+            legacy.rawQuery("SELECT COUNT(*) FROM connection_logs", null).use {
+                assertTrue(it.moveToFirst())
+                assertEquals(1, it.getInt(0))
+            }
             legacy.rawQuery("SELECT id FROM servers", null).use {
                 assertTrue(it.moveToFirst())
                 assertEquals("legacy", it.getString(0))

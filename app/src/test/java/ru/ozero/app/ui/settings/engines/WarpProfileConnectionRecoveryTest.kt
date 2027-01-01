@@ -107,7 +107,8 @@ class WarpProfileConnectionRecoveryTest {
     fun lostSlotKeepsDraftAndRetryRestoresOnlyItsOwnMetadata() = runTest {
         runCurrent()
         model.onStartEdit(original.id)
-        val draft = assertNotNull(model.uiState.value.editDraft).copy(name = "  ")
+        val editedMtu = config.mtu + 1
+        val draft = assertNotNull(model.uiState.value.editDraft).copy(name = "  ", mtu = editedMtu.toString())
         model.onEditDraftChange(draft)
         val other = original.copy(id = "other", config = replacement)
         slots.value = listOf(other)
@@ -122,7 +123,11 @@ class WarpProfileConnectionRecoveryTest {
             store.updateSlot(
                 original.id,
                 "WARP",
-                match { it.accountLicense.isEmpty() && it.allowedIps == WarpConfig.DEFAULT_ALLOWED_IPS },
+                match {
+                    it.mtu == editedMtu &&
+                        it.accountLicense.isEmpty() &&
+                        it.allowedIps == WarpConfig.DEFAULT_ALLOWED_IPS
+                },
                 null,
                 listOf(config.peerEndpoint),
             )
@@ -141,11 +146,16 @@ class WarpProfileConnectionRecoveryTest {
             store.updateSlot(
                 original.id,
                 "WARP",
-                match { it.accountLicense == config.accountLicense && it.allowedIps == config.allowedIps },
+                match {
+                    it.mtu == editedMtu &&
+                        it.accountLicense == config.accountLicense &&
+                        it.allowedIps == config.allowedIps
+                },
                 null,
                 original.endpointList,
             )
         }
+        coVerify(exactly = 0) { store.rename(any(), any()) }
         assertEquals(other.id, model.uiState.value.activeSlotId)
     }
 

@@ -9,9 +9,11 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import ru.ozero.commonvpn.TunnelController
 import ru.ozero.commonvpn.TunnelState
+import ru.ozero.enginescore.PersistentLoggers
 import ru.ozero.enginescore.settings.GfVpnOptions
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.SettingsRepository
+import java.io.IOException
 import javax.inject.Inject
 
 @HiltViewModel
@@ -26,8 +28,12 @@ class GfVpnSettingsViewModel @Inject constructor(
     fun updateOptions(transform: (GfVpnOptions) -> GfVpnOptions) {
         viewModelScope.launch {
             if (tunnelController.state.value !is TunnelState.Idle) return@launch
-            repository.updateGfVpnOptions { current ->
-                if (tunnelController.state.value is TunnelState.Idle) transform(current) else current
+            try {
+                repository.updateGfVpnOptions { current ->
+                    if (tunnelController.state.value is TunnelState.Idle) transform(current) else current
+                }
+            } catch (_: IOException) {
+                PersistentLoggers.warn("GfVpnSettingsViewModel", "settings write failed")
             }
         }
     }

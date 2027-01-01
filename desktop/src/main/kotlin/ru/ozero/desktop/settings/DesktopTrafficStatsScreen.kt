@@ -21,7 +21,10 @@ import ru.ozero.app.ui.components.chartNiceMax
 import ru.ozero.app.ui.stats.SharedTrafficStatsScreen
 import ru.ozero.app.ui.stats.StatsChartData
 import ru.ozero.app.ui.stats.TrafficStatsEngineItem
+import ru.ozero.app.ui.stats.TrafficStatsFilters
+import ru.ozero.app.ui.stats.TrafficStatsHistory
 import ru.ozero.app.ui.stats.TrafficStatsLabels
+import ru.ozero.app.ui.stats.TrafficStatsOverview
 import ru.ozero.app.ui.stats.TrafficStatsSessionItem
 import ru.ozero.app.ui.stats.formatTrafficBucketLabels
 import ru.ozero.commonvpn.BytesFormatter
@@ -69,33 +72,40 @@ internal fun DesktopTrafficStatsScreen(
     SharedTrafficStatsScreen(
         onBack = onBack,
         snackbarHostState = snackbar,
-        periodLabels = DesktopTrafficTimeframe.entries.associateWith {
-            desktopString("stats_tf_" + it.name.lowercase())
-        },
-        period = timeframe,
-        onPeriod = {
-            timeframe = it
-            engineFilter = emptySet()
-        },
-        engines = stats.availableEngines, selectedEngines = engineFilter,
-        onEngine = { engineFilter = toggleEngineFilter(engineFilter, it) },
-        onClearEngines = { engineFilter = emptySet() }, colorForEngine = { engineColor(it, engineColors) },
-        received = if (countersUnavailable) "—" else BytesFormatter.humanReadable(stats.totalRxBytes),
-        sent = if (countersUnavailable) "—" else BytesFormatter.humanReadable(stats.totalTxBytes),
-        sessionCountText = "${stats.sessionCount} ${labels.sessions}",
-        chart = if (stats.chartBuckets.size >= 2) desktopChartData(stats, timeframe, engineColors) else null,
-        engineSummaries = stats.engineSummaries.map {
-            TrafficStatsEngineItem(
-                it.engineId, BytesFormatter.humanReadable(it.rxBytes), BytesFormatter.humanReadable(it.txBytes),
-            )
-        },
-        sessions = sessionItems,
-        sessionsExpanded = sessionsExpanded,
-        onToggleSessions = { sessionsExpanded = !sessionsExpanded },
-        sortLabels = DesktopSessionSort.entries.associateWith { sortLabel(it) },
-        sort = sessionSort,
-        onSort = { sessionSort = it },
-        onClearSessions = onClearSessions, onDeleteSession = onDeleteSession, labels = labels,
+        filters = TrafficStatsFilters(
+            periodLabels = DesktopTrafficTimeframe.entries.associateWith {
+                desktopString("stats_tf_" + it.name.lowercase())
+            },
+            period = timeframe,
+            onPeriod = {
+                timeframe = it
+                engineFilter = emptySet()
+            },
+            engines = stats.availableEngines, selectedEngines = engineFilter,
+            onEngine = { engineFilter = toggleEngineFilter(engineFilter, it) },
+            onClearEngines = { engineFilter = emptySet() },
+        ),
+        overview = TrafficStatsOverview(
+            received = if (countersUnavailable) "—" else BytesFormatter.humanReadable(stats.totalRxBytes),
+            sent = if (countersUnavailable) "—" else BytesFormatter.humanReadable(stats.totalTxBytes),
+            sessionCountText = "${stats.sessionCount} ${labels.sessions}",
+            chart = if (stats.chartBuckets.size >= 2) desktopChartData(stats, timeframe, engineColors) else null,
+            engineSummaries = stats.engineSummaries.map {
+                TrafficStatsEngineItem(
+                    it.engineId, BytesFormatter.humanReadable(it.rxBytes), BytesFormatter.humanReadable(it.txBytes),
+                )
+            },
+        ),
+        history = TrafficStatsHistory(
+            sessions = sessionItems,
+            expanded = sessionsExpanded,
+            onToggle = { sessionsExpanded = !sessionsExpanded },
+            sortLabels = DesktopSessionSort.entries.associateWith { sortLabel(it) },
+            sort = sessionSort,
+            onSort = { sessionSort = it }, onClear = onClearSessions, onDelete = onDeleteSession,
+        ),
+        colorForEngine = { engineColor(it, engineColors) },
+        labels = labels,
         modifier = modifier,
         listTag = DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG,
         listState = listState,
