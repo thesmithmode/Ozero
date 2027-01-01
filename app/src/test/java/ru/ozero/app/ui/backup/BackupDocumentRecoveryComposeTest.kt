@@ -402,6 +402,33 @@ class BackupDocumentRecoveryComposeTest {
     }
 
     @Test
+    fun damagedAndUnreadableDocumentsDoNotBlockAValidRetry() {
+        render()
+        selectImportDocument(document("damaged", "{not-json"))
+        val damaged = model.uiState.value as BackupUiState.Error
+        recoverError(damaged.message)
+        coVerify(exactly = 0) { manager.import(any(), any()) }
+
+        val unreadable = Uri.parse("content://example.invalid/unreadable")
+        shadowOf(rule.activity.contentResolver).registerInputStreamSupplier(unreadable) {
+            throw IOException("read interrupted")
+        }
+        selectImportDocument(unreadable)
+        recoverError("read interrupted")
+        coVerify(exactly = 0) { manager.import(any(), any()) }
+
+        val payload = """{"version":1,"settings":{"ipv6Enabled":true,"splitMode":"BLOCKLIST"}}"""
+        selectImportDocument(document("valid", payload))
+        checkBox(general).assertIsOn()
+        checkBox(split).assertIsOn()
+        toggle(general)
+        confirm().performClick()
+        coVerify(exactly = 1) { manager.import(AppBackupSerializer.deserialize(payload), setOf(split)) }
+        coVerify(exactly = 1) { manager.import(any(), any()) }
+        awaitDismissal(rule.activity.getString(R.string.backup_import_success))
+    }
+
+    @Test
     fun importOnlyHostRecoversFromPermissionAndVersionErrorsWithoutOpeningAnExportPath() {
         render(importOnly = true)
         val denied = Uri.parse("content://example.invalid/denied")

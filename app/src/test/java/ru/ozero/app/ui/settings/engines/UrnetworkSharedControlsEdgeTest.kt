@@ -138,6 +138,43 @@ class UrnetworkSharedControlsEdgeTest {
     }
 
     @Test
+    @Config(qualifiers = "w600dp-h1600dp-mdpi")
+    fun locationClicksUseCurrentDestinationAfterReorderingAndProviderReplacement() {
+        val rows = mutableStateOf(
+            listOf(
+                UrnetworkLocationRowState("berlin", "Berlin", "", 1, false),
+                UrnetworkLocationRowState("paris", "Paris", "", 1, false),
+            ),
+        )
+        val selections = mutableListOf<String>()
+        rule.setContent {
+            OzeroTheme {
+                LazyColumn {
+                    urnetworkLocationGroups(
+                        listOf(UrnetworkLocationGroupState("Cities", rows.value)),
+                        onSelect = { selections.add(it) },
+                    )
+                }
+            }
+        }
+        rule.onNodeWithText("Berlin").performClick()
+        rule.runOnIdle { rows.value = rows.value.reversed() }
+        rule.onNodeWithText("Paris").performClick()
+        rule.onNodeWithText("Berlin").performClick()
+        rule.runOnIdle {
+            rows.value = listOf(rows.value.first().copy(key = "replacement"))
+        }
+        rule.onNodeWithText("Paris").performClick()
+        rule.runOnIdle {
+            assertEquals(listOf("berlin", "paris", "berlin", "replacement"), selections)
+            rows.value = emptyList()
+        }
+        rule.onNodeWithText("Cities").assertDoesNotExist()
+        rule.onNodeWithText("Berlin").assertDoesNotExist()
+        rule.onNodeWithText("Paris").assertDoesNotExist()
+    }
+
+    @Test
     fun modeAndPrivacyControlsRespectDisabledAndSelectableStates() {
         val mode = mutableStateOf("auto")
         val fixed = mutableStateOf(false)

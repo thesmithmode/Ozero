@@ -15,7 +15,9 @@ class AndroidRoutingCompilerAndSelectorsTest {
     fun `AND groups combine ports in one predicate and keep a single domain predicate flat`() {
         fun compile(sources: RoutingGroupSources) = RoutingConfigSingboxCompiler.compile(
             RoutingConfig(
-                groups = listOf(RoutingGroup("group", "Group", true, RoutingGroupAction.Direct, sources, matchAll = true)),
+                groups = listOf(
+                    RoutingGroup("group", "Group", true, RoutingGroupAction.Direct, sources, matchAll = true),
+                ),
                 finalAction = RoutingGroupAction.Auto,
                 privateDirect = false,
             ),

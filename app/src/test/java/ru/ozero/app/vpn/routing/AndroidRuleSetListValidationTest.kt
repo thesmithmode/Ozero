@@ -15,12 +15,14 @@ class AndroidRuleSetListValidationTest {
         val file = File(directory, "lists.srs")
         val cache = RuleSetValidationCache()
         fun bytes(vararg values: Int): ByteArray = ByteArray(values.size) { values[it].toByte() }
+        val rangePrefix = bytes(2, 3) + "1:2".toByteArray() + bytes(3)
+        val invalidRange = rangePrefix + "3:x".toByteArray() + bytes(255, 0)
+        val validRange = rangePrefix + "3:4".toByteArray()
         val cases = listOf(
             listOf(0, 7, 9) to (bytes(2, 0, 80, 1) to bytes(2, 0, 80, 1, 187)),
             listOf(1, 3, 4, 11, 12, 13, 14, 15, 17) to
                 (bytes(2, 1, 97, 3, 98) to bytes(2, 1, 97, 3, 98, 99, 100)),
-            listOf(8, 10) to (bytes(2, 3, 49, 58, 50, 3, 51, 58, 120, 255, 0) to
-                bytes(2, 3, 49, 58, 50, 3, 51, 58, 52)),
+            listOf(8, 10) to (invalidRange to validRange),
         )
         for ((items, data) in cases) {
             for (item in items) {
