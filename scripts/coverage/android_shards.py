@@ -116,9 +116,15 @@ def summarize_app_files(root: ET.Element) -> None:
             counts = {node.attrib["type"]: node.attrib for node in source.findall("./counter")}
             missed = int(counts.get("BRANCH", {}).get("missed", "0"))
             if missed:
-                files.append((missed, package.attrib.get("name", "") + "/" + source.attrib["name"]))
-    for missed, name in sorted(files, key=lambda item: (-item[0], item[1]))[:30]:
-        print(f"  {name}: branches missed {missed}")
+                files.append((missed, package.attrib.get("name", "") + "/" + source.attrib["name"], source))
+    for missed, name, source in sorted(files, key=lambda item: (-item[0], item[1]))[:30]:
+        gaps = [(int(line.attrib["nr"]), int(line.attrib["mb"])) for line in source.findall("./line")
+                if int(line.get("mb", "0")) > 0]
+        details = ", ".join(f"{number}={count}" for number, count in sorted(gaps)[:20])
+        if len(gaps) > 20:
+            details += ", ..."
+        suffix = f" (lines: {details})" if details else ""
+        print(f"  {name}: branches missed {missed}{suffix}")
 
 
 def collect_modules(root: Path, expected: tuple[str, str]) -> tuple[list, list]:

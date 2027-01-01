@@ -12,10 +12,11 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -160,13 +161,21 @@ class UrnetworkSharedControlsEdgeTest {
             }
         }
         rule.onNodeWithText("Quality").assertIsNotEnabled()
-        rule.onAllNodes(isToggleable()).onFirst().assertIsNotEnabled()
+        val fixedToggle = rule.onNode(isToggleable() and hasAnyAncestor(hasTestTag("urnetwork_toggle_fixed_ip")))
+        val privacyToggle = rule.onNode(
+            isToggleable() and hasAnyAncestor(hasTestTag("urnetwork_toggle_enhanced_anonymization")),
+        )
+        fixedToggle.assertIsNotEnabled().assertIsOff()
+        privacyToggle.assertIsNotEnabled().assertIsOn()
         rule.runOnIdle { enabled.value = true }
         rule.onNodeWithText("Quality").performClick().assertIsSelected()
-        rule.onAllNodes(isToggleable()).onFirst().assertIsOff().performClick().assertIsOn()
+        fixedToggle.performClick().assertIsOn()
+        privacyToggle.assertIsOn().performClick().assertIsOff()
+        fixedToggle.assertIsOn()
         rule.runOnIdle {
             assertEquals("quality", mode.value)
             assertEquals(true, fixed.value)
+            assertEquals(true, direct.value)
         }
     }
 

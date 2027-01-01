@@ -5,9 +5,10 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
+from xml.etree import ElementTree as ET
 
 from scripts.coverage.aggregate_coverage import ANDROID_MODULES, class_roots
-from scripts.coverage.android_shards import JOBS, assemble, summary
+from scripts.coverage.android_shards import JOBS, assemble, summarize_app_files, summary
 
 
 def artifacts(root: Path) -> None:
@@ -21,6 +22,25 @@ def artifacts(root: Path) -> None:
 
 
 class AndroidShardsTest(unittest.TestCase):
+    def test_missing_branches_show_only_affected_lines_with_counts(self):
+        root = ET.fromstring('<report><package name="p"><sourcefile name="A">'
+                             '<line nr="2" mb="0"/><line nr="3" mb="2"/><line nr="7" mb="1"/>'
+                             '<counter type="BRANCH" missed="3"/></sourcefile></package></report>')
+        output = StringIO()
+        with redirect_stdout(output):
+            summarize_app_files(root)
+        self.assertEqual('  p/A: branches missed 3 (lines: 3=2, 7=1)\n', output.getvalue())
+
+    def test_missing_branch_details_are_bounded_and_sorted_by_line_number(self):
+        lines = ''.join(f'<line nr="{n}" mb="1"/>' for n in range(21, 0, -1))
+        root = ET.fromstring(f'<report><package name="p"><sourcefile name="A">{lines}'
+                             '<counter type="BRANCH" missed="21"/></sourcefile></package></report>')
+        output = StringIO()
+        with redirect_stdout(output):
+            summarize_app_files(root)
+        expected = ", ".join(f"{n}=1" for n in range(1, 21))
+        self.assertEqual(f"  p/A: branches missed 21 (lines: {expected}, ...)\n", output.getvalue())
+
     def test_summary_reports_app_class_and_file_gaps_in_order(self):
         with tempfile.TemporaryDirectory() as tmp:
             report = Path(tmp) / 'app/build/reports/jacoco/jacocoTestReport.xml'
