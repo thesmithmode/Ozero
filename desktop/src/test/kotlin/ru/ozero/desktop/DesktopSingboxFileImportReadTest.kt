@@ -68,11 +68,12 @@ internal class DesktopSingboxFileImportReadTest : MainOrchestrationFixture() {
             val release = CountDownLatch(1)
             try {
                 SwingUtilities.invokeAndWait {
-                    assertFalse(state.startSingboxProfileImport(readGroupFile = {
+                    val imported = state.startSingboxProfileImport(readGroupFile = {
                         entered.countDown()
                         check(release.await(10, TimeUnit.SECONDS))
                         readDesktopSingboxGroupFile(it)
-                    }))
+                    })
+                    assertFalse(imported)
                 }
                 assertTrue(entered.await(10, TimeUnit.SECONDS))
                 SwingUtilities.invokeAndWait { checkNotNull(state.singboxProfileImportJob).cancel() }
