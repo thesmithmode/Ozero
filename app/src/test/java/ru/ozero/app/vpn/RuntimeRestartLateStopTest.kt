@@ -39,10 +39,10 @@ class RuntimeRestartLateStopTest {
             tunnel.onEngineStarted(EngineId.WARP, 1080)
         }
         connect()
-        val actions = mutableListOf<String?>()
+        val actions = mutableListOf<String>()
         val context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
             override fun startService(service: Intent): ComponentName? {
-                actions += service.action
+                actions += requireNotNull(service.action)
                 if (actions.size > 1) {
                     tunnel.onDisconnecting()
                     launch { connect() }

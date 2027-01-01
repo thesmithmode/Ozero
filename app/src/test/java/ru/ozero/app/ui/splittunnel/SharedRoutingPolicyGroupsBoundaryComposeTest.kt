@@ -198,5 +198,4 @@ class SharedRoutingPolicyGroupsBoundaryComposeTest {
             assertEquals(0, saves)
         }
     }
-
 }

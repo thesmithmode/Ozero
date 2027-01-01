@@ -58,8 +58,10 @@ class SingboxRecoveryPartialJournalTest {
             stringSetPreferencesKey("singbox_auto_excluded_countries_invalid") to setOf("CA"),
             stringSetPreferencesKey("unrelated_9") to setOf("GB"),
         )
-        assertEquals(RestoredAutoPolicy(4L, 8L, mapOf(4L to setOf("DE", "US")), "pin"),
-            RestoredAutoPolicy.read(values))
+        assertEquals(
+            RestoredAutoPolicy(4L, 8L, mapOf(4L to setOf("DE", "US")), "pin"),
+            RestoredAutoPolicy.read(values),
+        )
     }
 
     @Test fun cancelledHistoryWritePreservesEarlierEntriesAndRetryAddsTheNewOne() = runBlocking {

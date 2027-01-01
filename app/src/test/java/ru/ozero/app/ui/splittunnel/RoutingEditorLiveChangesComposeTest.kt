@@ -45,7 +45,10 @@ class RoutingEditorLiveChangesComposeTest {
                 RoutingRegionSelector(
                     config = config.value,
                     directAllowed = false,
-                    onChange = { config.value = it; true },
+                    onChange = {
+                        config.value = it
+                        true
+                    },
                     localizedText = { it },
                     tag = "region",
                     languageTag = language.value,
@@ -87,7 +90,10 @@ class RoutingEditorLiveChangesComposeTest {
                     labels = RoutingPolicyPresetLabels(
                         "Russia", "Full", "Replace?", "Regional rules", "Full tunnel", "Apply", "Cancel", "Changed",
                     ),
-                    onApply = { applied.add(it); null },
+                    onApply = {
+                        applied.add(it)
+                        null
+                    },
                     dismissWhenDisabled = true,
                 )
             }

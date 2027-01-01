@@ -18,10 +18,12 @@ class SingboxProbeConcurrentPinTest : SingboxProbeServiceTestFixture() {
         val dao = FakeProxyProfileDao()
         val selected = makeProfile(1L, "selected.example", 443)
         val candidate = makeProfile(2L, "candidate.example", 443)
-        val prefs = MutableStateFlow<Preferences>(mutablePreferencesOf(
-            selectedProfileKey to selected.id,
-            beanKey to selected.beanBlob,
-        ))
+        val prefs = MutableStateFlow<Preferences>(
+            mutablePreferencesOf(
+                selectedProfileKey to selected.id,
+                beanKey to selected.beanBlob,
+            ),
+        )
         val started = CompletableDeferred<Unit>()
         val finish = CompletableDeferred<Unit>()
         val probe = object : SingboxProfileProbe {

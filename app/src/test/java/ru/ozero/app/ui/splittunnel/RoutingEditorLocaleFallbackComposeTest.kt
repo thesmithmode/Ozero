@@ -53,7 +53,9 @@ class RoutingEditorLocaleFallbackComposeTest {
                         directAllowed = false,
                         onChange = {
                             saves++
-                            if (saves == 1) false else {
+                            if (saves == 1) {
+                                false
+                            } else {
                                 config.value = it
                                 true
                             }
@@ -90,8 +92,10 @@ class RoutingEditorLocaleFallbackComposeTest {
     fun defaultAndExplicitLanguageKeepEditedMatchMode() {
         val draft = mutableStateOf(
             RoutingGroupDraft(
-                RoutingGroup("group", "Group", true, RoutingGroupAction.Auto,
-                    RoutingGroupSources(domains = listOf("example.org"))),
+                RoutingGroup(
+                    "group", "Group", true, RoutingGroupAction.Auto,
+                    RoutingGroupSources(domains = listOf("example.org")),
+                ),
             ),
         )
         val english = mutableStateOf(false)

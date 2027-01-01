@@ -16,7 +16,10 @@ internal class StrategyScanRestartTest : StrategyViewModelFixture() {
         assets = FakeAssetSource(listOf("--strategy"), listOf("old.example"))
         probe.delayMs = 10_000L
         val visited = mutableListOf<String>()
-        probe.successFor = { site, _ -> visited += site; true }
+        probe.successFor = { site, _ ->
+            visited += site
+            true
+        }
         val vm = newVm(sites = listOf("old.example"))
         advanceUntilIdle()
 

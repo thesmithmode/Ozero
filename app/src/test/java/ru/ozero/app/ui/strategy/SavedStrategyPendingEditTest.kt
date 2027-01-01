@@ -47,7 +47,10 @@ class SavedStrategyPendingEditTest : StrategyScreenFixture() {
         click("saved_strategy_confirm")
         tag("saved_strategy_name").assertIsNotEnabled()
         tag("saved_strategy_confirm").assertIsNotEnabled()
-        update { editable.value = false; receipt!!(false) }
+        update {
+            editable.value = false
+            receipt!!(false)
+        }
         tag("saved_strategy_name").assertTextContains("Draft")
         tag("saved_strategy_command").assertTextContains("updated")
         tag("saved_strategy_confirm").assertIsNotEnabled()

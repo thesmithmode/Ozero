@@ -27,20 +27,24 @@ import kotlin.test.assertNull
 @Config(sdk = [33])
 class SubscriptionAmbiguousPinRecoveryTest {
     @Test fun ambiguousReplacementIsNotSelectedUntilIdentityBecomesUnique() = runBlocking {
-        val blob = KryoSerializer.serialize(TrojanBean().apply {
-            serverAddress = "server.invalid"
-            serverPort = 443
-            password = "synthetic-fixture"
-        })
+        val blob = KryoSerializer.serialize(
+            TrojanBean().apply {
+                serverAddress = "server.invalid"
+                serverPort = 443
+                password = "synthetic-fixture"
+            },
+        )
         val first = ProxyProfile(id = 12L, groupId = 1L, name = "first", protocolType = 2, beanBlob = blob)
         val duplicate = first.copy(id = 13L, name = "duplicate")
         val identity = requireNotNull(first.singboxPinIdentity())
-        val prefs = MemoryStore(mutablePreferencesOf(
-            SingboxProbeService.SELECTED_PROFILE_KEY to 11L,
-            SINGBOX_PINNED_PROFILE_KEY to 11L,
-            SINGBOX_PIN_IDENTITY_KEY to identity,
-            SingboxProbeService.BEAN_KEY to byteArrayOf(9),
-        ))
+        val prefs = MemoryStore(
+            mutablePreferencesOf(
+                SingboxProbeService.SELECTED_PROFILE_KEY to 11L,
+                SINGBOX_PINNED_PROFILE_KEY to 11L,
+                SINGBOX_PIN_IDENTITY_KEY to identity,
+                SingboxProbeService.BEAN_KEY to byteArrayOf(9),
+            ),
+        )
         val dao = mockk<ProxyProfileDao>()
         var matches = listOf(first, duplicate)
         coEvery { dao.getById(11L) } returns null
