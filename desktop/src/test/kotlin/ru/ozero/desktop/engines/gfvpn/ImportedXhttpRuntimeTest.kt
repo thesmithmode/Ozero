@@ -12,6 +12,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -174,11 +175,13 @@ class ImportedXhttpRuntimeTest {
         var process: Process? = null
         var directory: Path? = null
         var authenticatedPort: Int? = null
+        var removal = GfVpnRemovalObservation()
         val engine = GfVpnV2Engine(
             binaries = { xray }, workingRoot = work,
             ipv4Hosts = mapOf("node.example" to listOf("192.0.2.10")),
             processStarter = { builder ->
                 directory = builder.directory().toPath()
+                removal = GfVpnRemovalObservation()
                 val launched = builder.start()
                 process = launched
                 assertTrue(launched.isAlive)
@@ -192,23 +195,32 @@ class ImportedXhttpRuntimeTest {
                 Thread.currentThread().interrupt()
                 true
             },
+            removeDirectory = { path ->
+                if (path == directory) removal.remove(path) else removeGfVpnRuntimeDirectory(path)
+            },
         )
         try {
             val failure = assertThrows(IllegalStateException::class.java) {
                 engine.startImported(V2RayFmt.parseVLESS(link))
             }
-            assertTrue(failure.message.orEmpty().contains("прерван"))
-            assertTrue(Thread.interrupted())
-            assertTrue(checkNotNull(process).waitFor(5, TimeUnit.SECONDS))
-            assertFalse(Files.exists(checkNotNull(directory)))
-            assertNull(engine.activeNode)
-            assertEquals("untouched", Files.readString(sentinel))
-            assertEquals(afterAuth, authenticatedPort != null)
-            authenticatedPort?.let { port ->
-                assertThrows(ConnectException::class.java) {
-                    Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 5_000) }
-                }
-            }
+            val interrupted = Thread.interrupted()
+            val removalAtFailure = removal.first
+            assertAll(
+                { assertCancelled(failure, process, interrupted, authenticatedPort != null, removalAtFailure) },
+                { assertTrue(interrupted, "Startup should retain the interrupt flag") },
+                { assertTrue(checkNotNull(process).waitFor(5, TimeUnit.SECONDS), "Owned process should exit") },
+                { assertFalse(Files.exists(checkNotNull(directory)), "Owned directory should be removed") },
+                { assertNull(engine.activeNode) },
+                { assertEquals("untouched", Files.readString(sentinel)) },
+                { assertEquals(afterAuth, authenticatedPort != null) },
+                {
+                    authenticatedPort?.let { port ->
+                        assertThrows(ConnectException::class.java) {
+                            Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 5_000) }
+                        }
+                    }
+                },
+            )
         } finally {
             Thread.interrupted()
             try {
@@ -216,6 +228,24 @@ class ImportedXhttpRuntimeTest {
             } finally {
                 stopProcessIfAlive(process)
             }
+        }
+    }
+
+    private fun assertCancelled(
+        failure: IllegalStateException,
+        child: Process?,
+        interrupted: Boolean,
+        authenticated: Boolean,
+        removal: GfVpnRemovalObservation.Outcome,
+    ) {
+        assertTrue(failure.message.orEmpty().contains("прерван")) {
+            val reason = when {
+                failure.message == "Не удалось остановить runtime gfVPN" -> "cleanup"
+                failure.message?.startsWith("Не удалось подключиться к серверу gfVPN:") == true -> "startup"
+                else -> "other"
+            }
+            "Expected cancellation: reason=$reason, childStarted=${child != null}, childAlive=${child?.isAlive}, " +
+                "interrupted=$interrupted, authenticated=$authenticated, firstRemoval=$removal"
         }
     }
 

@@ -115,6 +115,12 @@ class GfVpnV2EngineLifecycleTest {
         val work = tempDir.resolve("work")
         var launches = 0
         var removals = 0
+        val observation = GfVpnRemovalObservation { directory ->
+            removals++
+            if (removals == 1) throw IOException("removal failed")
+            Files.deleteIfExists(directory.resolve("config.json"))
+            Files.deleteIfExists(directory)
+        }
         val engine = GfVpnV2Engine(
             binaries = { binary },
             workingRoot = work,
@@ -123,22 +129,19 @@ class GfVpnV2EngineLifecycleTest {
                 launches++
                 throw IOException("launch failed")
             },
-            removeDirectory = { directory ->
-                removals++
-                if (removals == 1) throw IOException("removal failed")
-                Files.deleteIfExists(directory.resolve("config.json"))
-                Files.deleteIfExists(directory)
-            },
+            removeDirectory = observation::remove,
         )
         val config = GfVpnV2Engine.configJson(listOf(vless, hy2))
         assertThrows(IllegalStateException::class.java) { engine.start(config) }
         assertEquals(1, launches)
         assertTrue(Files.list(work).use { it.findAny().isPresent })
+        assertEquals(GfVpnRemovalObservation.Outcome.IO_OTHER, observation.first)
         assertThrows(IllegalStateException::class.java) { engine.start(config) }
         assertEquals(1, launches)
         engine.closeOwnedProcess()
         assertEquals(2, removals)
         assertTrue(Files.list(work).use { it.findAny().isEmpty })
+        assertEquals(GfVpnRemovalObservation.Outcome.IO_OTHER, observation.first)
     }
 
     @Test
@@ -169,6 +172,7 @@ class GfVpnV2EngineLifecycleTest {
             }
         }
         var launches = 0
+        val observation = GfVpnRemovalObservation()
         val engine = GfVpnV2Engine(
             binaries = { binary },
             workingRoot = tempDir.resolve("work"),
@@ -177,6 +181,7 @@ class GfVpnV2EngineLifecycleTest {
                 launches++
                 process
             },
+            removeDirectory = observation::remove,
         )
         assertThrows(IllegalStateException::class.java) {
             engine.start(GfVpnV2Engine.configJson(listOf(vless, hy2)))
@@ -184,9 +189,11 @@ class GfVpnV2EngineLifecycleTest {
         assertEquals(1, launches)
         assertTrue(process.alive)
         assertTrue(Files.list(tempDir.resolve("work")).use { it.findAny().isPresent })
+        assertEquals(GfVpnRemovalObservation.Outcome.NOT_ENTERED, observation.first)
         engine.closeOwnedProcess()
         assertFalse(process.alive)
         assertTrue(Files.list(tempDir.resolve("work")).use { it.findAny().isEmpty })
+        assertEquals(GfVpnRemovalObservation.Outcome.RETURNED, observation.first)
     }
 
     @Test
