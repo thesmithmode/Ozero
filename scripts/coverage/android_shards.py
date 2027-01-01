@@ -28,6 +28,10 @@ JOBS = {
     "test-shared-warp-settings": ("shared-warp-settings",),
     "test-engine-masque": ("engine-masque",),
 }
+REPORT_FILES = {
+    "build/reports/jacoco": "jacocoTestReport.xml",
+    "build/test-results": "TEST-*.xml",
+}
 STAGED_PATHS = (
     "build/reports/jacoco", "build/jacoco",
     "build/intermediates/javac/**/classes",
@@ -54,6 +58,13 @@ def origin_matches(path: Path, expected: tuple[str, str]) -> bool:
         return False
 
 
+def copy_reports(path: Path, pattern: str, destination: Path) -> None:
+    for report in path.rglob(REPORT_FILES[pattern]):
+        if report.is_file():
+            (destination / report).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(report, destination / report)
+
+
 def stage(job: str, destination: Path) -> None:
     modules = ("engine-gfvpn",) if job == "gfvpn" else JOBS[job]
     origin = (os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_SHA"])
@@ -71,6 +82,10 @@ def stage(job: str, destination: Path) -> None:
             for path in source.glob(pattern):
                 if not regular_tree(path):
                     raise ValueError(f"Unsafe coverage directory: {path}")
+                # Aggregation needs XML, not rendered sources or raw Gradle output.
+                if pattern in REPORT_FILES:
+                    copy_reports(path, pattern, destination)
+                    continue
                 target = destination / path
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copytree(path, target)
@@ -116,9 +131,15 @@ def summarize_app_files(root: ET.Element) -> None:
             counts = {node.attrib["type"]: node.attrib for node in source.findall("./counter")}
             missed = int(counts.get("BRANCH", {}).get("missed", "0"))
             if missed:
-                files.append((missed, package.attrib.get("name", "") + "/" + source.attrib["name"]))
-    for missed, name in sorted(files, key=lambda item: (-item[0], item[1]))[:30]:
-        print(f"  {name}: branches missed {missed}")
+                files.append((missed, package.attrib.get("name", "") + "/" + source.attrib["name"], source))
+    for missed, name, source in sorted(files, key=lambda item: (-item[0], item[1])):
+        gaps = [(int(line.attrib["nr"]), int(line.attrib["mb"])) for line in source.findall("./line")
+                if int(line.get("mb", "0")) > 0]
+        details = ", ".join(f"{number}={count}" for number, count in sorted(gaps)[:20])
+        if len(gaps) > 20:
+            details += ", ..."
+        suffix = f" (lines: {details})" if details else ""
+        print(f"  {name}: branches missed {missed}{suffix}")
 
 
 def collect_modules(root: Path, expected: tuple[str, str]) -> tuple[list, list]:

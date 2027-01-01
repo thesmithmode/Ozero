@@ -28,6 +28,7 @@ import ru.ozero.singboxfmt.BundledSubscriptionProfiles
 internal class MainSubscriptionCatalogUpgradeTest : MainDesktopActionFixture() {
     private var requests = 0
     private val cacheControls = mutableListOf<String?>()
+
     @Volatile private var reply: String? = null
 
     override fun createSubscriptionClient(): DesktopSubscriptionClient {
@@ -52,9 +53,12 @@ internal class MainSubscriptionCatalogUpgradeTest : MainDesktopActionFixture() {
                 .joinToString("") { "%02x".format(it.toInt() and 255) }
             BundledSubscriptionProfiles.Release(version, bytes.size, hash)
         }
-        return BundledSubscriptionProfiles(trusted, supplied.mapValues { (_, text) ->
-            BundledSubscriptionProfiles.Payload(version, text.encodeToByteArray())
-        })
+        return BundledSubscriptionProfiles(
+            trusted,
+            supplied.mapValues { (_, text) ->
+                BundledSubscriptionProfiles.Payload(version, text.encodeToByteArray())
+            },
+        )
     }
 
     // Freeport alive.txt layout, entirely synthetic UUIDs, hosts and labels.
@@ -95,7 +99,9 @@ internal class MainSubscriptionCatalogUpgradeTest : MainDesktopActionFixture() {
             DesktopSubscriptionGroup("fixture", "Main", "https://new.example/list"), links.joinToString("\n"),
         )
         assertEquals(2, original.profiles.size)
-        val result = refreshDesktopSubscriptionBatch(listOf(original), 700L, refresh = client::refreshCandidatePool).single()
+        val result = refreshDesktopSubscriptionBatch(
+            listOf(original), 700L, refresh = client::refreshCandidatePool,
+        ).single()
         assertEquals(listOf(null, "no-cache"), headers)
         assertTrue(result.lastRefreshErrorCode != null)
         assertEquals(original.profiles, result.profiles)
@@ -154,7 +160,7 @@ internal class MainSubscriptionCatalogUpgradeTest : MainDesktopActionFixture() {
     }
 
     @Test
-    fun `offline Freeport candidates become eligible without inheriting a probe from subscription metadata`() = runBlocking {
+    fun `offline Freeport candidates qualify without inheriting a probe from subscription metadata`() = runBlocking {
         withContext(Dispatchers.Main) {
             with(desktop) {
                 onboarding = false
@@ -289,7 +295,9 @@ internal class MainSubscriptionCatalogUpgradeTest : MainDesktopActionFixture() {
                     {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],
                      "outbounds":[{"type":"socks","server":"node.example","server_port":443}]}
                 """.trimIndent()
-                val profile = DesktopSubscriptionProfile(DesktopSubscriptionStore.profileId(source.id, config), "Accepted", config)
+                val profile = DesktopSubscriptionProfile(
+                    DesktopSubscriptionStore.profileId(source.id, config), "Accepted", config,
+                )
                 val refreshed = source.copy(
                     name = "Manual", autoUpdate = false, autoUpdateDelayMinutes = 720,
                     lastUpdated = 900, serverCount = 1, profiles = listOf(profile),

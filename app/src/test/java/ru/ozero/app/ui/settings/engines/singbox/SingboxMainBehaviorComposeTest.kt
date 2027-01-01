@@ -3,6 +3,7 @@ package ru.ozero.app.ui.settings.engines.singbox
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
@@ -53,6 +54,30 @@ class SingboxMainBehaviorComposeTest {
         compose.setContent {
             OzeroTheme { SingboxEngineSettingsScreen(onBack = {}, viewModel = model, chainViewModel = chainModel) }
         }
+    }
+
+    @Test
+    fun lostPinCannotMarkAReplacementWithTheSameIdAsSelected() {
+        state.value = state.value.copy(
+            selectedProfileId = profile.id, pinnedProfileId = profile.id, pinnedProfile = profile,
+        )
+        showScreen()
+        compose.onNode(hasScrollToIndexAction()).performScrollToKey("profile:8:1")
+        val row = compose.onNode(hasText("Primary") and hasClickAction())
+        row.assertIsSelected()
+
+        state.value = state.value.copy(pinnedProfile = null)
+        row.assertIsNotSelected()
+        verify(exactly = 0) { model.onProfileSelect(any()) }
+
+        state.value = state.value.copy(pinnedProfile = profile)
+        row.assertIsSelected()
+        state.value = state.value.copy(pinnedProfileId = null, pinnedProfile = null)
+        row.assertIsSelected()
+        state.value = state.value.copy(selectedProfileId = null)
+        row.assertIsNotSelected()
+        row.performClick()
+        verify(exactly = 1) { model.onProfileSelect(profile) }
     }
 
     @Test

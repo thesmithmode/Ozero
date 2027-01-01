@@ -41,7 +41,7 @@ internal class MainEnginePreflightBoundaryTest : MainDesktopActionFixture() {
                 operaSelection = "RANDOM",
                 operaServerAddress = null,
             )
-            assertTrue(savePreferenceChange(updated, "Не удалось сохранить настройки Opera Proxy."))
+            assertTrue(savePreferenceChange({ updated }, "Не удалось сохранить настройки Opera Proxy."))
             userPreferences = preferencesStore.load()
             val input = operaPolicyInput()
             val config = OperaDesktopConfig.parse(input.configJson)

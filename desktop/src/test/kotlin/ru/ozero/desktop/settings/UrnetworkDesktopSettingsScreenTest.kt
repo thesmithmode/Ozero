@@ -12,14 +12,18 @@ import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
@@ -130,6 +134,59 @@ class UrnetworkDesktopSettingsScreenTest {
                 assertEquals(true, settings.allowDirect)
             }
         }
+
+    @Test
+    fun `mode controls follow the performance edit guard without disabling unrelated actions`() = runComposeUiTest {
+        var editable by mutableStateOf(false)
+        var settings by mutableStateOf(UrnetworkDesktopPerformanceSettings())
+        var writes = 0
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(460.dp, 900.dp)) {
+                    UrnetworkDesktopSettingsScreen(
+                        connection = UrnetworkDesktopConnection.Snapshot(
+                            UrnetworkDesktopConnection.State.STOPPED,
+                            null,
+                        ),
+                        runtimeSupported = true,
+                        performance = settings,
+                        performanceEditable = editable,
+                        onPerformanceChange = {
+                            settings = it
+                            writes++
+                            true
+                        },
+                    )
+                }
+            }
+        }
+        val modes = listOf("auto", "quality", "speed").map { onNodeWithTag("urnetwork-mode-$it") }
+        val fixed = onNodeWithTag("urnetwork_toggle_fixed_ip")
+        val anonymization = onNodeWithTag("urnetwork_toggle_enhanced_anonymization")
+        val controls = modes + listOf(fixed, anonymization)
+        val independent = listOf(onNodeWithTag("urnetwork_check_ip"), onNodeWithText("В любой сети"))
+        controls.forEach { it.assertIsNotEnabled() }
+        independent.forEach { it.assertIsEnabled() }
+        fixed.performMouseInput { click() }
+        anonymization.performMouseInput { click() }
+        modes.last().performMouseInput { click() }
+        runOnIdle {
+            assertEquals(0, writes)
+            assertEquals(UrnetworkDesktopPerformanceSettings(), settings)
+            editable = true
+        }
+        controls.forEach { it.assertIsEnabled() }
+        independent.forEach { it.assertIsEnabled() }
+        fixed.performMouseInput { click() }
+        anonymization.performMouseInput { click() }
+        fixed.assertIsOn()
+        anonymization.assertIsOff()
+        runOnIdle {
+            assertEquals(2, writes)
+            assertEquals(UrnetworkDesktopWindow.QUALITY, settings.window)
+            assertEquals(true, settings.allowDirect)
+        }
+    }
 
     @Test
     fun `runtime and connection state are explicit and unsupported settings are disclosed`() = runComposeUiTest {

@@ -14,6 +14,7 @@ import android.os.TransactionTooLargeException
 import android.os.RemoteException
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -384,7 +385,14 @@ class DefaultAppListProviderRuntimeCoverageTest {
     }
 
     @Test
-    fun `launcher binder failure is propagated and does not cache incomplete metadata`() = runTest {
+    fun `cancelled launcher profile read propagates cancellation and does not cache metadata`() =
+        verifyProfileRetry(CancellationException("cancelled"))
+
+    @Test
+    fun `launcher binder failure is propagated and does not cache incomplete metadata`() =
+        verifyProfileRetry(IllegalStateException(RemoteException("fixture")))
+
+    private inline fun <reified T : Throwable> verifyProfileRetry(failure: T) = runTest {
         val pm = mockk<PackageManager>()
         val launcher = mockk<LauncherApps>()
         val context = mockk<Context>()
@@ -397,14 +405,14 @@ class DefaultAppListProviderRuntimeCoverageTest {
         every { launcher.profiles } returns listOf(user)
         var reads = 0
         every { launcher.getActivityList(null, user) } answers {
-            if (++reads == 1) throw IllegalStateException(RemoteException("fixture"))
+            if (++reads == 1) throw failure
             listOf(activity)
         }
         every { activity.applicationInfo } returns
             requireNotNull(packageInfo("pkg.profile", "Profile", system = false).applicationInfo)
         val provider = DefaultAppListProvider(context)
 
-        assertFailsWith<RuntimeException> { provider.loadApps() }
+        assertFailsWith<T> { provider.loadApps() }
         assertEquals(listOf("pkg.profile"), provider.loadApps().map { it.packageName })
         assertEquals(2, reads)
     }

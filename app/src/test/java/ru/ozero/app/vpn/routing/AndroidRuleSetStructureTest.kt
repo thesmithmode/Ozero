@@ -46,6 +46,23 @@ class AndroidRuleSetStructureTest {
     }
 
     @Test
+    fun `combined flags and inversion respect versions and field uniqueness`() {
+        val file = File(directory, "combined-flags.srs")
+        fun valid(version: Int, vararg payload: Int): Boolean {
+            file.writeBytes(testRuleSetBytes(version, payload.map(Int::toByte).toByteArray()))
+            return isValidRuleSet(file)
+        }
+
+        for (inverted in 0..1) {
+            assertTrue(valid(3, 1, 0, 19, 20, 255, inverted))
+            assertTrue(valid(4, 1, 1, 1, 1, 0, 19, 20, 255, inverted, inverted))
+        }
+        assertFalse(valid(2, 1, 0, 19, 20, 255, 0))
+        assertFalse(valid(4, 1, 0, 19, 20, 20, 255, 0))
+        assertFalse(valid(4, 1, 1, 1, 1, 0, 19, 20, 255, 0, 2))
+    }
+
+    @Test
     fun `address sets reject mixed families and descending ranges`() {
         val header = intArrayOf(5, 1, 0, 0, 0, 0, 0, 0, 0, 1)
         assertTrue(accepts(1, *header, 4, 1, 2, 3, 4, 4, 1, 2, 3, 5))

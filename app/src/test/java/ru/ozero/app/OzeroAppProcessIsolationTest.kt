@@ -11,6 +11,16 @@ import kotlin.test.assertTrue
 
 class OzeroAppProcessIsolationTest {
 
+    @Test
+    fun legacyCmdlineIgnoresArgumentsButKeepsAnUnterminatedProcessName() {
+        val engine = "ru.ozero.app:engine_singbox_probe"
+        val main = "ru.ozero.app"
+        assertEquals(engine, processNameFromCmdline(engine.toByteArray()))
+        assertEquals(main, processNameFromCmdline("$main\u0000$engine\u0000".toByteArray()))
+        assertEquals("", processNameFromCmdline(byteArrayOf()))
+        assertEquals("", processNameFromCmdline("\u0000$engine".toByteArray()))
+    }
+
     @ParameterizedTest
     @MethodSource("processCases")
     internal fun `process suffix matrix selects the matching application startup policy`(

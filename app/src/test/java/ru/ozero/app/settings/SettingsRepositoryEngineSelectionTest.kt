@@ -182,6 +182,26 @@ class SettingsRepositoryEngineSelectionTest : SettingsRepositoryFixture() {
     }
 
     @Test
+    fun `confirming retired selection cleans persisted priority without losing active engines`() = runTest {
+        for ((priority, expected) in listOf(null to null, "TGWSS" to null, "TGWSS,WARP,FPTN" to "WARP,FPTN")) {
+            dataStore.edit { prefs ->
+                prefs.clear()
+                prefs[SettingsKeys.MANUAL_ENGINE] = "TGWSS"
+                prefs[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED] = true
+                if (priority != null) prefs[SettingsKeys.ENGINE_AUTO_PRIORITY] = priority
+            }
+
+            repository.confirmEngineSelection()
+
+            val saved = dataStore.data.first()
+            assertNull(saved[SettingsKeys.MANUAL_ENGINE])
+            assertNull(saved[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED])
+            assertEquals(expected, saved[SettingsKeys.ENGINE_AUTO_PRIORITY])
+            assertFalse(repository.settings.first().engineConfirmationRequired)
+        }
+    }
+
+    @Test
     fun `unknown manual engine in DataStore falls back to null`() = runTest {
         dataStore.edit { prefs ->
             prefs[SettingsKeys.MANUAL_ENGINE] = "ROGUE"

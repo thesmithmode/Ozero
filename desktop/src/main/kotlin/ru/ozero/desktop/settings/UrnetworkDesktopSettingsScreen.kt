@@ -186,6 +186,7 @@ private fun desktopUrnetworkSettingsModel(
         selectedMode = performance.window.name.lowercase(java.util.Locale.ROOT),
         fixedIp = performance.fixedIpSize,
         allowDirect = performance.allowDirect,
+        modeEnabled = enabled,
         modeTagPrefix = "urnetwork-mode-",
         switchTagsOnControl = true,
         modeError = if (saveError) desktopString("ur_mode_save_failed") else null,

@@ -71,4 +71,59 @@ class AndroidCyberportalImportTest {
         }
         assertEquals(listOf("mine"), dao.getAll().map { it.name })
     }
+
+    @Test fun `catalog appends once after sparse custom ordering even when packs repeat`() = runBlocking {
+        val dao = db.subscriptionGroupDao()
+        val local = SubscriptionGroup(name = "local", userOrder = 20, autoUpdate = false)
+        val earlier = SubscriptionGroup(name = "manual", userOrder = 4, subscriptionUrl = "https://example.org/manual")
+        dao.insert(local)
+        dao.insert(earlier)
+        val before = dao.getAll()
+        val packs = listOf(second, first, second.copy(label = "duplicate"))
+        saveCyberportalPacks(db, dao, packs)
+
+        val saved = dao.getAll().sortedBy { it.userOrder }
+        assertEquals(listOf(4, 20, 21, 22), saved.map { it.userOrder })
+        assertEquals(before.sortedBy { it.userOrder }, saved.take(2))
+        assertEquals(listOf("second", "first"), saved.takeLast(2).map { it.name })
+        assertEquals(listOf(second.url, first.url), saved.takeLast(2).map { it.subscriptionUrl })
+        saveCyberportalPacks(db, dao, packs.reversed())
+        assertEquals(saved, dao.getAll().sortedBy { it.userOrder })
+    }
+
+    @Test fun `a pack added manually during fetch keeps its private refresh settings`() = runBlocking {
+        val dao = db.subscriptionGroupDao()
+        val atStart = dao.getAll().map { it.subscriptionUrl }
+        val added = SubscriptionGroup(
+            name = "custom",
+            subscriptionUrl = second.url,
+            userOrder = 8,
+            autoUpdateDelay = 720,
+            updateWhenConnectedOnly = true,
+        )
+        val id = dao.insert(added)
+        saveCyberportalPacks(db, dao, listOf(first, second), atStart)
+
+        assertEquals(added.copy(id = id), dao.getByUrl(second.url))
+        assertEquals(9, dao.getByUrl(first.url)?.userOrder)
+        assertEquals(2, dao.getAll().size)
+    }
+
+    @Test fun `cancellation on the second insert rolls back both packs and allows retry`() = runBlocking {
+        val dao = db.subscriptionGroupDao()
+        val interrupted = object : SubscriptionGroupDao by dao {
+            override suspend fun insert(group: SubscriptionGroup): Long {
+                val id = dao.insert(group)
+                if (group.subscriptionUrl == second.url) throw kotlinx.coroutines.CancellationException("cancelled")
+                return id
+            }
+        }
+        val packs = listOf(first, second)
+        assertThrows(kotlinx.coroutines.CancellationException::class.java) {
+            runBlocking { saveCyberportalPacks(db, interrupted, packs) }
+        }
+        assertEquals(emptyList<SubscriptionGroup>(), dao.getAll())
+        saveCyberportalPacks(db, dao, packs)
+        assertEquals(listOf(first.url, second.url), dao.getAll().sortedBy { it.userOrder }.map { it.subscriptionUrl })
+    }
 }

@@ -45,8 +45,11 @@ internal fun DesktopAppState.saveOperaSettings(region: String, selection: String
         }
         return false
     }
-    val updated = userPreferences.copy(operaRegion = region, operaSelection = selection, operaServerAddress = address)
-    return saveLocalizedPreferenceChange(updated, "desktop_pref_opera", operaSaveErrorMessage)
+    return saveLocalizedPreferenceChange(
+        { it.copy(operaRegion = region, operaSelection = selection, operaServerAddress = address) },
+        "desktop_pref_opera",
+        operaSaveErrorMessage,
+    )
 }
 
 internal fun DesktopAppState.selectOperaServerAddress(expectedRegion: String, address: String?): Boolean {

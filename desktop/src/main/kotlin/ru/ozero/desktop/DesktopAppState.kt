@@ -197,7 +197,7 @@ internal class DesktopAppState(
     val operaAttemptLock = Any()
     private val userPreferencesState = mutableStateOf(
         runCatching {
-            if (initialOnboarding) preferencesStore.load() else preferencesStore.loadMigratingLegacySetup()
+            if (initialOnboarding) preferencesStore.loadForStartup() else preferencesStore.loadMigratingLegacySetup()
         }.getOrDefault(DesktopUserPreferences()),
     )
     var userPreferences: DesktopUserPreferences
@@ -267,22 +267,7 @@ internal class DesktopAppState(
                     before.id != after.id || before.userOrder != after.userOrder || before.profiles != after.profiles
                 }
         }
-    private val initialProfile: SingboxDesktopProfile? = run {
-        if (userPreferences.isLocalSingboxSelection()) {
-            try {
-                singboxProfileStore.load()?.takeIf { userPreferences.singboxSelectionId == it.desktopSelectionId() }
-            } catch (_: Exception) {
-                singboxImportError = "Не удалось загрузить сохранённый профиль sing-box."
-                null
-            }
-        } else {
-            val id = userPreferences.selectedSingboxSubscriptionId()
-            subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }
-                .firstOrNull { it.id == id }
-                ?.let { runCatching { SingboxDesktopProfile.parse(it.profileJson) }.getOrNull() }
-        }
-    }
-    var profile: SingboxDesktopProfile? by invalidatingConfigState(initialProfile)
+    var profile: SingboxDesktopProfile? by invalidatingConfigState(loadSelectedSingboxProfile())
     var importedSingboxProfile: WeakReference<SingboxDesktopProfile>? by mutableStateOf(null)
 
     // Endpoint-based selection IDs survive edits; Save must reflect the committed config, not just the endpoint.
