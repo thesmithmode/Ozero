@@ -32,6 +32,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.theme.LocalCountryFlagFont
 import ru.ozero.app.ui.theme.OzeroPalette
@@ -114,7 +116,7 @@ private fun UrnetworkToggleRow(
             checked = checked,
             onCheckedChange = onChange,
             enabled = enabled,
-            modifier = if (tagControl) Modifier.testTag(tag) else Modifier,
+            modifier = (if (tagControl) Modifier.testTag(tag) else Modifier).semantics { contentDescription = label },
         )
     }
 }
