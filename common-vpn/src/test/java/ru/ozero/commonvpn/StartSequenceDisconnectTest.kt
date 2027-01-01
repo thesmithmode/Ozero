@@ -16,6 +16,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -55,6 +56,8 @@ class StartSequenceDisconnectTest : StartSequenceFixture() {
     fun `each successive disconnect retires one session and consumes only its remaining choices`() = runTest {
         val fixture = connect()
         for ((failed, next) in listOf(first to second, second to last)) {
+            val elapsedAnchor = assertNotNull(fixture.state.elapsedAnchorRef.get())
+            assertEquals(fixture.state.sessionIdRef.get(), elapsedAnchor.sessionId)
             val route = assertNotNull(fixture.tunnelController.activeSocksRoute())
             var invalidations = 0
             assertTrue(route.register { invalidations++ })
@@ -68,6 +71,13 @@ class StartSequenceDisconnectTest : StartSequenceFixture() {
             assertEquals(1, failed.stopCalls)
             assertEquals(1, next.startedConfigs.size)
             assertEquals(next.id, assertIs<TunnelState.Connected>(fixture.tunnelController.state.value).engineId)
+            assertEquals(
+                SessionElapsedAnchor(
+                    fixture.state.sessionIdRef.get(),
+                    assertNotNull(fixture.tunnelController.connectedSession.value).elapsedStartMs,
+                ),
+                fixture.state.elapsedAnchorRef.get(),
+            )
             assertNull(fixture.coordinator.claimConfirmedFailure(failed.id))
         }
         assertNull(fixture.coordinator.claimConfirmedFailure(last.id))
@@ -91,16 +101,45 @@ class StartSequenceDisconnectTest : StartSequenceFixture() {
             fixture.sessionRecorder.claimSessionEnd(
                 fixture.state.sessionIdRef, fixture.state.sessionStartMsRef, fixture.tunnelController,
                 SessionStatsRecorder.Status.FAILED,
+                fixture.state.elapsedAnchorRef,
             ),
         )
 
+        assertNull(fixture.state.elapsedAnchorRef.get())
         retry()
         assertTrue(fixture.sessionRecorder.ends.isEmpty())
+        val replacementAnchor = assertNotNull(fixture.state.elapsedAnchorRef.get())
+        assertEquals(2L, replacementAnchor.sessionId)
         finish()
+        assertEquals(replacementAnchor, fixture.state.elapsedAnchorRef.get())
 
         assertEquals(SessionEnd(1L, 0L, 0L, SessionStatsRecorder.Status.FAILED), fixture.sessionRecorder.ends.single())
         assertEquals(2L, fixture.state.sessionIdRef.get())
         assertEquals(second.id, assertIs<TunnelState.Connected>(fixture.tunnelController.state.value).engineId)
+    }
+
+    @Test
+    fun `refused history insert does not supply the next accepted connection with an old anchor`() = runTest {
+        val fixture = startFixture(
+            first, second, last,
+            settings = saved,
+            history = history,
+            network = { 1 },
+        )
+        fixture.sessionRecorder.refuseNextStart = true
+        fixture.coordinator.run()
+        val firstOwner = assertNotNull(fixture.tunnelController.connectedSession.value)
+        assertEquals(-1L, fixture.state.sessionIdRef.get())
+        assertNull(fixture.state.elapsedAnchorRef.get())
+
+        val retry = assertNotNull(fixture.coordinator.claimConfirmedFailure(first.id))
+        retry()
+        val nextOwner = assertNotNull(fixture.tunnelController.connectedSession.value)
+        assertNotSame(firstOwner, nextOwner)
+        assertEquals(second.id, nextOwner.engineId)
+        assertEquals(2L, fixture.state.sessionIdRef.get())
+        assertEquals(SessionElapsedAnchor(2L, nextOwner.elapsedStartMs), fixture.state.elapsedAnchorRef.get())
+        assertTrue(fixture.sessionRecorder.ends.isEmpty())
     }
 
     @Test
@@ -158,6 +197,7 @@ class StartSequenceDisconnectTest : StartSequenceFixture() {
 
         assertEquals(SessionStatsRecorder.Status.FAILED, fixture.sessionRecorder.ends.single().status)
         assertEquals(-1L, fixture.state.sessionIdRef.get())
+        assertNull(fixture.state.elapsedAnchorRef.get())
         assertEquals(0, first.stopCalls)
         fixture.assertNoFallback()
     }

@@ -468,11 +468,7 @@ internal fun runDesktopApplication(
                         urNetworkConnection::stopAndClose,
                     ),
                     finishTrafficHistory = { stopped ->
-                        trafficStatsStore.sessionRecorder().finishAllSessions(
-                            endedAt = System.currentTimeMillis(),
-                            failed = !stopped,
-                        )
-                        trafficStatsStore.finishRunningSessions(failed = !stopped)
+                        trafficStatsStore.finishOnShutdown(failed = !stopped)
                     },
                 ).stop()
                 reportDesktopDiagnosticFlush(stopped, uiOverrides.flushDiagnostics.get())

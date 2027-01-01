@@ -1,5 +1,6 @@
 package ru.ozero.app.ui
 
+import android.os.SystemClock
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -32,6 +33,7 @@ import ru.ozero.app.ui.components.HomePowerControl
 import ru.ozero.app.ui.components.HomeCardsModel
 import ru.ozero.app.ui.components.OzeroBackground
 import ru.ozero.app.ui.components.OzeroBackgroundState
+import ru.ozero.app.ui.components.HomeSessionElapsedClock
 import ru.ozero.app.ui.components.HomeTrafficModel
 import ru.ozero.app.ui.components.HomeTrafficSample
 import ru.ozero.app.ui.components.PowerDiscState
@@ -377,6 +379,9 @@ private fun homeTrafficModel(
         formatSpeed = BytesFormatter::humanReadablePerSec,
         formatTotal = BytesFormatter::humanReadable,
         formatUptime = { context.getString(R.string.stats_uptime, BytesFormatter.durationHms(it)) },
+        elapsedClock = stats?.sessionStartElapsedMs?.let {
+            HomeSessionElapsedClock(it, SystemClock::elapsedRealtime)
+        },
     )
 }
 

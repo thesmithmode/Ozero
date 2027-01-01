@@ -24,13 +24,17 @@ class TrafficStatsCardSentinelTest {
         assertTrue(model.contains("stats?.rxBytes ?: 0L"))
         assertTrue(model.contains("stats?.txBytes ?: 0L"))
         assertTrue(model.contains("totalsAvailable = true, speedAvailable = true"))
+        assertTrue(model.contains("stats?.sessionStartElapsedMs?.let"))
+        assertTrue(model.contains("HomeSessionElapsedClock(it, SystemClock::elapsedRealtime)"))
     }
 
     @Test
     fun `shared timer stops for inactive sessions`() {
         val state = shared("HomeTrafficState")
-        assertTrue(shared("HomeTrafficCard").contains("rememberHomeTrafficState(model.sessionStartMs)"))
-        assertTrue(state.contains("if (sessionStartMs <= 0L) return@LaunchedEffect"))
+        assertTrue(
+            shared("HomeTrafficCard").contains("rememberHomeTrafficState(model.sessionStartMs, model.elapsedClock)"),
+        )
+        assertTrue(state.contains("if (sessionStartMs <= 0L && elapsedClock == null) return@LaunchedEffect"))
     }
 
     @Test

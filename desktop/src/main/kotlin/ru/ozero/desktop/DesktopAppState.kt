@@ -48,6 +48,7 @@ import ru.ozero.desktop.settings.DesktopFptnTokenStore
 import ru.ozero.desktop.settings.DesktopGfVpnSettingsStore
 import ru.ozero.desktop.settings.DesktopGfVpnController
 import ru.ozero.desktop.settings.DesktopLiveTraffic
+import ru.ozero.desktop.settings.DesktopTrafficElapsedClock
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopMasqueProfileStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
@@ -517,6 +518,7 @@ internal class DesktopAppState(
             singboxState = connection.observedState,
             fptnState = fptnConnection.observedState,
             warpState = warpConnection.observedState,
+            elapsedClock = DesktopTrafficElapsedClock::now,
             read = {
                 DesktopEngineSnapshots.read(
                     singbox = connection::refreshSnapshot,

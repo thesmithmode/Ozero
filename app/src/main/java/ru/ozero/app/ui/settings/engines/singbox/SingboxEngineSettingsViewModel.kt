@@ -11,8 +11,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.IOException
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -107,6 +109,20 @@ data class SingboxSettingsUiState(
 )
 
 internal val SubscriptionGroup.hasRefreshSource: Boolean get() = subscriptionUrl.isNotBlank()
+
+private fun CoroutineScope.saveAdvancedPreference(
+    dataStore: DataStore<Preferences>,
+    logTag: String,
+    update: (MutablePreferences) -> Unit,
+) {
+    launch {
+        try {
+            dataStore.edit { update(it) }
+        } catch (_: IOException) {
+            PersistentLoggers.warn(logTag, "settings write failed")
+        }
+    }
+}
 
 private fun MutablePreferences.clearPin() {
     remove(SINGBOX_PINNED_PROFILE_KEY)
@@ -390,10 +406,8 @@ class SingboxEngineSettingsViewModel @Inject constructor(
             SingboxProbeService.MIN_PROBE_TIMEOUT_MS / 1_000,
             SingboxProbeService.MAX_PROBE_TIMEOUT_MS / 1_000,
         )
-        viewModelScope.launch {
-            dataStore.edit { prefs ->
-                prefs[SingboxProbeService.PROBE_TIMEOUT_MS_KEY] = normalizedSeconds * 1_000
-            }
+        viewModelScope.saveAdvancedPreference(dataStore, TAG) { prefs ->
+            prefs[SingboxProbeService.PROBE_TIMEOUT_MS_KEY] = normalizedSeconds * 1_000
         }
     }
 
@@ -594,15 +608,15 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     fun onShowAddMenu(show: Boolean) = _uiState.update { it.copy(showAddMenu = show) }
 
     fun onSortOrderChanged(order: SortOrder) {
-        viewModelScope.launch {
-            dataStore.edit { prefs -> prefs[SORT_ORDER_KEY] = order.ordinal }
+        viewModelScope.saveAdvancedPreference(dataStore, TAG) { prefs ->
+            prefs[SORT_ORDER_KEY] = order.ordinal
         }
     }
 
     fun onDnsPresetChanged(presetId: String) {
         val preset = DnsPresets.ALL.firstOrNull { it.id == presetId } ?: return
-        viewModelScope.launch {
-            dataStore.edit { prefs -> prefs[SINGBOX_DNS_SERVERS_KEY] = preset.servers.toSet() }
+        viewModelScope.saveAdvancedPreference(dataStore, TAG) { prefs ->
+            prefs[SINGBOX_DNS_SERVERS_KEY] = preset.servers.toSet()
         }
     }
 

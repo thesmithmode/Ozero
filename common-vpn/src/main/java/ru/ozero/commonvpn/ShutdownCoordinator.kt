@@ -25,6 +25,7 @@ class ShutdownState(
     val starting: AtomicBoolean,
     val stopping: AtomicBoolean,
     val stopSignal: AtomicBoolean,
+    val elapsedAnchorRef: AtomicReference<SessionElapsedAnchor?> = AtomicReference(null),
 )
 
 class ShutdownCollaborators(
@@ -213,7 +214,7 @@ class ShutdownCoordinator(
 
     private fun recordSessionEnd(status: SessionStatsRecorder.Status) {
         val record = deps.sessionStatsRecorder.claimSessionEnd(
-            state.sessionIdRef, state.sessionStartMsRef, deps.tunnelController, status,
+            state.sessionIdRef, state.sessionStartMsRef, deps.tunnelController, status, state.elapsedAnchorRef,
         ) ?: return
         sessionEndWrites.submit(record)
     }

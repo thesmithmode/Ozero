@@ -75,6 +75,15 @@ class NotificationStatsFormatterTest {
     }
 
     @Test
+    fun elapsedDurationDoesNotFollowWallClockCorrection() {
+        val snapshot = baseSnapshot.copy(sessionStartMs = 100_000L, sessionStartElapsedMs = 0L)
+        for (wallNow in listOf(55_000L, 115_000L, 175_000L)) {
+            val result = NotificationStatsFormatter.format(snapshot, "", wallNow, elapsedNowMs = 15_000L)
+            assertTrue(result.endsWith("00:15"))
+        }
+    }
+
+    @Test
     fun format_zero_speed_не_крашится() {
         val result = NotificationStatsFormatter.format(
             snapshot = baseSnapshot.copy(bpsIn = 0.0, bpsOut = 0.0),

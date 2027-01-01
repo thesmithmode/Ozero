@@ -5,6 +5,10 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import ru.ozero.enginescore.EngineId
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
+import kotlin.test.assertNull
+import kotlin.test.assertSame
 
 class TunnelSessionStatsTest {
     @Test
@@ -13,12 +17,35 @@ class TunnelSessionStatsTest {
         tunnel.onProbing(EngineId.WARP)
         tunnel.onConnecting(EngineId.WARP)
         tunnel.onEngineStarted(EngineId.WARP, 1080)
+        val sessionAnchor = assertNotNull(tunnel.connectedSession.value).elapsedStartMs
         tunnel.updateStats(TunnelStats(1, 100, 1, 200, 1_000))
         tunnel.updateStats(TunnelStats(3, 600, 8, 2_200, 2_000))
         repeat(2) { tunnel.onEngineStarted(EngineId.WARP, 1080) }
         tunnel.updateStats(TunnelStats(4, 700, 9, 2_350, 3_000))
         assertEquals(600L, tunnel.stats.value?.txBytes)
         assertEquals(2_150L, tunnel.stats.value?.rxBytes)
+        assertEquals(sessionAnchor, tunnel.stats.value?.sessionStartElapsedMs)
+    }
+
+    @Test
+    fun elapsedAnchorIsIssuedOnlyForANewAcceptedConnectedSession() {
+        val tunnel = TunnelController()
+        tunnel.onProbing(EngineId.WARP)
+        tunnel.onConnecting(EngineId.WARP)
+        assertNull(tunnel.onEngineStarted(EngineId.BYEDPI, 1080))
+        val first = assertNotNull(tunnel.onEngineStarted(EngineId.WARP, 1080))
+        assertSame(first, tunnel.connectedSession.value)
+        assertNull(tunnel.onEngineStarted(EngineId.WARP, 1080))
+        assertSame(first, tunnel.connectedSession.value)
+        tunnel.onDisconnecting()
+        assertNull(tunnel.onEngineStarted(EngineId.WARP, 1080))
+        tunnel.reset()
+
+        tunnel.onProbing(EngineId.WARP)
+        tunnel.onConnecting(EngineId.WARP)
+        val second = assertNotNull(tunnel.onEngineStarted(EngineId.WARP, 1080))
+        assertNotSame(first, second)
+        assertSame(second, tunnel.connectedSession.value)
     }
 
     @Test

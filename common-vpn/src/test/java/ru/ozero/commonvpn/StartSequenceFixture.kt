@@ -454,9 +454,14 @@ abstract class StartSequenceFixture {
         val startedEngines = mutableListOf<String>()
         val ends = mutableListOf<SessionEnd>()
         var beforeEnd: suspend () -> Unit = {}
+        var refuseNextStart = false
 
         override suspend fun startSession(engineId: String, startedAt: Long): Long {
             startedEngines += engineId
+            if (refuseNextStart) {
+                refuseNextStart = false
+                return -1L
+            }
             return startedEngines.size.toLong()
         }
 
