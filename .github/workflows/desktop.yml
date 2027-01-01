@@ -3786,6 +3786,10 @@ jobs:
         uses: ./.github/actions/stage-manual-runtimes
         with:
           target: windows-x86_64
+      - name: Provision one-use Windows WARP acceptance identity
+        id: warp-smoke-identity
+        shell: pwsh
+        run: ./desktop/tests/Invoke-WarpSmokeIdentity.ps1 -Mode prepare
       - name: Build Windows executable
         shell: pwsh
         run: |
@@ -3990,6 +3994,7 @@ jobs:
             # modifying it or creating the network service.
             $msiProducts = @(Get-OzeroMsiProducts)
             if ($msiProducts.Count -ne 1) { throw 'The generated MSI registration is missing or ambiguous.' }
+            & 'desktop/tests/Invoke-WarpSmokeIdentity.ps1' -Mode verify -InstalledAppRoot $installedAppRoot
             $originalLauncherHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installedLauncher).Hash
             & (Join-Path $smokeRoot 'Build-ServiceBootstrapper.ps1') -PackageRoot $smokeRoot -PublisherThumbprint $thumbprint
             $separateSetup = Join-Path $smokeRoot 'Ozero-Service-Setup.exe'
@@ -4090,6 +4095,7 @@ jobs:
               param($scriptPath, $directory)
               & $scriptPath -Directory $directory
             }
+            $env:OZERO_WINDOWS_WARP_IDENTITY_FILE = & 'desktop/tests/Invoke-WarpSmokeIdentity.ps1' -Mode client-path
             $env:OZERO_WINDOWS_PACKAGE_SMOKE_RESULT = $smokeResultPath
             $env:OZERO_WINDOWS_HEALTHCHECK_STAGE = $healthcheckStagePath
             try {
@@ -4097,6 +4103,7 @@ jobs:
                 -ArgumentList '--windows-package-smoke' `
                 -TimeoutSeconds 300
             } finally {
+              Remove-Item Env:OZERO_WINDOWS_WARP_IDENTITY_FILE -ErrorAction SilentlyContinue
               Remove-Item Env:OZERO_WINDOWS_HEALTHCHECK_STAGE -ErrorAction SilentlyContinue
               Remove-Item Env:OZERO_WINDOWS_ROUTE_OBSERVER_DIRECTORY -ErrorAction SilentlyContinue
               if ($routeObserverJob) {
@@ -4220,6 +4227,10 @@ jobs:
             Write-Host "::error title=Windows installed lifecycle cleanup failure::$cleanupMessage"
             throw $cleanupFailure
           }
+      - name: Remove one-use Windows WARP acceptance inputs
+        if: ${{ always() && steps.warp-smoke-identity.outcome == 'success' }}
+        shell: pwsh
+        run: ./desktop/tests/Invoke-WarpSmokeIdentity.ps1 -Mode cleanup
       - name: Inspect Windows health RPC diagnostics for credentials
         id: privacy-rpc
         if: always()

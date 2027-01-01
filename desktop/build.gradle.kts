@@ -114,6 +114,7 @@ val syncAndroidStrings = tasks.register<Sync>("syncAndroidStrings") {
     }
 }
 sourceSets.named("main") {
+    if (desktopPackageSmokes) resources.srcDir(layout.buildDirectory.dir("generated/windows-warp-smoke-binding"))
     resources.srcDir(files(androidStringsOutput).builtBy(syncAndroidStrings))
 }
 
@@ -612,6 +613,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Deb)
             modules("java.net.http")
+            if (desktopPackageSmokes) modules("jdk.crypto.ec")
             packageName = "Ozero"
             packageVersion = desktopPackageVersion.get()
             linux {
