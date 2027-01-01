@@ -71,6 +71,40 @@ internal fun parseAndroidRoutingImport(json: String, sdkInt: Int): RoutingImport
 
 private data class PendingRoutingImport(val previous: RoutingConfig?, val next: RoutingConfig)
 
+internal class AndroidRoutingImportWrites(
+    val state: AndroidRoutingPolicyState,
+    val editable: Boolean,
+    val currentAttempt: () -> Long,
+)
+
+private data class SubmittedImportText(val attempt: Long, val text: String)
+
+@Composable
+private fun rememberImportSubmission(
+    writes: AndroidRoutingImportWrites?,
+    onFailure: (String) -> Unit,
+): (String, () -> Unit) -> Unit {
+    if (writes == null) return { _, submit -> submit() }
+    var submitted by remember { mutableStateOf<SubmittedImportText?>(null) }
+    val result = writes.state.lastWrite
+    LaunchedEffect(submitted, writes.editable, writes.state.writeAttempt, result) {
+        val own = submitted ?: return@LaunchedEffect
+        if (!writes.editable || writes.state.writeAttempt > own.attempt) {
+            submitted = null
+        } else if (result?.attempt == own.attempt) {
+            submitted = null
+            if (result.error != null) onFailure(own.text)
+        }
+    }
+    return { text, submit ->
+        val before = writes.currentAttempt()
+        submit()
+        val after = writes.currentAttempt()
+        submitted =
+            if (after == before + 1) SubmittedImportText(after, text) else null
+    }
+}
+
 internal fun canApplyRoutingImport(enabled: Boolean, current: RoutingConfig?, previous: RoutingConfig?): Boolean =
     ru.ozero.shared.routing.canApplyRoutingImport(enabled, current, previous)
 
@@ -79,6 +113,7 @@ internal fun AndroidRoutingPolicyTransfer(
     config: RoutingConfig?,
     enabled: Boolean,
     languageTag: String = "ru",
+    writes: AndroidRoutingImportWrites? = null,
     onImport: (RoutingConfig) -> Unit,
 ) {
     var importing by remember { mutableStateOf(false) }
@@ -89,6 +124,14 @@ internal fun AndroidRoutingPolicyTransfer(
     var exportWarning by remember { mutableStateOf(false) }
     var exportFailed by remember { mutableStateOf(false) }
 
+    fun resetImport(open: Boolean = false, text: String = "") {
+        importing = open
+        input = text
+        error = null
+    }
+
+    val submit = rememberImportSubmission(writes) { resetImport(open = true, text = it) }
+
     LaunchedEffect(config, enabled) {
         export = null
         exportWarning = false
@@ -97,17 +140,13 @@ internal fun AndroidRoutingPolicyTransfer(
     LaunchedEffect(enabled) {
         if (!enabled) {
             pending = null
-            importing = false
-            input = ""
-            error = null
+            resetImport()
         }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         RoutingTransferActions(languageTag, enabled, config != null, importing, onImport = {
-            importing = !importing
-            input = ""
-            error = null
+            resetImport(open = !importing)
             export = null
             exportFailed = false
         }, onExport = { exportWarning = true })
@@ -137,19 +176,15 @@ internal fun AndroidRoutingPolicyTransfer(
                         exportFailed = true
                         null
                     }
-                    importing = false
-                    input = ""
-                    error = null
+                    resetImport()
                 }
                 exportWarning = false
             },
         )
     }
     RoutingTransferImportConfirmation(pending, config, enabled, languageTag, onDismiss = { pending = null }) {
-        onImport(it)
-        importing = false
-        input = ""
-        error = null
+        submit(input) { onImport(it) }
+        resetImport()
         pending = null
     }
 }

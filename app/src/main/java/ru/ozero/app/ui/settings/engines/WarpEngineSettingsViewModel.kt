@@ -56,6 +56,7 @@ class WarpEngineSettingsViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(WarpSettingsUiState())
     val uiState: StateFlow<WarpSettingsUiState> = _uiState.asStateFlow()
     private var registerJob: Job? = null
+    private var editOrigin: WarpEditDraft? = null
     init {
         viewModelScope.launch {
             runCatching { store.migrateIfNeeded() }
@@ -285,9 +286,9 @@ class WarpEngineSettingsViewModel @Inject constructor(
 
     fun onStartEdit(id: String) {
         val slot = _uiState.value.slots.firstOrNull { it.id == id } ?: return
-        _uiState.value = _uiState.value.copy(
-            editDraft = draftFromSlot(slot),
-        )
+        val draft = draftFromSlot(slot)
+        editOrigin = draft
+        _uiState.value = _uiState.value.copy(editDraft = draft)
     }
 
     fun onEditDraftChange(draft: WarpEditDraft) {
@@ -303,7 +304,19 @@ class WarpEngineSettingsViewModel @Inject constructor(
             )
             return
         }
-        val existingSlot = _uiState.value.slots.firstOrNull { it.id == draft.slotId }
+        val slotId = draft.slotId
+        val name = draft.name.trim().ifBlank { "WARP" }
+        val origin = editOrigin
+        if (origin != null && draft.name != origin.name && draft.copy(name = origin.name) == origin) {
+            saveEdit(draft) {
+                store.rename(slotId, name)
+                if (store.slots().first().firstOrNull { it.id == slotId }?.name != name) {
+                    throw WarpSlotMissingException()
+                }
+            }
+            return
+        }
+        val existingSlot = _uiState.value.slots.firstOrNull { it.id == slotId }
         val existingConfig = existingSlot?.config
         val basAwg = existingConfig?.awgParams ?: AwgParams()
         val config = try {
@@ -315,19 +328,22 @@ class WarpEngineSettingsViewModel @Inject constructor(
             _uiState.update { it.copy(errorMessage = invalid.message, errorMessageRes = null) }
             return
         }
-        val slotId = draft.slotId
-        val name = draft.name.trim().ifBlank { "WARP" }
         val rawIni = existingSlot?.rawIniOverride?.let { WarpIniBuilder.build(config, it) }
         val endpointList = if (existingSlot != null && existingSlot.config.peerEndpoint.trim() == config.peerEndpoint) {
             existingSlot.endpointList
         } else {
             listOf(config.peerEndpoint)
         }
+        saveEdit(draft) { store.updateSlot(slotId, name, config, rawIni, endpointList) }
+    }
+
+    private fun saveEdit(draft: WarpEditDraft, write: suspend () -> Unit) {
         viewModelScope.launch {
-            val result = runCatching { store.updateSlot(slotId, name, config, rawIni, endpointList) }
+            val result = runCatching { write() }
             if (_uiState.value.editDraft !== draft) return@launch
             result
                 .onSuccess {
+                    editOrigin = null
                     _uiState.value = _uiState.value.copy(
                         editDraft = null,
                         errorMessage = null,
@@ -347,6 +363,7 @@ class WarpEngineSettingsViewModel @Inject constructor(
     }
 
     fun onEditCancel() {
+        editOrigin = null
         _uiState.value = _uiState.value.copy(editDraft = null)
     }
 

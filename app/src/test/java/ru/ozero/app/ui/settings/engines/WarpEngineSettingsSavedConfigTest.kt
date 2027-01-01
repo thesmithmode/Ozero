@@ -1,6 +1,7 @@
 package ru.ozero.app.ui.settings.engines
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
@@ -78,13 +79,17 @@ class WarpEngineSettingsSavedConfigTest : WarpEngineSettingsTestFixtures() {
             "PublicKey = peer\nAllowedIPs = 192.0.2.0/24, 2001:db8::/32\n"
         val id = store.addSlot("S", sampleConfig.copy(allowedIps = restrictedAllowedIps), rawIni)
         advanceUntilIdle()
+        val previous = store.slots().first().single()
         vm.onStartEdit(id)
         vm.onEditDraftChange(vm.uiState.value.editDraft!!.copy(name = "Renamed"))
         vm.onSaveEdit()
         advanceUntilIdle()
 
-        assertEquals(restrictedAllowedIps, store.lastUpdateCall?.third?.allowedIps)
-        assertTrue(store.lastUpdateRawIni?.contains("AllowedIPs = 192.0.2.0/24, 2001:db8::/32") == true)
+        val renamed = store.slots().first().single()
+        assertTrue(renamed == previous.copy(name = "Renamed"), "Only the name should change")
+        assertEquals(restrictedAllowedIps, renamed.config.allowedIps)
+        assertTrue(rawIni == renamed.rawIniOverride, "Imported text must remain unchanged")
+        assertNull(store.lastUpdateCall)
     }
 
     @Test
@@ -92,12 +97,16 @@ class WarpEngineSettingsSavedConfigTest : WarpEngineSettingsTestFixtures() {
         val endpoints = listOf("162.159.193.10:2408", "162.159.195.10:2408")
         val id = store.addSlot("S", sampleConfig, endpointList = endpoints)
         advanceUntilIdle()
+        val previous = store.slots().first().single()
         vm.onStartEdit(id)
         vm.onEditDraftChange(vm.uiState.value.editDraft!!.copy(name = "Renamed"))
         vm.onSaveEdit()
         advanceUntilIdle()
 
-        assertEquals(endpoints, store.lastUpdateEndpointList)
+        val renamed = store.slots().first().single()
+        assertTrue(renamed == previous.copy(name = "Renamed"), "Only the name should change")
+        assertEquals(endpoints, renamed.endpointList)
+        assertNull(store.lastUpdateCall)
     }
 
     @Test

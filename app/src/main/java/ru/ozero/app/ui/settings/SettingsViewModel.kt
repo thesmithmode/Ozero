@@ -80,7 +80,7 @@ class SettingsViewModel @Inject constructor(
     fun onMoveAutoPriority(current: List<EngineId>, engine: EngineId, delta: Int) {
         val next = moveTransportPriority(current, engine, delta)
         if (next == current) return
-        save { repository.setEngineAutoPriority(next) }
+        save { repository.setEngineAutoPriorityIfCurrent(current, next) }
     }
 
     private companion object {

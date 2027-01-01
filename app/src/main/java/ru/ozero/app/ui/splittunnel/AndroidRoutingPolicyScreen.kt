@@ -73,6 +73,7 @@ internal fun AndroidRoutingPolicyScreen(
     onBack: () -> Unit,
     onChange: (RoutingConfig) -> Unit,
     onReset: () -> Unit,
+    currentWriteAttempt: () -> Long = { state.writeAttempt },
 ) {
     val editor = remember { RoutingPolicyDraftState() }
     val editorRequester = remember { BringIntoViewRequester() }
@@ -137,7 +138,9 @@ internal fun AndroidRoutingPolicyScreen(
                 addTag = "android_routing_add",
             ),
             actions = androidRoutingActions(config, editor, state.writeAttempt, languageTag, onChange),
-            slots = androidRoutingSlots(state, apps, editable, enabled, editor, languageTag, text, onChange, onReset),
+            slots = androidRoutingSlots(
+                state, apps, editable, enabled, editor, languageTag, text, onChange, onReset, currentWriteAttempt,
+            ),
         )
     }
 }
@@ -207,7 +210,7 @@ private fun androidRoutingActions(
 private fun androidRoutingSlots(
     state: AndroidRoutingPolicyState, apps: List<InstalledApp>, editable: Boolean, enabled: Boolean,
     editor: RoutingPolicyDraftState, languageTag: String, text: (String) -> String,
-    onChange: (RoutingConfig) -> Unit, onReset: () -> Unit,
+    onChange: (RoutingConfig) -> Unit, onReset: () -> Unit, currentWriteAttempt: () -> Long,
 ): RoutingPolicyScreenSlots {
     val config = state.config
     return RoutingPolicyScreenSlots(
@@ -239,6 +242,7 @@ private fun androidRoutingSlots(
                     config = config,
                     enabled = enabled,
                     languageTag = languageTag,
+                    writes = AndroidRoutingImportWrites(state, editable, currentWriteAttempt),
                     onImport = { next ->
                         if (enabled) {
                             if (next == config) {

@@ -138,6 +138,7 @@ class SettingsViewModelTest {
     @Test
     fun `onMoveAutoPriority moves engine up by one position`() = runTest(dispatcher) {
         val current = listOf(EngineId.BYEDPI, EngineId.WARP, EngineId.URNETWORK)
+        repository.emit(SettingsModel.DEFAULT.copy(engineAutoPriority = current))
         viewModel.onMoveAutoPriority(current, EngineId.WARP, -1)
         advanceUntilIdle()
         assertEquals(
@@ -149,6 +150,7 @@ class SettingsViewModelTest {
     @Test
     fun `onMoveAutoPriority moves engine down by one position`() = runTest(dispatcher) {
         val current = listOf(EngineId.BYEDPI, EngineId.WARP, EngineId.URNETWORK)
+        repository.emit(SettingsModel.DEFAULT.copy(engineAutoPriority = current))
         viewModel.onMoveAutoPriority(current, EngineId.BYEDPI, 1)
         advanceUntilIdle()
         assertEquals(
@@ -205,9 +207,14 @@ class SettingsViewModelTest {
             add(IOException("disk full"))
         }
         val failing = object : SettingsRepository by repository {
-            override suspend fun setEngineAutoPriority(priority: List<EngineId>) {
+            override suspend fun setEngineAutoPriorityIfCurrent(
+                expected: List<EngineId>,
+                priority: List<EngineId>,
+            ): Boolean {
+                if (persisted != expected) return false
                 failures.removeFirstOrNull()?.let { throw it }
                 persisted = priority
+                return true
             }
         }
         val vm = SettingsViewModel(failing)
@@ -282,8 +289,15 @@ class SettingsViewModelTest {
         override suspend fun setAlwaysOnBannerDismissed(dismissed: Boolean) {
             alwaysOnBannerDismissedUpdates += dismissed
         }
-        override suspend fun setEngineAutoPriority(priority: List<EngineId>) {
+        override suspend fun setEngineAutoPriorityIfCurrent(
+            expected: List<EngineId>,
+            priority: List<EngineId>,
+        ): Boolean {
+            val current = state.value ?: return false
+            if (current.engineAutoPriority != expected) return false
             autoPriorityUpdates += priority
+            state.value = current.copy(engineAutoPriority = priority)
+            return true
         }
     }
 }

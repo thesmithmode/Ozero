@@ -67,6 +67,7 @@ fun SplitTunnelScreen(
             onBack = { routingOpen = false },
             onChange = viewModel::onRoutingConfigChange,
             onReset = viewModel::resetRoutingPolicy,
+            currentWriteAttempt = { viewModel.routingPolicy.value.writeAttempt },
         )
         return
     }
