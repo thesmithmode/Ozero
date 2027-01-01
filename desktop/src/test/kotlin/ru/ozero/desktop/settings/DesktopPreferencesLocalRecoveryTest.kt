@@ -19,6 +19,27 @@ class DesktopPreferencesLocalRecoveryTest {
     lateinit var directory: Path
 
     @Test
+    fun `unreadable startup preferences preserve existing file on save`() {
+        val cases = listOf(
+            "malformed" to "languageTag=\\uZZZZ\n".toByteArray(),
+            "empty" to byteArrayOf(),
+            "missing-value" to "languageTag=".toByteArray(),
+            "partial-key" to "languageTa".toByteArray(),
+        )
+        for (migrate in listOf(false, true)) {
+            for ((name, contents) in cases) {
+                val path = directory.resolve("preferences-$migrate-$name.properties")
+                Files.write(path, contents)
+                val store = DesktopPreferencesStore(path)
+                val loaded = if (migrate) store.loadMigratingLegacySetup { false } else store.loadForStartup()
+                assertEquals(DesktopUserPreferences(), loaded, "$migrate $name")
+                assertThrows(IOException::class.java) { store.save(loaded.copy(languageTag = "en")) }
+                assertArrayEquals(contents, Files.readAllBytes(path), "$migrate $name")
+            }
+        }
+    }
+
+    @Test
     fun `only successful startup loading clears failed startup protection`() {
         for (migrate in listOf(false, true)) {
             val path = directory.resolve("preferences-$migrate.properties")

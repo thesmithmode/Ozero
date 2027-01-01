@@ -8,6 +8,9 @@ import java.nio.file.Path
 import java.util.Properties
 
 internal object DesktopPreferencesFile {
+    class Malformed(cause: IllegalArgumentException) :
+        IOException("Desktop preferences contain invalid properties", cause)
+
     fun read(path: Path, maxSize: Long, rejectMalformed: Boolean, requireKnownPresence: Boolean): Properties? {
         if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
             if (requireKnownPresence && !Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) {
@@ -27,7 +30,7 @@ internal object DesktopPreferencesFile {
         try {
             properties.load(ByteArrayInputStream(bytes))
         } catch (failure: IllegalArgumentException) {
-            if (rejectMalformed) throw IOException("Desktop preferences contain invalid properties", failure)
+            if (rejectMalformed) throw Malformed(failure)
             // A malformed Properties escape should not prevent the desktop app from starting.
             return null
         }

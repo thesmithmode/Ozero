@@ -213,7 +213,7 @@ class DesktopPreferencesStore(
         readLegacyMarker: () -> Boolean = { hasLegacySetupMarker() },
     ): DesktopUserPreferences {
         val (properties, preferences) = readForStartup()
-        if (properties == null && Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS)) return preferences
+        if (initialReadFailed) return preferences
         val legacyExists = try {
             readLegacyMarker()
         } catch (_: Exception) {
@@ -240,12 +240,17 @@ class DesktopPreferencesStore(
         }
     }
 
-    private fun readForStartup(): Pair<Properties?, DesktopUserPreferences> = try {
-        val properties = readSettingsProperties(requireKnownPresence = true)
-        (properties to preferencesFrom(properties)).also { initialReadFailed = false }
-    } catch (failure: Exception) {
+    private fun readForStartup(): Pair<Properties?, DesktopUserPreferences> {
         initialReadFailed = true
-        throw failure
+        val properties = try {
+            readSettingsProperties(rejectMalformed = true, requireKnownPresence = true)
+        } catch (_: DesktopPreferencesFile.Malformed) {
+            return null to DesktopUserPreferences()
+        }
+        val preferences = preferencesFrom(properties)
+        initialReadFailed = properties?.values?.none { it.toString().isNotBlank() }
+            ?: !Files.notExists(settingsFile, LinkOption.NOFOLLOW_LINKS)
+        return properties to preferences
     }
 
     private fun readSettingsProperties(
