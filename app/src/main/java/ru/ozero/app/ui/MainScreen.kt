@@ -176,7 +176,12 @@ internal fun ExpertMainContent(
             state = powerState,
             onClick = onConnectClick,
             description = stringResource(
-                if (isConnected) R.string.a11y_disconnect_button else R.string.a11y_connect_button,
+                when (tunnelState) {
+                    TunnelState.Idle, is TunnelState.Failed -> R.string.a11y_connect_button
+                    is TunnelState.Probing, is TunnelState.Connecting,
+                    is TunnelState.Connected, TunnelState.Disconnecting,
+                    -> R.string.a11y_disconnect_button
+                },
             ),
             logo = painterResource(R.drawable.ozero_logo_white),
         ),

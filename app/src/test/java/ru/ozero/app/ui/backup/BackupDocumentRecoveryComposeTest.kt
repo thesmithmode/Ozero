@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
@@ -17,6 +18,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -59,6 +61,7 @@ import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.corebackup.AppBackupManager
 import ru.ozero.corebackup.AppBackupSerializer
 import ru.ozero.corebackup.BackupCategory
+import ru.ozero.corebackup.BackupSingbox
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
@@ -370,6 +373,69 @@ class BackupDocumentRecoveryComposeTest {
         } finally {
             file.delete()
         }
+    }
+
+    @Test
+    @Config(qualifiers = "ru-rRU-w480dp-h1050dp-mdpi")
+    fun nativeCategoryActionsReportLocalizedNamesAndKeepReplacementConsentAccurate() {
+        render()
+        val labels = mapOf(
+            general to R.string.backup_category_general,
+            dns to R.string.backup_category_dns_hosts,
+            BackupCategory.BYEDPI to R.string.backup_category_byedpi,
+            BackupCategory.WARP to R.string.backup_category_warp,
+            BackupCategory.URNETWORK to R.string.backup_category_urnetwork,
+            BackupCategory.STRATEGY to R.string.backup_category_strategy,
+            split to R.string.backup_category_split_tunnel,
+            BackupCategory.MASQUE to R.string.masque_title,
+            BackupCategory.SINGBOX to R.string.settings_singbox_title,
+        )
+        fun observe(category: BackupCategory, enabled: Boolean, checked: Boolean, click: Boolean = false) {
+            val node = checkBox(category).performScrollTo().fetchSemanticsNode()
+            val view = (checkNotNull(node.root) as ViewRootForTest).view
+            rule.runOnIdle {
+                val provider = checkNotNull(view.accessibilityNodeProvider)
+                val info = checkNotNull(provider.createAccessibilityNodeInfo(node.id))
+                val expected = rule.activity.getString(labels.getValue(category))
+                assertTrue(
+                    "Unnamed checkbox: ${category.name}",
+                    expected in listOfNotNull(info.contentDescription?.toString(), info.text?.toString()),
+                )
+                assertTrue(info.isCheckable)
+                assertEquals(enabled, info.isEnabled)
+                assertEquals(checked, info.isChecked)
+                assertEquals(enabled, info.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK })
+                if (click) assertTrue(provider.performAction(node.id, AccessibilityNodeInfo.ACTION_CLICK, null))
+            }
+        }
+
+        text(R.string.backup_export_button).performClick()
+        labels.keys.forEach { observe(it, enabled = true, checked = true) }
+        observe(general, enabled = true, checked = true, click = true)
+        labels.keys.forEach { observe(it, enabled = true, checked = it != general) }
+        cancel().performClick()
+        assertNull(request)
+        coVerify(exactly = 0) { manager.export(any()) }
+
+        val data = AppBackupSerializer.deserialize("""{"version":1,"settings":{"ipv6Enabled":true}}""")
+            .copy(singbox = BackupSingbox("""{"groups":[],"chain":[]}"""))
+        selectImportDocument(document("categories", AppBackupSerializer.serialize(data)))
+        val singbox = BackupCategory.SINGBOX
+        val available = setOf(general, singbox)
+        assertEquals(available, model.preview.value?.categories)
+        text(R.string.backup_singbox_replace_warning).assertExists()
+        labels.keys.forEach { observe(it, enabled = it in available, checked = it in available) }
+        observe(singbox, enabled = true, checked = true, click = true)
+        text(R.string.backup_singbox_replace_warning).assertDoesNotExist()
+        observe(singbox, enabled = true, checked = false)
+        observe(general, enabled = true, checked = true)
+        observe(singbox, enabled = true, checked = false, click = true)
+        text(R.string.backup_singbox_replace_warning).assertExists()
+        observe(singbox, enabled = true, checked = true, click = true)
+        observe(singbox, enabled = true, checked = false)
+        confirm().performClick()
+        coVerify(exactly = 1) { manager.import(data, setOf(general)) }
+        coVerify(exactly = 1) { manager.import(any(), any()) }
     }
 
     @Test

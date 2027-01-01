@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -346,6 +347,7 @@ class MainScreenRecoveryComposeTest {
         state.value = probing.copy(tunnelState = TunnelState.Probing())
         renderExpert()
         text(R.string.main_status_probing).assertIsDisplayed()
+        powerAction(R.string.a11y_disconnect_button)
         for (engine in EngineId.entries) {
             update(probing.copy(tunnelState = TunnelState.Probing(engine)))
             val expected = when (engine) {
@@ -355,15 +357,23 @@ class MainScreenRecoveryComposeTest {
             }
             text(expected).assertIsDisplayed()
             tag(MainScreenTestTags.IP_CARD).assertIsDisplayed()
+            powerAction(R.string.a11y_disconnect_button)
         }
-        update(probing.copy(tunnelState = TunnelState.Disconnecting))
+        update(probing.copy(tunnelState = TunnelState.Connecting(EngineId.SINGBOX)))
+        text(R.string.main_status_connecting).assertIsDisplayed()
+        powerAction(R.string.a11y_disconnect_button)
+        update(probing.copy(tunnelState = TunnelState.Disconnecting, powerState = PowerDiscState.Off))
         text(R.string.main_status_disconnecting).assertIsDisplayed()
         tag(MainScreenTestTags.IP_CARD).assertDoesNotExist()
+        powerAction(R.string.a11y_disconnect_button).performClick()
         update(probing.copy(tunnelState = TunnelState.Idle, powerState = PowerDiscState.Off))
         text(R.string.main_status_disconnected).assertIsDisplayed()
-        tag("power_disc").assertHasClickAction().performClick()
-        assertEquals(listOf("power"), events)
+        powerAction(R.string.a11y_connect_button).performClick()
+        assertEquals(listOf("power", "power"), events)
     }
+
+    private fun powerAction(label: Int) = tag("power_disc").assertIsDisplayed().assertIsEnabled()
+        .assertHasClickAction().assertContentDescriptionEquals(compose.activity.getString(label))
 
     @Test
     @Config(qualifiers = "ru-w320dp-h640dp-mdpi")

@@ -83,6 +83,69 @@ class WarpSettingsWriteRecoveryTest {
     }
 
     @Test
+    fun delayedDeleteSuccessDoesNotClearTheLaterFailedDeletion() = runTest(dispatcher) {
+        val other = existing.copy(id = "other", isActive = false)
+        slots.value = listOf(existing, other)
+        val releaseFirst = CompletableDeferred<Unit>()
+        coEvery { store.delete(other.id) } coAnswers {
+            releaseFirst.await()
+            slots.value = listOf(existing)
+        }
+        coEvery { store.delete(existing.id) } throws IOException("refused")
+        model.onDeleteSlot(other.id)
+        runCurrent()
+        model.onDeleteSlot(existing.id)
+        runCurrent()
+        assertEquals(R.string.error_generic, state.errorMessageRes)
+        releaseFirst.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(existing), state.slots)
+        assertEquals(R.string.error_generic, state.errorMessageRes)
+    }
+
+    @Test
+    fun deletingAProfileDoesNotAcknowledgeAnUnrelatedActivationFailure() = runTest(dispatcher) {
+        val other = existing.copy(id = "other", isActive = false)
+        slots.value = listOf(existing, other)
+        coEvery { store.delete(other.id) } throws IOException("delete refused")
+        model.onDeleteSlot(other.id)
+        runCurrent()
+        assertEquals(R.string.error_generic, state.errorMessageRes)
+        coEvery { store.setActive(existing.id) } throws IOException("activation refused")
+        coEvery { store.delete(other.id) } coAnswers { slots.value = listOf(existing) }
+        model.onSetActive(existing.id)
+        runCurrent()
+        assertEquals(R.string.error_generic, state.errorMessageRes)
+        model.onDeleteSlot(other.id)
+        runCurrent()
+        assertEquals(listOf(existing), state.slots)
+        assertEquals(R.string.error_generic, state.errorMessageRes)
+    }
+
+    @Test
+    fun failedDeletionKeepsBothProfilesAndRetryRemovesOnlyTheRequestedOne() = runTest(dispatcher) {
+        val second = existing.copy(id = "other", name = "second", isActive = false)
+        slots.value = listOf(existing, second)
+        advanceUntilIdle()
+        coEvery { store.delete(second.id) } throws IOException("write refused")
+        model.onDeleteSlot(second.id)
+        runCurrent()
+        assertEquals(listOf(existing, second), state.slots)
+        assertEquals(existing.id, state.activeSlotId)
+        assertEquals(R.string.error_generic, state.errorMessageRes)
+        assertNull(state.errorMessage)
+
+        coEvery { store.delete(second.id) } coAnswers { slots.value = listOf(existing) }
+        model.onDeleteSlot(second.id)
+        runCurrent()
+        assertEquals(listOf(existing), state.slots)
+        assertEquals(existing.id, state.activeSlotId)
+        assertNull(state.errorMessageRes)
+        coVerify(exactly = 2) { store.delete(second.id) }
+        coVerify(exactly = 0) { store.delete(existing.id) }
+    }
+
+    @Test
     fun finishingAnEarlierSaveDoesNotCloseAReopenedEditor() = runTest(dispatcher) {
         val finish = CompletableDeferred<Unit>()
         coEvery { store.updateSlot(any(), any(), any(), any(), any()) } coAnswers { finish.await() }

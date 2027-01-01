@@ -57,6 +57,8 @@ class WarpEngineSettingsViewModel @Inject constructor(
     val uiState: StateFlow<WarpSettingsUiState> = _uiState.asStateFlow()
     private var registerJob: Job? = null
     private var editOrigin: WarpEditDraft? = null
+    private var latestDelete: Any? = null
+    private var deleteErrorId: String? = null
     init {
         viewModelScope.launch {
             runCatching { store.migrateIfNeeded() }
@@ -207,7 +209,7 @@ class WarpEngineSettingsViewModel @Inject constructor(
         }
         if (!activateSlot(id)) return
         if (!isImportedSlotActive(id)) {
-            _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.error_generic) }
+            publishStorageResult(saved = false)
             return
         }
         _uiState.update {
@@ -253,34 +255,29 @@ class WarpEngineSettingsViewModel @Inject constructor(
     }
 
     private suspend fun activateSlot(id: String): Boolean {
-        val failure = try {
-            store.setActive(id)
-            null
-        } catch (io: IOException) {
-            io
-        } catch (security: GeneralSecurityException) {
-            security
-        } catch (provider: ProviderException) {
-            provider
-        }
-        if (failure != null) {
-            PersistentLoggers.warn(TAG, "activate slot failed: ${failure.javaClass.simpleName}")
-            _uiState.update { it.copy(errorMessage = null, errorMessageRes = R.string.error_generic) }
-            return false
-        }
+        val saved = trySlotWrite("activate") { store.setActive(id) }
+        publishStorageResult(saved)
+        return saved
+    }
+
+    private fun publishStorageResult(saved: Boolean, deleteId: String? = null) {
+        deleteErrorId = if (saved) null else deleteId
         _uiState.update {
-            if (it.errorMessageRes == R.string.error_generic) {
-                it.copy(errorMessage = null, errorMessageRes = null)
-            } else {
-                it
+            when {
+                !saved -> it.copy(errorMessage = null, errorMessageRes = R.string.error_generic)
+                it.errorMessageRes == R.string.error_generic -> it.copy(errorMessage = null, errorMessageRes = null)
+                else -> it
             }
         }
-        return true
     }
 
     fun onDeleteSlot(id: String) {
+        val attempt = Any()
+        latestDelete = attempt
         viewModelScope.launch {
-            store.delete(id)
+            val deleted = trySlotWrite("delete") { store.delete(id) }
+            if (latestDelete !== attempt) return@launch
+            if (!deleted || deleteErrorId == id) publishStorageResult(deleted, id)
         }
     }
 
@@ -351,12 +348,10 @@ class WarpEngineSettingsViewModel @Inject constructor(
                     )
                 }
                 .onFailure { t ->
-                    _uiState.update {
-                        if (t is WarpSlotMissingException) {
-                            it.copy(errorMessage = null, errorMessageRes = R.string.error_generic)
-                        } else {
-                            it.copy(errorMessage = t.message ?: "save failed", errorMessageRes = null)
-                        }
+                    if (t is WarpSlotMissingException) {
+                        publishStorageResult(saved = false)
+                    } else {
+                        _uiState.update { it.copy(errorMessage = t.message ?: "save failed", errorMessageRes = null) }
                     }
                 }
         }
@@ -369,6 +364,22 @@ class WarpEngineSettingsViewModel @Inject constructor(
 
     private companion object {
         const val COOLDOWN_POLL_INTERVAL_MS = 1_000L
-        const val TAG = "WarpSettingsVM"
     }
+}
+
+private const val TAG = "WarpSettingsVM"
+
+private suspend fun trySlotWrite(operation: String, write: suspend () -> Unit): Boolean {
+    val failure = try {
+        write()
+        return true
+    } catch (io: IOException) {
+        io
+    } catch (security: GeneralSecurityException) {
+        security
+    } catch (provider: ProviderException) {
+        provider
+    }
+    PersistentLoggers.warn(TAG, "$operation slot failed: ${failure.javaClass.simpleName}")
+    return false
 }

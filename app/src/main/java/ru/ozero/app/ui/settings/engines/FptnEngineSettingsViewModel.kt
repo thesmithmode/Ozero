@@ -14,6 +14,8 @@ import ru.ozero.enginefptn.FptnConfigStore
 import ru.ozero.enginefptn.FptnServer
 import ru.ozero.enginefptn.FptnToken
 import ru.ozero.enginefptn.FptnTokenData
+import ru.ozero.enginescore.PersistentLoggers
+import java.io.IOException
 import javax.inject.Inject
 
 data class FptnSettingsUiState(
@@ -76,23 +78,27 @@ class FptnEngineSettingsViewModel @Inject constructor(
     }
 
     fun onServerSelect(name: String?) {
-        viewModelScope.launch {
-            try {
-                configStore.update { current ->
-                    if (name != null && FptnToken.parse(current.token)?.servers?.none { it.name == name } != false) {
-                        throw StaleServerSelectionException()
-                    }
-                    current.copy(selectedServerName = name, autoSelect = name == null)
-                }
-            } catch (_: StaleServerSelectionException) {
-                return@launch
+        saveServerSelection { current ->
+            if (name != null && FptnToken.parse(current.token)?.servers?.none { it.name == name } != false) {
+                throw StaleServerSelectionException()
             }
+            current.copy(selectedServerName = name, autoSelect = name == null)
         }
     }
 
     fun onAutoSelect() {
+        saveServerSelection { it.copy(selectedServerName = null, autoSelect = true) }
+    }
+
+    private fun saveServerSelection(transform: (FptnConfig) -> FptnConfig) {
         viewModelScope.launch {
-            configStore.update { it.copy(selectedServerName = null, autoSelect = true) }
+            try {
+                configStore.update(transform)
+            } catch (_: StaleServerSelectionException) {
+                return@launch
+            } catch (_: IOException) {
+                PersistentLoggers.warn("FptnEngineSettingsViewModel", "settings write failed")
+            }
         }
     }
 
