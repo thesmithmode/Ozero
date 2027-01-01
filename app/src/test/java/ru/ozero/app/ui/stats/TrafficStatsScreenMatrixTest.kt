@@ -1,6 +1,9 @@
 package ru.ozero.app.ui.stats
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
@@ -10,7 +13,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
@@ -26,7 +32,11 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import java.time.Instant
+import java.util.Locale
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -37,7 +47,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.app.ui.theme.OzeroPalette
 import ru.ozero.commonvpn.BytesFormatter
+import ru.ozero.enginescore.EngineId
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -243,6 +255,60 @@ class TrafficStatsScreenMatrixTest {
         verifyAxis()
         val expanded = composeRule.onNodeWithTag("traffic_chart_plot").fetchSemanticsNode().boundsInRoot
         assertTrue(expanded.height > plot.height)
+    }
+
+    @Test
+    @Config(qualifiers = "ar-rSA-w480dp-h950dp-mdpi")
+    fun arabicLastDateMatchesTheVisibleLaterTrafficPeak() {
+        val firstDay = Instant.parse("2026-01-01T12:00:00Z").toEpochMilli()
+        val buckets = List(3) { firstDay + it * 86_400_000L }
+        val dates = buildBucketLabels(buckets, TrafficTimeframe.WEEK)
+        val engine = EngineId.BYEDPI.name
+        val values = listOf(0L, 0L, 1024L)
+        lateinit var direction: LayoutDirection
+        lateinit var view: View
+        composeRule.setContent {
+            direction = LocalLayoutDirection.current
+            view = LocalView.current
+            OzeroTheme {
+                TrafficStatsScreenContent(
+                    state = TrafficStatsScreenState(
+                        timeframe = TrafficTimeframe.WEEK,
+                        engineFilter = setOf(engine), availableEngines = listOf(engine),
+                        summary = TrafficSummary(1024L, 0L, 1, 1000L),
+                        engineSummaries = listOf(EngineSummary(engine, 1024L, 0L, 1)),
+                        chartData = TrafficChartData(buckets, mapOf(ENGINE_ID_ALL to values, engine to values)),
+                        sessions = emptyList(), sessionsExpanded = false, sessionSort = SessionSort.TIME_DESC,
+                    ),
+                    callbacks = TrafficStatsScreenCallbacks({}, {}, {}, {}, {}, {}, {}, {}),
+                )
+            }
+        }
+        assertEquals("ar", Locale.getDefault().language)
+        assertEquals(LayoutDirection.Rtl, direction)
+        val plot = composeRule.onNodeWithTag("traffic_chart_plot")
+        val bounds = plot.fetchSemanticsNode().boundsInRoot
+        fun labelX(date: String) = composeRule.onNode(
+            hasAnyAncestor(hasTestTag("traffic_chart_x_axis")) and hasText(date), useUnmergedTree = true,
+        ).fetchSemanticsNode().boundsInRoot.center.x - bounds.left
+        val first = labelX(dates.first())
+        val last = labelX(dates.last())
+        assertTrue("Arabic dates retain their right-to-left chronology", first > last)
+        val width = bounds.width.toInt()
+        val height = bounds.height.toInt()
+        val pixels = composeRule.runOnIdle {
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            try {
+                view.draw(Canvas(bitmap).apply { translate(-bounds.left, -bounds.top) })
+                IntArray(width * height).also { bitmap.getPixels(it, 0, width, 0, 0, width, height) }
+            } finally {
+                bitmap.recycle()
+            }
+        }
+        val highest = pixels.indexOf(OzeroPalette.Aqua.toArgb())
+        assertTrue("the plotted series is present", highest >= 0)
+        val peak = highest % width
+        assertTrue("The later peak must align with the last date", abs(peak - last) < abs(peak - first))
     }
 
     @Test
