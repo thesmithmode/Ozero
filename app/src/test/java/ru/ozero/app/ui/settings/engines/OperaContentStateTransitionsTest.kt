@@ -66,9 +66,20 @@ class OperaContentStateTransitionsTest {
                 OperaSettingsContent(
                     labels, false, region.value, selection.value, address.value, false, false,
                     listOf(OperaServerItem("US", "host", "192.0.2.2", "server-id")),
-                    {}, { region.value = it; events += "region:$it" },
-                    { selection.value = it; events += "strategy:$it" },
-                    { address.value = it; events += "server:$it" }, {},
+                    {},
+                    {
+                        region.value = it
+                        events += "region:$it"
+                    },
+                    {
+                        selection.value = it
+                        events += "strategy:$it"
+                    },
+                    {
+                        address.value = it
+                        events += "server:$it"
+                    },
+                    {},
                 )
             }
         }

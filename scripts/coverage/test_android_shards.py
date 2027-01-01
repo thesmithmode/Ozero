@@ -22,6 +22,22 @@ def artifacts(root: Path) -> None:
 
 
 class AndroidShardsTest(unittest.TestCase):
+    def test_summary_keeps_small_branch_gaps_beyond_the_first_thirty_files(self):
+        package = ET.Element("package", name="p")
+        for index in range(32):
+            source = ET.SubElement(package, "sourcefile", name=f"File{index}.kt")
+            missed = 31 - index
+            ET.SubElement(source, "counter", type="BRANCH", missed=str(missed))
+            ET.SubElement(source, "line", nr="17", mb=str(missed))
+        root = ET.Element("report")
+        root.append(package)
+        output = StringIO()
+        with redirect_stdout(output):
+            summarize_app_files(root)
+        rows = output.getvalue().splitlines()
+        self.assertEqual(len(rows), 31)
+        self.assertEqual(rows[-1], "  p/File30.kt: branches missed 1 (lines: 17=1)")
+
     def test_missing_branches_show_only_affected_lines_with_counts(self):
         root = ET.fromstring('<report><package name="p"><sourcefile name="A">'
                              '<line nr="2" mb="0"/><line nr="3" mb="2"/><line nr="7" mb="1"/>'

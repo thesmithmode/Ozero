@@ -29,6 +29,43 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModelSessionBoundaryTest : MainViewModelFixture() {
     @Test
+    fun retryFromOldSessionDoesNotMixWithNewSessionOrItsRefresh() = runTest {
+        ipInfoProvider.result = Result.failure(java.io.IOException("old session"))
+        tunnelController.connect()
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(1, ipInfoProvider.calls)
+        assertIs<IpInfoState.Loading>(viewModel.ipInfo.value)
+
+        tunnelController.onDisconnecting()
+        runCurrent()
+        tunnelController.reset()
+        ipInfoProvider.result = Result.failure(java.io.IOException("new session"))
+        tunnelController.connect()
+        advanceTimeBy(3_500)
+        runCurrent()
+        assertEquals(4, ipInfoProvider.calls)
+        assertEquals("new session", assertIs<IpInfoState.Error>(viewModel.ipInfo.value).message)
+
+        val fresh = ru.ozero.commonnet.IpInfo(
+            ip = "203.0.113.2",
+            country = "Netherlands",
+            countryCode = "NL",
+            city = null,
+            fetchedAtMs = 1_700_000_000_000L,
+        )
+        ipInfoProvider.result = Result.success(fresh)
+        viewModel.refreshIpInfo()
+        runCurrent()
+        assertEquals(5, ipInfoProvider.calls)
+        assertEquals(fresh, assertIs<IpInfoState.Loaded>(viewModel.ipInfo.value).info)
+        advanceTimeBy(3_000)
+        runCurrent()
+        assertEquals(5, ipInfoProvider.calls)
+        assertEquals(fresh, assertIs<IpInfoState.Loaded>(viewModel.ipInfo.value).info)
+    }
+
+    @Test
     fun queuedRefreshAtConnectionDoesNotStartAnotherWarmup() = runTest {
         runCurrent()
         viewModel.refreshIpInfo()
