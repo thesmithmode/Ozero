@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.font.FontFamily
 
+internal val LocalCountryFlagFont = staticCompositionLocalOf<FontFamily?> { null }
 internal val LocalOzeroMonospace = staticCompositionLocalOf<FontFamily> { FontFamily.Monospace }
 
 private val LightColors =

@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import ru.ozero.app.ui.theme.LocalCountryFlagFont
 import ru.ozero.app.ui.theme.OzeroPalette
 
 data class UrnetworkModeLabels(
@@ -136,7 +137,10 @@ fun UrnetworkLocationRow(
     ) {
         RadioButton(selected = selected, onClick = null, enabled = enabled)
         if (flag.isNotEmpty()) {
-            Text(flag, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(end = 8.dp))
+            Text(
+                flag, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(end = 8.dp),
+                fontFamily = LocalCountryFlagFont.current,
+            )
         }
         Text(name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
         if (!isStable) {

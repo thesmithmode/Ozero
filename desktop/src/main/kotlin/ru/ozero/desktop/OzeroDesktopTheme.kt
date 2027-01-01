@@ -35,6 +35,7 @@ import ru.ozero.app.ui.icons.OzeroIcons
 import ru.ozero.app.ui.settings.engines.LocalImportMenuLabelWidth
 import ru.ozero.app.ui.settings.engines.LocalSingboxDialogPresentation
 import ru.ozero.app.ui.settings.engines.SingboxDialogPresentation
+import ru.ozero.app.ui.theme.LocalCountryFlagFont
 import ru.ozero.app.ui.theme.LocalOzeroMonospace
 import ru.ozero.app.ui.theme.OzeroDarkColors
 import ru.ozero.app.ui.theme.OzeroPalette
@@ -103,6 +104,7 @@ internal fun OzeroDesktopTheme(
             }
         },
         LocalOzeroMonospace provides desktopMonospace,
+        LocalCountryFlagFont provides desktopCountryFlags,
         LocalLanguageNameFonts provides desktopLanguageNameFonts,
         LocalDesktopLanguageTag provides languageTag,
         LocalLayoutDirection provides

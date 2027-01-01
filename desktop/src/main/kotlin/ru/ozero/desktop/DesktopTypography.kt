@@ -20,6 +20,7 @@ private val roboto = FontFamily(
     Font("fonts/Roboto-Bold.ttf", FontWeight.Bold),
 )
 
+internal val desktopCountryFlags = FontFamily(Font("fonts/OzeroCountryFlags.ttf"))
 internal val desktopMonospace = FontFamily(Font("fonts/DroidSansMono.ttf"))
 
 // Android's compact sans-serif fallbacks for scripts absent from Roboto.
