@@ -2,9 +2,14 @@ package ru.ozero.desktop.settings
 
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.util.Properties
 
 internal object DesktopPreferencesFile {
@@ -35,6 +40,30 @@ internal object DesktopPreferencesFile {
             return null
         }
         return properties
+    }
+
+    fun replace(destination: Path, contents: ByteArray, prefix: String, suffix: String, label: String) {
+        val parent = requireNotNull(destination.parent)
+        val temporaryFile = DesktopPrivateFiles.temporary(parent, prefix, suffix)
+        try {
+            FileChannel.open(temporaryFile, StandardOpenOption.WRITE).use { channel ->
+                val buffer = ByteBuffer.wrap(contents)
+                while (buffer.hasRemaining()) channel.write(buffer)
+                channel.force(true)
+            }
+            try {
+                Files.move(
+                    temporaryFile,
+                    destination,
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (unsupported: AtomicMoveNotSupportedException) {
+                throw IOException("Filesystem does not support atomic $label replacement", unsupported)
+            }
+        } finally {
+            Files.deleteIfExists(temporaryFile)
+        }
     }
 
     private fun checkSize(bytes: Long, maxSize: Long) {

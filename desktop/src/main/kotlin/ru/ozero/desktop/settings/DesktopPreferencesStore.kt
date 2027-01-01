@@ -2,14 +2,9 @@ package ru.ozero.desktop.settings
 
 import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.nio.file.StandardOpenOption
 import java.util.Properties
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
@@ -242,6 +237,7 @@ class DesktopPreferencesStore(
 
     private fun readForStartup(): Pair<Properties?, DesktopUserPreferences> {
         initialReadFailed = true
+        if (Files.isRegularFile(directory)) return null to DesktopUserPreferences()
         val properties = try {
             readSettingsProperties(rejectMalformed = true, requireKnownPresence = true)
         } catch (_: DesktopPreferencesFile.Malformed) {
@@ -445,14 +441,6 @@ class DesktopPreferencesStore(
         }
     }
 
-    private fun writeTemporaryPreferences(path: Path, contents: ByteArray) {
-        FileChannel.open(path, StandardOpenOption.WRITE).use { channel ->
-            val buffer = ByteBuffer.wrap(contents)
-            while (buffer.hasRemaining()) channel.write(buffer)
-            channel.force(true)
-        }
-    }
-
     private fun replacePreferencesBytes(contents: ByteArray) {
         if (contents.size > MAX_FILE_SIZE_BYTES) {
             throw IOException("Desktop preferences file exceeds the size limit")
@@ -461,22 +449,7 @@ class DesktopPreferencesStore(
         try {
             Files.createDirectories(directory)
             DesktopPrivateFiles.restrictDirectory(directory)
-            val temporaryFile = DesktopPrivateFiles.temporary(directory, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX)
-            try {
-                writeTemporaryPreferences(temporaryFile, contents)
-                try {
-                    Files.move(
-                        temporaryFile,
-                        settingsFile,
-                        StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING,
-                    )
-                } catch (unsupported: AtomicMoveNotSupportedException) {
-                    throw IOException("Filesystem does not support atomic preference replacement", unsupported)
-                }
-            } finally {
-                Files.deleteIfExists(temporaryFile)
-            }
+            DesktopPreferencesFile.replace(settingsFile, contents, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX, "preference")
         } finally {
             preferencesWriteFinished()
         }

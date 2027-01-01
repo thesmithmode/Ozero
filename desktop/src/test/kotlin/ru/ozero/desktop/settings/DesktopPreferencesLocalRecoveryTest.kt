@@ -19,6 +19,23 @@ class DesktopPreferencesLocalRecoveryTest {
     lateinit var directory: Path
 
     @Test
+    fun `blocked parent fallback cannot overwrite a profile that becomes available later`() {
+        val parent = directory.resolve("settings")
+        Files.writeString(parent, "blocked")
+        val path = parent.resolve("preferences.properties")
+        val store = DesktopPreferencesStore(path)
+        val fallback = store.loadMigratingLegacySetup { true }
+        assertEquals(DesktopUserPreferences(), fallback)
+        Files.delete(parent)
+        Files.createDirectory(parent)
+        val original = "languageTag=fr\n".toByteArray()
+        Files.write(path, original)
+        assertThrows(IOException::class.java) { store.save(fallback.copy(languageTag = "en")) }
+        assertArrayEquals(original, Files.readAllBytes(path))
+        assertEquals("fr", store.loadForStartup().languageTag)
+    }
+
+    @Test
     fun `unreadable startup preferences preserve existing file on save`() {
         val cases = listOf(
             "malformed" to "languageTag=\\uZZZZ\n".toByteArray(),
@@ -54,7 +71,9 @@ class DesktopPreferencesLocalRecoveryTest {
             Files.delete(path)
             Files.move(held, path)
             assertEquals("en", store.load().languageTag)
-            assertThrows(IOException::class.java) { store.save(DesktopUserPreferences(colorMode = DesktopColorMode.LIGHT)) }
+            assertThrows(IOException::class.java) {
+                store.save(DesktopUserPreferences(colorMode = DesktopColorMode.LIGHT))
+            }
             assertArrayEquals(contents, Files.readAllBytes(path))
             val loaded = startup()
             Files.move(path, held)
