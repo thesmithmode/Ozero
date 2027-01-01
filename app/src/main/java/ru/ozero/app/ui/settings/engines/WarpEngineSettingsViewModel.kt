@@ -4,9 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -102,9 +104,10 @@ class WarpEngineSettingsViewModel @Inject constructor(
             errorMessageRes = null,
             progressMirror = null,
         )
-        registerJob = viewModelScope.launch {
+        registerJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
                 val result = autoConfig.register(onProgress = { progress ->
+                    ensureActive()
                     val parts = progress.split("/")
                     val current = parts.getOrNull(0)?.toIntOrNull() ?: 0
                     val total = parts.getOrNull(1)?.toIntOrNull() ?: 0
@@ -114,6 +117,7 @@ class WarpEngineSettingsViewModel @Inject constructor(
                         progressTotal = total,
                     )
                 })
+                ensureActive()
                 result.fold(
                     onSuccess = { registered ->
                         val saveError = try {
@@ -128,6 +132,7 @@ class WarpEngineSettingsViewModel @Inject constructor(
                             PersistentLoggers.warn(TAG, "generated addSlot failed: ${e.javaClass.simpleName}")
                             R.string.warp_save_error_hint
                         }
+                        ensureActive()
                         _uiState.value = _uiState.value.copy(
                             isRegistering = false,
                             errorMessage = null,
@@ -145,19 +150,20 @@ class WarpEngineSettingsViewModel @Inject constructor(
                         )
                     },
                 )
-            } catch (ce: CancellationException) {
-                _uiState.value = _uiState.value.copy(isRegistering = false, progressMirror = null)
-                throw ce
             } finally {
-                registerJob = null
+                if (registerJob === coroutineContext[Job]) {
+                    registerJob = null
+                    _uiState.update { it.copy(isRegistering = false, progressMirror = null) }
+                }
             }
         }
+        registerJob?.start()
     }
 
     fun onCancelGenerate() {
         registerJob?.cancel()
         registerJob = null
-        _uiState.value = _uiState.value.copy(isRegistering = false)
+        _uiState.update { it.copy(isRegistering = false, progressMirror = null) }
     }
 
     fun onImportFile(open: () -> InputStream?, displayName: String? = null) {

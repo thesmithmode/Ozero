@@ -35,6 +35,27 @@ class DesktopCoverageWorkflowContractTest(unittest.TestCase):
         self.assertIn("tasks=(test :shared-routing-ui:jvmTest)", workflow)
         self.assertIn("Generate and verify desktop JaCoCo report from completed tests", workflow)
 
+    def test_repository_coverage_runs_for_the_same_repo_dot2_validation_pr(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        scope = workflow.split("  OZERO_REPOSITORY_COVERAGE: >-", 1)[1].split("\njobs:", 1)[0]
+        scope = " ".join(scope.split()).removeprefix("${{ ").removesuffix(" }}")
+        native = workflow.split("  repository-native-coverage:", 1)[1].split("    uses:", 1)[0]
+        self.assertEqual(scope, " ".join(native.split("if: >-", 1)[1].split()))
+        self.assertIn("github.event_name == 'push'", scope)
+        for branch in ("PC", "PC-grok-bot", "dot"):
+            self.assertIn(f"github.ref == 'refs/heads/{branch}'", scope)
+        self.assertIn(
+            "(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC' && "
+            "github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot2')",
+            scope,
+        )
+        for label in ("Inspect Python coverage", "Upload Python coverage", "Inspect repository Desktop", "Upload repository Desktop"):
+            step = workflow.split("- name: " + label, 1)[1].split("- name:", 1)[0]
+            self.assertIn("if: always() && env.OZERO_REPOSITORY_COVERAGE == 'true'", step)
+        self.assertIn("REPOSITORY_COVERAGE_REQUIRED: ${{ env.OZERO_REPOSITORY_COVERAGE }}", workflow)
+        whole = workflow.split("  whole-repository-coverage:", 1)[1]
+        self.assertIn("always() && !cancelled() && needs.repository-native-coverage.result != 'skipped'", whole)
+
     def test_final_gate_keeps_exact_line_and_branch_thresholds_and_scope(self):
         build = GRADLE_BUILD.read_text(encoding="utf-8")
 

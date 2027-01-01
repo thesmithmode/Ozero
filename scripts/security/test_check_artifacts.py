@@ -387,6 +387,21 @@ class ArtifactWorkflowTest(unittest.TestCase):
                 self.assertIn('check_artifacts.py --diagnostics "$RUNNER_TEMP/desktop-jacoco-linux.tar"',
                               inspect.split("tar --hard-dereference")[1])
 
+    def test_python_coverage_upload_matches_all_required_scan_inputs(self):
+        workflow = (ROOT / ".github/workflows/desktop.yml").read_text()
+        steps = workflow.split("      - name: ")
+        index = next(i for i, step in enumerate(steps) if step.startswith("Upload Python coverage\n"))
+        inspect, upload = steps[index - 1 : index + 1]
+        paths = re.search(r"^          path: \|\n((?:            \S+\n)+)", upload, re.M)[1].split()
+        self.assertEqual([".coverage", "coverage.xml", "coverage.json", "coverage-origin.txt"], paths)
+        command = re.search(r"^        run: (.*check_artifacts\.py .+)$", inspect, re.M)[1]
+        self.assertEqual(["--diagnostics", *paths], command.split("check_artifacts.py ")[1].split())
+        self.assertIn("include-hidden-files: true", upload)
+        export = next(step for step in steps if step.startswith("Export Python line and branch coverage\n"))
+        self.assertIn('python -m coverage json -o "$RUNNER_TEMP/python-coverage-raw.json"', export)
+        self.assertIn('scripts.coverage.stage_python_helper_report "$RUNNER_TEMP/python-coverage-raw.json" coverage.json',
+                      export)
+
     def test_native_coverage_uploads_require_matching_scans(self):
         workflow = (ROOT / ".github/workflows/coverage-only.yml").read_text()
         steps = workflow.split("      - name: ")

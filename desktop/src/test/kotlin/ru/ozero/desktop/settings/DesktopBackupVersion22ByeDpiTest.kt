@@ -78,6 +78,34 @@ class DesktopBackupVersion22ByeDpiTest {
     }
 
     @Test
+    fun `ByeDPI-only custom DNS round trips without restoring excluded core settings`() {
+        val settings = DesktopByeDpiSettings(useUiMode = true, dnsServers = listOf("9.9.9.9"))
+        val data = DesktopBackupData(
+            DesktopUserPreferences(warpTransportId = "MASQUE"),
+            emptyList(),
+            byeDpiSettings = settings,
+            categories = setOf(BackupCategory.BYEDPI),
+        )
+        val archive = DesktopBackupArchive.encrypt(data, password)
+        assertEquals(21, archive[4].toInt() and 0xff)
+        val restored = DesktopBackupArchive.decrypt(archive, password)
+        assertEquals(data.categories, restored.categories)
+        assertEquals(settings, restored.byeDpiSettings)
+        assertEquals(DesktopUserPreferences(), restored.preferences)
+    }
+
+    @Test
+    fun `noncore DNS archive cannot supply core preferences or omit the ByeDPI category`() {
+        val noncore = document(21).put("categories", JSONArray().put("BYEDPI"))
+        noncore.getJSONObject("preferences").put("warpTransportId", "MASQUE")
+        val wrongCategory = document(21).put("categories", JSONArray().put("MASQUE"))
+        val invalidPreference = assertThrows(IOException::class.java) { decode(noncore, 21) }
+        assertEquals("WARP transport must belong to core settings", invalidPreference.message)
+        val missingCategory = assertThrows(IOException::class.java) { decode(wrongCategory, 21) }
+        assertEquals("Missing ByeDPI category for saved strategies", missingCategory.message)
+    }
+
+    @Test
     fun `version 21 still requires DNS fields`() {
         assertEquals(listOf("9.9.9.9"), decode(document(21), 21).byeDpiSettings.dnsServers)
         val missing = document(21).also { it.getJSONObject("byeDpiSettings").remove("dnsServers") }
