@@ -1,10 +1,12 @@
 package ru.ozero.desktop.settings
 
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Properties
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationChoice
@@ -15,6 +17,35 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopWindow
 class DesktopPreferencesLocalRecoveryTest {
     @TempDir
     lateinit var directory: Path
+
+    @Test
+    fun `only successful startup loading clears failed startup protection`() {
+        for (migrate in listOf(false, true)) {
+            val path = directory.resolve("preferences-$migrate.properties")
+            val held = directory.resolve("held-$migrate.properties")
+            val contents = "languageTag=en\nunknownFutureField=keep\n".toByteArray()
+            Files.write(path, contents)
+            val store = DesktopPreferencesStore(path)
+            fun startup() = if (migrate) store.loadMigratingLegacySetup { false } else store.loadForStartup()
+            Files.move(path, held)
+            Files.createDirectory(path)
+            assertThrows(IOException::class.java) { startup() }
+            Files.delete(path)
+            Files.move(held, path)
+            assertEquals("en", store.load().languageTag)
+            assertThrows(IOException::class.java) { store.save(DesktopUserPreferences(colorMode = DesktopColorMode.LIGHT)) }
+            assertArrayEquals(contents, Files.readAllBytes(path))
+            val loaded = startup()
+            Files.move(path, held)
+            Files.createDirectory(path)
+            assertThrows(IOException::class.java) { store.load() }
+            Files.delete(path)
+            Files.move(held, path)
+            store.save(loaded.copy(colorMode = DesktopColorMode.LIGHT))
+            assertEquals("en", store.load().languageTag)
+            assertEquals(DesktopColorMode.LIGHT, store.load().colorMode)
+        }
+    }
 
     @Test
     fun `damaged individual URnetwork preferences do not discard unaffected choices`() {

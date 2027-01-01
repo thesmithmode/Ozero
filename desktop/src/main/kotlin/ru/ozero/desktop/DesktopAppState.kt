@@ -197,7 +197,7 @@ internal class DesktopAppState(
     val operaAttemptLock = Any()
     private val userPreferencesState = mutableStateOf(
         runCatching {
-            if (initialOnboarding) preferencesStore.load() else preferencesStore.loadMigratingLegacySetup()
+            if (initialOnboarding) preferencesStore.loadForStartup() else preferencesStore.loadMigratingLegacySetup()
         }.getOrDefault(DesktopUserPreferences()),
     )
     var userPreferences: DesktopUserPreferences

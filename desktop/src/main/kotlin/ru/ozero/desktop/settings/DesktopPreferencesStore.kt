@@ -180,6 +180,7 @@ class DesktopPreferencesStore(
     file: Path = DesktopPaths.current.preferences(),
 ) {
 
+    private var initialReadFailed = false
     private val settingsFile = file.toAbsolutePath().normalize()
     private val directory = settingsFile.parent
         ?: throw IllegalArgumentException("Settings file must have a parent directory")
@@ -199,6 +200,9 @@ class DesktopPreferencesStore(
         return preferencesFrom(readSettingsProperties())
     }
 
+    @Throws(IOException::class)
+    internal fun loadForStartup(): DesktopUserPreferences = readForStartup().second
+
     // Startup tolerates a damaged file; a backup must never advertise that fallback as saved settings.
     @Throws(IOException::class)
     internal fun loadForBackup(): DesktopUserPreferences =
@@ -208,8 +212,7 @@ class DesktopPreferencesStore(
     internal fun loadMigratingLegacySetup(
         readLegacyMarker: () -> Boolean = { hasLegacySetupMarker() },
     ): DesktopUserPreferences {
-        val properties = readSettingsProperties()
-        val preferences = preferencesFrom(properties)
+        val (properties, preferences) = readForStartup()
         if (properties == null && Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS)) return preferences
         val legacyExists = try {
             readLegacyMarker()
@@ -235,6 +238,14 @@ class DesktopPreferencesStore(
                 flush()
             }
         }
+    }
+
+    private fun readForStartup(): Pair<Properties?, DesktopUserPreferences> = try {
+        val properties = readSettingsProperties(requireKnownPresence = true)
+        (properties to preferencesFrom(properties)).also { initialReadFailed = false }
+    } catch (failure: Exception) {
+        initialReadFailed = true
+        throw failure
     }
 
     private fun readSettingsProperties(
@@ -351,6 +362,7 @@ class DesktopPreferencesStore(
         pendingDisable: DesktopAutoStartDisableReceipt? =
             pendingAutoStartDisable.preserveForSave(preferences.autoConnect),
     ) {
+        if (initialReadFailed) throw IOException("Desktop preferences have not been loaded")
         require(pendingDisable == null || !preferences.autoConnect)
         val properties = Properties().apply {
             preferences.languageTag?.let { setProperty(KEY_LANGUAGE_TAG, it) }
