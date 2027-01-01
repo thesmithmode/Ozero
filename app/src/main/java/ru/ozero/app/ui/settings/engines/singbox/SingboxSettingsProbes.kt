@@ -1,7 +1,5 @@
 package ru.ozero.app.ui.settings.engines.singbox
 
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -28,18 +26,19 @@ private class GroupProbeCompletionTracker(
     private val pendingByGroup = profiles
         .groupingBy { it.groupId }
         .eachCount()
-        .mapValues { AtomicInteger(it.value) }
-    private val completedProfiles = ConcurrentHashMap.newKeySet<Long>()
+        .toMutableMap()
+    private val completedProfiles = mutableSetOf<Long>()
 
     val groupIds: Set<Long> = pendingByGroup.keys
 
     fun complete(profileId: Long) = synchronized(progressLock) {
         if (!isCurrentGeneration() || !completedProfiles.add(profileId)) return@synchronized
         val groupId = profileGroupIds[profileId] ?: return@synchronized
-        val groupCompleted = pendingByGroup[groupId]?.decrementAndGet() == 0
+        val remaining = pendingByGroup.getValue(groupId) - 1
+        pendingByGroup[groupId] = remaining
         uiState.update { state ->
             state.copy(
-                isPinging = if (groupCompleted) state.isPinging - groupId else state.isPinging,
+                isPinging = if (remaining == 0) state.isPinging - groupId else state.isPinging,
                 pendingProfileIds = state.pendingProfileIds - profileId,
             )
         }
@@ -53,7 +52,7 @@ internal class SingboxSettingsProbes(
     private val profileDao: ProxyProfileDao,
     private val probeService: SingboxProbeService,
 ) {
-    private val testingProfileCounts = ConcurrentHashMap<Long, AtomicInteger>()
+    private val testingProfileCounts = mutableMapOf<Long, Int>()
     private val probeGeneration = AtomicLong()
 
     // IO callbacks and Main-thread cancellation must share one state-publication boundary.
@@ -233,11 +232,9 @@ internal class SingboxSettingsProbes(
         isTesting: Boolean,
     ) = synchronized(progressLock) {
         if (generation != probeGeneration.get()) return@synchronized
+        val count = testingProfileCounts.getOrDefault(profileId, 0)
         if (isTesting) {
-            val count = testingProfileCounts.compute(profileId) { _, current ->
-                (current ?: AtomicInteger(0)).apply { incrementAndGet() }
-            }?.get() ?: 0
-            if (count <= 0) return@synchronized
+            testingProfileCounts[profileId] = count + 1
             uiState.update {
                 it.copy(
                     testingProfileIds = it.testingProfileIds + profileId,
@@ -246,10 +243,11 @@ internal class SingboxSettingsProbes(
             }
             return@synchronized
         }
-        val remaining = testingProfileCounts.computeIfPresent(profileId) { _, current ->
-            if (current.decrementAndGet() <= 0) null else current
+        if (count > 1) {
+            testingProfileCounts[profileId] = count - 1
+            return@synchronized
         }
-        if (remaining != null) return@synchronized
+        testingProfileCounts.remove(profileId)
         uiState.update {
             it.copy(
                 testingProfileIds = it.testingProfileIds - profileId,
