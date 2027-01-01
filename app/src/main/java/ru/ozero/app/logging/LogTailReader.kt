@@ -14,9 +14,8 @@ internal object LogTailReader {
         if (maxBytes <= 0) return ""
         val newest = tailOf(current, maxBytes)
         val older = tailOf(prev, maxBytes - newest.size)
-        val boundary = if (separateRecords && older.isNotEmpty() && newest.isNotEmpty() &&
-            older.last() != '\n'.code.toByte()
-        ) "\n" else ""
+        val joinRecords = separateRecords && older.isNotEmpty() && newest.isNotEmpty()
+        val boundary = if (joinRecords && older.last() != '\n'.code.toByte()) "\n" else ""
         return String(older, Charsets.UTF_8) + boundary + String(newest, Charsets.UTF_8)
     }
 

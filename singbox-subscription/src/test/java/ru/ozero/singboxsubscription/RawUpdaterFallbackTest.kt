@@ -92,10 +92,13 @@ class RawUpdaterFallbackTest : RawUpdaterTestFixture() {
             throw UnknownHostException()
         }.build()
         var sessions = 0
-        rawUpdater = RawUpdater(direct, groupDao, profileDao, proxySession = fixedProxy {
-            sessions++
-            OkHttpClient()
-        })
+        rawUpdater = RawUpdater(
+            direct, groupDao, profileDao,
+            proxySession = fixedProxy {
+                sessions++
+                OkHttpClient()
+            }
+        )
         server.enqueue(MockResponse().setBody(vless1))
         server.enqueue(MockResponse().setResponseCode(403))
         assertTrue(rawUpdater.refresh(g).isFailure)
@@ -219,10 +222,13 @@ class RawUpdaterFallbackTest : RawUpdaterTestFixture() {
                 proxyCalls.incrementAndGet()
                 chain.proceed(chain.request())
             }.build()
-            rawUpdater = RawUpdater(direct, groupDao, profileDao, proxySession = fixedProxy {
-                retries.incrementAndGet()
-                proxy
-            })
+            rawUpdater = RawUpdater(
+                direct, groupDao, profileDao,
+                proxySession = fixedProxy {
+                    retries.incrementAndGet()
+                    proxy
+                }
+            )
             server.enqueue(MockResponse().setBody(vless1))
 
             assertEquals(1, rawUpdater.refresh(group(index.toLong() + 1)).getOrThrow())
@@ -377,10 +383,13 @@ class RawUpdaterFallbackTest : RawUpdaterTestFixture() {
                 throw error
             }.build()
             var retries = 0
-            rawUpdater = RawUpdater(client, groupDao, profileDao, proxySession = fixedProxy {
-                retries++
-                null
-            })
+            rawUpdater = RawUpdater(
+                client, groupDao, profileDao,
+                proxySession = fixedProxy {
+                    retries++
+                    null
+                }
+            )
 
             val failure = assertNotNull(rawUpdater.refresh(g).exceptionOrNull())
             assertSame(error, if (failure === error) failure else failure.cause)

@@ -209,7 +209,10 @@ internal fun DesktopAppState.startDesktopSelection(
         desktopSelectionCurrent(configurationRevision, recovery, manualEngineId, expectedPriority)
     }
     val selection = DesktopSelection(
-        priority.takeIf { manualEngineId == null }, retryPrompt != null || recovery != null, order.retryGuard, operaGuard,
+        priority.takeIf {
+            manualEngineId == null
+        },
+        retryPrompt != null || recovery != null, order.retryGuard, operaGuard,
         allowVerifiedKaring, selectionCurrent, recovery,
     )
     val owner = AtomicReference<DesktopEngineSwitch.Cancellation?>()

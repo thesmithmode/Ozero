@@ -61,8 +61,10 @@ private fun assertImportLabelFits(label: String, layout: TextLayoutResult) {
     println("import-menu label=$label glyphWidths=${glyphs.map { it.width }}")
     glyphs.forEachIndexed { offset, glyph ->
         assertTrue(
-            glyph.left >= 0f && glyph.right <= layout.size.width &&
-                glyph.top >= 0f && glyph.bottom <= layout.size.height,
+            glyph.left >= 0f &&
+                glyph.right <= layout.size.width &&
+                glyph.top >= 0f &&
+                glyph.bottom <= layout.size.height,
             "$label[$offset] bounds=$glyph size=${layout.size}",
         )
     }
