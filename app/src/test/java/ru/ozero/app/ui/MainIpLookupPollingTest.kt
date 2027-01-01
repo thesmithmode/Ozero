@@ -16,6 +16,8 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import ru.ozero.app.ui.settings.engines.FakeSettingsRepo
 import ru.ozero.app.ui.settings.engines.FakeUrnetworkBridge
@@ -33,9 +35,18 @@ import kotlin.test.assertIs
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainIpLookupPollingTest {
+    @BeforeEach
+    fun setUp() {
+        Dispatchers.setMain(StandardTestDispatcher())
+    }
+
+    @AfterEach
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
     @Test
     fun pollingWaitsForActiveLookupAndResumesAfterItFinishes() = runTest {
-        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val tunnel = TunnelController()
         val plugin = mockk<EnginePlugin>()
         val calls = mutableListOf<Int>()
@@ -74,7 +85,6 @@ class MainIpLookupPollingTest {
             assertEquals("polled", assertIs<IpInfoState.Loaded>(model.ipInfo.value).info.country)
         } finally {
             model.viewModelScope.cancel()
-            Dispatchers.resetMain()
         }
     }
 }
