@@ -107,6 +107,56 @@ class RuntimeConfigRestartMatrixTest {
     }
 
     @Test
+    fun `queued restart waits until the previous connection settles`() = runTest {
+        val actions = mutableListOf<String?>()
+        val controller = TunnelController()
+        controller.setState(TunnelState.Connected(EngineId.FPTN, 51820))
+        val allowFirstStart = CompletableDeferred<Unit>()
+        val settling = CompletableDeferred<Unit>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            var sawSwitching = false
+            controller.switching.collect { switching ->
+                if (switching != null) {
+                    sawSwitching = true
+                } else if (sawSwitching && !settling.isCompleted) {
+                    controller.setState(TunnelState.Connecting(EngineId.FPTN))
+                    settling.complete(Unit)
+                }
+            }
+        }
+        val coordinator = RuntimeConfigRestartCoordinator(
+            context = recordingContext(actions) {
+                controller.setState(TunnelState.Disconnecting)
+                launch {
+                    if (actions.size == 1) allowFirstStart.await()
+                    controller.setState(TunnelState.Connected(EngineId.FPTN, 51820))
+                }
+            },
+            observer = EngineRuntimeConfigRestartObserver(emptySet()),
+            tunnelController = controller,
+            settingsRepository = fakeSettingsRepository(),
+        )
+        val first = launch { assertTrue(coordinator.restartVpnIfRunning("first")) }
+        runCurrent()
+        assertTrue(coordinator.restartVpnIfRunning("queued"))
+        allowFirstStart.complete(Unit)
+        runCurrent()
+
+        assertTrue(settling.isCompleted)
+        assertTrue(first.isActive)
+        assertEquals(1, actions.size)
+        assertEquals(1, coordinator.restartQueue().size)
+        controller.setState(TunnelState.Connected(EngineId.FPTN, 51820))
+        runCurrent()
+        first.join()
+
+        assertEquals(List(2) { OzeroVpnService.ACTION_RESTART_RUNTIME_CONFIG }, actions)
+        assertTrue(coordinator.restartQueue().isEmpty())
+        assertFalse(coordinator.restartInProgress())
+        assertNull(controller.switching.value)
+    }
+
+    @Test
     fun `cancellation clears queued restarts and switching state`() = runTest {
         val actions = mutableListOf<String?>()
         val controller = TunnelController()

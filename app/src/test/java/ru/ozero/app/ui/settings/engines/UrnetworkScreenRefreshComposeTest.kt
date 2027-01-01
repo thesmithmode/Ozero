@@ -9,6 +9,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,6 +18,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.R
 import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.app.ui.utils.formatBytes
 import ru.ozero.app.urnetwork.UrnetworkBalanceState
 import ru.ozero.engineurnetwork.UrnetworkProvideNetworkMode
 import ru.ozero.engineurnetwork.UrnetworkWindowType
@@ -32,7 +34,10 @@ class UrnetworkScreenRefreshComposeTest {
     private val settings = mockk<UrnetworkEngineSettingsViewModel>(relaxed = true)
     private val locations = mockk<UrnetworkLocationsViewModel>(relaxed = true)
 
-    private fun showScreen() {
+    private fun showScreen(
+        traffic: MutableStateFlow<Long> = MutableStateFlow(0L),
+        openTraffic: () -> Unit = {},
+    ) {
         every { locations.uiState } returns state
         every { locations.searchQuery } returns MutableStateFlow("")
         every { settings.insufficientBalance } returns MutableStateFlow(false)
@@ -41,8 +46,8 @@ class UrnetworkScreenRefreshComposeTest {
         every { settings.allowDirect } returns MutableStateFlow(false)
         every { settings.provideNetworkMode } returns MutableStateFlow(UrnetworkProvideNetworkMode.WIFI)
         every { settings.balanceState } returns balance
-        every { settings.sharedTrafficBytes } returns MutableStateFlow(0L)
-        rule.setContent { OzeroTheme { UrnetworkEngineSettingsScreen({}, {}, settings, locations) } }
+        every { settings.sharedTrafficBytes } returns traffic
+        rule.setContent { OzeroTheme { UrnetworkEngineSettingsScreen({}, openTraffic, settings, locations) } }
     }
 
     @Test
@@ -87,5 +92,21 @@ class UrnetworkScreenRefreshComposeTest {
         }
         rule.onNodeWithText(error).assertDoesNotExist()
         rule.onNodeWithText(empty).assertExists()
+    }
+
+    @Test
+    fun settingsTrafficSummaryUpdatesWhenSampleReturnsToZero() {
+        state.value = UrnetworkSettingsUiState.Ready(emptyList(), emptyList(), emptyList(), emptyList(), null, false)
+        val bytes = MutableStateFlow(8192L)
+        var opens = 0
+        showScreen(bytes) { opens++ }
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val traffic = app.getString(R.string.urnetwork_shared_traffic_title)
+        rule.onNodeWithText(formatBytes(8192L)).assertExists()
+        rule.runOnIdle { bytes.value = 0L }
+        rule.onNodeWithText(formatBytes(8192L)).assertDoesNotExist()
+        rule.onNodeWithText(formatBytes(0L)).assertExists()
+        rule.onNodeWithText(traffic).performClick()
+        rule.runOnIdle { assertEquals(1, opens) }
     }
 }
