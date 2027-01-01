@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertContentDescriptionEquals
@@ -13,14 +14,12 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.AnnotatedString
@@ -39,6 +38,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.R
 import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.enginewarp.AwgPreset
 import ru.ozero.enginewarp.AwgPresets
 import ru.ozero.enginewarp.DnsPresets
 import ru.ozero.enginewarp.DoHProvider
@@ -59,6 +59,7 @@ class WarpProfilesComposeTest {
     private val model = mockk<WarpEngineSettingsViewModel>(relaxed = true)
     private val state = MutableStateFlow(WarpSettingsUiState())
     private val cooldown = MutableStateFlow(0L)
+    private var draftChanges = 0
     private val primary = WarpConfigSlot(
         id = "primary",
         name = "Primary",
@@ -85,6 +86,7 @@ class WarpProfilesComposeTest {
         every { model.uiState } returns state
         every { model.cooldownRemainingMs } returns cooldown
         every { model.onEditDraftChange(any()) } answers {
+            draftChanges++
             state.value = state.value.copy(editDraft = firstArg())
         }
         compose.setContent {
@@ -272,15 +274,18 @@ class WarpProfilesComposeTest {
         val original = draftFromSlot(primary).copy(dns = "", jc = "", doHProvider = DoHProvider.SYSTEM)
         render(configured.copy(editDraft = original))
         DnsPresets.ALL.take(2).forEachIndexed { index, preset ->
-            select("warp_dns_preset_${preset.id}", radio = index == 1)
+            select(
+                "warp_dns_preset_${preset.id}", radio = index == 1,
+                label = "${preset.name}\n${preset.servers.joinToString(", ")}",
+            )
             assertEquals(preset.servers.joinToString(", "), draft().dns)
         }
         EndpointPresets.ALL.take(2).forEachIndexed { index, preset ->
-            select("warp_tweaks_ep_${preset.id}", radio = index == 1)
+            select("warp_tweaks_ep_${preset.id}", radio = index == 1, label = "${preset.name}\n${preset.endpoint}")
             assertEquals(preset.endpoint, draft().endpoint)
         }
         listOf(DoHProvider.GOOGLE_8888, DoHProvider.SYSTEM).forEachIndexed { index, provider ->
-            select("warp_doh_${provider.name.lowercase()}", radio = index == 1)
+            select("warp_doh_${provider.name.lowercase()}", radio = index == 1, label = provider.displayName)
             assertEquals(provider, draft().doHProvider)
         }
         assertEquals(primary.id, draft().slotId)
@@ -303,8 +308,11 @@ class WarpProfilesComposeTest {
             draft(),
         )
         AwgPresets.CLICKABLE.forEachIndexed { index, preset ->
-            select("warp_tweaks_awg_${preset.id}", radio = index % 2 == 1)
             val params = preset.params
+            select(
+                "warp_tweaks_awg_${preset.id}", radio = index % 2 == 1,
+                label = presetLabel(preset), expectedRole = null,
+            )
             assertEquals(
                 original.copy(
                     jc = params.junkPacketCount.toString(),
@@ -395,10 +403,18 @@ class WarpProfilesComposeTest {
         )
         render(configured.copy(editDraft = initial))
         tag(selector).assertIsSelected()
+        compose.namedRadioRow(selector, presetLabel(preset), expectedRole = null, activateNative = true)
+        val applied = draft()
+        replace("s1", "")
+        tag(selector).assertIsSelected()
+        val before = draftChanges
+        compose.namedRadioRow(selector, presetLabel(preset), expectedRole = null, activateNative = true)
+        compose.runOnIdle { assertEquals(before + 1, draftChanges) }
+        assertEquals(applied, draft())
         for (field in listOf("jmax", "jmin", "jc")) {
             replace(field, "")
             tag(selector).assertIsNotSelected()
-            select(selector, radio = false)
+            select(selector, radio = false, label = presetLabel(preset), expectedRole = null)
             assertEquals(initial.jc, draft().jc)
             assertEquals(initial.jmin, draft().jmin)
             assertEquals(initial.jmax, draft().jmax)
@@ -411,15 +427,21 @@ class WarpProfilesComposeTest {
         compose.waitForIdle()
     }
 
-    private fun select(id: String, radio: Boolean) {
-        val row = tag(id).performScrollTo()
+    private fun presetLabel(preset: AwgPreset): String = with(preset.params) {
+        "${preset.name}\nJc=$junkPacketCount Jmin=$junkPacketMinSize Jmax=$junkPacketMaxSize"
+    }
+
+    private fun select(id: String, radio: Boolean, label: String, expectedRole: Role? = Role.RadioButton) {
+        val row = compose.namedRadioRow(id, label, expectedRole)
+        val previous = draftChanges
         if (radio) {
-            compose.onNode(hasClickAction() and hasAnyAncestor(hasTestTag(id)))
-                .performSemanticsAction(SemanticsActions.OnClick)
+            row.tapRadioIndicator()
         } else {
             row.performSemanticsAction(SemanticsActions.OnClick)
         }
         row.assertIsSelected()
+        compose.namedRadioRow(id, label, expectedRole)
+        compose.runOnIdle { assertEquals(previous + 1, draftChanges) }
     }
 
     @Test
