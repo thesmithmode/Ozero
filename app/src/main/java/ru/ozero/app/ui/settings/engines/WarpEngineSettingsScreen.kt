@@ -129,6 +129,7 @@ private fun androidWarpProfileLabels(cooldownRemainingMs: Long) = WarpProfileScr
     registering = stringResource(R.string.warp_registering),
     cancel = stringResource(R.string.warp_cancel_generation),
     editLabel = stringResource(R.string.warp_edit_title),
+    deleteLabel = stringResource(R.string.saved_strategy_delete),
     cooldown = if (cooldownRemainingMs > 0) {
         stringResource(R.string.warp_next_generation_in_fmt, formatCooldown(cooldownRemainingMs))
     } else {

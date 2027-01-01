@@ -17,9 +17,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.text
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.theme.OzeroPalette
@@ -74,12 +71,9 @@ internal fun WarpProfileListContent(
                 onClick = { callbacks.onEdit(profile.id) },
             ) { Icon(Icons.Filled.Edit, contentDescription = editLabel) }
             IconButton(
-                modifier = deleteLabel?.let { label ->
-                    Modifier.semantics { text = AnnotatedString(label) }
-                } ?: Modifier,
                 enabled = enabled,
                 onClick = { callbacks.onDelete(profile.id) },
-            ) { Icon(Icons.Filled.Delete, contentDescription = null) }
+            ) { Icon(Icons.Filled.Delete, contentDescription = deleteLabel?.let { "$it: ${profile.name}" }) }
         }
     }
     if (lazy) {

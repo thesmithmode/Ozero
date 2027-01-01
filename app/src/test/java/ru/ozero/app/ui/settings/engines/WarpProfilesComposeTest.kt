@@ -16,6 +16,7 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -112,7 +113,9 @@ class WarpProfilesComposeTest {
         val actions = compose.onAllNodes(hasAnyAncestor(hasText(reserve.name)) and hasClickAction())
         actions.assertCountEquals(2)
         actions[0].performClick()
-        actions[1].performClick()
+        compose.onNodeWithContentDescription(
+            "${app.getString(R.string.saved_strategy_delete)}: ${reserve.name}",
+        ).performClick()
         verify { model.onStartEdit(reserve.id) }
         verify { model.onDeleteSlot(reserve.id) }
         verify(exactly = 0) { model.onDeleteSlot(primary.id) }

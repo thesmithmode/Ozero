@@ -54,6 +54,7 @@ internal data class WarpProfileScreenLabels(
     val cancel: String,
     val cooldown: String?,
     val editLabel: String,
+    val deleteLabel: String? = null,
 )
 
 internal data class WarpEditorState(
@@ -129,17 +130,7 @@ internal fun WarpProfileScreen(state: WarpProfileState, header: WarpTransportSta
                         hasProfiles = profiles.isNotEmpty(),
                         modifier = Modifier.fillMaxSize(),
                         empty = { WarpEmptyProfileContent(state) },
-                        profiles = {
-                            WarpProfileListContent(
-                                profiles = profiles,
-                                callbacks = callbacks,
-                                enabled = canManage,
-                                editLabel = labels.editLabel,
-                                error = error,
-                                lazy = true,
-                                modifier = scrollModifier,
-                            )
-                        },
+                        profiles = { WarpSavedProfileList(state) },
                         profileActions = {
                             if (registering) {
                                 WarpScreenProgress(
@@ -173,6 +164,20 @@ internal fun WarpProfileScreen(state: WarpProfileState, header: WarpTransportSta
             }
         }
     }
+}
+
+@Composable
+private fun WarpSavedProfileList(state: WarpProfileState) {
+    WarpProfileListContent(
+        profiles = state.profiles,
+        callbacks = state.callbacks,
+        enabled = state.canManage,
+        editLabel = state.labels.editLabel,
+        deleteLabel = state.labels.deleteLabel,
+        error = state.error,
+        lazy = true,
+        modifier = state.scrollModifier,
+    )
 }
 
 @Composable
