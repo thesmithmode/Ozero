@@ -178,10 +178,7 @@ def exercise(uid, launcher, channel, gate, engine, peer_path, transport, handove
     policy.LAB.mkdir()
     namespace = lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net")
     (policy.LAB / "client-netns").write_text(namespace)
-    if engine == "opera":
-        scenario = "opera-auto" if automatic else "opera-handover" if handover_fixture else "opera-fixture"
-    else:
-        scenario = None
+    scenario = policy.installed_coverage.native_proxy_coverage_scenario(engine, transport, handover_fixture, automatic)
     environment = policy.isolated_native_workspace_environment(user, scenario)
     calls, state = policy.install_private_resolver()
     lab.command(*lab.netns(peer), "/usr/sbin/sysctl", "-q", "-w", "net.ipv4.ip_unprivileged_port_start=0")
@@ -225,6 +222,10 @@ def exercise(uid, launcher, channel, gate, engine, peer_path, transport, handove
         policy.verify_native_workspaces_retired()
         stage = "direct-after"
         singbox.assert_direct_blocked(client, user.pw_name)
+    if scenario in policy.installed_coverage.MASQUE_RECEIPT_TRANSPORTS:
+        # The peer ran only the requested protocol and its CONNECT/HTTPS relay
+        # and all installed policy cleanup assertions succeeded above.
+        print(policy.installed_coverage.MASQUE_TRANSPORT_MARKER + transport.upper(), flush=True)
     print("OZERO_INSTALLED_" + label + "_POLICY_TUN_FIXTURE_HTTPS_OK", flush=True)
 
 

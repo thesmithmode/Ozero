@@ -76,7 +76,9 @@ internal fun AndroidRoutingPolicyScreen(
 ) {
     val editor = remember { RoutingPolicyDraftState() }
     val editorRequester = remember { BringIntoViewRequester() }
-    val enabled = editable && !state.saving && editor.submitted == null
+    val enabled = editable &&
+        !state.saving &&
+        (editor.submitted == null || (state.lastWrite?.attempt ?: 0) > editor.submittedAfterAttempt)
     val languageTag = LocalConfiguration.current.locales[0].toLanguageTag()
     val text: (String) -> String = { routingEditorText(it, languageTag) }
     val actionLabel: (ru.ozero.shared.routingui.RoutingGroupAction) -> String = { androidActionLabel(it, languageTag) }
@@ -298,9 +300,10 @@ private fun AndroidRoutingEditorEffects(
         }
     }
     LaunchedEffect(
-        editor.submitted, editor.submittedAfterAttempt, state.config, state.saving, state.error, state.writeAttempt,
+        editor.submitted, editor.submittedAfterAttempt, state,
     ) {
-        editor.observe(state.config, state.saving, state.error, state.writeAttempt)
+        val writeError = state.lastWrite?.takeIf { it.attempt == state.writeAttempt }?.error
+        editor.observe(state.config, state.saving, writeError ?: state.error, state.writeAttempt)
     }
 }
 

@@ -359,7 +359,7 @@ class MainViewModel @Inject constructor(
         }
         val prev = if (session === speedHistorySession) _speedHistory.value else emptyList()
         val sample = SpeedSample(System.currentTimeMillis(), stats.bpsIn.toFloat(), stats.bpsOut.toFloat())
-        val next = (prev + sample).takeLast(MAX_SPEED_HISTORY_POINTS)
+        val next = appendLiveSpeedSample(prev, sample, MAX_SPEED_HISTORY_POINTS)
         speedHistorySession = session
         _speedHistory.value = next
         cacheSpeedHistory(session, next)

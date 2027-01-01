@@ -94,7 +94,7 @@ class StrategyBackupRecoveryTest {
         assertEquals(StrategyTestSettings(7, 12, 4, 321, true, "-K\n-S", false, 17, 11, 0.3f, 5, 0.7f), current)
         val prefs = mockk<DataStore<Preferences>> { every { data } returns flowOf(preferencesOf()) }
         val manager = BackupModule.provideAppBackupManager(
-            prefs, mockk(), mockk(), mockk(), mockk(), provider(), mockk(), mockk(),
+            context, prefs, mockk(), mockk(), mockk(), mockk(), provider(), mockk(), mockk(),
             autoStartGateway = mockk(), singboxProvider = mockk(),
         )
         val exported = manager.export(setOf(BackupCategory.STRATEGY))

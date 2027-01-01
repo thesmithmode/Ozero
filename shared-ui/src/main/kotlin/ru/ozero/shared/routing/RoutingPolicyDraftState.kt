@@ -22,11 +22,13 @@ class RoutingPolicyDraftState {
         private set
     var submittedAfterAttempt by mutableStateOf(0L)
         private set
+    private var editedAfterSubmit = false
     var openRequest by mutableStateOf(0)
         private set
 
     fun open(group: RoutingGroup) {
         if (creating || draft?.original != group) {
+            submitted = null
             creating = false
             draft = RoutingGroupDraft(group)
             feedback = null
@@ -35,6 +37,7 @@ class RoutingPolicyDraftState {
     }
 
     fun create(group: RoutingGroup) {
+        submitted = null
         creating = true
         draft = RoutingGroupDraft(group)
         feedback = null
@@ -42,11 +45,13 @@ class RoutingPolicyDraftState {
     }
 
     fun change(value: RoutingGroupDraft) {
+        if (submitted != null && value != draft) editedAfterSubmit = true
         draft = value
         feedback = null
     }
 
     fun cancel() {
+        submitted = null
         draft = null
         feedback = null
         creating = false
@@ -57,6 +62,7 @@ class RoutingPolicyDraftState {
     }
 
     fun submit(value: RoutingConfig, writeAttempt: Long) {
+        editedAfterSubmit = false
         submittedAfterAttempt = writeAttempt
         submitted = value
         feedback = null
@@ -64,12 +70,29 @@ class RoutingPolicyDraftState {
 
     fun observe(config: RoutingConfig?, saving: Boolean, error: String?, writeAttempt: Long) {
         val pending = submitted ?: return
-        if (config == pending) {
+        val ownedAttempt = submittedAfterAttempt + 1
+        if (writeAttempt > ownedAttempt) {
             submitted = null
-            cancel()
-        } else if (writeAttempt > submittedAfterAttempt && !saving && error != null) {
+            return
+        }
+        if (saving) return
+        if (writeAttempt == ownedAttempt && error != null) {
             submitted = null
             feedback = RoutingDraftFeedback.Message(error)
+        } else if (config == pending) {
+            confirm(pending)
         }
+    }
+
+    private fun confirm(config: RoutingConfig) {
+        submitted = null
+        val current = draft
+        if (!editedAfterSubmit || current == null) {
+            cancel()
+            return
+        }
+        val saved = config.groups.firstOrNull { it.id == current.original.id } ?: return
+        draft = current.copy(original = saved)
+        creating = false
     }
 }

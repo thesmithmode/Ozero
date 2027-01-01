@@ -74,10 +74,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun onUiLocaleSelect(tag: String?) {
-        save {
-            repository.setUiLocaleTag(tag)
-            LocaleApplier.apply(tag)
-        }
+        save { LocaleApplier.select(repository, tag) }
     }
 
     fun onMoveAutoPriority(current: List<EngineId>, engine: EngineId, delta: Int) {

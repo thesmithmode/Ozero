@@ -214,19 +214,25 @@ class TunnelController(
     fun updateStats(raw: TunnelStats, session: ConnectedSession? = null) {
         synchronized(lock) {
             if (session != null && _connectedSession.value !== session) return
-            val dtMs = (raw.timestampMs - prevTimestampMs).coerceAtLeast(1L)
-            val rawBpsIn: Double = if (prevTimestampMs > 0L) {
-                ((raw.rxBytes - prevRxBytes).coerceAtLeast(0L) * 1000.0) / dtMs
+            if (prevTimestampMs > 0L && raw.timestampMs < prevTimestampMs) {
+                // A clock correction has no measurable interval. Rebase the rate, not the session totals.
+                smoothedBpsIn = 0.0
+                smoothedBpsOut = 0.0
             } else {
-                0.0
+                val dtMs = (raw.timestampMs - prevTimestampMs).coerceAtLeast(1L)
+                val rawBpsIn: Double = if (prevTimestampMs > 0L) {
+                    ((raw.rxBytes - prevRxBytes).coerceAtLeast(0L) * 1000.0) / dtMs
+                } else {
+                    0.0
+                }
+                val rawBpsOut: Double = if (prevTimestampMs > 0L) {
+                    ((raw.txBytes - prevTxBytes).coerceAtLeast(0L) * 1000.0) / dtMs
+                } else {
+                    0.0
+                }
+                smoothedBpsIn = EWMA_ALPHA * rawBpsIn + (1.0 - EWMA_ALPHA) * smoothedBpsIn
+                smoothedBpsOut = EWMA_ALPHA * rawBpsOut + (1.0 - EWMA_ALPHA) * smoothedBpsOut
             }
-            val rawBpsOut: Double = if (prevTimestampMs > 0L) {
-                ((raw.txBytes - prevTxBytes).coerceAtLeast(0L) * 1000.0) / dtMs
-            } else {
-                0.0
-            }
-            smoothedBpsIn = EWMA_ALPHA * rawBpsIn + (1.0 - EWMA_ALPHA) * smoothedBpsIn
-            smoothedBpsOut = EWMA_ALPHA * rawBpsOut + (1.0 - EWMA_ALPHA) * smoothedBpsOut
             prevTxBytes = raw.txBytes
             prevRxBytes = raw.rxBytes
             prevTimestampMs = raw.timestampMs

@@ -3,7 +3,9 @@ package ru.ozero.app.ui.splittunnel
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
@@ -27,6 +29,7 @@ import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.commonvpn.TunnelController
 import ru.ozero.shared.routing.RoutingConfigCodec
+import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
@@ -94,6 +97,120 @@ class AndroidRoutingRemovalRecoveryComposeTest {
             }
         } finally {
             compose.runOnIdle { vm.viewModelScope.cancel() }
+        }
+    }
+
+    @Test
+    fun newerRestoredPolicyKeepsSubmittedDraftEditableWithoutUndoingUnrelatedRules() {
+        val edit = openSubmittedDraft("Черновик")
+        val restored = edit.original.copy(dnsProvider = DnsProvider.GOOGLE)
+        compose.runOnIdle { edit.finish(restored) }
+        compose.onNode(hasSetTextAction() and hasText("Черновик")).assertExists()
+        compose.onNodeWithText("Сохранить").performScrollTo().assertIsEnabled().performClick()
+        compose.runOnIdle {
+            val updated = edit.group.copy(name = "Черновик")
+            assertEquals(listOf(edit.original, restored).map { it.copy(groups = listOf(updated)) }, edit.writes)
+            edit.finish(edit.writes.last())
+        }
+        compose.onNodeWithTag("routing_group_editor").assertDoesNotExist()
+    }
+
+    @Test
+    fun delayedConfirmationAfterANewEditDoesNotCloseOrOverwriteTheNewDraft() {
+        val edit = openSubmittedDraft("Первая")
+        compose.runOnIdle { edit.finish(edit.original) }
+        compose.onNode(hasSetTextAction() and hasText("Первая")).performTextReplacement("Вторая")
+        compose.runOnIdle { edit.state.value = edit.state.value.copy(config = edit.writes.single()) }
+        compose.onNode(hasSetTextAction() and hasText("Вторая")).assertExists()
+        compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("Первая", "Вторая"), edit.writes.map { it.groups.single().name })
+            edit.finish(edit.writes.last())
+        }
+        compose.onNodeWithTag("routing_group_editor").assertDoesNotExist()
+    }
+
+    @Test
+    fun retainedDraftDoesNotOverwriteTheSameGroupChangedByRestore() {
+        val edit = openSubmittedDraft("Черновик")
+        val restored = edit.original.copy(groups = listOf(edit.group.copy(name = "Из архива")))
+        compose.runOnIdle { edit.finish(restored) }
+        compose.onNodeWithText("Сохранить").performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithText("Группа была изменена. Откройте её заново.").assertExists()
+        compose.onNode(hasSetTextAction() and hasText("Черновик")).assertExists()
+        compose.runOnIdle {
+            assertEquals(1, edit.writes.size)
+            assertEquals(restored, edit.state.value.config)
+        }
+    }
+
+    @Test
+    fun latestObservedRestoreAfterStorageFailureCannotFreezeOrCloseTheFailedDraft() {
+        val edit = openSubmittedDraft("Черновик")
+        val restored = edit.original.copy(dnsProvider = DnsProvider.QUAD9)
+        val failure = "Не удалось сохранить правила."
+        compose.runOnIdle { edit.finish(restored, failure) }
+        compose.onNode(hasSetTextAction() and hasText("Черновик")).assertExists()
+        compose.onNodeWithText(failure).assertExists()
+        compose.onNodeWithText("Сохранить").performScrollTo().assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(2, edit.writes.size)
+            assertEquals(DnsProvider.QUAD9, edit.writes.last().dnsProvider)
+        }
+    }
+
+    @Test
+    fun failureOfALaterDnsChoiceIsNotClaimedByAnEarlierGroupDraft() {
+        val edit = openSubmittedDraft("Черновик")
+        val restored = edit.original.copy(privateDirect = false)
+        compose.runOnIdle { edit.finish(restored) }
+        compose.onNodeWithTag("routing_dns_provider_google").performScrollTo().performClick()
+        val failure = "Не удалось сохранить правила."
+        compose.runOnIdle {
+            assertEquals(2, edit.writes.size)
+            assertEquals(DnsProvider.GOOGLE, edit.writes.last().dnsProvider)
+            edit.finish(restored, failure)
+            edit.state.value = edit.state.value.copy(error = failure)
+        }
+        val editor = hasAnyAncestor(hasTestTag("routing_group_editor"))
+        compose.onNode(hasText(failure) and editor).assertDoesNotExist()
+        compose.onNodeWithText(failure).assertExists()
+        compose.onNode(hasSetTextAction() and hasText("Черновик")).assertExists()
+        compose.runOnIdle {
+            edit.state.value = edit.state.value.copy(config = edit.writes.first(), error = null)
+        }
+        compose.onNode(hasSetTextAction() and hasText("Черновик")).assertExists()
+    }
+
+    private fun openSubmittedDraft(name: String): PendingGroupEdit {
+        val edit = PendingGroupEdit()
+        compose.setContent {
+            OzeroTheme { AndroidRoutingPolicyScreen(edit.state.value, emptyList(), true, {}, edit::submit, {}) }
+        }
+        val row = hasAnyAncestor(hasTestTag("android_routing_group_work"))
+        compose.onNode(hasText("Редактировать") and row).performScrollTo().performClick()
+        compose.onNode(hasSetTextAction() and hasText("Исходная")).performTextReplacement(name)
+        compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(true, edit.state.value.saving) }
+        return edit
+    }
+
+    private class PendingGroupEdit {
+        val group = RoutingGroup(
+            "work", "Исходная", true, RoutingGroupAction.Auto, RoutingGroupSources(domains = listOf("work.example")),
+        )
+        val original = RoutingConfig(groups = listOf(group))
+        val state = mutableStateOf(AndroidRoutingPolicyState(config = original, loaded = true))
+        val writes = mutableListOf<RoutingConfig>()
+
+        fun submit(config: RoutingConfig) {
+            writes += config
+            state.value = state.value.copy(saving = true, writeAttempt = state.value.writeAttempt + 1)
+        }
+
+        fun finish(observed: RoutingConfig, failure: String? = null) {
+            val receipt = AndroidRoutingWriteResult(state.value.writeAttempt, failure)
+            state.value = state.value.copy(config = observed, saving = false, error = null, lastWrite = receipt)
         }
     }
 

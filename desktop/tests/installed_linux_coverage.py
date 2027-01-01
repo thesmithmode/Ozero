@@ -48,6 +48,10 @@ SCENARIOS = {
                    "OZERO_INSTALLED_OPERA_AUTO_POLICY_TUN_FIXTURE_HTTPS_OK", "InstalledLinuxNativeProxyPolicySmoke"),
     "opera-handover": ("handover-installed-linux-opera-policy-https-smoke.log",
                        "OZERO_INSTALLED_OPERA_POLICY_TUN_FIXTURE_HTTPS_OK", "InstalledLinuxFixtureHandoverSmoke"),
+    "masque-h2-fixture": ("installed-linux-masque-h2-policy-https-coverage.log",
+                         "OZERO_INSTALLED_MASQUE_H2_POLICY_TUN_FIXTURE_HTTPS_OK", "InstalledLinuxNativeProxyPolicySmoke"),
+    "masque-h3-fixture": ("installed-linux-masque-h3-policy-https-coverage.log",
+                         "OZERO_INSTALLED_MASQUE_H3_POLICY_TUN_FIXTURE_HTTPS_OK", "InstalledLinuxNativeProxyPolicySmoke"),
     "warp-fixture": ("installed-linux-warp-policy-https-smoke.log",
                      "OZERO_INSTALLED_WARP_POLICY_TUN_FIXTURE_HTTPS_OK", "InstalledLinuxWarpPolicyFixtureSmoke"),
     "warp-handover": ("handover-installed-linux-warp-policy-https-smoke.log",
@@ -78,6 +82,8 @@ SCENARIOS = {
 
 
 BASE_SCENARIOS = frozenset({"policy-ordinary", "policy-groups", "policy-direct-nft", "policy-gfvpn", "fptn", "ipv6-block"})
+MASQUE_RECEIPT_TRANSPORTS = {"masque-h2-fixture": "H2", "masque-h3-fixture": "H3"}
+MASQUE_TRANSPORT_MARKER = "OZERO_INSTALLED_MASQUE_TRANSPORT_CONFIRMED="
 
 
 def required_scenarios():
@@ -109,6 +115,18 @@ def gfvpn_coverage_scenario(vmess, handover, single_vmess, single_trojan, single
     return scenario
 
 
+def native_proxy_coverage_scenario(engine, transport, handover, automatic):
+    if engine == "opera":
+        return "opera-auto" if automatic else "opera-handover" if handover else "opera-fixture"
+    require(engine == "masque" and transport in ("h2", "h3") and not automatic,
+            "Unsupported native proxy coverage workload")
+    # Only the two ordinary MASQUE replays request coverage; the original
+    # uninstrumented transport and handover validations remain independent.
+    if handover or not os.environ.get(ROOT_ENV):
+        return None
+    return f"masque-{transport}-fixture"
+
+
 def handover_evidence(lines, scenario):
     if not scenario.endswith("-handover"):
         return True
@@ -131,7 +149,13 @@ def workload_evidence(lines, scenario, marker):
     fptn_https = scenario not in {"fptn-fixture", "fptn-handover"} or (
         lines.count("OZERO_INSTALLED_FPTN_NATIVE_TUN_FIXTURE_HTTPS_OK") == 1
     )
-    return (lines.count(marker) == 1 and fptn_https and
+    transport = MASQUE_RECEIPT_TRANSPORTS.get(scenario)
+    masque_https = transport is None or (
+        lines.count(MASQUE_TRANSPORT_MARKER + transport) == 1 and
+        sum(line.startswith(MASQUE_TRANSPORT_MARKER) for line in lines) == 1 and
+        sum(lines.count(SCENARIOS[name][1]) for name in MASQUE_RECEIPT_TRANSPORTS) == 1
+    )
+    return (lines.count(marker) == 1 and fptn_https and masque_https and
             lines.count("OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=" + scenario) == 1 and
             handover_evidence(lines, scenario))
 

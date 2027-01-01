@@ -53,7 +53,6 @@ class SplitTunnelViewModel @Inject constructor(
     val routingApps: StateFlow<List<InstalledApp>?> = apps.asStateFlow()
     private val _routingPolicy = MutableStateFlow(AndroidRoutingPolicyState())
     val routingPolicy: StateFlow<AndroidRoutingPolicyState> = _routingPolicy.asStateFlow()
-    private var pendingRoutingWrite: PendingRoutingWrite? = null
     private var observedRoutingJson: String? = null
     private val appLoadGeneration = AtomicInteger()
     private var appRetryJob: Job? = null
@@ -63,13 +62,7 @@ class SplitTunnelViewModel @Inject constructor(
         settingsRepository.settings.map { it.routingConfigJson }.distinctUntilChanged()
             .onEach { json ->
                 observedRoutingJson = json
-                val pending = pendingRoutingWrite
-                if (pending == null || pending.json == json) {
-                    pendingRoutingWrite = null
-                    _routingPolicy.value = decodeRoutingPolicy(json).copy(
-                        writeAttempt = _routingPolicy.value.writeAttempt,
-                    )
-                }
+                if (!_routingPolicy.value.saving) publishObservedPolicy()
             }.launchIn(viewModelScope)
         loadApps(refresh = false)
         appListProvider.packageChanges
@@ -117,14 +110,11 @@ class SplitTunnelViewModel @Inject constructor(
 
     fun onRoutingConfigChange(config: RoutingConfig) {
         val current = _routingPolicy.value
-        if (!current.loaded || config == current.config) return
+        if (current.saving || !current.loaded || config == current.config) return
         val json = try {
             if (config == RoutingConfig()) null else RoutingConfigCodec.toJson(config)
         } catch (_: IllegalArgumentException) {
-            _routingPolicy.value = _routingPolicy.value.copy(
-                error = "Проверьте правила маршрутизации.",
-                writeAttempt = _routingPolicy.value.writeAttempt + 1,
-            )
+            completeRoutingWrite(_routingPolicy.value.writeAttempt + 1, "Проверьте правила маршрутизации.")
             return
         }
         writeRoutingPolicy(json)
@@ -139,39 +129,43 @@ class SplitTunnelViewModel @Inject constructor(
     }
 
     private fun writeRoutingPolicy(json: String?) {
-        if (pendingRoutingWrite != null) return
+        if (_routingPolicy.value.saving) return
         val attempt = _routingPolicy.value.writeAttempt + 1
         if (tunnelController.state.value !is TunnelState.Idle) {
-            _routingPolicy.value = _routingPolicy.value.copy(
-                error = "Остановите VPN для изменения правил.",
-                writeAttempt = attempt,
-            )
+            completeRoutingWrite(attempt, "Остановите VPN для изменения правил.")
             return
         }
-        val pending = PendingRoutingWrite(json)
-        pendingRoutingWrite = pending
         _routingPolicy.value = _routingPolicy.value.copy(saving = true, error = null, writeAttempt = attempt)
         viewModelScope.launch {
             try {
                 if (tunnelController.state.value !is TunnelState.Idle) {
-                    failRoutingWrite(pending, "Остановите VPN для изменения правил.")
+                    completeRoutingWrite(attempt, "Остановите VPN для изменения правил.")
                     return@launch
                 }
                 settingsRepository.setRoutingConfigJson(json)
+                completeRoutingWrite(attempt, null)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                failRoutingWrite(pending, "Не удалось сохранить правила.")
+                completeRoutingWrite(attempt, "Не удалось сохранить правила.")
             }
         }
     }
 
-    private fun failRoutingWrite(pending: PendingRoutingWrite, error: String) {
-        if (pendingRoutingWrite !== pending) return
-        pendingRoutingWrite = null
+    private fun completeRoutingWrite(attempt: Long, failure: String?) {
+        val confirmed = decodeRoutingPolicy(observedRoutingJson)
+        _routingPolicy.value = confirmed.copy(
+            error = failure ?: confirmed.error,
+            writeAttempt = attempt,
+            lastWrite = AndroidRoutingWriteResult(attempt, failure),
+        )
+    }
+
+    private fun publishObservedPolicy() {
+        val state = _routingPolicy.value
         _routingPolicy.value = decodeRoutingPolicy(observedRoutingJson).copy(
-            error = error,
-            writeAttempt = _routingPolicy.value.writeAttempt,
+            writeAttempt = state.writeAttempt,
+            lastWrite = state.lastWrite,
         )
     }
 
@@ -314,8 +308,6 @@ private fun RuntimeException.appListFailureCause(): Throwable? {
         wrapper
     }
 }
-
-private data class PendingRoutingWrite(val json: String?)
 
 private fun displayedSplitMode(mode: SplitTunnelMode): SplitTunnelMode =
     if (mode == SplitTunnelMode.BYPASS_LAN) SplitTunnelMode.ALL else mode

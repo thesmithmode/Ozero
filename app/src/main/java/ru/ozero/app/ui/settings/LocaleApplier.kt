@@ -1,12 +1,22 @@
 package ru.ozero.app.ui.settings
 
+import android.app.LocaleManager
+import android.content.Context
+import android.os.Build
+import android.os.LocaleList
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import ru.ozero.enginescore.PersistentLoggers
+import ru.ozero.enginescore.settings.SettingsRepository
 
 object LocaleApplier {
 
     private const val TAG = "LocaleApplier"
+
+    private val platformUpdates = Mutex()
 
     val SUPPORTED_TAGS: List<String> = listOf(
         "",
@@ -22,13 +32,40 @@ object LocaleApplier {
         "ja",
     )
 
+    internal suspend fun select(repository: SettingsRepository, tag: String?) {
+        val choice = tag?.takeUnless(String::isBlank)
+        repository.setUiLocaleTag(choice)
+        reconcile(choice, { repository.settings.first().uiLocaleTag }) { apply(choice) }
+    }
+
+    internal suspend fun restore(context: Context, tag: String, current: suspend () -> String?) {
+        if (tag.isBlank() || tag !in SUPPORTED_TAGS) return
+        reconcile(tag, current) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList.forLanguageTags(tag)
+            } else {
+                setCompat(tag)
+            }
+        }
+    }
+
+    private suspend fun reconcile(requested: String?, current: suspend () -> String?, apply: () -> Unit) {
+        platformUpdates.withLock {
+            if (current() == requested) apply()
+        }
+    }
+
     fun apply(localeTag: String?) {
+        runCatching { setCompat(localeTag) }
+            .onFailure { PersistentLoggers.warn(TAG, "setApplicationLocales failed: ${it.message}") }
+    }
+
+    private fun setCompat(localeTag: String?) {
         val locales = if (localeTag.isNullOrBlank()) {
             LocaleListCompat.getEmptyLocaleList()
         } else {
             LocaleListCompat.forLanguageTags(localeTag)
         }
-        runCatching { AppCompatDelegate.setApplicationLocales(locales) }
-            .onFailure { PersistentLoggers.warn(TAG, "setApplicationLocales failed: ${it.message}") }
+        AppCompatDelegate.setApplicationLocales(locales)
     }
 }

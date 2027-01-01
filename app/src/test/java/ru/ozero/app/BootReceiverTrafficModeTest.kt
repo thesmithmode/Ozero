@@ -107,6 +107,7 @@ class BootReceiverTrafficModeTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val dataStore = FakePreferencesDataStore(null)
         val manager = BackupModule.provideAppBackupManager(
+            context = app,
             ozeroSettings = dataStore,
             warpSlotStore = mockk(),
             urnetworkStore = mockk(),
@@ -220,6 +221,7 @@ class BootReceiverTrafficModeTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val store = FakePreferencesDataStore("PROXY")
         val manager = BackupModule.provideAppBackupManager(
+            context = app,
             ozeroSettings = store,
             warpSlotStore = mockk(),
             urnetworkStore = mockk(),

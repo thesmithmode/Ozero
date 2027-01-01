@@ -11,7 +11,10 @@ data class AndroidRoutingPolicyState(
     val saving: Boolean = false,
     val error: String? = null,
     val writeAttempt: Long = 0,
+    val lastWrite: AndroidRoutingWriteResult? = null,
 )
+
+data class AndroidRoutingWriteResult(val attempt: Long, val error: String?)
 
 /** An unreadable policy must never be replaced with defaults without an explicit reset. */
 internal fun decodeRoutingPolicy(json: String?): AndroidRoutingPolicyState =

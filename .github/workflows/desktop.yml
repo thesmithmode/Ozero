@@ -2727,6 +2727,38 @@ jobs:
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine masque \
             --peer "$RUNNER_TEMP/ozero-masque-https-peer/peer" --transport h3 --handover-fixture 2>&1 | tee "$log"
           grep -Fqx 'OZERO_INSTALLED_MASQUE_H3_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
+      - name: Replay installed MASQUE coverage workload masque-h2-fixture
+        if: ${{ !cancelled() && steps.masque-https-peer.outcome == 'success' }}
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          : "${OZERO_CI_INSTALLED_COVERAGE_ROOT:?verified installed coverage workspace is required}"
+          log="$RUNNER_TEMP/installed-linux-masque-h2-policy-https-coverage.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="$OZERO_CI_INSTALLED_COVERAGE_ROOT" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine masque \
+            --peer "$RUNNER_TEMP/ozero-masque-https-peer/peer" --transport h2 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_MASQUE_H2_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
+          grep -Fqx 'OZERO_INSTALLED_MASQUE_TRANSPORT_CONFIRMED=H2' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=masque-h2-fixture' >> "$log"
+      - name: Replay installed MASQUE coverage workload masque-h3-fixture
+        if: ${{ !cancelled() && steps.masque-https-peer.outcome == 'success' }}
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          : "${OZERO_CI_INSTALLED_COVERAGE_ROOT:?verified installed coverage workspace is required}"
+          log="$RUNNER_TEMP/installed-linux-masque-h3-policy-https-coverage.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="$OZERO_CI_INSTALLED_COVERAGE_ROOT" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_native_proxy_policy_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --engine masque \
+            --peer "$RUNNER_TEMP/ozero-masque-https-peer/peer" --transport h3 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_INSTALLED_MASQUE_H3_POLICY_TUN_FIXTURE_HTTPS_OK' "$log"
+          grep -Fqx 'OZERO_INSTALLED_MASQUE_TRANSPORT_CONFIRMED=H3' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=masque-h3-fixture' >> "$log"
       - name: Remove isolated MASQUE HTTPS fixture peer
         if: ${{ always() && steps.masque-https-peer.outcome != 'skipped' }}
         run: rm -rf -- "$RUNNER_TEMP/ozero-masque-https-peer"

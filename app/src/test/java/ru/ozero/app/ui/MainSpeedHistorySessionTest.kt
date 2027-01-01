@@ -90,4 +90,26 @@ class MainSpeedHistorySessionTest {
             Dispatchers.resetMain()
         }
     }
+
+    @Test
+    fun liveClockRollbackStartsNewChartWindowAndKeepsCurrentRatesVisible() {
+        val first = SpeedSample(1_798_720_000_000L, 100f, 50f)
+        val second = SpeedSample(first.tsMs + 1_000L, 200f, 75f)
+        val third = SpeedSample(second.tsMs + 1_000L, 300f, 100f)
+        val initial = appendLiveSpeedSample(emptyList(), first, 2)
+        val next = appendLiveSpeedSample(initial, second, 2)
+        val bounded = appendLiveSpeedSample(next, third, 2)
+        assertEquals(listOf(second, third), bounded)
+
+        val corrected = SpeedSample(third.tsMs - 120_000L, 125f, 25f)
+        val restarted = appendLiveSpeedSample(bounded, corrected, 2)
+        assertEquals(listOf(corrected), restarted)
+        val subsequent = SpeedSample(corrected.tsMs + 1_000L, 150f, 35f)
+        val live = appendLiveSpeedSample(restarted, subsequent, 2)
+        assertEquals(listOf(corrected, subsequent), live)
+        assertEquals(
+            listOf(125f to 25f, 150f to 35f),
+            bucketizeTimeAligned(live, 60_000L, 60).takeLast(2),
+        )
+    }
 }

@@ -136,6 +136,68 @@ class InstalledLinuxCoverageTest(unittest.TestCase):
         wrong_attempt = lines[:-1] + [lines[-1].replace(attempt, "0" * 36)]
         self.assertFalse(cov.workload_evidence(wrong_attempt + [marker, completion], scenario, marker))
 
+    def test_masque_coverage_replays_only_the_two_ordinary_transports(self):
+        with patch.dict(os.environ, {}, clear=True):
+            for transport in ("h2", "h3"):
+                self.assertIsNone(cov.native_proxy_coverage_scenario("masque", transport, False, False))
+                self.assertIsNone(cov.native_proxy_coverage_scenario("masque", transport, True, False))
+        with patch.dict(os.environ, {cov.ROOT_ENV: "/fixture"}, clear=True):
+            for transport in ("h2", "h3"):
+                self.assertEqual(cov.native_proxy_coverage_scenario("masque", transport, False, False),
+                                 f"masque-{transport}-fixture")
+                self.assertIsNone(cov.native_proxy_coverage_scenario("masque", transport, True, False))
+            with self.assertRaisesRegex(RuntimeError, "Unsupported native proxy coverage workload"):
+                cov.native_proxy_coverage_scenario("masque", "auto", False, False)
+            with self.assertRaisesRegex(RuntimeError, "Unsupported native proxy coverage workload"):
+                cov.native_proxy_coverage_scenario("masque", "h2", False, True)
+        for handover, automatic, scenario in (
+            (False, False, "opera-fixture"), (True, False, "opera-handover"), (False, True, "opera-auto"),
+        ):
+            self.assertEqual(cov.native_proxy_coverage_scenario("opera", "", handover, automatic), scenario)
+
+    def test_masque_receipts_require_exact_matching_verified_transport(self):
+        for scenario, transport in cov.MASQUE_RECEIPT_TRANSPORTS.items():
+            with self.subTest(scenario=scenario):
+                marker = cov.SCENARIOS[scenario][1]
+                completion = "OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=" + scenario
+                verified = cov.MASQUE_TRANSPORT_MARKER + transport
+                other_transport = "H3" if transport == "H2" else "H2"
+                other = cov.MASQUE_TRANSPORT_MARKER + other_transport
+                other_marker = cov.SCENARIOS[f"masque-{other_transport.lower()}-fixture"][1]
+                self.assertTrue(cov.workload_evidence([marker, verified, completion], scenario, marker))
+                self.assertFalse(cov.workload_evidence([marker, completion], scenario, marker))
+                self.assertFalse(cov.workload_evidence([marker, other, completion], scenario, marker))
+                self.assertFalse(cov.workload_evidence([marker, verified, other, completion], scenario, marker))
+                self.assertFalse(cov.workload_evidence([marker, verified, verified, completion], scenario, marker))
+                self.assertFalse(cov.workload_evidence([marker, other_marker, verified, completion], scenario, marker))
+                self.assertFalse(cov.workload_evidence([verified, completion], scenario, marker))
+
+    def test_masque_replays_keep_original_transport_and_peer_lifetime(self):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/desktop.yml").read_text()
+        steps = workflow.split("      - name: ")
+        remove = next(i for i, step in enumerate(steps) if step.startswith("Remove isolated MASQUE HTTPS fixture peer"))
+        for scenario, transport in cov.MASQUE_RECEIPT_TRANSPORTS.items():
+            with self.subTest(scenario=scenario):
+                bare_name = f"Verify public HTTPS through installed MASQUE {transport} policy TUN and fixture peer"
+                bare_index = next(i for i, step in enumerate(steps) if step.startswith(bare_name + "\n"))
+                replay_index = next(i for i, step in enumerate(steps)
+                                    if step.startswith("Replay installed MASQUE coverage workload " + scenario + "\n"))
+                self.assertLess(bare_index, replay_index)
+                self.assertLess(replay_index, remove)
+                bare, replay = steps[bare_index], steps[replay_index]
+                self.assertEqual(bare.splitlines()[1:5], replay.splitlines()[1:5])
+                self.assertIn("--transport " + transport.lower(), bare)
+                self.assertIn("--transport " + transport.lower(), replay)
+                self.assertNotIn("--handover-fixture", replay)
+                self.assertNotIn(cov.ROOT_ENV, bare)
+                self.assertIn("sudo env " + cov.ROOT_ENV, replay)
+                self.assertIn("set -Eeuo pipefail", replay)
+                log, marker, _ = cov.SCENARIOS[scenario]
+                self.assertIn(f'log="$RUNNER_TEMP/{log}"', replay)
+                completion = f"OZERO_INSTALLED_COVERAGE_WORKLOAD_OK={scenario}"
+                for required in (marker, cov.MASQUE_TRANSPORT_MARKER + transport):
+                    self.assertLess(replay.index(f"grep -Fqx '{required}'"), replay.index(completion))
+
     @patch.dict(os.environ, {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/PC"})
     def test_collect_requires_completed_outer_workloads_and_matching_handover(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -159,6 +221,8 @@ class InstalledLinuxCoverageTest(unittest.TestCase):
                         output.write("OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=" + scenario + "\n")
                     if scenario.startswith("fptn-"):
                         output.write("OZERO_INSTALLED_FPTN_NATIVE_TUN_FIXTURE_HTTPS_OK\n")
+                    if scenario in cov.MASQUE_RECEIPT_TRANSPORTS:
+                        output.write(cov.MASQUE_TRANSPORT_MARKER + cov.MASQUE_RECEIPT_TRANSPORTS[scenario] + "\n")
                     if scenario.endswith("-handover"):
                         self.write_handover(output, scenario, attempt)
             with (logs / cov.POLICY_LOG).open("a") as output:

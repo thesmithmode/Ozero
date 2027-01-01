@@ -112,6 +112,8 @@ INSTALLED_LINUX_SCENARIOS = (
     "opera-fixture",
     "opera-auto",
     "opera-handover",
+    "masque-h2-fixture",
+    "masque-h3-fixture",
     "warp-fixture",
     "warp-handover",
     "gfvpn-fixture",

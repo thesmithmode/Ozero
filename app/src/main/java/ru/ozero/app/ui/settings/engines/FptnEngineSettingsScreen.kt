@@ -62,26 +62,29 @@ fun FptnEngineSettingsScreen(
                 tokenEditing = true
                 tokenDraftInvalid = state.tokenInvalid
             },
-            onTokenSave = {
+            onTokenSave = save@{
+                if (tokenSaving) return@save
                 val token = tokenDraft.trim()
+                snackbarHostState.currentSnackbarData?.dismiss()
                 if (FptnToken.parse(token) == null) {
                     tokenDraftInvalid = true
                 } else {
+                    tokenSaving = true
                     coroutineScope.launch {
-                        tokenSaving = true
-                        try {
+                        val feedback = try {
                             viewModel.onTokenSave(token)
                             tokenDraft = token
                             tokenEditing = false
                             tokenDraftInvalid = false
-                            snackbarHostState.showSnackbar(tokenSavedMessage)
+                            tokenSavedMessage
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
-                            snackbarHostState.showSnackbar(tokenSaveErrorMessage)
+                            tokenSaveErrorMessage
                         } finally {
                             tokenSaving = false
                         }
+                        snackbarHostState.showSnackbar(feedback)
                     }
                 }
             },
