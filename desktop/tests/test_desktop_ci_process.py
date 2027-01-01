@@ -43,8 +43,10 @@ class DesktopCiProcessTest(unittest.TestCase):
     def test_child_branch_pushes_do_not_duplicate_pull_request_checks(self):
         for workflow in (self.desktop_workflow, self.wrapper_workflow, self.ci_workflow):
             self.assertNotIn("pc/**", self.branches_for(workflow, "push"))
+        for workflow in (self.desktop_workflow, self.wrapper_workflow):
             self.assertIn("PC", self.branches_for(workflow, "pull_request"))
 
+        self.assertEqual({"main", "dev"}, self.branches_for(self.ci_workflow, "pull_request"))
         self.assertIn("PC", self.branches_for(self.desktop_workflow, "push"))
         self.assertIn("PC", self.branches_for(self.wrapper_workflow, "push"))
         self.assertNotIn("PC", self.branches_for(self.ci_workflow, "push"))

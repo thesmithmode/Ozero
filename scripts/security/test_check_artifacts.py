@@ -23,7 +23,7 @@ def archive(name, payload):
     return stream.getvalue()
 
 
-class ArtifactPrivacyTest(unittest.TestCase):
+class ArtifactPrivacyFixture(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -43,6 +43,8 @@ class ArtifactPrivacyTest(unittest.TestCase):
         self.assertNotIn(b"private-name", result.stderr + result.stdout)
         self.assertNotIn(b"Traceback", result.stderr)
 
+
+class ArtifactPrivacyTest(ArtifactPrivacyFixture):
     def test_block_message_identifies_only_the_rule_even_inside_archives(self):
         target = self.root / "private-name.jar"
         for payload, rule in [(TOKEN, b"GITHUB_TOKEN"), (b"subscriptionToken=" + b"x" * 20, b"SUBSCRIPTION")]:
@@ -186,16 +188,19 @@ class ArtifactPrivacyTest(unittest.TestCase):
 
     def test_coverage_stage_cannot_republish_junit_or_classes(self):
         build = self.root / "app/build"
+        junit = "test-results/testDebugUnitTest/TEST-example.AppTest.xml"
+        bytecode = "tmp/kotlin-classes/debug/Test.class"
+        extra = "test-results/testDebugUnitTest/report.xml"
         for rel in ("reports/jacoco/jacocoTestReport.xml", "jacoco/testDebugUnitTest.exec",
-                    "test-results/test/report.xml", "tmp/kotlin-classes/debug/Test.class"):
+                    junit, bytecode, extra):
             path = build / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"clean")
         for idx, (rel, payload) in enumerate((
             (None, b""),
-            ("test-results/test/report.xml", TOKEN),
-            ("tmp/kotlin-classes/debug/Test.class", TOKEN),
-            ("test-results/test/report.xml", b"private-name" + b"@contact.internal"),
+            (junit, TOKEN),
+            (bytecode, TOKEN),
+            (junit, b"private-name" + b"@contact.internal"),
         )):
             if rel:
                 (build / rel).write_bytes(payload)
@@ -208,9 +213,14 @@ class ArtifactPrivacyTest(unittest.TestCase):
                 self.assertNotEqual(0, result.returncode)
                 self.assertIn(b"possible credential detected", result.stderr)
                 self.assertNotIn(TOKEN, result.stderr + result.stdout)
+                self.assertNotIn(b"private-name", result.stderr + result.stdout)
                 (build / rel).write_bytes(b"clean")
             else:
                 self.assertEqual(0, result.returncode)
+                staged = self.root / f"stage{idx}" / "app/build"
+                self.assertEqual(b"clean", (staged / junit).read_bytes())
+                self.assertEqual(b"clean", (staged / bytecode).read_bytes())
+                self.assertFalse((staged / extra).exists())
 
     def test_native_coverage_expansion_is_checked_and_bounded(self):
         path = self.root / "obj/code.gcov.json.gz"
@@ -225,6 +235,8 @@ class ArtifactPrivacyTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             scanner.inspect_path(path)
 
+
+class ArtifactDiagnosticsPrivacyTest(ArtifactPrivacyFixture):
     def test_diagnostics_detect_private_paths_and_contacts_without_printing_them(self):
         log = self.root / "private-name.log"
         for value in (
