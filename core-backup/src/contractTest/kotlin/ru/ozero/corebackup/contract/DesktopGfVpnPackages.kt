@@ -12,7 +12,9 @@ import ru.ozero.enginescore.settings.planCyberportalImport
 
 internal fun desktopPackArchive(password: CharArray, malformed: Boolean = false): ByteArray {
     val origin = CyberportalCatalog.ORIGIN
-    val urls = JSONArray(listOf("$origin/CP-002", "$origin/CP-007", "$origin:443/CP-002", "https://other.invalid/CP-009"))
+    val urls = JSONArray(
+        listOf("$origin/CP-002", "$origin/CP-007", "$origin:443/CP-002", "https://other.invalid/CP-009"),
+    )
     if (malformed) urls.put(17)
     val root = JSONObject(
         """{"version":13,"categories":["GFVPN"],"preferences":{},"warpProfiles":[],"singboxProfile":null,

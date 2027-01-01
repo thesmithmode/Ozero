@@ -59,7 +59,10 @@ private fun IOException.isTransportFailure(responseFailure: (Throwable) -> Boole
         current = current.cause
     }
     return causes.any {
-        it is UnknownHostException || it is SocketTimeoutException || it is SocketException ||
-            it is EOFException || (it is ProtocolException && it.message == "unexpected end of stream")
+        it is UnknownHostException ||
+            it is SocketTimeoutException ||
+            it is SocketException ||
+            it is EOFException ||
+            (it is ProtocolException && it.message == "unexpected end of stream")
     }
 }

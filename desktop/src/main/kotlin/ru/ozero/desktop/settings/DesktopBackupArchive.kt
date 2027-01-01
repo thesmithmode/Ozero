@@ -326,15 +326,7 @@ internal object DesktopBackupArchive {
             version == PARTIAL_VERSION || version >= LOCAL_PROFILE_PARTIAL_VERSION,
             version >= GFVPN_VERSION,
         )
-        if (byeDpi.hasSavedStrategies && BackupCategory.BYEDPI !in categories) {
-            throw IOException("Missing ByeDPI category for saved strategies")
-        }
-        if (preferences.singboxAutoSelect && BackupCategory.CORE !in categories) {
-            throw IOException("Sing-box auto-select must belong to core settings")
-        }
-        if (version >= WARP_TRANSPORT_CHOICE_VERSION && BackupCategory.CORE !in categories) {
-            throw IOException("WARP transport must belong to core settings")
-        }
+        validateSectionCategories(categories, byeDpi, preferences, version)
         return DesktopBackupData(
             categories = categories,
             containsFptnTokenSection = root.has("fptnToken"),
@@ -360,6 +352,23 @@ internal object DesktopBackupArchive {
             subscriptionGroups = subscriptionGroups,
             byeDpiSettings = byeDpi.settings,
         )
+    }
+
+    private fun validateSectionCategories(
+        categories: Set<BackupCategory>,
+        byeDpi: DesktopBackupByeDpiDecoder.Section,
+        preferences: DesktopUserPreferences,
+        version: Int,
+    ) {
+        if (byeDpi.hasSavedStrategies && BackupCategory.BYEDPI !in categories) {
+            throw IOException("Missing ByeDPI category for saved strategies")
+        }
+        if (preferences.singboxAutoSelect && BackupCategory.CORE !in categories) {
+            throw IOException("Sing-box auto-select must belong to core settings")
+        }
+        if (version >= WARP_TRANSPORT_CHOICE_VERSION && BackupCategory.CORE !in categories) {
+            throw IOException("WARP transport must belong to core settings")
+        }
     }
 
     private fun validateBackupPreferences(preferencesJson: JSONObject, version: Int) {
