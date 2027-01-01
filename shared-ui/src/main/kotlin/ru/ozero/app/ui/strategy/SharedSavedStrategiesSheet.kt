@@ -57,9 +57,18 @@ data class StrategyEditorLimits(val name: Int, val command: Int)
 
 enum class SavedStrategyAddResult { SAVED, DUPLICATE, FAILED }
 
-data class SavedStrategyEdit(val id: String, val name: String, val command: String, val nameOnly: Boolean)
+enum class SavedStrategyEditIntent { UNCHANGED, NAME_ONLY, COMMAND_ONLY, FULL }
+
+data class SavedStrategyEdit(val id: String, val name: String, val command: String, val intent: SavedStrategyEditIntent)
 
 private data class EditDialogState(val id: String?, val name: String, val command: String)
+
+private fun EditDialogState.intent(name: String, command: String): SavedStrategyEditIntent = when {
+    name == this.name && command == this.command -> SavedStrategyEditIntent.UNCHANGED
+    command == this.command -> SavedStrategyEditIntent.NAME_ONLY
+    name == this.name -> SavedStrategyEditIntent.COMMAND_ONLY
+    else -> SavedStrategyEditIntent.FULL
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -108,8 +117,8 @@ fun SharedSavedStrategiesSheet(
                             complete(it == SavedStrategyAddResult.SAVED, it == SavedStrategyAddResult.DUPLICATE)
                         }
                     } else {
-                        val nameOnly = name != state.name && command == state.command
-                        onEdit(SavedStrategyEdit(state.id, name, command, nameOnly)) { complete(it, false) }
+                        val intent = state.intent(name, command)
+                        onEdit(SavedStrategyEdit(state.id, name, command, intent)) { complete(it, false) }
                     }
                 },
             )

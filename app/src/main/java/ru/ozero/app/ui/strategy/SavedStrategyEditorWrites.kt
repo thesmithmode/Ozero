@@ -65,10 +65,24 @@ internal class SavedStrategyEditorWrites(
         return success
     }
 
+    suspend fun confirmExisting(id: String, dispatcher: CoroutineDispatcher): Boolean =
+        mutate(dispatcher, { committed -> committed.any { it.id == id } }) { store.loadForBackup() }
+
     suspend fun rename(id: String, name: String, dispatcher: CoroutineDispatcher): Boolean =
         mutate(dispatcher, { committed ->
             committed.any { it.id == id && it.name == name.takeIf { value -> value.isNotBlank() } }
         }) { store.rename(id, name) }
+
+    suspend fun editCommand(id: String, command: String, dispatcher: CoroutineDispatcher): Boolean {
+        val storedCommand = command.trim()
+        return mutate(dispatcher, { committed ->
+            committed.any { it.id == id && it.command == storedCommand }
+        }) {
+            store.update { current ->
+                current.map { if (it.id == id) it.copy(command = storedCommand) else it }
+            }
+        }
+    }
 
     suspend fun setPinned(id: String, pin: Boolean, dispatcher: CoroutineDispatcher): Boolean =
         mutate(dispatcher) { if (pin) store.pin(id) else store.unpin(id) }

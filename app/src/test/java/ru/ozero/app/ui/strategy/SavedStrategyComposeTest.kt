@@ -1,5 +1,6 @@
 package ru.ozero.app.ui.strategy
 
+import ru.ozero.app.ui.strategy.SavedStrategyEditIntent as EditIntent
 import android.app.Application
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -208,7 +209,9 @@ class SavedStrategyComposeTest : StrategyScreenFixture() {
         fields[1].assertTextContains("original").performTextReplacement("replacement")
         text(R.string.saved_strategy_save).performClick()
         fields.assertCountEquals(0)
-        verify(exactly = 1) { model.onEdit(SavedStrategyEdit("named", "Renamed", "replacement", false), any()) }
+        verify(exactly = 1) {
+            model.onEdit(SavedStrategyEdit("named", "Renamed", "replacement", EditIntent.FULL), any())
+        }
         verify(exactly = 0) { model.onAddManual(any(), any(), any()) }
     }
 

@@ -1,5 +1,6 @@
 package ru.ozero.app.ui.strategy
 
+import ru.ozero.app.ui.strategy.SavedStrategyEditIntent as EditIntent
 import android.app.Application
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
@@ -75,13 +76,13 @@ class StrategySheetUpdatesComposeTest : StrategyScreenFixture() {
         click("history_apply_0")
         click("saved_delete_same")
         verifyOrder {
-            replacement.onEdit(SavedStrategyEdit("same", "Updated", "one command", true), any())
+            replacement.onEdit(SavedStrategyEdit("same", "Updated", "one command", EditIntent.NAME_ONLY), any())
             replacement.onPinSaved("same", true)
             replacement.onApply("history command")
             replacement.onDeleteSaved("same")
         }
         verify(exactly = 0) {
-            replacement.onEdit(match { !it.nameOnly }, any())
+            replacement.onEdit(match { it.intent != EditIntent.NAME_ONLY }, any())
             model.onEdit(any<SavedStrategyEdit>(), any())
             model.onPinSaved(any(), any())
             model.onApply(any())
@@ -285,7 +286,9 @@ class StrategySheetUpdatesComposeTest : StrategyScreenFixture() {
         inputs[0].assertTextContains("New title")
         inputs[1].assertTextContains("New command")
         text(R.string.saved_strategy_save).performClick()
-        verify(exactly = 1) { model.onEdit(SavedStrategyEdit("one", "New title", "New command", false), any()) }
+        verify(exactly = 1) {
+            model.onEdit(SavedStrategyEdit("one", "New title", "New command", EditIntent.FULL), any())
+        }
         text(R.string.strategy_badge_best_on_network).assertIsDisplayed()
         click("saved_pin_one")
         tag("history_apply_0").performScrollTo().performClick()

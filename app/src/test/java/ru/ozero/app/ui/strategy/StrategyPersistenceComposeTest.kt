@@ -3,6 +3,7 @@ package ru.ozero.app.ui.strategy
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
@@ -194,18 +195,7 @@ class StrategyPersistenceComposeTest {
 
     @Test
     fun nameOnlyEditPreservesDurableRestoredFieldsWhileTheExistingModelStillShowsOldData() {
-        val restored = SavedStrategy("fixture", "restored label", "Original", isPinned = true, addedAt = 1)
-        favorites.save(listOf(restored))
-        val provider = StrategyBackupProviderImpl(preferences, domains, favorites)
-        val backup = runBlocking { provider.export() }
-        favorites.update { listOf(restored.copy(command = "previous label")) }
-        render()
-        compose.waitUntil(10_000) { model.savedStrategies.value.singleOrNull()?.command == "previous label" }
-
-        runBlocking { provider.import(backup) }
-        val committed = favorites.load().single()
-        assertEquals(restored.command, committed.command)
-        assertEquals("previous label", model.savedStrategies.value.single().command)
+        val committed = restoreWhileModelShowsPreviousLabel()
         click("saved_strategies_btn")
         click("saved_edit_fixture")
         compose.onNodeWithTag("saved_strategy_command").assertTextContains("previous label")
@@ -215,6 +205,55 @@ class StrategyPersistenceComposeTest {
         assertEquals(listOf(committed.copy(name = "Renamed")), favorites.load())
         assertEquals(favorites.load(), model.savedStrategies.value)
         compose.onNodeWithTag("saved_strategy_confirm").assertDoesNotExist()
+    }
+
+    @Test
+    fun unchangedSaveReadsRestoredRecordWithoutRewritingAnyBytes() {
+        val committed = restoreWhileModelShowsPreviousLabel(previousTitle = "Previous title")
+        val file = folder.root.resolve("saved_strategies.json")
+        val before = file.readBytes()
+        click("saved_strategies_btn")
+        click("saved_edit_fixture")
+        compose.onNodeWithTag("saved_strategy_command").assertTextContains("previous label")
+        compose.onNodeWithTag("saved_strategy_name").assertTextContains("Previous title")
+        compose.onNodeWithTag("saved_strategy_confirm").assertIsEnabled().performClick()
+        compose.waitForIdle()
+
+        assertTrue(before.contentEquals(file.readBytes()))
+        assertEquals(listOf(committed), favorites.load())
+        assertEquals(favorites.load(), model.savedStrategies.value)
+        compose.onNodeWithTag("saved_strategy_confirm").assertDoesNotExist()
+    }
+
+    @Test
+    fun commandOnlyEditPreservesRestoredTitleWhileTheExistingModelStillShowsOldData() {
+        val committed = restoreWhileModelShowsPreviousLabel(previousTitle = "Previous title")
+        click("saved_strategies_btn")
+        click("saved_edit_fixture")
+        compose.onNodeWithTag("saved_strategy_name").assertTextContains("Previous title")
+        compose.onNodeWithTag("saved_strategy_command").performTextReplacement("new label")
+        click("saved_strategy_confirm")
+
+        assertEquals(listOf(committed.copy(command = "new label")), favorites.load())
+        assertEquals(favorites.load(), model.savedStrategies.value)
+        compose.onNodeWithTag("saved_strategy_confirm").assertDoesNotExist()
+    }
+
+    private fun restoreWhileModelShowsPreviousLabel(previousTitle: String = "Original"): SavedStrategy {
+        val restored = SavedStrategy("fixture", "restored label", "Original", isPinned = true, addedAt = 1)
+        favorites.save(listOf(restored))
+        val provider = StrategyBackupProviderImpl(preferences, domains, favorites)
+        val backup = runBlocking { provider.export() }
+        favorites.update { listOf(restored.copy(name = previousTitle, command = "previous label")) }
+        render()
+        compose.waitUntil(10_000) { model.savedStrategies.value.singleOrNull()?.command == "previous label" }
+
+        runBlocking { provider.import(backup) }
+        val committed = favorites.load().single()
+        assertEquals(restored.command, committed.command)
+        assertEquals("previous label", model.savedStrategies.value.single().command)
+        assertEquals(previousTitle, model.savedStrategies.value.single().name)
+        return committed
     }
 
     @Test

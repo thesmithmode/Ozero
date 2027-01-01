@@ -1,5 +1,6 @@
 package ru.ozero.app.ui.strategy
 
+import ru.ozero.app.ui.strategy.SavedStrategyEditIntent as EditIntent
 import android.app.Application
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -79,23 +80,54 @@ class SavedStrategyEditorReceiptComposeTest : StrategyScreenFixture() {
         update { receipts.last()(true) }
         tag("saved_strategy_confirm").assertDoesNotExist()
         verify(exactly = 2) {
-            model.onEdit(SavedStrategyEdit("fixture", "New title", "previous local text", true), any())
+            model.onEdit(SavedStrategyEdit("fixture", "New title", "previous local text", EditIntent.NAME_ONLY), any())
         }
-        verify(exactly = 0) { model.onEdit(match { !it.nameOnly }, any()) }
+        verify(exactly = 0) { model.onEdit(match { it.intent != EditIntent.NAME_ONLY }, any()) }
     }
 
     @Test
-    fun unchangedEditStillUsesExistingFullEditReceipt() {
+    fun failedCommandOnlyEditRetainsDraftAndRetriesCommandOnly() {
+        openLibrary()
+        click("saved_edit_fixture")
+        tag("saved_strategy_command").performTextReplacement("Updated local text")
+        click("saved_strategy_confirm")
+        tag("saved_strategy_confirm").assertIsNotEnabled()
+        update { receipts.single()(false) }
+        tag("saved_strategy_name").assertTextContains("Previous title")
+        tag("saved_strategy_command").assertTextContains("Updated local text")
+        tag("saved_strategy_confirm").assertIsEnabled()
+        click("saved_strategy_confirm")
+        assertEquals(2, receipts.size)
+        update { receipts.last()(true) }
+        tag("saved_strategy_confirm").assertDoesNotExist()
+        verify(exactly = 2) {
+            model.onEdit(
+                SavedStrategyEdit("fixture", "Previous title", "Updated local text", EditIntent.COMMAND_ONLY), any(),
+            )
+        }
+        verify(exactly = 0) { model.onEdit(match { it.intent != EditIntent.COMMAND_ONLY }, any()) }
+    }
+
+    @Test
+    fun unchangedEditUsesReadOnlyConfirmationAndRetriesRefusedReceipt() {
         openLibrary()
         click("saved_edit_fixture")
         click("saved_strategy_confirm")
         assertEquals(1, receipts.size)
-        update { receipts.single()(true) }
+        update { receipts.single()(false) }
+        tag("saved_strategy_name").assertTextContains("Previous title")
+        tag("saved_strategy_command").assertTextContains("previous local text")
+        tag("saved_strategy_confirm").assertIsEnabled()
+        click("saved_strategy_confirm")
+        assertEquals(2, receipts.size)
+        update { receipts.last()(true) }
         tag("saved_strategy_confirm").assertDoesNotExist()
-        verify(exactly = 1) {
-            model.onEdit(SavedStrategyEdit("fixture", "Previous title", "previous local text", false), any())
+        verify(exactly = 2) {
+            model.onEdit(
+                SavedStrategyEdit("fixture", "Previous title", "previous local text", EditIntent.UNCHANGED), any(),
+            )
         }
-        verify(exactly = 0) { model.onEdit(match { it.nameOnly }, any()) }
+        verify(exactly = 0) { model.onEdit(match { it.intent != EditIntent.UNCHANGED }, any()) }
     }
 
     @Test
