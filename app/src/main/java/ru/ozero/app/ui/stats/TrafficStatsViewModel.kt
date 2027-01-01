@@ -235,8 +235,6 @@ class TrafficStatsViewModel internal constructor(
                 .toList()
             val buckets = if (rawBuckets.size >= 2) rawBuckets else rawBuckets + (firstBucket + bucketMs)
 
-            if (buckets.isEmpty()) return TrafficChartData.Empty
-
             val bucketIndex: Map<Long, Int> = buckets.withIndex().associate { (i, b) -> b to i }
 
             val perEngine = mutableMapOf<String, LongArray>()

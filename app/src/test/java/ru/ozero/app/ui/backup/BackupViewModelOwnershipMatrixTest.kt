@@ -164,6 +164,52 @@ class BackupViewModelOwnershipMatrixTest {
     }
 
     @Test
+    fun `cancelled older restore keeps newer error until its acknowledgement`() = runTest(dispatcher) {
+        val vm = BackupViewModel(manager, dispatcher)
+        val first = backup("fr")
+        val next = backup("en")
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        coEvery { manager.import(first, general) } coAnswers {
+            entered.complete(Unit)
+            release.await()
+            throw CancellationException("fixture cancellation")
+        }
+        try {
+            vm.beginImport(context { encoded(first).inputStream() }, uri)
+            advanceUntilIdle()
+            val oldPreview = assertNotNull(vm.preview.value).id
+            vm.confirmPreview(oldPreview, general)
+            runCurrent()
+            assertTrue(entered.isCompleted)
+            vm.beginImport(context { "invalid archive".byteInputStream() }, uri)
+            advanceUntilIdle()
+            val failure = assertNotNull(vm.receipt.value)
+            assertIs<BackupUiState.Error>(failure.state)
+            release.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(failure, vm.receipt.value)
+            assertEquals(failure.state, vm.uiState.value)
+            assertFalse(vm.durableBlocked.value)
+            vm.confirmPreview(oldPreview, general)
+            vm.dismissReceipt(failure.id)
+            assertNull(vm.receipt.value)
+            assertIs<BackupUiState.Idle>(vm.uiState.value)
+
+            vm.beginImport(context { encoded(next).inputStream() }, uri)
+            advanceUntilIdle()
+            vm.confirmPreview(assertNotNull(vm.preview.value).id, general)
+            advanceUntilIdle()
+            coVerify(exactly = 1) { manager.import(first, general) }
+            coVerify(exactly = 1) { manager.import(next, general) }
+            assertIs<BackupUiState.ImportSuccess>(vm.uiState.value)
+        } finally {
+            release.complete(Unit)
+            advanceUntilIdle()
+        }
+    }
+
+    @Test
     fun `parse error and completed restore keep separate receipts and dismissal identities`() = runTest(dispatcher) {
         val vm = BackupViewModel(manager, dispatcher)
         val first = backup("fr")

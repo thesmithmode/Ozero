@@ -7,7 +7,7 @@ plugins {
 }
 
 jacoco {
-    toolVersion = "0.8.14"
+    toolVersion = "0.8.16"
 }
 
 val isAndroid = plugins.hasPlugin("com.android.application") || plugins.hasPlugin("com.android.library")
@@ -33,15 +33,15 @@ fun coverageThresholdsFor(projectPath: String): CoverageThresholds = when (proje
 val excludedClasses = listOf(
     "**/R.class",
     "**/R\$*.class",
-    "**/BuildConfig.*",
-    "**/Manifest*.*",
+    "**/BuildConfig.class",
+    "**/Manifest.class",
+    "**/Manifest\$*.class",
     "**/*_Hilt*.*",
     "**/*Hilt_*.*",
     "**/*_Factory.*",
     "**/*_GeneratedInjector.*",
     "**/dagger/hilt/internal/**",
     "**/hilt_aggregated_deps/**",
-    "**/*\$DefaultImpls*.*",
 )
 
 if (isAndroid) {

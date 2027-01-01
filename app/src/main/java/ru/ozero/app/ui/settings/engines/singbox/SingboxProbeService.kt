@@ -166,7 +166,7 @@ class SingboxProbeService internal constructor(
         indexedCandidates.chunked(MAX_PROBE_RUNTIME_TARGETS).forEach { batch ->
             val session = candidateMemory?.begin(settings.ipv6Enabled)
             val probes = if (session != null) {
-                batch.associate { it.profile.id to candidateMemory?.startProbe(session, it.profile) }
+                batch.associate { it.profile.id to candidateMemory.startProbe(session, it.profile) }
             } else {
                 emptyMap()
             }
@@ -194,7 +194,7 @@ class SingboxProbeService internal constructor(
                 processBatchOutcomes(batch, batchResults, results, pending, onProfileTestingChanged, onProfileCompleted)
                 recordConfirmedProbes(probes, batchResults.historyOutcomes, settings.ipv6Enabled)
             } finally {
-                if (session != null) candidateMemory?.cancel(session)
+                if (session != null) candidateMemory.cancel(session)
             }
         }
     }
@@ -329,10 +329,9 @@ class SingboxProbeService internal constructor(
                     if (candidate != null && observedOutcomes.putIfAbsent(profileId, outcome) == null) {
                         if (persistProbeOutcome(candidate, outcome, results)) {
                             pending.remove(profileId)
-                            if (persistedProfiles.add(profileId)) {
-                                onProfileTestingChanged(profileId, false)
-                                onProfileCompleted(profileId)
-                            }
+                            persistedProfiles.add(profileId)
+                            onProfileTestingChanged(profileId, false)
+                            onProfileCompleted(profileId)
                         }
                     }
                 },

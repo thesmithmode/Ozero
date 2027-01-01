@@ -18,7 +18,7 @@ extensions.configure<io.gitlab.arturbosch.detekt.extensions.DetektExtension> {
 }
 
 jacoco {
-    toolVersion = "0.8.14"
+    toolVersion = "0.8.16"
 }
 kotlin {
     jvm()

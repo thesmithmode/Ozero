@@ -24,3 +24,8 @@ internal fun classifyOzeroProcessName(processName: String?): OzeroProcessKind {
         else -> OzeroProcessKind.MAIN
     }
 }
+
+internal fun processNameFromCmdline(bytes: ByteArray): String {
+    val end = bytes.indexOf(0.toByte())
+    return String(bytes, 0, if (end < 0) bytes.size else end, Charsets.UTF_8)
+}

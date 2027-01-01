@@ -41,7 +41,11 @@ class JacocoPluginBehaviorTest {
         Files.write(javaClass.toPath(), byteArrayOf(0))
         Files.write(kotlinClass.toPath(), byteArrayOf(0))
 
-        val expectedClasses = setOf(javaClass, kotlinClass)
+        val authored = listOf("ManifestReader.class", "Foo\$DefaultImpls.class", "Foo\$DefaultImpls\$nested.class")
+        val generated = listOf("Manifest.class", "Manifest\$permission.class", "BuildConfig.class", "R\$style.class")
+        (authored + generated).forEach { kotlinClass.resolveSibling(it).writeBytes(byteArrayOf(0)) }
+
+        val expectedClasses = setOf(javaClass, kotlinClass) + authored.map { kotlinClass.resolveSibling(it) }
         val report = project.tasks.getByName("jacocoTestReport") as JacocoReport
         val verification = project.tasks
             .getByName("jacocoTestCoverageVerification") as JacocoCoverageVerification

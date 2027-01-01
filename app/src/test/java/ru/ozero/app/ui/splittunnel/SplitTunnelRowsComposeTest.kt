@@ -81,6 +81,33 @@ class SplitTunnelRowsComposeTest {
     private fun mode(value: SplitTunnelMode) = rule.onNodeWithTag(SplitTunnelTestTags.MODE_SEGMENT_PREFIX + value.name)
 
     @Test
+    fun routingActionTracksTheLatestAvailableCallback() {
+        val action = mutableStateOf<(() -> Unit)?>(null)
+        val events = mutableListOf<String>()
+        rule.setContent {
+            OzeroTheme {
+                SplitTunnelScreenContent(
+                    state = state.value,
+                    onBack = {},
+                    onModeChange = {},
+                    onToggleApp = { _, _ -> },
+                    onQuery = {},
+                    onOpenRouting = action.value,
+                )
+            }
+        }
+        rule.onNodeWithText(routingLabel()).assertDoesNotExist()
+        rule.runOnIdle { action.value = { events += "first" } }
+        rule.onNodeWithText(routingLabel()).performClick()
+        rule.runOnIdle { action.value = { events += "second" } }
+        rule.onNodeWithText(routingLabel()).performClick()
+        rule.runOnIdle { action.value = null }
+        rule.onNodeWithText(routingLabel()).assertDoesNotExist()
+        checkbox(first).assertIsOn()
+        rule.runOnIdle { assertEquals(listOf("first", "second"), events) }
+    }
+
+    @Test
     fun loadingTransitionsToContentAndKeepsBackAvailable() {
         val current = mutableStateOf<SplitTunnelUiState>(SplitTunnelUiState.Loading)
         rule.setContent {

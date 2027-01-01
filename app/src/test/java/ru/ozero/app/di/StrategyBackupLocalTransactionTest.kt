@@ -162,6 +162,14 @@ class StrategyBackupLocalTransactionTest {
         assertTrue(f.savedFile.isDirectory)
         assertEquals(previous, f.preferences.copyValues())
         assertEquals(0, commits)
+
+        assertTrue(f.savedFile.delete())
+        f.preferences.afterCommit = {}
+        f.provider.importWithCommit(imported) { commits++ }
+        assertEquals(1, commits)
+        assertEquals(7, f.settings.load().requestsPerDomain)
+        assertEquals("Imported list", f.domains.load().single().name)
+        assertEquals("Imported row", f.saved.load().single().name)
     }
 
     @Test

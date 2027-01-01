@@ -203,15 +203,7 @@ internal fun DesktopAppState.startDesktopSelection(
     autoContinuation.set(null)
     val pass = recovery?.previous?.pass ?: DesktopAutoPass(priority)
     val operaGuard = retryOperaGuard ?: captureOperaAttempt()
-    val expectedPriority = userPreferences.engineAutoPriority.toList()
-    val configurationRevision = autoHistory.revision()
-    val selectionCurrent = {
-        desktopSelectionCurrent(configurationRevision, recovery, manualEngineId, expectedPriority)
-    }
-    val selection = DesktopSelection(
-        priority.takeIf { manualEngineId == null }, retryPrompt != null || recovery != null, order.retryGuard, operaGuard,
-        allowVerifiedKaring, selectionCurrent, recovery,
-    )
+    val selection = prepareDesktopSelection(order, retryPrompt, operaGuard, allowVerifiedKaring)
     val owner = AtomicReference<DesktopEngineSwitch.Cancellation?>()
     val autoHistorySelection = lazy {
         autoHistory.selection(physicalNetwork(), priority)
@@ -227,7 +219,7 @@ internal fun DesktopAppState.startDesktopSelection(
         eligible = eligible,
         allowFallback = order.allowFallback,
         selectionCurrent = {
-            selectionCurrent() &&
+            selection.current() &&
                 autoHistorySelection.value.isCurrent() &&
                 autoHistorySelection.value.sameNetwork(physicalNetwork())
         },
@@ -267,6 +259,26 @@ internal fun DesktopAppState.startDesktopSelection(
             finishDesktopConnect(result, failure, manualEngineId)
         }
     }
+}
+
+private fun DesktopAppState.prepareDesktopSelection(
+    order: DesktopConnectionOrder,
+    retryPrompt: DesktopRouteConflictPrompt?,
+    operaGuard: OperaAttemptGuard,
+    allowVerifiedKaring: Boolean,
+): DesktopSelection {
+    val expectedPriority = userPreferences.engineAutoPriority.toList()
+    val configurationRevision = autoHistory.revision()
+    val selectionCurrent = {
+        desktopSelectionCurrent(configurationRevision, order.recovery, order.manualEngineId, expectedPriority)
+    }
+    return DesktopSelection(
+        order.priority.takeIf { order.manualEngineId == null },
+        retryPrompt != null || order.recovery != null,
+        order.retryGuard,
+        operaGuard,
+        allowVerifiedKaring, selectionCurrent, order.recovery,
+    )
 }
 
 private fun DesktopAppState.retainManualOperaInputFailure(
