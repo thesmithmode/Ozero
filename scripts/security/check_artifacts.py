@@ -9,6 +9,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+from enum import Enum, auto
 from pathlib import Path
 
 from check_repository import CONTENT_RULES
@@ -32,8 +33,24 @@ PROFILE = re.compile(
 ENCODED_PROFILE = re.compile(rb"(?:vmess|ss)://[a-z0-9_+/-]{40,}={0,2}(?![a-z0-9_+/=@-])")
 
 
+class Rule(Enum):
+    HOME_PATH = auto()
+    CONTACT = auto()
+    JWT = auto()
+    LOG_FIELD = auto()
+    ENCODED_PROFILE = auto()
+    PROFILE = auto()
+    GITHUB_TOKEN = auto()
+    AWS_KEY = auto()
+    PRIVATE_KEY = auto()
+    WIREGUARD = auto()
+    SUBSCRIPTION = auto()
+
+
 class SensitiveData(Exception):
-    pass
+    def __init__(self, rule: Rule):
+        super().__init__()
+        self.rule = rule
 
 
 HOME_PATH = re.compile(
@@ -65,21 +82,21 @@ def inspect_home_paths(lower):
     for match in HOME_PATH.finditer(paths):
         root = match[0]
         if root not in (b"/home/" + b"runner", b"c:/users/runneradmin"):
-            raise SensitiveData
+            raise SensitiveData(Rule.HOME_PATH)
         # A space may be part of a longer, personal account name.
         if paths[match.end():match.end() + 1] == b" ":
-            raise SensitiveData
+            raise SensitiveData(Rule.HOME_PATH)
 
 
 def inspect_contacts(lower):
     if b"@" in lower:
         if HANDLE.search(lower):
-            raise SensitiveData
+            raise SensitiveData(Rule.CONTACT)
         for match in EMAIL.finditer(lower):
             if not (b"." + match[1]).endswith(RESERVED_DOMAINS):
-                raise SensitiveData
+                raise SensitiveData(Rule.CONTACT)
     if (b"phone" in lower or b"mobile" in lower or b"tel" in lower) and PHONE.search(lower):
-        raise SensitiveData
+        raise SensitiveData(Rule.CONTACT)
 
 
 def inspect_diagnostics(lower, log_fields):
@@ -87,32 +104,32 @@ def inspect_diagnostics(lower, log_fields):
         inspect_home_paths(lower)
     inspect_contacts(lower)
     if b"eyj" in lower and JWT.search(lower):
-        raise SensitiveData
+        raise SensitiveData(Rule.JWT)
     fields = (b"password", b"token", b"secret", b"private", b"authorization")
     if log_fields and any(field in lower for field in fields):
         if LOG_FIELD.search(lower):
-            raise SensitiveData
+            raise SensitiveData(Rule.LOG_FIELD)
 
 
 def inspect_profiles(lower):
     if ENCODED_PROFILE.search(lower):
-        raise SensitiveData
+        raise SensitiveData(Rule.ENCODED_PROFILE)
     for match in PROFILE.finditer(lower):
         userinfo, host = match.groups()
         synthetic = host.endswith((b".invalid", b".test", b".example")) and userinfo.startswith(
             (b"synthetic-", b"fixture-", b"example-")
         )
         if not synthetic:
-            raise SensitiveData
+            raise SensitiveData(Rule.PROFILE)
 
 
 def inspect_credentials(value):
     if b"g" in value and CONTENT_RULES["GitHub token"].search(value):
-        raise SensitiveData
+        raise SensitiveData(Rule.GITHUB_TOKEN)
     if b"AKIA" in value and CONTENT_RULES["AWS access key"].search(value):
-        raise SensitiveData
+        raise SensitiveData(Rule.AWS_KEY)
     if b"-----BEGIN " in value and KEY_BODY.search(value):
-        raise SensitiveData
+        raise SensitiveData(Rule.PRIVATE_KEY)
 
 
 def inspect_bytes(data, diagnostics=False, log_fields=False, kotlin_source=False):
@@ -123,9 +140,9 @@ def inspect_bytes(data, diagnostics=False, log_fields=False, kotlin_source=False
             diagnostics_text = KOTLIN_RECEIVER.sub(rb"\1 ", value).lower() if kotlin_source else lower
             inspect_diagnostics(diagnostics_text, log_fields)
         if b"key" in lower and WIREGUARD.search(lower):
-            raise SensitiveData
+            raise SensitiveData(Rule.WIREGUARD)
         if (b"token" in lower or b"/sub" in lower) and SUBSCRIPTION.search(lower):
-            raise SensitiveData
+            raise SensitiveData(Rule.SUBSCRIPTION)
         if b"://" in lower:
             inspect_profiles(lower)
 
@@ -297,8 +314,8 @@ def main():
     try:
         for pattern in args.paths:
             inspect_pattern(scanner, pattern, args.optional)
-    except SensitiveData:
-        print("Artifact withheld: possible credential detected.", file=sys.stderr)
+    except SensitiveData as blocked:
+        print(f"Artifact withheld: possible credential detected. Rule: {blocked.rule.name}", file=sys.stderr)
         return 1
     except Exception:
         print("Artifact withheld: inspection incomplete.", file=sys.stderr)

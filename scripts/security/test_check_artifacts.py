@@ -43,6 +43,16 @@ class ArtifactPrivacyTest(unittest.TestCase):
         self.assertNotIn(b"private-name", result.stderr + result.stdout)
         self.assertNotIn(b"Traceback", result.stderr)
 
+    def test_block_message_identifies_only_the_rule_even_inside_archives(self):
+        target = self.root / "private-name.jar"
+        for payload, rule in [(TOKEN, b"GITHUB_TOKEN"), (b"subscriptionToken=" + b"x" * 20, b"SUBSCRIPTION")]:
+            with self.subTest(rule=rule):
+                target.write_bytes(archive("private-name", payload))
+                result = self.check(target)
+                self.assertEqual(1, result.returncode)
+                self.assertEqual(b"", result.stdout)
+                self.assertEqual(b"Artifact withheld: possible credential detected. Rule: " + rule, result.stderr.strip())
+
     def test_scans_every_apk_and_nested_compressed_asset(self):
         (self.root / "first.apk").write_bytes(archive("classes.dex", b"public"))
         self.assertEqual(0, self.check("*.apk").returncode)
