@@ -75,7 +75,10 @@ class SplitTunnelDefaultActionsComposeTest {
                     SplitTunnelContent(
                         listOf(RoutingModeOption("all", "All", "")), "all", "", emptyList(),
                         count.value, true, labels, {}, {}, { _, _ -> },
-                        onClearAll = { clears++; count.value = 0 },
+                        onClearAll = {
+                            clears++
+                            count.value = 0
+                        },
                         presentation = SplitTunnelPresentation(showClearAll = true, clearAllLabel = "Clear"),
                         modifier = Modifier.testTag("custom-content"),
                     )

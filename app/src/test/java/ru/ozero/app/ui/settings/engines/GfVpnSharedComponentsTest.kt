@@ -77,10 +77,20 @@ class GfVpnSharedComponentsTest {
                     main = {
                         item { GfVpnSectionTitle("Custom title", Modifier.testTag("title")) }
                         item {
-                            GfVpnModeSection("Tagged modes", selection.value, modes, "Hint", enabled.value,
-                                { events += "$version:$it"; selection.value = it }, "mode-")
+                            GfVpnModeSection(
+                                "Tagged modes", selection.value, modes, "Hint", enabled.value,
+                                {
+                                    events += "$version:$it"
+                                    selection.value = it
+                                },
+                                "mode-",
+                            )
                         }
-                        item { GfVpnModeSection("Default section", "a", listOf("a" to "Default mode"), "Default hint", false, {}) }
+                        item {
+                            GfVpnModeSection(
+                                "Default section", "a", listOf("a" to "Default mode"), "Default hint", false, {},
+                            )
+                        }
                         item { GfVpnModeSelector("a", listOf("a" to "Direct mode"), false, {}) }
                     },
                     advancedContent = {},

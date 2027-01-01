@@ -20,7 +20,9 @@ class SharedStrategyScaffoldDefaultsComposeTest : StrategyScreenFixture() {
     @Test
     fun defaultsEnableActionsAndFinishedEvolutionRetainsWinnerActions() {
         val events = mutableListOf<String>()
-        val state = mutableStateOf(EvolutionUiState(phase = EvolutionUiPhase.Generation, generation = 1, maxGenerations = 2))
+        val state = mutableStateOf(
+            EvolutionUiState(phase = EvolutionUiPhase.Generation, generation = 1, maxGenerations = 2),
+        )
         val labels = StrategyScaffoldLabels(
             title = "Scan", back = "Back", domainLists = "Domains", savedStrategies = "Saved",
             fast = "Fast", deep = "Deep", start = "Start", stop = "Stop", save = "Save", apply = "Apply",
@@ -31,7 +33,8 @@ class SharedStrategyScaffoldDefaultsComposeTest : StrategyScreenFixture() {
             OzeroTheme {
                 SharedStrategyTestScaffold(
                     isRunning = false, strategies = emptyList(), savedStrategies = emptyList(),
-                    evolutionState = state.value, runSummary = "", settings = StrategyTestSettings(evolutionMode = true),
+                    evolutionState = state.value, runSummary = "",
+                    settings = StrategyTestSettings(evolutionMode = true),
                     labels = labels, onBack = {}, onShowSheet = { events += "$it" }, onModeChange = {},
                     onRunToggle = { events += "run" }, onApply = { events += "apply:$it" },
                     onToggleSave = { events += "save:$it" },

@@ -23,7 +23,8 @@ class DomainListPermissionsComposeTest : StrategyScreenFixture() {
         val editable = mutableStateOf(true)
         val events = mutableListOf<String>()
         val labels = StrategyDomainListLabels(
-            "Lists", "Reset", "Add", { it.toString() }, "Remove", "Create", "Name", "Sites", "Invalid", "Save", "Cancel",
+            "Lists", "Reset", "Add", { it.toString() }, "Remove",
+            "Create", "Name", "Sites", "Invalid", "Save", "Cancel",
         )
         val add: (String, List<String>) -> Unit = { name, _ -> events.add(name) }
         val delete: (String) -> Unit = { events.add("delete $it") }

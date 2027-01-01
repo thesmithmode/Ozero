@@ -24,6 +24,8 @@ import io.mockk.every
 import io.mockk.mockk
 import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,6 +43,7 @@ import ru.ozero.app.ui.settings.engines.singbox.SingboxEngineSettingsScreen
 import ru.ozero.app.ui.settings.engines.singbox.SingboxEngineSettingsViewModel
 import ru.ozero.app.ui.settings.engines.singbox.SingboxSettingsUiState
 import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.app.util.InputTooLargeException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w480dp-h900dp")
@@ -118,6 +121,69 @@ class SingboxImportRecoveryTest {
         compose.waitUntil { calls.get() == 2 }
         coVerify(exactly = 2) { model.onImportFromFile("profile", "save-retry", any()) }
         compose.onNodeWithText(app.getString(R.string.singbox_file_import_failed)).assertDoesNotExist()
+    }
+
+    @Test
+    fun replacingDocumentIgnoresPermissionLossInPreviousProvider() {
+        replaceDuringRead(SecurityException("grant expired"))
+    }
+
+    @Test
+    fun replacingDocumentIgnoresLateSizeLimitFromPreviousProvider() {
+        replaceDuringRead(InputTooLargeException(1024))
+    }
+
+    @Test
+    fun replacingDocumentIgnoresDatabaseFailureFromPreviousProvider() {
+        replaceDuringRead(SQLiteException("provider closed"))
+    }
+
+    private fun replaceDuringRead(lateFailure: Exception) {
+        val model = model()
+        val previous = Uri.parse("content://ozero.fixture/previous")
+        val replacement = Uri.parse("content://ozero.fixture/replacement")
+        val resolver = shadowOf(app.contentResolver)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val interrupted = AtomicBoolean()
+        val imports = AtomicInteger()
+        coEvery { model.onImportFromFile(any(), any(), any()) } answers {
+            imports.incrementAndGet()
+            Unit
+        }
+        resolver.registerInputStreamSupplier(previous) {
+            object : InputStream() {
+                override fun read(): Int {
+                    entered.countDown()
+                    try {
+                        check(release.await(15, TimeUnit.SECONDS))
+                    } catch (_: InterruptedException) {
+                        interrupted.set(true)
+                        throw lateFailure
+                    }
+                    return -1
+                }
+
+                override fun close() = closed.countDown()
+            }
+        }
+        resolver.registerInputStreamSupplier(replacement) { "new profile".byteInputStream() }
+        show(model)
+        try {
+            choose(previous)
+            compose.waitUntil(5_000) { entered.count == 0L }
+            choose(replacement)
+            compose.waitUntil(5_000) { closed.count == 0L && imports.get() == 1 }
+            compose.waitForIdle()
+            assertTrue(interrupted.get())
+            coVerify(exactly = 1) { model.onImportFromFile("new profile", "replacement", any()) }
+            coVerify(exactly = 1) { model.onImportFromFile(any(), any(), any()) }
+            compose.onNodeWithText(app.getString(R.string.singbox_file_import_failed)).assertDoesNotExist()
+            compose.onNodeWithText(app.getString(R.string.singbox_file_import_too_large)).assertDoesNotExist()
+        } finally {
+            release.countDown()
+        }
     }
 
     private fun model(): SingboxEngineSettingsViewModel {

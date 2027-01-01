@@ -15,6 +15,25 @@ class InsecureSubscriptionRetryQueueBoundaryTest {
     )
 
     @Test
+    fun unknownRefreshCannotRequestConsentOrDisplaceTheCurrentGroup() = runTest {
+        val known = group(1)
+        val unknown = group(2)
+        val state = MutableStateFlow(SingboxSettingsUiState())
+        val retries = mutableListOf<Long>()
+        val retry = InsecureSubscriptionRetry(this, state) { retries.add(it) }
+        val generation = retry.beginSecureRefresh(known.id)
+        retry.updateInsecureRefreshEligibility(unknown, SubscriptionRefreshErrorCode.TLS_CERTIFICATE, generation)
+        assertNull(state.value.pendingInsecureRefreshGroupId)
+        retry.updateInsecureRefreshEligibility(known, SubscriptionRefreshErrorCode.TLS_CERTIFICATE, generation)
+        retry.removeInsecureRefreshIfCurrent(unknown.id, generation)
+        assertEquals(known.id, state.value.pendingInsecureRefreshGroupId)
+        retry.confirm(true)
+        advanceUntilIdle()
+        assertEquals(listOf(known.id), retries)
+        assertNull(state.value.pendingInsecureRefreshGroupId)
+    }
+
+    @Test
     fun staleTlsResultCannotRestoreAGroupRemovedFromTheMiddleOfTheQueue() = runTest {
         val first = group(1)
         val second = group(2)

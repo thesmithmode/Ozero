@@ -63,12 +63,12 @@ class WarpProfileImportResetComposeTest {
         rule.mainClock.autoAdvance = false
         rule.onNodeWithTag("warp_import_success").assertDoesNotExist()
         rule.runOnIdle { count.intValue = 0 }
-        rule.mainClock.advanceTimeBy(100)
+        rule.advanceWarpFeedback(100)
         rule.onNodeWithTag("warp_import_success").assertDoesNotExist()
         rule.runOnIdle { count.intValue = 1 }
-        rule.mainClock.advanceTimeBy(650)
-        rule.onNodeWithTag("warp_import_success").assertExists()
-        rule.mainClock.advanceTimeBy(1_600)
+        rule.advanceWarpFeedback(650)
+        rule.onNodeWithTag("warp_import_success").assertIsDisplayed()
+        rule.advanceWarpFeedback(1_600)
         rule.onNodeWithTag("warp_import_success").assertDoesNotExist()
     }
 }

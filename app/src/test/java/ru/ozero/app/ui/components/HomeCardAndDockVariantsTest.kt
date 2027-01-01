@@ -76,7 +76,9 @@ class HomeCardAndDockVariantsTest {
         rule.setContent {
             OzeroTheme {
                 HomeProxyCard(
-                    HomeProxyModel("Proxy", "SOCKS", "127.0.0.1", port.value, "Copy", "Local", "endpoint:${port.value}"),
+                    HomeProxyModel(
+                        "Proxy", "SOCKS", "127.0.0.1", port.value, "Copy", "Local", "endpoint:${port.value}",
+                    ),
                     onCopy = { copied += it },
                 )
             }

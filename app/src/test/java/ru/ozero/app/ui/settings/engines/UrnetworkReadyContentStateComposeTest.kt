@@ -49,9 +49,10 @@ class UrnetworkReadyContentStateComposeTest {
                     bestAvailable = "Best available", bestSelected = true,
                     searchTestTag = if (phase.intValue == 1) "search" else null,
                 )
-                val groups = listOf(UrnetworkLocationGroupState(null, (0..45).map {
+                val rows = (0..45).map {
                     UrnetworkLocationRowState("city-$it", "City $it", "", 1, false)
-                }))
+                }
+                val groups = listOf(UrnetworkLocationGroupState(null, rows))
                 if (phase.intValue == 0) {
                     UrnetworkReadyContent(balance, settings, actions, header, groups, {}, {}, {})
                 } else {

@@ -11,10 +11,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -53,7 +56,10 @@ class SharedRoutingPolicyGroupsBoundaryComposeTest {
             labels = RoutingPolicyGroupLabels("Groups", "Add", { "$it" }, { "" }, ::defaultRoutingActionLabel),
             canEnable = { true }, groupTag = { "group_$it" }, switchTag = { "switch_$it" }, addTag = "add",
         )
-        val group = RoutingGroup("work", "Work", true, RoutingGroupAction.Direct, RoutingGroupSources())
+        val group = RoutingGroup(
+            "work", "Work", true, RoutingGroupAction.Direct,
+            RoutingGroupSources(domains = listOf("example.org")),
+        )
         compose.setContent {
             OzeroTheme {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -62,7 +68,9 @@ class SharedRoutingPolicyGroupsBoundaryComposeTest {
                         nameFieldModifier = Modifier.testTag("name"),
                         onToggle = { _, _ -> }, onMove = { _, _ -> },
                         onRemove = { removed ->
-                            config.value = config.value.copy(groups = config.value.groups.filterNot { it.id == removed.id })
+                            config.value = config.value.copy(
+                                groups = config.value.groups.filterNot { it.id == removed.id },
+                            )
                             true
                         },
                         onSave = { _, _ -> saves++ }, platformFields = { _, _ -> },
@@ -78,7 +86,9 @@ class SharedRoutingPolicyGroupsBoundaryComposeTest {
         compose.runOnIdle {
             assertNull(editor.draft)
             assertEquals(0, saves)
-            config.value = RoutingConfig(groups = List(RoutingModelRules.MAX_GROUPS) { index -> group.copy(id = "g$index") })
+            config.value = RoutingConfig(
+                groups = List(RoutingModelRules.MAX_GROUPS) { index -> group.copy(id = "g$index") },
+            )
         }
         compose.onNodeWithTag("add").performScrollTo().assertIsNotEnabled()
         compose.runOnIdle { config.value = RoutingConfig(groups = listOf(group)) }
@@ -93,4 +103,100 @@ class SharedRoutingPolicyGroupsBoundaryComposeTest {
             assertEquals(0, saves)
         }
     }
+
+    @Test
+    fun removingAnotherGroupKeepsTheOpenDraftUntilItsOwnGroupIsRemoved() {
+        val first = RoutingGroup(
+            "first", "First", true, RoutingGroupAction.Direct,
+            RoutingGroupSources(domains = listOf("example.org")),
+        )
+        val second = first.copy(id = "second", name = "Second")
+        val config = mutableStateOf(RoutingConfig(groups = listOf(first, second)))
+        val editor = RoutingPolicyDraftState()
+        val removed = mutableListOf<String>()
+        val options = RoutingPolicyGroupOptions(
+            engines = emptyList(), directAllowed = true, languageTag = "ru",
+            labels = RoutingPolicyGroupLabels("Groups", "Add", { "$it" }, { "" }, ::defaultRoutingActionLabel),
+            canEnable = { true }, groupTag = { "group_$it" }, switchTag = { "switch_$it" }, addTag = "add",
+        )
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    RoutingPolicyGroups(
+                        config = config.value, enabled = true, editor = editor, options = options,
+                        nameFieldModifier = Modifier.testTag("name"),
+                        onToggle = { _, _ -> }, onMove = { _, _ -> },
+                        onRemove = { group ->
+                            removed.add(group.id)
+                            config.value = config.value.copy(
+                                groups = config.value.groups.filterNot { it.id == group.id },
+                            )
+                            true
+                        },
+                        onSave = { _, _ -> }, platformFields = { _, _ -> },
+                    )
+                }
+            }
+        }
+        compose.onAllNodesWithText("Редактировать")[0].performScrollTo().performClick()
+        compose.onAllNodesWithText("Удалить")[1].performScrollTo().performClick()
+        compose.onNodeWithTag("name").performScrollTo().assertExists()
+        compose.runOnIdle {
+            assertEquals(listOf("second"), removed)
+            assertEquals(first, editor.draft?.original)
+            assertEquals(listOf(first), config.value.groups)
+        }
+        compose.onNodeWithText("Удалить").performScrollTo().performClick()
+        compose.onNodeWithTag("name").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(listOf("second", "first"), removed)
+            assertNull(editor.draft)
+            assertTrue(config.value.groups.isEmpty())
+        }
+    }
+
+    @Test
+    fun cancelEditingOneGroupAndOpenAnotherKeepsSavedGroupsUnchanged() {
+        val first = RoutingGroup(
+            "first", "First", true, RoutingGroupAction.Direct,
+            RoutingGroupSources(domains = listOf("first.example")),
+        )
+        val second = first.copy(id = "second", name = "Second")
+        val config = RoutingConfig(groups = listOf(first, second))
+        val editor = RoutingPolicyDraftState()
+        var saves = 0
+        val options = RoutingPolicyGroupOptions(
+            engines = emptyList(), directAllowed = true, languageTag = "ru",
+            labels = RoutingPolicyGroupLabels("Groups", "Add", { "$it" }, { "" }, ::defaultRoutingActionLabel),
+            canEnable = { true }, groupTag = { "group_$it" }, switchTag = { "switch_$it" }, addTag = "add",
+        )
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    RoutingPolicyGroups(
+                        config = config, enabled = true, editor = editor, options = options,
+                        nameFieldModifier = Modifier.testTag("name"),
+                        onToggle = { _, _ -> }, onMove = { _, _ -> }, onRemove = { false },
+                        onSave = { _, _ -> saves++ }, platformFields = { _, _ -> },
+                    )
+                }
+            }
+        }
+        compose.onAllNodesWithText("Редактировать")[0].performScrollTo().performClick()
+        compose.onNodeWithTag("name").performScrollTo().performTextClearance()
+        compose.onNodeWithTag("name").performTextInput("Unsaved")
+        compose.runOnIdle { assertEquals("Unsaved", editor.draft?.name) }
+        compose.onNodeWithText("Отмена").performScrollTo().performClick()
+        compose.onAllNodesWithText("Редактировать")[1].performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(second, editor.draft?.original) }
+        compose.onNodeWithText("Отмена").performScrollTo().performClick()
+        compose.onAllNodesWithText("Редактировать")[0].performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(first, editor.draft?.original)
+            assertEquals("First", editor.draft?.name)
+            assertEquals(listOf(first, second), config.groups)
+            assertEquals(0, saves)
+        }
+    }
+
 }

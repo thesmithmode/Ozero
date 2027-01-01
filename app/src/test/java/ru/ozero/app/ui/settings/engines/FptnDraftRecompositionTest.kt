@@ -26,12 +26,16 @@ import ru.ozero.enginefptn.FptnConfig
 @Config(sdk = [34], application = Application::class, qualifiers = "w400dp-h900dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class FptnDraftRecompositionTest {
+    private fun draftState() = MutableStateFlow(
+        FptnSettingsUiState(bypassMethod = FptnBypassMethod.SNI, sniDomain = "old.example"),
+    )
+
     @get:Rule
     val compose = createComposeRule()
 
     @Test
     fun sniDraftTracksSavedDomainButSurvivesUnrelatedChanges() {
-        val state = MutableStateFlow(FptnSettingsUiState(bypassMethod = FptnBypassMethod.SNI, sniDomain = "old.example"))
+        val state = draftState()
         val model = mockk<FptnEngineSettingsViewModel>(relaxed = true) { every { uiState } returns state }
         compose.setContent { OzeroTheme { FptnEngineSettingsScreen(onBack = {}, viewModel = model) } }
         compose.onNodeWithTag("fptn_bypass_card").performScrollTo().performClick()
@@ -47,7 +51,7 @@ class FptnDraftRecompositionTest {
 
     @Test
     fun sniActionsUseReplacementViewModelAfterRecomposition() {
-        val state = MutableStateFlow(FptnSettingsUiState(bypassMethod = FptnBypassMethod.SNI, sniDomain = "old.example"))
+        val state = draftState()
         val first = mockk<FptnEngineSettingsViewModel>(relaxed = true) { every { uiState } returns state }
         val second = mockk<FptnEngineSettingsViewModel>(relaxed = true) { every { uiState } returns state }
         val model = mutableStateOf(first)

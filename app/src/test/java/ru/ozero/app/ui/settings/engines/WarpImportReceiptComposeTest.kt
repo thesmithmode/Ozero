@@ -154,21 +154,21 @@ class WarpImportReceiptComposeTest {
             compose.onNodeWithTag("warp_edit_name").assertIsDisplayed()
             assertTrue(stream.closed && metadata.getCloseWasCalled())
             compose.mainClock.autoAdvance = false
-            advanceWarpFeedback(2_300)
+            compose.advanceWarpFeedback(2_300)
             compose.onNodeWithTag("warp_edit_name").assertIsDisplayed()
             compose.onNodeWithTag("warp_import_success").assertDoesNotExist()
 
             compose.onNodeWithTag("warp_edit_back").performClick()
-            advanceWarpFeedback(650)
+            compose.advanceWarpFeedback(650)
             compose.onNodeWithTag("warp_import_success").assertIsDisplayed()
             compose.onNodeWithText("Fresh.conf").assertIsDisplayed()
-            advanceWarpFeedback(1_600)
+            compose.advanceWarpFeedback(1_600)
             compose.onNodeWithTag("warp_import_success").assertDoesNotExist()
             openWarpFeedbackEditor("Fresh.conf")
-            advanceWarpFeedback(80)
+            compose.advanceWarpFeedback(80)
             compose.onNodeWithTag("warp_edit_name").assertIsDisplayed()
             compose.onNodeWithTag("warp_edit_back").performClick()
-            advanceWarpFeedback(650)
+            compose.advanceWarpFeedback(650)
             compose.onNodeWithTag("warp_import_success").assertDoesNotExist()
             assertEquals(1, model.uiState.value.importSuccessCount)
         } finally {
@@ -230,14 +230,6 @@ class WarpImportReceiptComposeTest {
             hasAnyAncestor(hasText(name)) and hasClickAction() and
                 hasContentDescription(app.getString(R.string.warp_edit_title)),
         ).performClick()
-    }
-
-    private fun advanceWarpFeedback(ms: Long) {
-        val end = compose.mainClock.currentTime + ms
-        while (compose.mainClock.currentTime < end) {
-            compose.mainClock.advanceTimeByFrame()
-            compose.waitForIdle()
-        }
     }
 
     private class TrackedInput(bytes: ByteArray) : ByteArrayInputStream(bytes) {
@@ -315,4 +307,12 @@ private class WarpImportReceiptFixture(
     override suspend fun delete(id: String): Unit = error("Unexpected delete")
     override suspend fun clear(): Unit = error("Unexpected clear")
     override suspend fun replaceAll(slots: List<WarpConfigSlot>): Unit = error("Unexpected replace")
+}
+
+internal fun androidx.compose.ui.test.junit4.ComposeContentTestRule.advanceWarpFeedback(ms: Long) {
+    val end = mainClock.currentTime + ms
+    while (mainClock.currentTime < end) {
+        mainClock.advanceTimeByFrame()
+        waitForIdle()
+    }
 }
