@@ -23,13 +23,16 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.annotation.SQLiteMode
 import ru.ozero.singboxroom.SingboxDatabase
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 import ru.ozero.singboxsubscription.RawUpdater
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
+// Isolate this custom-shadow sandbox from native SQLite loading.
 @RunWith(RobolectricTestRunner::class)
+@SQLiteMode(SQLiteMode.Mode.LEGACY)
 @Config(sdk = [33], application = Application::class, shadows = [RecordingNotificationManager::class])
 class SubscriptionUpdateWorkerNotificationTest {
     @Test
