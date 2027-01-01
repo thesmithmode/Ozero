@@ -30,8 +30,10 @@ private fun deleteRuntimeEntry(entry: Path, remaining: Int, delete: (Path) -> Bo
         try {
             delete(entry)
             return retries
+        } catch (denied: AccessDeniedException) {
+            throw denied
         } catch (failure: FileSystemException) {
-            if (retries == 0 || failure is AccessDeniedException) throw failure
+            if (retries == 0) throw failure
             retries--
             waitForWindowsHandleRelease()
         }
