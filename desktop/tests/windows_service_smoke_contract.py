@@ -586,9 +586,15 @@ class WindowsServiceWarpSmokeChecks:
         backend = (SERVICE_SOURCE / "WindowsWarpTunnelServiceBackend.kt").read_text(encoding="utf-8")
         self.assertIn('if (desktopPackageSmokes) "src/smoke/kotlin" else "src/production/kotlin"', build)
         self.assertIn('kotlin.srcDir(packageChecksSource)', build)
+        self.assertIn('if (desktopPackageSmokes) resources.srcDir(layout.buildDirectory.dir("generated/windows-warp-smoke-binding"))', build)
         self.assertIn('.orElse(false)', build[build.index('val desktopPackageSmokes'):build.index('val packageChecksSource')])
         self.assertRegex(release, r'internal fun installedWindowsWarpSmokePlan\([\s\S]*?RoutePlan\? = null')
-        self.assertIn("WindowsWarpRollbackSmokePlan.build(config, tunnelName, bypassLan, egressOnly)", acceptance)
+        self.assertIn("WindowsWarpRollbackSmokePlan.buildBound(config, tunnelName, bypassLan, egressOnly)", acceptance)
+        self.assertIn("boundPlan(config, tunnelName, bypassLan, egressOnly, binding)", plan_source := (
+            ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/WindowsWarpRollbackSmokePlan.kt"
+        ).read_text(encoding="utf-8"))
+        self.assertIn("if (packageBinding == null) return null", plan_source)
+        self.assertIn("if (identity.commitment() != packageBinding) return null", plan_source)
         self.assertNotIn("WindowsWarpRollbackSmokePlan", release)
         self.assertNotIn("System.getenv", release)
         self.assertIn("smokePlan(config, tunnelName, bypassLan, egressOnly)?.let { return it }", backend)
