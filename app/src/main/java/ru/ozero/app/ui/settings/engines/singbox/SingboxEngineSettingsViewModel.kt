@@ -400,11 +400,13 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     fun onSetAutoSelect(enabled: Boolean) {
         if (!enabled) return
         viewModelScope.launch {
-            dataStore.edit { prefs ->
-                prefs[SingboxProbeService.SELECTED_PROFILE_KEY] = -1L
-                prefs.remove(SINGBOX_AUTO_GROUP_KEY)
-                prefs.clearPin()
-                prefs.remove(SingboxProbeService.BEAN_KEY)
+            withSingboxStorageCoordination {
+                dataStore.edit { prefs ->
+                    prefs[SingboxProbeService.SELECTED_PROFILE_KEY] = -1L
+                    prefs.remove(SINGBOX_AUTO_GROUP_KEY)
+                    prefs.clearPin()
+                    prefs.remove(SingboxProbeService.BEAN_KEY)
+                }
             }
         }
     }
@@ -453,7 +455,11 @@ class SingboxEngineSettingsViewModel @Inject constructor(
         }
         var errorMsg: String? = null
         try {
-            val result = rawUpdater.refresh(group, allowInsecureRetry)
+            val result = try {
+                rawUpdater.refresh(group, allowInsecureRetry)
+            } finally {
+                refreshOwners.resultReady(groupId, owner)
+            }
             val code = result.exceptionOrNull()?.let { failure ->
                 SubscriptionRefreshErrorCode.safeCode(
                     groupDao.getById(groupId)?.lastRefreshErrorCode ?: failure.message,
@@ -483,7 +489,7 @@ class SingboxEngineSettingsViewModel @Inject constructor(
         currentCoroutineContext().ensureActive()
         val visibleProfiles = profileDao.getByGroupIdLimited(groupId, MAX_VISIBLE_PROFILES)
         currentCoroutineContext().ensureActive()
-        if (!refreshOwners.owns(groupId, owner)) return
+        if (!refreshOwners.claimPublication(groupId, owner)) return
         _uiState.update {
             it.copy(
                 groupProfiles = it.groupProfiles + (groupId to visibleProfiles),

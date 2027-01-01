@@ -82,7 +82,7 @@ class SingboxManualImport internal constructor(
             try {
                 saveManualDraft(draft)
             } catch (_: SQLiteException) {
-                uiState.update { it.copy(manualLinksError = "storage") }
+                updateCurrentDraft(draft) { it.copy(manualLinksError = "storage") }
             } finally {
                 uiState.update { it.copy(savingManualLinks = false) }
             }
@@ -92,11 +92,18 @@ class SingboxManualImport internal constructor(
     private suspend fun saveManualDraft(draft: SingboxSettingsUiState) {
         val prepared = prepareLocalProfiles(draft.manualLinksInput)
         if (prepared.isNullOrEmpty()) {
-            uiState.update { it.copy(manualLinksError = if (prepared == null) "parse" else "unsupported") }
+            updateCurrentDraft(draft) { it.copy(manualLinksError = if (prepared == null) "parse" else "unsupported") }
             return
         }
         insertLocalProfiles(draft.manualLinksGroupName.trim().ifEmpty { null }, prepared)
-        uiState.update { it.closeManualDialog() }
+        updateCurrentDraft(draft) { it.closeManualDialog() }
+    }
+
+    private fun updateCurrentDraft(
+        draft: SingboxSettingsUiState,
+        update: (SingboxSettingsUiState) -> SingboxSettingsUiState,
+    ) = uiState.update {
+        if (it.manualLinksDialogGeneration == draft.manualLinksDialogGeneration) update(it) else it
     }
 
     // Large lists from either the clipboard or a document are decoded off the UI thread.

@@ -133,6 +133,82 @@ class SingboxRefreshOverlapTest {
     }
 
     @Test
+    fun lateAutomaticPublicationCannotReplaceNewerCompletedManualResult() = runTest(dispatcher) {
+        val old = ProxyProfile(10L, first.id, "Old", byteArrayOf(1), 0)
+        val latest = ProxyProfile(11L, first.id, "Latest", byteArrayOf(2), 0)
+        val oldSnapshotReady = CompletableDeferred<Unit>()
+        val releaseOldSnapshot = CompletableDeferred<Unit>()
+        var reads = 0
+        var refreshes = 0
+        coEvery { updater.refresh(first, false) } coAnswers {
+            if (++refreshes == 1) Result.failure(IOException("timeout")) else Result.success(1)
+        }
+        coEvery { profiles.getByGroupIdLimited(first.id, any()) } coAnswers {
+            if (++reads == 1) {
+                oldSnapshotReady.complete(Unit)
+                releaseOldSnapshot.await()
+                listOf(old)
+            } else {
+                listOf(latest)
+            }
+        }
+
+        try {
+            model.onGroupExpand(first.id)
+            advanceUntilIdle()
+            assertTrue(oldSnapshotReady.isCompleted)
+            model.onRefresh(first.id)
+            advanceUntilIdle()
+            assertEquals(2, refreshes)
+            assertEquals(listOf(latest), state.groupProfiles[first.id])
+            assertTrue(state.groupRefreshErrors.isEmpty())
+            assertEquals(setOf(first.id), state.isRefreshing)
+        } finally {
+            releaseOldSnapshot.complete(Unit)
+        }
+        advanceUntilIdle()
+        assertEquals(listOf(latest), state.groupProfiles[first.id])
+        assertTrue(state.groupRefreshErrors.isEmpty())
+        assertTrue(state.isRefreshing.isEmpty())
+    }
+
+    @Test
+    fun earlierStartedRefreshMayPublishAfterLaterStartedRefreshHasCompleted() = runTest(dispatcher) {
+        val firstResult = ProxyProfile(10L, first.id, "First result", byteArrayOf(1), 0)
+        val latestResult = ProxyProfile(11L, first.id, "Latest result", byteArrayOf(2), 0)
+        val releaseEarlier = CompletableDeferred<Unit>()
+        var stored = listOf(firstResult)
+        var refreshes = 0
+        coEvery { updater.refresh(first, false) } coAnswers {
+            if (++refreshes == 1) {
+                releaseEarlier.await()
+                stored = listOf(latestResult)
+                Result.success(1)
+            } else {
+                Result.failure(IOException("timeout"))
+            }
+        }
+        coEvery { profiles.getByGroupIdLimited(first.id, any()) } answers { stored }
+
+        try {
+            model.onGroupExpand(first.id)
+            advanceUntilIdle()
+            model.onRefresh(first.id)
+            advanceUntilIdle()
+            assertEquals(2, refreshes)
+            assertEquals(listOf(firstResult), state.groupProfiles[first.id])
+            assertTrue(state.groupRefreshErrors.containsKey(first.id))
+            assertEquals(setOf(first.id), state.isRefreshing)
+        } finally {
+            releaseEarlier.complete(Unit)
+        }
+        advanceUntilIdle()
+        assertEquals(listOf(latestResult), state.groupProfiles[first.id])
+        assertTrue(state.groupRefreshErrors.isEmpty())
+        assertTrue(state.isRefreshing.isEmpty())
+    }
+
+    @Test
     fun completingAnAutomaticRefreshKeepsTheSimultaneouslyActiveManualSpinner() = runTest(dispatcher) {
         verifySpinnerOwnership(cancelOld = false)
     }

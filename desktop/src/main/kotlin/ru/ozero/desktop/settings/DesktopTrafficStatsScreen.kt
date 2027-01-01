@@ -23,6 +23,7 @@ import ru.ozero.app.ui.stats.StatsChartData
 import ru.ozero.app.ui.stats.TrafficStatsEngineItem
 import ru.ozero.app.ui.stats.TrafficStatsLabels
 import ru.ozero.app.ui.stats.TrafficStatsSessionItem
+import ru.ozero.app.ui.stats.formatTrafficBucketLabels
 import ru.ozero.commonvpn.BytesFormatter
 import ru.ozero.desktop.OzeroDesktopPalette
 
@@ -172,15 +173,12 @@ private fun engineColor(engineId: String, engineColors: List<Color>): Color {
 }
 
 internal fun chartLabels(buckets: List<Long>, timeframe: DesktopTrafficTimeframe): List<String> {
-    if (buckets.isEmpty()) return emptyList()
-    val indices = if (buckets.size <= 5) buckets.indices.toList() else (0..4).map { it * (buckets.lastIndex) / 4 }
     val pattern = when (timeframe) {
         DesktopTrafficTimeframe.DAY -> "HH:mm"
         DesktopTrafficTimeframe.WEEK, DesktopTrafficTimeframe.MONTH -> "dd.MM"
         DesktopTrafficTimeframe.YEAR, DesktopTrafficTimeframe.ALL -> "MM.yy"
     }
-    val format = SimpleDateFormat(pattern, Locale.getDefault())
-    return indices.map { format.format(Date(buckets[it])) }
+    return formatTrafficBucketLabels(buckets, pattern)
 }
 
 @Composable

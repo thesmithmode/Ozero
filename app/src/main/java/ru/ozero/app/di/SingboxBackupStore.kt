@@ -268,6 +268,7 @@ private class SingboxBackupSnapshot(
             require(chain.all { it in ids } && (selected == null || selected == -1L || selected in ids)) {
                 "Invalid sing-box selection or chain"
             }
+            require(pinned == null || pinned == selected) { "Invalid sing-box pinned selection" }
             val standalone = if (root.has("standalone")) {
                 require(selected == null) { "Conflicting sing-box selection" }
                 KryoSerializer.serialize(decodeProfile(root.getJSONObject("standalone")))

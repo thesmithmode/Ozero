@@ -18,6 +18,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -133,7 +134,11 @@ class BundledSingboxModernSessionsTest {
         ).use { engine ->
             target.enqueue(MockResponse().setBody("routed-session").setSocketPolicy(SocketPolicy.DISCONNECT_AT_END))
             val failure = CompletableFuture<Pair<RouteNetwork, RouteOutbound>>()
-            engine.start(config.toString()) { network, hop -> failure.complete(network to hop) }.use { session ->
+            val stages = RouteStageCounts()
+            val diagnostic = if (expected == RouteOutbound.ANYTLS) stages::record else null
+            engine.start(config.toString(), diagnostic) { network, hop ->
+                failure.complete(network to hop)
+            }.use { session ->
                 assertTrue(RouteLogs.buffer.events.value.isEmpty())
                 val response = request(socksPort, trapPort)
                 assertTrue(
@@ -141,21 +146,54 @@ class BundledSingboxModernSessionsTest {
                     bean.javaClass.simpleName,
                 )
                 assertEquals("/session", target.takeRequest(5, TimeUnit.SECONDS)?.path)
-                val confirmed = awaitSingleProxyRoute(RouteNetwork.TCP, expected)
-                assertNoDirectConnection(trap)
-                if (expected == RouteOutbound.ANYTLS) {
-                    assertEquals(DesktopSingboxProcess.State.Stopped, peer.stop())
-                    assertTrue(session.isAlive())
-                    assertTrue(!failure.isDone)
-                    assertRequestFails(socksPort, trapPort)
-                    assertEquals(RouteNetwork.TCP to expected, failure.get(5, TimeUnit.SECONDS))
-                    assertNoDirectConnection(trap)
-                    assertTrue(session.isAlive())
-                    assertEquals(1, target.requestCount)
+                val confirmed = if (expected == RouteOutbound.ANYTLS) {
+                    runCatching { awaitSingleProxyRoute(RouteNetwork.TCP, expected) }
+                } else {
+                    Result.success(awaitSingleProxyRoute(RouteNetwork.TCP, expected))
                 }
-                assertEquals(listOf(confirmed), RouteLogs.buffer.events.value)
+                val beforeStop = RouteLogs.buffer.events.value
+                val stagesBeforeStop = stages.snapshot()
+                assertAll(
+                    { assertNoDirectConnection(trap) },
+                    {
+                        if (expected == RouteOutbound.ANYTLS) {
+                            assertEquals(DesktopSingboxProcess.State.Stopped, peer.stop())
+                            assertAll(
+                                { assertTrue(session.isAlive()) },
+                                { assertTrue(!failure.isDone) },
+                                { assertRequestFails(socksPort, trapPort) },
+                                { assertEquals(RouteNetwork.TCP to expected, failure.get(5, TimeUnit.SECONDS)) },
+                                { assertNoDirectConnection(trap) },
+                                { assertTrue(session.isAlive()) },
+                                { assertEquals(1, target.requestCount) },
+                            )
+                        }
+                    },
+                    { assertEquals(beforeStop, RouteLogs.buffer.events.value) },
+                    {
+                        val event = confirmed.getOrElse {
+                            throw AssertionError(
+                                "Route telemetry missing or invalid; beforeStop=$stagesBeforeStop, afterStop=${stages.snapshot()}",
+                                it,
+                            )
+                        }
+                        assertEquals(listOf(event), beforeStop)
+                    },
+                )
             }
         }
+    }
+
+    private class RouteStageCounts {
+        private val counts = mutableMapOf<DesktopSingboxRoutes.Observation, Int>()
+
+        @Synchronized
+        fun record(stage: DesktopSingboxRoutes.Observation) {
+            counts[stage] = (counts[stage] ?: 0) + 1
+        }
+
+        @Synchronized
+        fun snapshot() = DesktopSingboxRoutes.Observation.entries.associateWith { counts[it] ?: 0 }
     }
 
     private fun assertNoDirectConnection(trap: ServerSocket) {

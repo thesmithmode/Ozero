@@ -14,11 +14,11 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,8 +54,10 @@ class OperaRegionAccessibilityTest {
         fun chip(label: String) = rule.onNode(hasText(label) and hasClickAction())
         val europe = chip("Европа")
         val americas = chip("Америка")
-        labels.regions.forEach { (_, text) -> chip(text).assertIsDisplayed().assertWidthIsAtLeast(48.dp) }
-        assertTrue(americas.getUnclippedBoundsInRoot().top > europe.getUnclippedBoundsInRoot().top)
+        labels.regions.forEach { (_, text) ->
+            chip(text).performScrollTo().assertIsDisplayed().assertWidthIsAtLeast(48.dp)
+        }
+        assertEquals(europe.getUnclippedBoundsInRoot().top, americas.getUnclippedBoundsInRoot().top)
         americas.performClick().assertIsSelected()
         rule.runOnIdle { narrow.value = false }
         assertEquals(europe.getUnclippedBoundsInRoot().top, americas.getUnclippedBoundsInRoot().top)

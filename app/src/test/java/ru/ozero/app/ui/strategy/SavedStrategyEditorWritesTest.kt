@@ -138,6 +138,47 @@ internal class SavedStrategyEditorWritesTest {
         assertEquals(listOf(duplicate.copy(name = "Renamed"), other), disk.load())
     }
 
+    @Test
+    fun `clock rollback at the row limit does not report an evicted addition as saved`() = runTest {
+        val disk = FileSavedStrategyStore(root.toFile(), maxUnpinned = 2)
+        val tomorrow = System.currentTimeMillis() + TimeUnit.DAYS.toMillis(1)
+        val first = initial.copy(addedAt = tomorrow)
+        val second = initial.copy(id = "second", command = "second text", addedAt = tomorrow + 1)
+        disk.save(listOf(first, second))
+        val rows = MutableStateFlow(disk.load())
+        val editor = SavedStrategyEditorWrites(disk, rows)
+
+        assertFalse(editor.write(null, "", "draft text", Dispatchers.IO))
+        assertEquals(listOf(first, second), rows.value)
+        assertEquals(rows.value, FileSavedStrategyStore(root.toFile()).load())
+        assertTrue(editor.delete(first.id, Dispatchers.IO))
+        assertTrue(editor.write(null, "", "draft text", Dispatchers.IO))
+        assertEquals(listOf(second.command, "draft text"), rows.value.map { it.command })
+        assertEquals(null, rows.value.last().name)
+    }
+
+    @Test
+    fun `receipt requires name and command to match the same durable row`() = runTest {
+        val disk = FileSavedStrategyStore(root.toFile()).also { it.save(listOf(initial)) }
+        val projections = listOf<(SavedStrategy) -> SavedStrategy>(
+            { it.copy(name = initial.name) },
+            { it.copy(command = initial.command) },
+            { it.copy(id = "replacement") },
+        )
+        for (project in projections) {
+            disk.save(listOf(initial))
+            val receiptStore = object : SavedStrategyStore by disk {
+                override fun update(transform: (List<SavedStrategy>) -> List<SavedStrategy>) =
+                    disk.update { current -> transform(current).map(project) }
+            }
+            val rows = MutableStateFlow(disk.load())
+            val editor = SavedStrategyEditorWrites(receiptStore, rows)
+            assertFalse(editor.write(initial.id, "Draft", "draft text", Dispatchers.IO))
+            assertEquals(listOf(project(initial.copy(name = "Draft", command = "draft text"))), rows.value)
+            assertEquals(rows.value, FileSavedStrategyStore(root.toFile()).load())
+        }
+    }
+
     private suspend fun refuseThenRetry(id: String?) {
         val parent = Files.createDirectory(root.resolve("metadata"))
         val file = parent.resolve("saved_strategies.json")

@@ -107,6 +107,10 @@ class DesktopRoutingNarrowLayoutTest {
                 }
             }
         }
+        onNodeWithText("Маршрутизация и DNS").assertIsDisplayed()
+        onNodeWithText("Проверить правило").assertIsDisplayed()
+        onNodeWithText("Движок WARP").assertIsDisplayed()
+        onNodeWithText("Домен, имя процесса или путь").assertIsDisplayed()
         val viewport = onNodeWithTag("routing_360_capture").assertIsDisplayed()
         val viewportBounds = viewport.getUnclippedBoundsInRoot()
         assertEquals(360.dp, viewportBounds.right - viewportBounds.left)

@@ -1,6 +1,7 @@
 package ru.ozero.app.ui.settings.engines
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -142,7 +143,10 @@ internal fun OperaSettingsContent(
         }
         HorizontalDivider()
         Text(labels.region, style = MaterialTheme.typography.titleMedium)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             labels.regions.forEach { (key, label) ->
                 FilterChip(selected = region == key, onClick = { onRegion(key) }, label = { Text(label) })
             }

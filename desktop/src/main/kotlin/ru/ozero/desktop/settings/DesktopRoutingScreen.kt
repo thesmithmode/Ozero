@@ -496,7 +496,7 @@ private fun RoutingPreviewCard(
         },
         previewKey = checker to ruleSetRevision,
         labels = RoutingRulePreviewLabels(
-            title = routingEditorText("preview_desktop_title", languageTag),
+            title = routingEditorText("preview_title", languageTag),
             input = routingEditorText("preview_desktop_input", languageTag),
             inputTag = DesktopRoutingScreenTags.CHECK_INPUT,
             resultTag = DesktopRoutingScreenTags.CHECK_RESULT,

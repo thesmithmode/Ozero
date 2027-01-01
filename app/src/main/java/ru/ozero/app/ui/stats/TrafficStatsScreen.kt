@@ -191,20 +191,13 @@ private fun trafficChartData(data: TrafficChartData, timeframe: TrafficTimeframe
     )
 }
 
-private fun buildBucketLabels(
-    buckets: List<Long>,
-    timeframe: TrafficTimeframe,
-): List<String> {
-    if (buckets.isEmpty()) return emptyList()
-    val targetCount = 5
-    val step = (buckets.size / targetCount).coerceAtLeast(1)
-    val indices = (0 until buckets.size step step).take(targetCount)
-    val fmt = when (timeframe) {
-        TrafficTimeframe.DAY -> SimpleDateFormat("HH:mm", Locale.getDefault())
-        TrafficTimeframe.WEEK, TrafficTimeframe.MONTH -> SimpleDateFormat("dd.MM", Locale.getDefault())
-        TrafficTimeframe.YEAR, TrafficTimeframe.ALL -> SimpleDateFormat("MM.yy", Locale.getDefault())
+internal fun buildBucketLabels(buckets: List<Long>, timeframe: TrafficTimeframe): List<String> {
+    val pattern = when (timeframe) {
+        TrafficTimeframe.DAY -> "HH:mm"
+        TrafficTimeframe.WEEK, TrafficTimeframe.MONTH -> "dd.MM"
+        TrafficTimeframe.YEAR, TrafficTimeframe.ALL -> "MM.yy"
     }
-    return indices.map { i -> fmt.format(Date(buckets[i])) }
+    return formatTrafficBucketLabels(buckets, pattern)
 }
 
 private const val CHART_AXIS_STEPS = 5

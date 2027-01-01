@@ -7,9 +7,11 @@ import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -19,6 +21,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -28,6 +31,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
 import androidx.core.view.drawToBitmap
 import androidx.test.espresso.AppNotIdleException
 import io.mockk.every
@@ -82,7 +86,10 @@ class SingboxImportComparisonScreenshotTest {
         val bounds = viewport.fetchSemanticsNode().boundsInRoot
         compose.runOnIdle { saveComparisonScreenshot(view, bounds, "singbox-empty-360.png") }
         phase("import menu")
-        saveSingboxStateScreenshot(compose, compose.openAndCheckSingboxImportMenu(), "import-menu")
+        val menu = compose.openAndCheckSingboxImportMenu()
+        val manualItem = compose.onNodeWithText("Add links manually").getBoundsInRoot()
+        assertEquals(147.dp, manualItem.right - manualItem.left)
+        saveSingboxStateScreenshot(compose, menu, "import-menu")
     }
 
     @Test
@@ -130,7 +137,21 @@ class SingboxImportComparisonScreenshotTest {
         verify(exactly = 1) { model.onShowAddManualLinksDialog(false) }
     }
 
-    private fun setupImportScreen(): Pair<MutableStateFlow<SingboxSettingsUiState>, SingboxEngineSettingsViewModel> {
+    @Test
+    @Config(qualifiers = "ru-rRU-w360dp-h720dp-mdpi")
+    fun largerRussianImportMenuExpandsWithoutLosingTheManualAction() {
+        val (_, model) = setupImportScreen(fontScale = 1.3f)
+        compose.onNodeWithTag("singbox_add_button").performClick()
+        val manualItem = compose.onNodeWithText("Добавить ссылки вручную").assertIsDisplayed()
+        val bounds = manualItem.getBoundsInRoot()
+        assertTrue(bounds.right - bounds.left > 147.dp)
+        manualItem.performClick()
+        verify(exactly = 1) { model.onShowAddManualLinksDialog(true) }
+    }
+
+    private fun setupImportScreen(
+        fontScale: Float? = null,
+    ): Pair<MutableStateFlow<SingboxSettingsUiState>, SingboxEngineSettingsViewModel> {
         phase("setup")
         val state = MutableStateFlow(SingboxSettingsUiState(isAutoSelectMode = true))
         val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
@@ -152,9 +173,13 @@ class SingboxImportComparisonScreenshotTest {
         }
         compose.setContent {
             view = LocalView.current
-            OzeroTheme {
-                Box(Modifier.size(360.dp, 720.dp).testTag("singbox_import_screen")) {
-                    SingboxEngineSettingsScreen(onBack = {}, viewModel = model, chainViewModel = chain)
+            val density = LocalDensity.current
+            val testDensity = fontScale?.let { Density(density.density, it) } ?: density
+            CompositionLocalProvider(LocalDensity provides testDensity) {
+                OzeroTheme {
+                    Box(Modifier.size(360.dp, 720.dp).testTag("singbox_import_screen")) {
+                        SingboxEngineSettingsScreen(onBack = {}, viewModel = model, chainViewModel = chain)
+                    }
                 }
             }
         }

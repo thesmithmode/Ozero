@@ -130,7 +130,13 @@ internal fun WarpProfileScreen(state: WarpProfileState, header: WarpTransportSta
                         hasProfiles = profiles.isNotEmpty(),
                         modifier = Modifier.fillMaxSize(),
                         empty = { WarpEmptyProfileContent(state) },
-                        profiles = { WarpSavedProfileList(state) },
+                        profiles = {
+                            WarpProfileListContent(
+                                profiles = profiles, callbacks = callbacks, enabled = canManage,
+                                editLabel = labels.editLabel, deleteLabel = labels.deleteLabel, error = error,
+                                lazy = true, modifier = scrollModifier,
+                            )
+                        },
                         profileActions = {
                             if (registering) {
                                 WarpScreenProgress(
@@ -151,15 +157,7 @@ internal fun WarpProfileScreen(state: WarpProfileState, header: WarpTransportSta
                     if (importSuccessAlpha > 0f) {
                         WarpImportSuccess(importSuccessAlpha, Modifier.align(Alignment.Center))
                     }
-                    provingProgress?.let { progress ->
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                CircularProgressIndicator()
-                                Spacer(Modifier.height(16.dp))
-                                Text(progress, style = MaterialTheme.typography.bodyMedium)
-                            }
-                        }
-                    }
+                    provingProgress?.let { WarpProofProgress(it) }
                 }
             }
         }
@@ -167,17 +165,14 @@ internal fun WarpProfileScreen(state: WarpProfileState, header: WarpTransportSta
 }
 
 @Composable
-private fun WarpSavedProfileList(state: WarpProfileState) {
-    WarpProfileListContent(
-        profiles = state.profiles,
-        callbacks = state.callbacks,
-        enabled = state.canManage,
-        editLabel = state.labels.editLabel,
-        deleteLabel = state.labels.deleteLabel,
-        error = state.error,
-        lazy = true,
-        modifier = state.scrollModifier,
-    )
+private fun WarpProofProgress(progress: String) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator()
+            Spacer(Modifier.height(16.dp))
+            Text(progress, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
 }
 
 @Composable

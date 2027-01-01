@@ -4,8 +4,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
 import ru.ozero.app.logging.AppLogger
 import ru.ozero.app.settings.UserFlagsRepository
 import ru.ozero.app.ui.onboarding.OnboardingScreen
@@ -30,19 +31,20 @@ internal fun OnboardingGate(
     main: @Composable () -> Unit,
     onboardingContent: @Composable (onCompleted: () -> Unit) -> Unit,
 ) {
-    var checked by rememberSaveable { mutableStateOf(false) }
-    var showOnboarding by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        val completed = runCatching { userFlags.isOnboardingCompleted() }
-            .onFailure { AppLogger.w(TAG, "isOnboardingCompleted threw — пропускаю онбординг", it) }
-            .getOrDefault(true)
-        showOnboarding = !completed
-        checked = true
+    var completed by remember(userFlags) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(userFlags) {
+        completed = try {
+            userFlags.isOnboardingCompleted()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            AppLogger.w(TAG, "isOnboardingCompleted threw — пропускаю онбординг", failure)
+            true
+        }
     }
-    if (!checked) return
-    if (showOnboarding) {
-        onboardingContent { showOnboarding = false }
-        return
+    when (completed) {
+        null -> Unit
+        false -> onboardingContent { completed = true }
+        true -> main()
     }
-    main()
 }
