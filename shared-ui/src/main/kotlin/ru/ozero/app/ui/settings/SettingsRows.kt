@@ -17,6 +17,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.components.LanguageName
 
@@ -101,7 +103,8 @@ internal fun SwitchRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             enabled = enabled,
-            modifier = switchTestTag?.let { Modifier.testTag(it) } ?: Modifier,
+            modifier = (switchTestTag?.let { Modifier.testTag(it) } ?: Modifier)
+                .semantics { contentDescription = title },
         )
     }
 }
