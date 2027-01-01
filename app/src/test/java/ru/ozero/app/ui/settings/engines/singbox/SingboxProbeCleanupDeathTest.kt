@@ -58,7 +58,10 @@ class SingboxProbeCleanupDeathTest {
                 onTargetStarted = {},
                 onTargetCompleted = { id, outcome -> completions.add(id to outcome) },
             )
-            assertEquals(listOf(1L to SingboxProbeOutcome.Success(42)), completions)
+            assertEquals(
+                listOf<Pair<Long, SingboxProbeOutcome>>(1L to SingboxProbeOutcome.Success(42)),
+                completions,
+            )
             assertEquals(
                 SingboxProbeOutcome.Failure(SingboxProbeService.PROBE_ERROR_PROCESS_DIED),
                 outcomes[1L],

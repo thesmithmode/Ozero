@@ -32,12 +32,15 @@ class RuntimeRestartStartupEditsTest : RuntimeConfigRestartObserverFixture() {
         changes.value = "connected-edit"
         state.value = TunnelState.Connected(EngineId.FPTN, 0)
         runCurrent()
-        assertEquals(listOf(TunnelState.Connected(EngineId.FPTN, 0) to "connected-edit"), applied)
+        assertEquals(
+            listOf<Pair<TunnelState, Any?>>(TunnelState.Connected(EngineId.FPTN, 0) to "connected-edit"),
+            applied,
+        )
 
         changes.value = "later-edit"
         runCurrent()
         assertEquals(
-            listOf(
+            listOf<Pair<TunnelState, Any?>>(
                 TunnelState.Connected(EngineId.FPTN, 0) to "connected-edit",
                 TunnelState.Connected(EngineId.FPTN, 0) to "later-edit",
             ),
