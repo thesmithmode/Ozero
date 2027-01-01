@@ -16,6 +16,14 @@ class LegacyLogRotationTest {
     }
 
     @Test
+    fun ambiguousBearerStillAdvancesEveryPossibleContinuation() {
+        val state = LegacyLogRedaction.UnknownRotation()
+        assertNull(state.line("  Bearer"))
+        assertNull(state.line("opaque"))
+        assertEquals("ordinary", state.line("ordinary"))
+    }
+
+    @Test
     fun missingArchiveMayEndInsideAHostArray() {
         val state = LegacyLogRedaction.UnknownRotation()
         assertNull(state.line("\"hidden\","))

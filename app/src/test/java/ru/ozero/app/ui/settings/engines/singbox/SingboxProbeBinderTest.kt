@@ -263,6 +263,19 @@ class SingboxProbeBinderTest {
     }
 
     @Test
+    fun successfulProbeFailsWhenOwnedRuntimeDoesNotStop() {
+        every { process.runtimeRunning() } returns true
+        every { process.stopAndWait(any(), any()) } returns false
+        mockkConstructor(SingboxHttp204RoutedProbe::class) {
+            every { anyConstructed<SingboxHttp204RoutedProbe>().probeUntil(any(), any(), any()) } returns
+                RoutedProbeResult.Success(37)
+            val latency = runBlocking { runtimeProbe.probeLatencyMs(candidate(1), settings) }
+            assertEquals(SingboxProbeService.LATENCY_FAILED, latency)
+        }
+        assertCleanup(true)
+    }
+
+    @Test
     fun successfulProbeFailsWhenServiceCannotBeUnbound() {
         every { process.runtimeRunning() } returns true
         every { context.unbindService(any()) } throws IllegalArgumentException()

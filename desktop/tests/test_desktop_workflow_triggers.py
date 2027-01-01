@@ -152,11 +152,14 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
                 pull_request = event_block(workflow_path, "pull_request")
                 if workflow_path == ".github/workflows/ci.yml":
                     self.assertNotIn("      - PC", push)
+                    self.assertNotIn("      - PC", pull_request)
+                    self.assertIn("      - main", pull_request)
+                    self.assertIn("      - dev", pull_request)
                     self.assertIn("uses: ./.github/workflows/ci.yml", job_block(".github/workflows/desktop.yml", "android-ci"))
                 else:
                     self.assertIn("      - PC", push)
+                    self.assertIn("      - PC", pull_request)
                 self.assertNotIn("pc/**", push)
-                self.assertIn("      - PC", pull_request)
 
     def test_installed_warp_https_follows_local_peer_for_pc_pushes_and_pull_requests(self):
         package = job_block(".github/workflows/desktop.yml", "linux-deb")
