@@ -70,6 +70,41 @@ class InsecureSubscriptionRetryQueueBoundaryTest {
     }
 
     @Test
+    fun deletingGroupCancelsItsActiveRetryAndIgnoresLateSecureResult() = runTest {
+        val first = group(1)
+        val second = group(2)
+        val state = MutableStateFlow(SingboxSettingsUiState())
+        val retries = mutableListOf<Long>()
+        val stopped = CompletableDeferred<Unit>()
+        val retry = InsecureSubscriptionRetry(this, state) { id ->
+            retries.add(id)
+            if (id == first.id) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    stopped.complete(Unit)
+                }
+            }
+        }
+        val generation = retry.beginSecureRefresh(first.id)
+        retry.updateInsecureRefreshEligibility(first, SubscriptionRefreshErrorCode.TLS_CERTIFICATE, generation)
+        retry.confirm(true)
+        val secondGeneration = retry.beginSecureRefresh(second.id)
+        retry.updateInsecureRefreshEligibility(second, SubscriptionRefreshErrorCode.TLS_CERTIFICATE, secondGeneration)
+        retry.confirm(true)
+        advanceUntilIdle()
+        assertEquals(listOf(first.id), retries)
+
+        retry.forgetGroup(first.id)
+        assertNull(retry.recordSecureResult(first.id, generation))
+        retry.updateInsecureRefreshEligibility(first, SubscriptionRefreshErrorCode.TLS_CERTIFICATE, generation)
+        advanceUntilIdle()
+        assertTrue(stopped.isCompleted)
+        assertEquals(listOf(first.id, second.id), retries)
+        assertNull(state.value.pendingInsecureRefreshGroupId)
+    }
+
+    @Test
     fun delayedTlsErrorCannotReopenConsentAfterSecureSuccess() = runTest {
         val group = group(1)
         val state = MutableStateFlow(SingboxSettingsUiState())

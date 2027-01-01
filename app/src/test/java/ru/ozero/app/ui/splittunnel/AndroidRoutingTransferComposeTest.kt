@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -73,6 +74,7 @@ class AndroidRoutingTransferComposeTest {
             input.performScrollTo().performTextReplacement("{}")
             input.performTextReplacement(oversized)
             compose.onNodeWithText("JSON превышает допустимый размер.").performScrollTo().assertExists()
+            assertEquals("{}", input.performScrollTo().fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
             compose.onNodeWithText("Проверить импорт").performScrollTo().assertIsNotEnabled()
             compose.onNodeWithText("Заменить текущую политику?").assertDoesNotExist()
         }

@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,9 +33,12 @@ import ru.ozero.app.ui.components.HomeIpModel
 import ru.ozero.app.ui.components.HomePeerValue
 import ru.ozero.app.ui.components.HomeProxyCard
 import ru.ozero.app.ui.components.HomeProxyModel
+import ru.ozero.app.ui.components.HomeSessionElapsedClock
 import ru.ozero.app.ui.components.HomeTrafficCard
 import ru.ozero.app.ui.components.HomeTrafficModel
+import ru.ozero.app.ui.components.HomeTrafficState
 import ru.ozero.app.ui.components.TrafficTimeframe
+import ru.ozero.app.ui.components.rememberHomeTrafficState
 import ru.ozero.app.ui.theme.OzeroTheme
 
 @RunWith(RobolectricTestRunner::class)
@@ -42,6 +46,55 @@ import ru.ozero.app.ui.theme.OzeroTheme
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class HomeSharedBehaviorComposeTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test
+    fun trafficClockUsesLatestSampleAndStopsWithSession() {
+        val start = mutableStateOf(0L)
+        val clock = mutableStateOf<HomeSessionElapsedClock?>(null)
+        var sample = 1_100L
+        lateinit var traffic: HomeTrafficState
+        rule.mainClock.autoAdvance = false
+        rule.setContent { traffic = rememberHomeTrafficState(start.value, clock.value) }
+        rule.mainClock.advanceTimeBy(32)
+        rule.runOnIdle {
+            assertEquals(0L, traffic.sessionDurationMs(0L, null))
+            clock.value = HomeSessionElapsedClock(100L) { sample }
+        }
+        rule.mainClock.advanceTimeBy(1_100)
+        rule.runOnIdle {
+            sample = 9_100L
+            assertEquals(1_000L, traffic.sessionDurationMs(0L, clock.value))
+            clock.value = HomeSessionElapsedClock(100L) { 2_100L }
+        }
+        rule.mainClock.advanceTimeBy(1_100)
+        rule.runOnIdle {
+            assertEquals(2_000L, traffic.sessionDurationMs(0L, clock.value))
+            start.value = 5_000L
+            clock.value = HomeSessionElapsedClock(200L) { 3_200L }
+        }
+        rule.mainClock.advanceTimeBy(1_100)
+        rule.runOnIdle {
+            assertEquals(3_000L, traffic.sessionDurationMs(start.value, clock.value))
+            traffic.nowMs = -1L
+            start.value = 1L
+            clock.value = null
+        }
+        rule.mainClock.advanceTimeBy(1_100)
+        rule.runOnIdle {
+            assertTrue(traffic.nowMs > 1L)
+            start.value = 0L
+        }
+        rule.mainClock.advanceTimeBy(32)
+        rule.runOnIdle { traffic.nowMs = -1L }
+        rule.mainClock.advanceTimeBy(2_100)
+        rule.runOnIdle {
+            assertEquals(-1L, traffic.nowMs)
+            assertEquals(0L, traffic.sessionDurationMs(0L, null))
+            start.value = 1L
+        }
+        rule.mainClock.advanceTimeBy(1_100)
+        rule.runOnIdle { assertTrue(traffic.nowMs > 1L) }
+    }
 
     private fun trafficModel(speed: Double) = HomeTrafficModel(
         samples = emptyList(), sessionStartMs = 0L,
