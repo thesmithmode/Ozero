@@ -13,6 +13,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -34,6 +35,7 @@ abstract class SingboxRefreshTestFixture {
     protected val dispatcher = StandardTestDispatcher()
     protected val first = SubscriptionGroup(id = 1, name = "first", subscriptionUrl = "https://first.test")
     protected val second = SubscriptionGroup(id = 2, name = "second", subscriptionUrl = "https://second.test")
+    protected val groupRows = MutableStateFlow(listOf(first, second))
     protected val groups = mockk<SubscriptionGroupDao>()
     protected val profiles = mockk<ProxyProfileDao>()
     private val chain = mockk<ProxyChainDao>()
@@ -47,10 +49,9 @@ abstract class SingboxRefreshTestFixture {
     @BeforeEach
     fun setup() {
         Dispatchers.setMain(dispatcher)
-        val all = listOf(first, second)
-        every { groups.getAllFlow() } returns flowOf(all)
-        coEvery { groups.getAll() } returns all
-        coEvery { groups.getById(any()) } answers { all.find { it.id == firstArg<Long>() } }
+        every { groups.getAllFlow() } returns groupRows
+        coEvery { groups.getAll() } answers { groupRows.value }
+        coEvery { groups.getById(any()) } answers { groupRows.value.find { it.id == firstArg<Long>() } }
         every { profiles.getAllLimitedFlow(any()) } returns flowOf(emptyList())
         every { profiles.getByGroupIdLimitedFlow(any(), any()) } returns flowOf(emptyList(), emptyList())
         coEvery { profiles.getByGroupIdLimited(any(), any()) } returns emptyList()

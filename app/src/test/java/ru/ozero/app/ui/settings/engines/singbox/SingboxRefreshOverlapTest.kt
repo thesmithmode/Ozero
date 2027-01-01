@@ -31,10 +31,8 @@ class SingboxRefreshOverlapTest : SingboxRefreshTestFixture() {
     fun deletedGroupCannotStartRefreshFromLateGroupLookup() = runTest(dispatcher) {
         val lookupStarted = CompletableDeferred<Unit>()
         val releaseLookup = CompletableDeferred<Unit>()
-        val remaining = kotlinx.coroutines.flow.MutableStateFlow(listOf(first, second))
         var deleted = false
         var firstLookup = true
-        every { groups.getAllFlow() } returns remaining
         coEvery { groups.getById(first.id) } coAnswers {
             if (firstLookup) {
                 firstLookup = false
@@ -47,7 +45,7 @@ class SingboxRefreshOverlapTest : SingboxRefreshTestFixture() {
         }
         coEvery { seeder.deleteGroup(first, any()) } coAnswers {
             deleted = true
-            remaining.value = listOf(second)
+            groupRows.value = listOf(second)
         }
         coEvery { updater.refresh(any(), any()) } returns Result.failure(IOException(certificate))
 
@@ -61,6 +59,7 @@ class SingboxRefreshOverlapTest : SingboxRefreshTestFixture() {
         releaseLookup.complete(Unit)
         advanceUntilIdle()
 
+        assertEquals(listOf(second.id), state.groups.map { it.id })
         coVerify(exactly = 1) { seeder.deleteGroup(first, any()) }
         coVerify(exactly = 0) { updater.refresh(any(), any()) }
         assertNull(state.pendingInsecureRefreshGroupId)

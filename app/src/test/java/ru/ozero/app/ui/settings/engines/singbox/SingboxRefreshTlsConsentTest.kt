@@ -42,14 +42,17 @@ class SingboxRefreshTlsConsentTest : SingboxRefreshTestFixture() {
     @Test
     fun reopeningEmptyGroupDoesNotDuplicateRefreshOrResurrectAnExpiredTlsPrompt() = runTest(dispatcher) {
         for (throwOnCompletion in listOf(false, true)) {
-            val resume = CompletableDeferred<Unit>()
-            var calls = 0
+            val finishAutomatic = CompletableDeferred<Unit>()
+            val finishManual = CompletableDeferred<Unit>()
+            var refreshRequests = 0
             coEvery { updater.refresh(first, false) } coAnswers {
-                if (++calls == 1) {
-                    resume.await()
-                    if (throwOnCompletion) throw IOException()
+                val automatic = ++refreshRequests == 1
+                // A thrown failure reaches both callers waiting on the same flight.
+                finishAutomatic.await()
+                if (automatic) {
                     Result.failure(IOException(certificate))
                 } else {
+                    finishManual.await()
                     Result.success(2)
                 }
             }
@@ -58,13 +61,25 @@ class SingboxRefreshTlsConsentTest : SingboxRefreshTestFixture() {
             model.onGroupExpand(first.id)
             model.onGroupExpand(first.id)
             advanceUntilIdle()
-            assertEquals(1, calls)
+            assertEquals(1, refreshRequests)
             assertEquals(setOf(first.id), state.isRefreshing)
             model.onRefresh(first.id)
             advanceUntilIdle()
-            assertEquals(2, calls)
-            resume.complete(Unit)
-            advanceUntilIdle()
+            assertEquals(2, refreshRequests)
+            if (throwOnCompletion) {
+                finishAutomatic.completeExceptionally(IOException())
+                advanceUntilIdle()
+                assertEquals(SubscriptionRefreshErrorCode.UNKNOWN, state.groupRefreshErrors[first.id])
+            } else {
+                finishAutomatic.complete(Unit)
+                advanceUntilIdle()
+                assertEquals(setOf(first.id), state.isRefreshing)
+                assertNull(state.pendingInsecureRefreshGroupId)
+                finishManual.complete(Unit)
+                advanceUntilIdle()
+                assertFalse(first.id in state.groupRefreshErrors)
+            }
+            assertEquals(2, refreshRequests)
             assertTrue(state.isRefreshing.isEmpty())
             assertNull(state.pendingInsecureRefreshGroupId)
             model.onConfirmInsecureRefresh(true)
