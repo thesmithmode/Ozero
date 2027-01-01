@@ -45,8 +45,11 @@ class MainIpLookupPollingTest {
         coEvery { plugin.exitNodeStrategy(any()) } coAnswers {
             val port = firstArg<Int>()
             calls += port
-            if (port == 0) ExitNodeStrategy.ProviderLabel("polled")
-            else suspendCoroutine { pending = it }
+            if (port == 0) {
+                ExitNodeStrategy.ProviderLabel("polled")
+            } else {
+                suspendCoroutine { pending = it }
+            }
         }
         val model = MainViewModel(
             tunnel, HealthMonitor(), FakeSettingsRepo(), FakeUrnetworkBridge(), mockk<IpInfoProvider>(), setOf(plugin),
