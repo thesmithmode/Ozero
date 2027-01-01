@@ -1,11 +1,15 @@
 package ru.ozero.desktop
 
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
@@ -121,6 +125,52 @@ internal class DesktopSingboxAutomaticHandoverTest : MainDesktopActionFixture() 
             assertTrue(!supportsProtectedAuto("SINGBOX"))
         }
     }
+
+    @Test
+    fun `automatic startup rejects an empty catalog despite a previous manual profile and retries after refresh`() {
+        val refreshed = autoSubscription("refreshed.example")
+        val previous = autoSubscription("previous.example")
+        with(desktop) {
+            val preferences = userPreferences.copy(
+                manualEngineId = "SINGBOX",
+                singboxAutoSelect = true,
+                singboxAutoGroupId = refreshed.id,
+                singboxPinnedProfileId = null,
+                splitTunnelMode = DesktopSplitTunnelMode.ALL,
+                desktopProxyChainEnabled = false,
+            )
+            userPreferences = preferences
+            profile = SingboxDesktopProfile.parse(previous.profiles.single().profileJson)
+            subscriptionGroups = listOf(refreshed.copy(profiles = emptyList()))
+            val oldArchitecture = System.setProperty("os.arch", "aarch64")
+            try {
+                assertEquals(
+                    DesktopEngineStartOutcome.Failed(true, "Нет доступных серверов подписок для авто-выбора sing-box."),
+                    attemptAutomaticSingbox(),
+                )
+                profile = null
+                subscriptionGroups = listOf(refreshed)
+                assertEquals(
+                    DesktopEngineStartOutcome.Failed(true, "The bundled sing-box runtime is available on x64 only."),
+                    attemptAutomaticSingbox(),
+                )
+                assertEquals(preferences, userPreferences)
+                assertNull(activeEngineId)
+                assertNull(policyRuntime.currentPolicySession)
+            } finally {
+                if (oldArchitecture == null) {
+                    System.clearProperty("os.arch")
+                } else {
+                    System.setProperty("os.arch", oldArchitecture)
+                }
+            }
+        }
+    }
+
+    private fun DesktopAppState.attemptAutomaticSingbox(): DesktopEngineStartOutcome =
+        startIdleDesktopEngineAttempt(
+            "SINGBOX", consentHandover = false, warpProfileForAttempt = null, cancellation = null,
+        ).get(5, TimeUnit.SECONDS)
 
     @Test
     fun `missing xray for automatic group fails before handover`() = runBlocking {

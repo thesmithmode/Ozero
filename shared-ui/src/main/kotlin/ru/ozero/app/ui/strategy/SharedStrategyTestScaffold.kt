@@ -169,7 +169,8 @@ private fun ScanModeSelector(
     ) {
         SegmentedButton(
             selected = !isDeep,
-            onClick = { if (enabled) onModeChange(false) },
+            enabled = enabled,
+            onClick = { onModeChange(false) },
             shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
             modifier = Modifier.testTag("scan_mode_fast"),
         ) {
@@ -177,7 +178,8 @@ private fun ScanModeSelector(
         }
         SegmentedButton(
             selected = isDeep,
-            onClick = { if (enabled) onModeChange(true) },
+            enabled = enabled,
+            onClick = { onModeChange(true) },
             shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
             modifier = Modifier.testTag("scan_mode_deep"),
         ) {

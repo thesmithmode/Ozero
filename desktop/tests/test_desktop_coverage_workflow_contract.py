@@ -52,9 +52,11 @@ class DesktopCoverageWorkflowContractTest(unittest.TestCase):
         for label in ("Inspect Python coverage", "Upload Python coverage", "Inspect repository Desktop", "Upload repository Desktop"):
             step = workflow.split("- name: " + label, 1)[1].split("- name:", 1)[0]
             self.assertIn("if: always() && env.OZERO_REPOSITORY_COVERAGE == 'true'", step)
-        self.assertIn("REPOSITORY_COVERAGE_REQUIRED: ${{ env.OZERO_REPOSITORY_COVERAGE }}", workflow)
-        whole = workflow.split("  whole-repository-coverage:", 1)[1]
-        self.assertIn("always() && !cancelled() && needs.repository-native-coverage.result != 'skipped'", whole)
+        final_scope = workflow.split("          REPOSITORY_COVERAGE_REQUIRED: ${{ ", 1)[1].split(" }}", 1)[0]
+        self.assertEqual(scope, final_scope)
+        whole = workflow.split("  whole-repository-coverage:", 1)[1].split("    needs:", 1)[0]
+        whole_if = " ".join(whole.split("if: >-", 1)[1].split())
+        self.assertEqual("always() && !cancelled() && ( " + scope + ")", whole_if)
 
     def test_final_gate_keeps_exact_line_and_branch_thresholds_and_scope(self):
         build = GRADLE_BUILD.read_text(encoding="utf-8")

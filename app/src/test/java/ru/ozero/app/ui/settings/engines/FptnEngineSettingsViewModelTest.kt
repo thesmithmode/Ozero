@@ -213,6 +213,18 @@ class FptnEngineSettingsViewModelTest {
     }
 
     @Test
+    fun `server tap queued before token removal cannot recreate a manual selection`() = runTest {
+        val store = InMemoryFptnConfigStore(FptnConfig(token = validToken()))
+        val viewModel = FptnEngineSettingsViewModel(store)
+
+        viewModel.onServerSelect("Exit A")
+        store.update { FptnConfig() }
+        advanceUntilIdle()
+
+        assertEquals(FptnConfig(), store.snapshot)
+    }
+
+    @Test
     fun `onAutoSelect clears selected server and enables auto select`() = runTest {
         val store = InMemoryFptnConfigStore(
             FptnConfig(selectedServerName = "Exit A", autoSelect = false),

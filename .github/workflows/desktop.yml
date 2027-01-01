@@ -4393,7 +4393,7 @@ jobs:
           UI_COMPARISON_REQUIRED: ${{ (github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC') }}
           REPOSITORY_NATIVE_RESULT: ${{ needs.repository-native-coverage.result }}
           WHOLE_REPOSITORY_RESULT: ${{ needs.whole-repository-coverage.result }}
-          REPOSITORY_COVERAGE_REQUIRED: ${{ env.OZERO_REPOSITORY_COVERAGE }}
+          REPOSITORY_COVERAGE_REQUIRED: ${{ inputs.desktop-ref == '' && ( (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot2')) }}
           HELPER_RESULT: ${{ needs.desktop-linux-helper-tests.result }}
           COVERAGE_SCOPE_RESULT: ${{ needs.desktop-coverage-scope.result }}
           KOTLIN_COVERAGE_RESULT: ${{ needs.desktop-kotlin-coverage.result }}
@@ -4516,7 +4516,12 @@ jobs:
   whole-repository-coverage:
     name: Whole-repository line and branch coverage summary
     if: >-
-      always() && !cancelled() && needs.repository-native-coverage.result != 'skipped'
+      always() && !cancelled() && (
+        inputs.desktop-ref == '' && (
+          (github.event_name == 'push' &&
+           (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC' &&
+           github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot2')))
     needs: [android-ci, repository-native-coverage, desktop-kotlin-coverage, desktop-linux-helper-tests]
     permissions:
       contents: read

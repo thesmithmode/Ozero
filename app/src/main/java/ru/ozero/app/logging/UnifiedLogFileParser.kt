@@ -10,7 +10,7 @@ internal object UnifiedLogFileParser {
     // Format written by UnifiedLogger.log():
     //   2026-05-25 10:23:45.123 WARN [thread-name] SomeTag: message text
     private val LINE = Regex(
-        """^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) (VERBOSE|TRACE|DEBUG|INFO|WARN|ERROR) \[[^\]]*\] ([^:]+): (.*)$""",
+        """^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) (VERBOSE|TRACE|DEBUG|INFO|WARN|ERROR) \[[^\]]*\] ([^:]+):(?: (.*))?$""",
     )
 
     fun parseLine(line: String): LogEntry? {

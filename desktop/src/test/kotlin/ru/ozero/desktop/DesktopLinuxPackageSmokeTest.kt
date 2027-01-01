@@ -366,8 +366,11 @@ class DesktopLinuxPackageSmokeTest {
     @Test
     fun `installed package smoke failure diagnostic includes redacted local log and stack`() {
         val requestId = "12345678-1234-1234-1234-123456789abc"
+        val failure = IllegalStateException("token=smoke-private-value").apply {
+            stackTrace = arrayOf(StackTraceElement("ru.ozero.desktop.SmokeProbe", "run", "SmokeProbe.kt", 27))
+        }
         val diagnostic = DesktopLinuxPackageSmoke.failureDiagnostic(
-            IllegalStateException("token=smoke-private-value"),
+            failure,
             listOf(
                 "ERROR [Helper] authorization=smoke-private-value",
                 "ERROR [Helper] Route table 20280 was occupied",
@@ -380,7 +383,7 @@ class DesktopLinuxPackageSmokeTest {
         assertTrue(diagnostic.contains("Route table 20280 was occupied"))
         assertTrue(diagnostic.contains("Remote helper request requestId=$requestId failed"))
         assertTrue(diagnostic.contains("Request mode is unsupported token=<redacted>"))
-        assertTrue(diagnostic.contains("DesktopLinuxPackageSmokeTest"))
+        assertTrue(diagnostic.contains("at ru.ozero.desktop.SmokeProbe.run(SmokeProbe.kt:27)"))
         assertFalse(diagnostic.contains("smoke-private-value"))
     }
 
