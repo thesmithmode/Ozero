@@ -101,6 +101,8 @@ abstract class StartSequenceFixture {
         network: () -> Any? = { null },
         configRevision: () -> Long = { 0L },
         vpnPermissionGranted: () -> Boolean = { true },
+        sessionRecorderOverride: SessionStatsRecorder? = null,
+        accountingWrites: SessionEndWriteQueue = SessionEndWrites.queue,
     ): StartFixture {
         val tunnelController = TunnelController()
         val healthMonitor = mockk<HealthMonitor>(relaxed = true)
@@ -133,16 +135,9 @@ abstract class StartSequenceFixture {
             statsLogger = statsLogger,
             splitTunnelRulesProvider = splitTunnelRulesProvider,
             settingsRepository = settingsRepository,
-            sessionStatsRecorder = sessionRecorder,
+            sessionStatsRecorder = sessionRecorderOverride ?: sessionRecorder,
         )
-        val state = StartSequenceState(
-            tunFdRef = AtomicReference(null),
-            tunIfaceNameRef = AtomicReference(null),
-            lockdownStartupFdRef = AtomicReference(null),
-            sessionStartMsRef = AtomicReference(0L),
-            sessionIdRef = AtomicReference(-1L),
-            stopping = AtomicBoolean(stopping),
-        )
+        val state = startState(stopping, accountingWrites)
         val coordinator = StartSequenceCoordinator(
             packageName = "ru.ozero.test",
             deps = collaborators,
@@ -167,6 +162,22 @@ abstract class StartSequenceFixture {
             settingsRepository = settingsRepository,
             killswitchValues = killswitchValues,
             stopRequested = stopRequested,
+        )
+    }
+
+    private fun startState(stopping: Boolean, accountingWrites: SessionEndWriteQueue): StartSequenceState {
+        val wallStart = AtomicReference(0L)
+        val sessionId = AtomicReference(-1L)
+        val elapsedAnchor = AtomicReference<SessionElapsedAnchor?>(null)
+        return StartSequenceState(
+            tunFdRef = AtomicReference(null),
+            tunIfaceNameRef = AtomicReference(null),
+            lockdownStartupFdRef = AtomicReference(null),
+            sessionStartMsRef = wallStart,
+            sessionIdRef = sessionId,
+            stopping = AtomicBoolean(stopping),
+            elapsedAnchorRef = elapsedAnchor,
+            sessionStartAccounting = SessionStartAccounting(sessionId, wallStart, elapsedAnchor, accountingWrites),
         )
     }
 

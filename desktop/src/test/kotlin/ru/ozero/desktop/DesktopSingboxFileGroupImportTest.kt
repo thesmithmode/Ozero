@@ -238,6 +238,67 @@ internal class DesktopSingboxFileGroupImportTest : MainOrchestrationFixture() {
     }
 
     @Test
+    fun `cancelled preparation preserves the local catalog and a retry saves exactly once`() {
+        DesktopAppTestFixture(home).use { fixture ->
+            val state = fixture.contentState()
+            state.coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+            val existing = DesktopSubscriptionGroup(id = "existing", name = "Existing", url = "", autoUpdate = false)
+            state.subscriptionStore.save(listOf(existing))
+            state.subscriptionGroups = state.subscriptionStore.load()
+            val originals = state.subscriptionGroups
+            val before = checkNotNull(state.subscriptionStore.snapshot())
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val saves = AtomicInteger()
+            val links = "hy2://fixture@offline.invalid:443#Local"
+            val save: (List<DesktopSubscriptionGroup>) -> Unit = { groups ->
+                saves.incrementAndGet()
+                state.subscriptionStore.save(groups)
+            }
+            try {
+                SwingUtilities.invokeAndWait {
+                    state.onSingboxManualDialogChanged(true)
+                    state.startDesktopManualGroupImport("Manual", links, prepare = { groups, name, input ->
+                        entered.countDown()
+                        check(release.await(10, TimeUnit.SECONDS))
+                        ru.ozero.desktop.settings.prepareDesktopManualSingboxGroup(groups, name, input)
+                    }, save = save)
+                }
+                assertTrue(entered.await(10, TimeUnit.SECONDS))
+                SwingUtilities.invokeAndWait {
+                    assertTrue(state.singboxManualImportInProgress)
+                    assertFalse(state.subscriptionCatalogCommitting)
+                    assertTrue(state.cancelDesktopManualGroupImport())
+                    state.onSingboxManualDialogChanged(false)
+                }
+                release.countDown()
+                runBlocking { withTimeout(10_000) { checkNotNull(state.singboxProfileImportJob).join() } }
+                assertFalse(state.singboxManualImportInProgress)
+                assertFalse(state.subscriptionCatalogCommitting)
+                assertEquals(0, saves.get())
+                assertTrue(before.contentEquals(checkNotNull(state.subscriptionStore.snapshot())))
+                assertEquals(originals, state.subscriptionGroups)
+                assertNull(state.singboxManualImportSuccess)
+                assertNull(state.manualImportErrorKey)
+
+                SwingUtilities.invokeAndWait {
+                    state.onSingboxManualDialogChanged(true)
+                    state.startDesktopManualGroupImport("Manual", links, save = save)
+                }
+                runBlocking { withTimeout(10_000) { checkNotNull(state.singboxProfileImportJob).join() } }
+                assertEquals(1, saves.get())
+                assertEquals(listOf("Existing", "Manual"), state.subscriptionStore.load().map { it.name })
+                assertEquals(state.subscriptionStore.load(), state.subscriptionGroups)
+                assertEquals("Manual" to links, state.singboxManualImportSuccess)
+                assertNull(state.manualImportErrorKey)
+            } finally {
+                release.countDown()
+                state.coroutineScope.cancel()
+            }
+        }
+    }
+
+    @Test
     fun `manual action marks atomic persistence until the real store write completes`() {
         DesktopAppTestFixture(home).use { fixture ->
             val state = fixture.contentState()

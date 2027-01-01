@@ -26,6 +26,9 @@ class ShutdownState(
     val stopping: AtomicBoolean,
     val stopSignal: AtomicBoolean,
     val elapsedAnchorRef: AtomicReference<SessionElapsedAnchor?> = AtomicReference(null),
+    internal val sessionStartAccounting: SessionStartAccounting = SessionStartAccounting(
+        sessionIdRef, sessionStartMsRef, elapsedAnchorRef,
+    ),
 )
 
 class ShutdownCollaborators(
@@ -63,21 +66,35 @@ class ShutdownCoordinator(
             return
         }
 
-        beginShutdown(callStopSelf, stopRequestStartId)
+        val pendingStatus = if (deps.tunnelController.state.value is TunnelState.Failed) {
+            SessionStatsRecorder.Status.FAILED
+        } else {
+            SessionStatsRecorder.Status.DISCONNECTED
+        }
+        val pendingClaimed = endPending(pendingStatus)
+        beginShutdown(callStopSelf, stopRequestStartId, pendingClaimed = pendingClaimed)
     }
 
     @Synchronized
     internal fun stopVpnForFailure(expected: TunnelState.Failed, onAccepted: () -> Unit = {}) {
         val stopRequestStartId = latestStartIdProvider()
+        var pendingClaimed = false
         val accepted = deps.tunnelController.failureOwnership.claimStop(expected) {
-            state.stopping.compareAndSet(false, true)
+            state.stopping.compareAndSet(false, true).also {
+                if (it) pendingClaimed = endPending(SessionStatsRecorder.Status.FAILED)
+            }
         }
         if (!accepted) return
         onAccepted()
-        beginShutdown(callStopSelf = true, stopRequestStartId = stopRequestStartId, failure = expected)
+        beginShutdown(true, stopRequestStartId, expected, pendingClaimed)
     }
 
-    private fun beginShutdown(callStopSelf: Boolean, stopRequestStartId: Int, failure: TunnelState.Failed? = null) {
+    private fun beginShutdown(
+        callStopSelf: Boolean,
+        stopRequestStartId: Int,
+        failure: TunnelState.Failed? = null,
+        pendingClaimed: Boolean,
+    ) {
         val stopGeneration = AtomicInteger(if (callStopSelf) stopRequestStartId else NO_START_ID)
         activeStopGenerationRef.set(stopGeneration)
         state.stopSignal.set(true)
@@ -96,7 +113,7 @@ class ShutdownCoordinator(
         } else {
             SessionStatsRecorder.Status.DISCONNECTED
         }
-        recordSessionEnd(endStatus)
+        if (!pendingClaimed) recordSessionEnd(endStatus)
         val job = scope.launch {
             try {
                 // Resource teardown must finish before stopSelf can trigger onDestroy. The terminal
@@ -212,7 +229,11 @@ class ShutdownCoordinator(
         }
     }
 
+    private fun endPending(status: SessionStatsRecorder.Status): Boolean =
+        state.sessionStartAccounting.endPending(deps.sessionStatsRecorder, deps.tunnelController, status)
+
     private fun recordSessionEnd(status: SessionStatsRecorder.Status) {
+        if (endPending(status)) return
         val record = deps.sessionStatsRecorder.claimSessionEnd(
             state.sessionIdRef, state.sessionStartMsRef, deps.tunnelController, status, state.elapsedAnchorRef,
         ) ?: return

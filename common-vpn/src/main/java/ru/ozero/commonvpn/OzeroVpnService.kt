@@ -62,6 +62,9 @@ class OzeroVpnService : android.net.VpnService() {
     private val sessionIdRef = AtomicReference<Long>(-1L)
     private val sessionStartMsRef = AtomicReference<Long>(0L)
     private val elapsedAnchorRef = AtomicReference<SessionElapsedAnchor?>(null)
+    private val sessionStartAccounting = SessionStartAccounting(
+        sessionIdRef, sessionStartMsRef, elapsedAnchorRef, SessionEndWrites.queue,
+    )
 
     internal var processKiller: ProcessKiller = ProcessKiller { pid -> Process.killProcess(pid) }
 
@@ -89,6 +92,7 @@ class OzeroVpnService : android.net.VpnService() {
             sessionIdRef = sessionIdRef,
             stopping = stopping,
             elapsedAnchorRef = elapsedAnchorRef,
+            sessionStartAccounting = sessionStartAccounting,
         )
     }
     private val startSequence: StartSequenceCoordinator by lazy {
@@ -181,6 +185,7 @@ class OzeroVpnService : android.net.VpnService() {
                 stopping = stopping,
                 stopSignal = stopSignal,
                 elapsedAnchorRef = elapsedAnchorRef,
+                sessionStartAccounting = sessionStartAccounting,
             ),
             latestStartIdProvider = { latestStartId.get() },
             stopForegroundRequest = {

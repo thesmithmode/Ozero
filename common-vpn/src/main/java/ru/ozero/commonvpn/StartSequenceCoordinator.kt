@@ -63,6 +63,9 @@ class StartSequenceState(
     val sessionIdRef: AtomicReference<Long>,
     val stopping: AtomicBoolean,
     val elapsedAnchorRef: AtomicReference<SessionElapsedAnchor?> = AtomicReference(null),
+    internal val sessionStartAccounting: SessionStartAccounting = SessionStartAccounting(
+        sessionIdRef, sessionStartMsRef, elapsedAnchorRef,
+    ),
 ) {
     internal val platformRequest = PlatformVpnRequest()
 }
@@ -453,12 +456,12 @@ class StartSequenceCoordinator(
     }
 
     private suspend fun recordSessionStart(engine: String, session: TunnelController.ConnectedSession?) {
-        val elapsedStartMs = session?.elapsedStartMs
-        val nowMs = System.currentTimeMillis()
-        state.sessionStartMsRef.set(nowMs)
-        val id = runCatching { deps.sessionStatsRecorder.startSession(engine, nowMs) }.getOrDefault(-1L)
-        state.elapsedAnchorRef.set(elapsedStartMs?.takeIf { id >= 0L }?.let { SessionElapsedAnchor(id, it) })
-        state.sessionIdRef.set(id)
+        currentCoroutineContext().ensureActive()
+        if (session == null) return
+        state.sessionStartAccounting.recordStart(
+            deps.sessionStatsRecorder, engine, System.currentTimeMillis(), session.elapsedStartMs,
+        ) { !state.stopping.get() && deps.tunnelController.connectedSession.value === session }
+        currentCoroutineContext().ensureActive()
     }
 
     private suspend fun finishTunStartup(
@@ -470,6 +473,7 @@ class StartSequenceCoordinator(
     ): Boolean {
         val session = deps.tunnelController.onEngineStarted(activeEngineId, socksPort)
         recordSessionStart(activeEngineId.name, session)
+        if (state.stopping.get()) return false
         if (!usesCustomTun) {
             runCatching { deps.healthMonitor.start(socksPort) }
                 .onFailure { t ->
@@ -542,6 +546,7 @@ class StartSequenceCoordinator(
         }
         val session = deps.tunnelController.onEngineStarted(engineId, socksPort)
         recordSessionStart("${engineId.name}:PROXY", session)
+        if (state.stopping.get()) return false
         runCatching { deps.healthMonitor.start(socksPort) }
             .onFailure { t ->
                 if (t is CancellationException) throw t
