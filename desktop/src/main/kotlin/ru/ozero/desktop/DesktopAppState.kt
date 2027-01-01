@@ -61,6 +61,7 @@ import ru.ozero.desktop.engines.singbox.DesktopSingboxAutomaticCatalog
 import ru.ozero.desktop.settings.DesktopSubscriptionClient
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
+import ru.ozero.desktop.settings.DesktopTrafficElapsedClock
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
@@ -517,6 +518,7 @@ internal class DesktopAppState(
             singboxState = connection.observedState,
             fptnState = fptnConnection.observedState,
             warpState = warpConnection.observedState,
+            elapsedClock = DesktopTrafficElapsedClock::now,
             read = {
                 DesktopEngineSnapshots.read(
                     singbox = connection::refreshSnapshot,

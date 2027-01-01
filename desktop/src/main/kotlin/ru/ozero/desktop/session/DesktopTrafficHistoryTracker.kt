@@ -47,7 +47,7 @@ internal class DesktopTrafficHistoryTracker(
     private val windowsSampler: WindowsTunTrafficSampler = WindowsTunTrafficSampler(),
 ) {
     private var liveTraffic = DesktopLiveTraffic.EMPTY
-    private class WarpRun(val startedAt: Long) {
+    private class WarpRun(val startedAt: Long, val elapsedStartedAt: Long?) {
         var id: String? = null
         var lastCheckpointAt: Long = startedAt
         var checkpointFailedAt: Long? = null
@@ -59,13 +59,18 @@ internal class DesktopTrafficHistoryTracker(
     private var pendingWarpPublication = false
     private var lastWarpWriteFailure: Long? = null
     private var liveTrafficSource: String? = null
+    private var liveTrafficStartedElapsedMs: Long? = null
     private var tunnelSessionSequence = 0L
     private var activeTunnelSessionId: Long? = null
     private var warpSessions: DesktopTrafficHistoryRead? = null
     private var errorChanged = false
     private var error: String? = null
 
-    fun observe(snapshots: DesktopEngineSnapshots, now: Long): DesktopTrafficHistoryUpdate {
+    fun observe(
+        snapshots: DesktopEngineSnapshots,
+        now: Long,
+        elapsedNow: Long? = null,
+    ): DesktopTrafficHistoryUpdate {
         errorChanged = false
         val before = liveTraffic
         val proxy = snapshots.proxy
@@ -87,7 +92,7 @@ internal class DesktopTrafficHistoryTracker(
         val warpActive = warp.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED ||
             warp.state == DesktopWarpConnection.State.VERIFIED
         val warpOpen = warpActive || warp.state == DesktopWarpConnection.State.STOPPING
-        val tunnel = sampleTunnelTraffic(warpOpen, policy.phase, policyEngineId, byeDpiPhase)
+        val tunnel = sampleTunnelTraffic(warpOpen, policy.phase, policyEngineId, byeDpiPhase, elapsedNow)
         val windowsWarp = windowsHost && policyEngineId == "WARP"
         val warpTraffic = if (windowsWarp) tunnel.policyTraffic else null
         val measuredWarp = if (warpTraffic != null) {
@@ -95,12 +100,14 @@ internal class DesktopTrafficHistoryTracker(
         } else {
             warp
         }
-        recordWarp(measuredWarp, warpActive, warpOpen, now)
+        recordWarp(measuredWarp, warpActive, warpOpen, now, elapsedNow)
         val received = measuredWarp.receivedBytes
         val sent = measuredWarp.sentBytes
         liveTraffic = when {
-            warpActive && received != null && sent != null -> history.recordLive(now, received, sent)
-            !warpOpen && tunnel.sample != null -> history.recordLive(now, tunnel.sample.first, tunnel.sample.second)
+            warpActive && received != null && sent != null ->
+                history.recordLive(now, received, sent, warpRun?.elapsedStartedAt)
+            !warpOpen && tunnel.sample != null ->
+                history.recordLive(now, tunnel.sample.first, tunnel.sample.second, liveTrafficStartedElapsedMs)
             liveTraffic !== DesktopLiveTraffic.EMPTY -> history.reset()
             else -> liveTraffic
         }
@@ -116,6 +123,7 @@ internal class DesktopTrafficHistoryTracker(
                     tunnel.policyTraffic,
                 ),
                 now = now,
+                elapsedNow = elapsedNow,
             )
         }.onFailure { fail("Не удалось сохранить историю desktop-сессий.") }.getOrDefault(false)
         var sessions: DesktopTrafficHistoryRead? = null
@@ -147,6 +155,7 @@ internal class DesktopTrafficHistoryTracker(
         policyPhase: DesktopTrafficSessionPhase,
         policyEngineId: String,
         byeDpiPhase: DesktopTrafficSessionPhase,
+        elapsedNow: Long?,
     ): TunnelTraffic {
         val linuxSession = when {
             !linuxHost || warpOpen -> null
@@ -166,6 +175,7 @@ internal class DesktopTrafficHistoryTracker(
         val source = windowsSession ?: if (warpOpen) "warp" else linuxSession
         if (liveTrafficSource != source) {
             liveTrafficSource = source
+            liveTrafficStartedElapsedMs = elapsedNow.takeIf { source != null }
             liveTraffic = history.reset()
             sampler.reset()
             windowsSampler.reset()
@@ -183,15 +193,21 @@ internal class DesktopTrafficHistoryTracker(
         return TunnelTraffic(linuxInterface, linuxTraffic, trafficSample, policyTraffic)
     }
 
-    private fun recordWarp(warp: DesktopWarpConnection.Snapshot, active: Boolean, open: Boolean, now: Long) {
-        if (active && warpRun == null) warpRun = WarpRun(now)
+    private fun recordWarp(
+        warp: DesktopWarpConnection.Snapshot,
+        active: Boolean,
+        open: Boolean,
+        now: Long,
+        elapsedNow: Long?,
+    ) {
+        if (active && warpRun == null) warpRun = WarpRun(now, elapsedNow)
         val run = warpRun
         val sample = run != null && open && rememberWarpCounters(run, warp)
         val failed = warp.state == DesktopWarpConnection.State.FAILED
         if (run != null && (failed || warp.state == DesktopWarpConnection.State.STOPPED)) {
             // Detach on the observed boundary, even if the file is still unwritable.
             run.id?.let {
-                store.warpTerminal.remember(it, now, failed)
+                store.warpTerminal.remember(it, now, failed, elapsedEndedAt = elapsedNow)
                 pendingWarpPublication = true
             }
             warpRun = null
@@ -249,7 +265,7 @@ internal class DesktopTrafficHistoryTracker(
     }
 
     private fun startWarp(run: WarpRun, now: Long): String? =
-        runCatching { store.startSession("WARP", run.startedAt) }
+        runCatching { store.startSession("WARP", run.startedAt, elapsedStartedAt = run.elapsedStartedAt) }
             .onSuccess {
                 run.id = it
                 run.lastCheckpointAt = now

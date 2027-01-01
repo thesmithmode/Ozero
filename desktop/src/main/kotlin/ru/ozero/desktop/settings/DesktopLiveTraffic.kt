@@ -16,6 +16,7 @@ data class DesktopLiveTraffic(
     val sessionStartMs: Long = 0L,
     val hasTrafficSample: Boolean = false,
     val hasSpeedSample: Boolean = hasTrafficSample,
+    val sessionElapsedStartMs: Long? = null,
 ) {
     companion object {
         val EMPTY = DesktopLiveTraffic()
@@ -44,14 +45,27 @@ class DesktopSpeedHistory(private val maxSamples: Int = MAX_SAMPLES) {
     }
 
     /** Keep the baseline unchanged between chart updates so the rate covers the whole interval. */
-    internal fun recordLive(nowMs: Long, rxBytes: Long, txBytes: Long): DesktopLiveTraffic {
+    internal fun recordLive(nowMs: Long, rxBytes: Long, txBytes: Long): DesktopLiveTraffic =
+        recordLive(nowMs, rxBytes, txBytes, null)
+
+    internal fun recordLive(
+        nowMs: Long, rxBytes: Long, txBytes: Long, sessionElapsedStartMs: Long?,
+    ): DesktopLiveTraffic {
         val rolledBack = nowMs < lastTs || rxBytes < lastRx || txBytes < lastTx
         if (hasPrevious && rolledBack) reset()
-        if (hasPrevious && nowMs - lastTs < SPEED_SAMPLE_INTERVAL_MS) return current
-        return record(nowMs, rxBytes, txBytes)
+        if (hasPrevious && nowMs - lastTs < SPEED_SAMPLE_INTERVAL_MS) {
+            if (current.sessionElapsedStartMs != sessionElapsedStartMs) {
+                current = current.copy(sessionElapsedStartMs = sessionElapsedStartMs)
+            }
+            return current
+        }
+        return record(nowMs, rxBytes, txBytes, sessionElapsedStartMs)
     }
 
-    fun record(nowMs: Long, rxBytes: Long, txBytes: Long): DesktopLiveTraffic {
+    fun record(nowMs: Long, rxBytes: Long, txBytes: Long): DesktopLiveTraffic =
+        record(nowMs, rxBytes, txBytes, null)
+
+    private fun record(nowMs: Long, rxBytes: Long, txBytes: Long, sessionElapsedStartMs: Long?): DesktopLiveTraffic {
         if (startMs == 0L) startMs = nowMs
         var rxBps = 0.0
         var txBps = 0.0
@@ -78,6 +92,7 @@ class DesktopSpeedHistory(private val maxSamples: Int = MAX_SAMPLES) {
             sessionStartMs = startMs,
             hasTrafficSample = true,
             hasSpeedSample = hasSpeedSample,
+            sessionElapsedStartMs = sessionElapsedStartMs,
         )
         return current
     }
