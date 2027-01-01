@@ -175,11 +175,13 @@ class ImportedXhttpRuntimeTest {
         var process: Process? = null
         var directory: Path? = null
         var authenticatedPort: Int? = null
+        var removal = GfVpnRemovalObservation()
         val engine = GfVpnV2Engine(
             binaries = { xray }, workingRoot = work,
             ipv4Hosts = mapOf("node.example" to listOf("192.0.2.10")),
             processStarter = { builder ->
                 directory = builder.directory().toPath()
+                removal = GfVpnRemovalObservation()
                 val launched = builder.start()
                 process = launched
                 assertTrue(launched.isAlive)
@@ -193,14 +195,18 @@ class ImportedXhttpRuntimeTest {
                 Thread.currentThread().interrupt()
                 true
             },
+            removeDirectory = { path ->
+                if (path == directory) removal.remove(path) else GfVpnV2Engine.deleteTree(path)
+            },
         )
         try {
             val failure = assertThrows(IllegalStateException::class.java) {
                 engine.startImported(V2RayFmt.parseVLESS(link))
             }
             val interrupted = Thread.interrupted()
+            val removalAtFailure = removal.first
             assertAll(
-                { assertCancelled(failure, process, interrupted, authenticatedPort != null) },
+                { assertCancelled(failure, process, interrupted, authenticatedPort != null, removalAtFailure) },
                 { assertTrue(interrupted, "Startup should retain the interrupt flag") },
                 { assertTrue(checkNotNull(process).waitFor(5, TimeUnit.SECONDS), "Owned process should exit") },
                 { assertFalse(Files.exists(checkNotNull(directory)), "Owned directory should be removed") },
@@ -230,6 +236,7 @@ class ImportedXhttpRuntimeTest {
         child: Process?,
         interrupted: Boolean,
         authenticated: Boolean,
+        removal: GfVpnRemovalObservation.Outcome,
     ) {
         assertTrue(failure.message.orEmpty().contains("прерван")) {
             val reason = when {
@@ -238,7 +245,7 @@ class ImportedXhttpRuntimeTest {
                 else -> "other"
             }
             "Expected cancellation: reason=$reason, childStarted=${child != null}, childAlive=${child?.isAlive}, " +
-                "interrupted=$interrupted, authenticated=$authenticated"
+                "interrupted=$interrupted, authenticated=$authenticated, firstRemoval=$removal"
         }
     }
 
