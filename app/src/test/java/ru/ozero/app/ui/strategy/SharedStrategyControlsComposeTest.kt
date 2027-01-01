@@ -1,6 +1,7 @@
 package ru.ozero.app.ui.strategy
 
 import android.app.Application
+import android.content.res.Configuration
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -19,7 +20,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import ru.ozero.app.R
 import ru.ozero.app.ui.theme.OzeroTheme
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w600dp-h1200dp-mdpi")
@@ -112,6 +115,12 @@ class SharedStrategyControlsComposeTest : StrategyScreenFixture() {
 
     @Test
     fun savedActionsDescribeOnlyTheirVisibleNonblankOwnerNames() {
+        fun pinLabel(tag: String): String = compose.activity.createConfigurationContext(
+            Configuration(compose.activity.resources.configuration).apply { setLocale(Locale.forLanguageTag(tag)) },
+        ).getString(R.string.saved_strategy_pin)
+        assertEquals("تثبيت", pinLabel("ar-SA"))
+        assertEquals("Pin", pinLabel("en-US"))
+
         val records = listOf(
             SavedStrategy("morning", "ordinary note one", "Morning plan", isPinned = true),
             SavedStrategy("evening", "ordinary note two", "Evening plan"),
