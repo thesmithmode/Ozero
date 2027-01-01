@@ -34,7 +34,8 @@ class UrnetworkLocationsOfflineRecoveryTest {
         val model = UrnetworkLocationsViewModel(bridge, FakeSettingsRepo(), store, tunnel)
         try {
             runCurrent()
-            assertEquals("Germany", assertIs<UrnetworkSettingsUiState.Ready>(model.uiState.value).countries.single().name)
+            val ready = assertIs<UrnetworkSettingsUiState.Ready>(model.uiState.value)
+            assertEquals("Germany", ready.countries.single().name)
             available = false
             model.refresh()
             assertIs<UrnetworkSettingsUiState.NotConnected>(model.uiState.value)

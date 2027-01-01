@@ -75,7 +75,8 @@ class UrnetworkOwnerReplacementComposeTest {
         rule.onNodeWithText("Germany").performClick()
         verify(exactly = 1) { newLocations.selectLocation(match { it === newToken }) }
         verify(exactly = 1) { oldLocations.selectLocation(any()) }
-        val quality = ApplicationProvider.getApplicationContext<Application>().getString(R.string.urnetwork_mode_quality)
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val quality = context.getString(R.string.urnetwork_mode_quality)
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(quality))
         rule.onNodeWithText(quality).performClick()
         verify(exactly = 1) { newSettings.selectWindowType(UrnetworkWindowType.QUALITY) }

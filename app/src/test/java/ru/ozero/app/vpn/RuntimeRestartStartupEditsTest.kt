@@ -22,7 +22,11 @@ class RuntimeRestartStartupEditsTest : RuntimeConfigRestartObserverFixture() {
         newObserver().observeFlow(
             scope = queuedScope, changes = changes, engineId = EngineId.FPTN,
             reason = "fptn changed", includeStarting = false, replayAfterStarting = true,
-            state = state, restart = { applied += state.value to changes.value; true },
+            state = state,
+            restart = {
+                applied += state.value to changes.value
+                true
+            },
         )
         runCurrent()
         changes.value = "startup-edit"
