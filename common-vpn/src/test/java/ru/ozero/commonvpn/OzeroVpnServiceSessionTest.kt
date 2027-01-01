@@ -8,8 +8,13 @@ import dagger.hilt.android.internal.builders.ServiceComponentBuilder
 import dagger.hilt.android.internal.managers.ServiceComponentManager
 import dagger.hilt.internal.GeneratedComponent
 import dagger.hilt.internal.GeneratedComponentManager
+import io.mockk.Runs
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
+import io.mockk.spyk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -38,10 +43,15 @@ import ru.ozero.enginescore.VpnSocketProtectorHolder
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.SettingsRepository
 import ru.ozero.enginescore.settings.TrafficMode
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
@@ -64,12 +74,16 @@ class OzeroVpnServiceSessionTest {
     }
 
     private val engine = TestEngine()
-    private val controller = TunnelController()
+    private var controller = TunnelController()
     private val router = RuntimeFailureRouter()
     private val gatewayStops = AtomicInteger()
     private val settings = MutableStateFlow(SettingsModel(trafficMode = TrafficMode.PROXY, manualEngine = engine.id))
 
-    private fun withService(test: suspend OzeroVpnService.() -> Unit) {
+    private fun withService(
+        recorder: SessionStatsRecorder = SessionStatsRecorder.NoOp,
+        health: HealthMonitor = HealthMonitor(probe = { _, _, _ -> 1L }),
+        test: suspend OzeroVpnService.() -> Unit,
+    ) {
         val app = RuntimeEnvironment.getApplication() as SessionApplication
         app.inject = { service ->
             service.enginePlugins = setOf(engine)
@@ -80,8 +94,8 @@ class OzeroVpnServiceSessionTest {
                 every { settings } returns this@OzeroVpnServiceSessionTest.settings
             }
             service.splitTunnelRulesProvider = SplitTunnelRulesProvider.NoOp
-            service.sessionStatsRecorder = SessionStatsRecorder.NoOp
-            service.healthMonitor = HealthMonitor(probe = { _, _, _ -> 1L })
+            service.sessionStatsRecorder = recorder
+            service.healthMonitor = health
             service.tunnelGateway = object : HevTunnelGateway {
                 override fun start(config: HevTunnelConfig): Int = error("proxy must not open a TUN")
                 override fun stop() {
@@ -161,13 +175,145 @@ class OzeroVpnServiceSessionTest {
         assertEquals(0, gatewayStops.get())
     }
 
+    @Test
+    fun destructionCompletesAcceptedHistoryAfterLateStartReceipt() {
+        val recorder = HistoryRecorder()
+        withService(recorder = recorder) {
+            try {
+                command(OzeroVpnService.ACTION_START, 1)
+                recorder.entered.await()
+                val startup = job("startJobRef")
+                assertIs<TunnelState.Connected>(controller.state.value)
+                assertEquals(-1L, ref("sessionIdRef"))
+                val terminalRequest = System.currentTimeMillis()
+                onDestroy()
+                onDestroy()
+                assertTrue(ServiceTeardownBarrier.awaitIdle(5_000))
+                val teardownFinishedAt = System.currentTimeMillis()
+                startup.join()
+                assertTrue(startup.isCancelled)
+                assertEquals(TunnelState.Idle, controller.state.value)
+                assertFalse(VpnSocketProtectorHolder.isBound())
+                assertFalse(recorder.release.isCompleted)
+                assertFalse(recorder.ended.isCompleted)
+                assertEquals(1, engine.stops.get())
+                assertEquals(1, gatewayStops.get())
+                assertEquals(1, recorder.startCalls.get())
+                recorder.release.complete(Unit)
+                val completed = recorder.ended.await()
+                assertEquals(1L, completed.id)
+                assertEquals(SessionStatsRecorder.Status.DISCONNECTED, completed.status)
+                assertTrue(completed.endedAt in terminalRequest..teardownFinishedAt)
+                assertEquals(0L, completed.rxBytes)
+                assertEquals(0L, completed.txBytes)
+                assertEquals(1, recorder.endCalls.get())
+                assertEquals(-1L, ref("sessionIdRef"))
+            } finally {
+                recorder.release.complete(Unit)
+            }
+        }
+    }
+
+    @Test
+    fun stopAfterAcceptedConnectionBeforeHistoryRegistrationNeverPublishesLateStart() {
+        val observedController = spyk(TunnelController())
+        controller = observedController
+        val pause = StopAdmissionPause(observedController, engine.id)
+        val recorder = HistoryRecorder(hold = false)
+        val health = mockk<HealthMonitor>()
+        every { health.status } returns MutableStateFlow(HealthMonitor.Status.UNKNOWN)
+        every { health.stop() } just Runs
+        coEvery { health.start(any()) } just Runs
+        withService(recorder, health) {
+            try {
+                command(OzeroVpnService.ACTION_START, 1)
+                assertTrue(pause.accepted.await(5, TimeUnit.SECONDS))
+                assertIs<TunnelState.Connected>(controller.state.value)
+                val startup = job("startJobRef")
+                assertTrue(startup.isActive)
+                startup.invokeOnCompletion { pause.startupFinished.countDown() }
+                pause.stopAdmitted.set(true)
+                command(OzeroVpnService.ACTION_STOP, 2)
+                assertTrue(startup.isCompleted)
+                assertFalse(startup.isCancelled)
+                job("shutdownJobRef").join()
+                assertEquals(TunnelState.Idle, controller.state.value)
+                assertEquals(1, engine.starts.get())
+                assertEquals(1, engine.stops.get())
+                assertEquals(1, gatewayStops.get())
+                assertEquals(0, recorder.startCalls.get())
+                assertEquals(0, recorder.endCalls.get())
+                assertEquals(-1L, ref("sessionIdRef"))
+                assertEquals(null, ref("statsJobRef"))
+                coVerify(exactly = 0) { health.start(any()) }
+            } finally {
+                pause.releaseAcceptedCaller.countDown()
+                pause.startupFinished.countDown()
+            }
+        }
+    }
+
+    private class StopAdmissionPause(controller: TunnelController, engineId: EngineId) {
+        val accepted = CountDownLatch(1)
+        val releaseAcceptedCaller = CountDownLatch(1)
+        val startupFinished = CountDownLatch(1)
+        val stopAdmitted = AtomicBoolean(false)
+
+        init {
+            every { controller.onEngineStarted(engineId, 2080) } answers {
+                val owner = assertNotNull(callOriginal())
+                accepted.countDown()
+                check(releaseAcceptedCaller.await(5, TimeUnit.SECONDS))
+                owner
+            }
+            every { controller.onKillswitchReleased() } answers {
+                callOriginal()
+                if (stopAdmitted.compareAndSet(true, false)) {
+                    // STOP has published stopping but has not yet cancelled startup.
+                    releaseAcceptedCaller.countDown()
+                    check(startupFinished.await(5, TimeUnit.SECONDS))
+                }
+            }
+        }
+    }
+
+    private data class CompletedHistory(
+        val id: Long, val endedAt: Long, val rxBytes: Long, val txBytes: Long,
+        val status: SessionStatsRecorder.Status,
+    )
+
+    private class HistoryRecorder(hold: Boolean = true) : SessionStatsRecorder by SessionStatsRecorder.NoOp {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>().also { if (!hold) it.complete(Unit) }
+        val ended = CompletableDeferred<CompletedHistory>()
+        val startCalls = AtomicInteger()
+        val endCalls = AtomicInteger()
+
+        override suspend fun startSession(engineId: String, startedAt: Long): Long {
+            startCalls.incrementAndGet()
+            entered.complete(Unit)
+            release.await()
+            return 1L
+        }
+
+        override suspend fun endSession(
+            id: Long, endedAt: Long, rxBytes: Long, txBytes: Long,
+            durationMs: Long, status: SessionStatsRecorder.Status,
+        ) {
+            endCalls.incrementAndGet()
+            ended.complete(CompletedHistory(id, endedAt, rxBytes, txBytes, status))
+        }
+    }
+
     private fun OzeroVpnService.command(action: String?, id: Int) {
         assertEquals(Service.START_STICKY, onStartCommand(action?.let { Intent(it) }, 0, id))
     }
 
-    private fun OzeroVpnService.job(name: String): Job {
+    private fun OzeroVpnService.job(name: String): Job = ref(name) as Job
+
+    private fun OzeroVpnService.ref(name: String): Any? {
         val field = OzeroVpnService::class.java.getDeclaredField(name).apply { isAccessible = true }
-        return (field.get(this) as AtomicReference<*>).get() as Job
+        return (field.get(this) as AtomicReference<*>).get()
     }
 
     private class TestEngine : EnginePlugin {
