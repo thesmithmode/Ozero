@@ -74,7 +74,8 @@ class AndroidRoutingTransferComposeTest {
             input.performScrollTo().performTextReplacement("{}")
             input.performTextReplacement(oversized)
             compose.onNodeWithText("JSON превышает допустимый размер.").performScrollTo().assertExists()
-            assertEquals("{}", input.performScrollTo().fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            val fields = input.performScrollTo().fetchSemanticsNode().config
+            assertEquals("{}", fields[SemanticsProperties.EditableText].text)
             compose.onNodeWithText("Проверить импорт").performScrollTo().assertIsNotEnabled()
             compose.onNodeWithText("Заменить текущую политику?").assertDoesNotExist()
         }
