@@ -326,7 +326,8 @@ def exercise(uid, launcher, channel, vmess_fixture=False, handover_fixture=False
     fixture_uuid = policy.create_gf_fixture_identity(user)
     namespace = lab.command(*lab.netns(client), '/usr/bin/readlink', '/proc/self/ns/net')
     (policy.LAB / 'client-netns').write_text(namespace)
-    scenario = None if mode.tls else 'gfvpn-handover' if mode.handover else 'gfvpn-fixture'
+    scenario = policy.installed_coverage.gfvpn_coverage_scenario(
+        mode.vmess, mode.handover, mode.single_vmess, mode.single_trojan, mode.single_hysteria)
     runtime_environment = policy.isolated_native_workspace_environment(user, scenario)
     calls, state = policy.install_private_resolver()
     policy.configure_direct_peer(client, peer)

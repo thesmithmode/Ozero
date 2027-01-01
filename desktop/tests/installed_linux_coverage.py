@@ -56,6 +56,16 @@ SCENARIOS = {
                       "OZERO_GFVPN_HTTPS_TUN_VLESS_OK", "InstalledLinuxGfVpnPolicySmoke"),
     "gfvpn-handover": ("handover-installed-linux-gfvpn-https-smoke.log",
                        "OZERO_GFVPN_HTTPS_TUN_VLESS_OK", "InstalledLinuxFixtureHandoverSmoke"),
+    "gfvpn-single-vmess": ("installed-linux-gfvpn-single-vmess-coverage.log",
+        "OZERO_GFVPN_SINGLE_VMESS_HTTPS_FIXTURE_OK", "InstalledLinuxGfVpnPolicySmoke"),
+    "gfvpn-single-trojan": ("installed-linux-gfvpn-single-trojan-coverage.log",
+        "OZERO_GFVPN_SINGLE_TROJAN_HTTPS_FIXTURE_OK", "InstalledLinuxGfVpnPolicySmoke"),
+    "gfvpn-single-hysteria": ("installed-linux-gfvpn-single-hysteria-coverage.log",
+        "OZERO_GFVPN_SINGLE_HYSTERIA2_HTTPS_FIXTURE_OK", "InstalledLinuxGfVpnPolicySmoke"),
+    "gfvpn-single-vmess-handover": ("handover-installed-linux-gfvpn-single-vmess-coverage.log",
+        "OZERO_GFVPN_SINGLE_VMESS_HTTPS_FIXTURE_OK", "InstalledLinuxFixtureHandoverSmoke"),
+    "gfvpn-vmess-fixture": ("installed-linux-gfvpn-vmess-coverage.log",
+        "OZERO_GFVPN_HTTPS_TUN_VMESS_WS_TLS_FIXTURE_OK", "InstalledLinuxGfVpnPolicySmoke"),
     "byedpi-fixture": ("installed-linux-bye-https-smoke.log",
                        "OZERO_INSTALLED_BYEDPI_POLICY_TUN_HTTPS_OK", "InstalledLinuxByeDpiPolicySmoke"),
     "byedpi-handover": ("handover-installed-linux-bye-https-smoke.log",
@@ -80,10 +90,29 @@ def required_scenarios():
     return SCENARIOS if full else {name: SCENARIOS[name] for name in SCENARIOS if name in BASE_SCENARIOS}
 
 
+def gfvpn_coverage_scenario(vmess, handover, single_vmess, single_trojan, single_hysteria):
+    if not any((vmess, single_vmess, single_trojan, single_hysteria)):
+        return "gfvpn-handover" if handover else "gfvpn-fixture"
+    # The existing TLS validation remains on the uninstrumented package unless
+    # CI explicitly requests an additional isolated coverage replay.
+    if not os.environ.get(ROOT_ENV):
+        return None
+    modes = {
+        (True, False, True, False, False): "gfvpn-single-vmess",
+        (False, False, False, True, False): "gfvpn-single-trojan",
+        (False, False, False, False, True): "gfvpn-single-hysteria",
+        (True, True, True, False, False): "gfvpn-single-vmess-handover",
+        (True, False, False, False, False): "gfvpn-vmess-fixture",
+    }
+    scenario = modes.get((vmess, handover, single_vmess, single_trojan, single_hysteria))
+    require(scenario is not None, "Unsupported gfVPN TLS coverage workload")
+    return scenario
+
+
 def handover_evidence(lines, scenario):
     if not scenario.endswith("-handover"):
         return True
-    engine = scenario.removesuffix("-handover")
+    engine = "gfvpn" if scenario == "gfvpn-single-vmess-handover" else scenario.removesuffix("-handover")
     pattern = re.compile(
         r"OZERO_FIXTURE_HANDOVER_(OWNER_REJECTED|RELEASED|HTTPS_OK|RESTORED|CLEANUP) engine=" +
         re.escape(engine) + r" attempt=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"

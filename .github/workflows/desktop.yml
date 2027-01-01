@@ -2884,6 +2884,86 @@ jobs:
           : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
           sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
             --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --vmess-fixture
+      - name: Replay installed TLS coverage workload gfvpn-single-vmess
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 7
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          : "${OZERO_CI_INSTALLED_COVERAGE_ROOT:?verified installed coverage workspace is required}"
+          log="$RUNNER_TEMP/installed-linux-gfvpn-single-vmess-coverage.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="$OZERO_CI_INSTALLED_COVERAGE_ROOT" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --single-vmess 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_GFVPN_SINGLE_VMESS_HTTPS_FIXTURE_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=gfvpn-single-vmess' >> "$log"
+      - name: Replay installed TLS coverage workload gfvpn-single-trojan
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 7
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          : "${OZERO_CI_INSTALLED_COVERAGE_ROOT:?verified installed coverage workspace is required}"
+          log="$RUNNER_TEMP/installed-linux-gfvpn-single-trojan-coverage.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="$OZERO_CI_INSTALLED_COVERAGE_ROOT" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --single-trojan 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_GFVPN_SINGLE_TROJAN_HTTPS_FIXTURE_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=gfvpn-single-trojan' >> "$log"
+      - name: Replay installed TLS coverage workload gfvpn-single-hysteria
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 7
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          : "${OZERO_CI_INSTALLED_COVERAGE_ROOT:?verified installed coverage workspace is required}"
+          log="$RUNNER_TEMP/installed-linux-gfvpn-single-hysteria-coverage.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="$OZERO_CI_INSTALLED_COVERAGE_ROOT" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --single-hysteria 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_GFVPN_SINGLE_HYSTERIA2_HTTPS_FIXTURE_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=gfvpn-single-hysteria' >> "$log"
+      - name: Replay installed TLS coverage workload gfvpn-single-vmess-handover
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 7
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          : "${OZERO_CI_INSTALLED_COVERAGE_ROOT:?verified installed coverage workspace is required}"
+          log="$RUNNER_TEMP/handover-installed-linux-gfvpn-single-vmess-coverage.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="$OZERO_CI_INSTALLED_COVERAGE_ROOT" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --single-vmess --handover-fixture 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_GFVPN_SINGLE_VMESS_HTTPS_FIXTURE_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=gfvpn-single-vmess-handover' >> "$log"
+      - name: Replay installed TLS coverage workload gfvpn-vmess-fixture
+        if: >-
+          !cancelled() && steps.installed-deb.outcome == 'success' && (
+          (github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot' || github.ref == 'refs/heads/dot')) ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+        timeout-minutes: 6
+        run: |
+          set -Eeuo pipefail
+          : "${OZERO_INSTALLED_LAUNCHER:?installed package launcher is required}"
+          : "${OZERO_CI_INSTALLED_COVERAGE_ROOT:?verified installed coverage workspace is required}"
+          log="$RUNNER_TEMP/installed-linux-gfvpn-vmess-coverage.log"
+          sudo env OZERO_CI_INSTALLED_COVERAGE_ROOT="$OZERO_CI_INSTALLED_COVERAGE_ROOT" \
+            /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_gfvpn_https.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" --vmess-fixture 2>&1 | tee "$log"
+          grep -Fqx 'OZERO_GFVPN_HTTPS_TUN_VMESS_WS_TLS_FIXTURE_OK' "$log"
+          printf '%s\n' 'OZERO_INSTALLED_COVERAGE_WORKLOAD_OK=gfvpn-vmess-fixture' >> "$log"
       - name: Collect genuine installed workload coverage only after successful traffic markers
         id: installed-coverage-collect
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}

@@ -65,6 +65,7 @@ class SettingsRepositoryImpl @Inject constructor(
     private fun MutablePreferences.confirmSelection() {
         remove(SettingsKeys.ENGINE_CONFIRMATION_REQUIRED)
         if (!hasRetiredSelection()) return
+        this[SettingsKeys.AUTO_START] = false
         remove(SettingsKeys.MANUAL_ENGINE)
         val priority = this[SettingsKeys.ENGINE_AUTO_PRIORITY] ?: return
         val cleaned = LegacyEngineMigration.cleanPriority(priority)

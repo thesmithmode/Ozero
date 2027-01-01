@@ -164,7 +164,7 @@ class BackupDocumentRecoveryComposeTest {
     }
 
     private fun recoverPickerError(reason: String) {
-        assertEquals(BackupUiState.Error(reason), model.uiState.value)
+        assertEquals(BackupUiState.PickerUnavailable, model.uiState.value)
         text(R.string.backup_select_import_title).assertDoesNotExist()
         rule.onNodeWithText(rule.activity.getString(R.string.backup_error, reason)).assertDoesNotExist()
         awaitDismissal(reason)
@@ -219,31 +219,37 @@ class BackupDocumentRecoveryComposeTest {
     }
 
     @Test
-    fun pickerFailureNoticeSurvivesScreenReopeningWithoutExposingExceptionPath() {
+    fun pickerFailureNoticeUsesCurrentLanguageAcrossReopeningWithoutExposingExceptionPath() {
         val visible = mutableStateOf(true)
+        val locale = mutableStateOf("en")
         val privatePath = "/private/backup.ozero"
         pickerFailure = SecurityException(privatePath)
         model = rule.runOnUiThread { BackupViewModel(manager, Dispatchers.Main.immediate) }
         rule.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
-                OzeroTheme {
-                    if (visible.value) BackupScreen(onBack = {}, viewModel = model)
+                WithSettingsLocale(locale.value) {
+                    OzeroTheme { if (visible.value) BackupScreen(onBack = {}, viewModel = model) }
                 }
             }
         }
-        text(R.string.backup_import_button).performClick()
-        val message = rule.activity.getString(R.string.error_generic)
+        rule.onNodeWithText("Import settings").performClick()
+        val message = "Error"
         rule.onNodeWithText(message).assertExists()
         rule.onNodeWithText(privatePath, substring = true).assertDoesNotExist()
         val receiptId = rule.runOnIdle { checkNotNull(model.receipt.value).id }
 
+        rule.runOnIdle { locale.value = "ru" }
+        rule.onNodeWithText("Ошибка").assertExists()
+        rule.mainClock.advanceTimeBy(350)
+        rule.onNodeWithText(message).assertDoesNotExist()
         rule.runOnIdle { visible.value = false }
         rule.waitForIdle()
         rule.runOnIdle {
             assertEquals(receiptId, model.receipt.value?.id)
             visible.value = true
         }
-        rule.onNodeWithText(message).assertExists()
+        rule.onNodeWithText("Ошибка").assertExists()
+        rule.onNodeWithText("Ошибка: Error").assertDoesNotExist()
         rule.onNodeWithText(privatePath, substring = true).assertDoesNotExist()
         rule.mainClock.advanceTimeBy(6_000)
         rule.runOnIdle {
@@ -254,7 +260,8 @@ class BackupDocumentRecoveryComposeTest {
         rule.waitForIdle()
         rule.runOnIdle { visible.value = true }
         rule.onNodeWithText(message).assertDoesNotExist()
-        text(R.string.backup_import_button).assertIsEnabled()
+        rule.onNodeWithText("Ошибка").assertDoesNotExist()
+        rule.onNodeWithText("Импортировать настройки").assertIsEnabled()
         coVerify(exactly = 0) { manager.import(any(), any()) }
     }
 

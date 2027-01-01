@@ -121,6 +121,53 @@ def powershell(script, *, check=True):
     return run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], check=check)
 
 
+def windows_fixture_tun_state():
+    # Inspect only this run's generated alias and the single address requested on its interface.
+    if not re.fullmatch(r"ozroute-[a-f0-9]{6}", INTERFACE or ""):
+        return "unavailable"
+    script = (
+        f"$alias = '{INTERFACE}'; $address = '{TUN_IPV4_ADDRESS}'; $prefix = {TUN_IPV4_PREFIX_LENGTH}; "
+        r"""
+        $ErrorActionPreference = 'Stop'
+        try { $adapter = @(Get-NetAdapter -Name $alias -IncludeHidden) }
+        catch {
+            if ($_.FullyQualifiedErrorId -notlike 'CmdletizationQuery_NotFound*') { throw }
+            $adapter = @()
+        }
+        if ($adapter.Count -eq 0) { 'no-adapter'; exit }
+        if ($adapter.Count -ne 1 -or $adapter[0].Name -ne $alias) { 'unavailable'; exit }
+        try {
+            $rows = @(Get-NetIPAddress -InterfaceIndex $adapter[0].ifIndex -IPAddress $address -AddressFamily IPv4 -PolicyStore ActiveStore)
+        } catch {
+            if ($_.FullyQualifiedErrorId -notlike 'CmdletizationQuery_NotFound*') { throw }
+            $rows = @()
+        }
+        if ($rows.Count -eq 0) { 'no-address' }
+        elseif ($rows.Count -ne 1) { 'multiple' }
+        elseif ($rows[0].PrefixLength -ne $prefix) { 'other-prefix' }
+        elseif ($rows[0].AddressState -eq 'Preferred') { 'preferred' }
+        elseif ($rows[0].AddressState -eq 'Tentative') { 'tentative' }
+        elseif ($rows[0].AddressState -eq 'Duplicate') { 'duplicate' }
+        else { 'other-state' }
+        """
+    )
+    try:
+        result = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "unavailable"
+    known = (b"no-adapter", b"no-address", b"multiple", b"other-prefix", b"preferred", b"tentative", b"duplicate", b"other-state")
+    value = result.stdout.strip()
+    return value.decode("ascii") if result.returncode == 0 and value in known else "unavailable"
+
+
+def observe_fixture_tun(phase):
+    if os.name == "nt":
+        print(f"Smoke TUN {phase}: {windows_fixture_tun_state()}", flush=True)
+
+
 def interface_ready(process, log_file):
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
@@ -783,6 +830,7 @@ def run_routing_smoke(singbox, wintun, curl, markers, auth_outbound):
             interface_may_exist = True
             if os.name != "nt":
                 prepare_linux_tun()
+            observe_fixture_tun("before-start")
             # Keep the diagnostic reader independent of the process output cursor.
             with open(log_path, "ab") as writer:
                 process = subprocess.Popen(
@@ -792,7 +840,10 @@ def run_routing_smoke(singbox, wintun, curl, markers, auth_outbound):
                     stderr=subprocess.STDOUT,
                     cwd=os.path.dirname(singbox) if os.name == "nt" else None,
                 )
-            interface_ready(process, log_file)
+            try:
+                interface_ready(process, log_file)
+            finally:
+                observe_fixture_tun("after-start")
             if os.name == "nt":
                 wintun_owner = open_windows_tun_adapter(wintun)
             install_route(owned_routes, owned_addresses, wintun_owner[2] if wintun_owner else None)

@@ -89,7 +89,7 @@ internal fun AndroidRoutingPolicyTransfer(
     var exportWarning by remember { mutableStateOf(false) }
     var exportFailed by remember { mutableStateOf(false) }
 
-    LaunchedEffect(config) {
+    LaunchedEffect(config, enabled) {
         export = null
         exportWarning = false
         exportFailed = false
@@ -99,8 +99,6 @@ internal fun AndroidRoutingPolicyTransfer(
             pending = null
             importing = false
             input = ""
-            export = null
-            exportWarning = false
             error = null
         }
     }
@@ -111,6 +109,7 @@ internal fun AndroidRoutingPolicyTransfer(
             input = ""
             error = null
             export = null
+            exportFailed = false
         }, onExport = { exportWarning = true })
         if (importing) {
             RoutingTransferImportFields(

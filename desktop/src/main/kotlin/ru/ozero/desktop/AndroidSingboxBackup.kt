@@ -84,7 +84,8 @@ internal class AndroidSingboxBackup private constructor(
             }
             val omitted = groups.sumOf { it.serverCount - it.profiles.size }
             val autoGroup = if (root.has("autoGroup") && !root.isNull("autoGroup")) {
-                requireNotNull(groupIds[root.get("autoGroup").toString()]) { "Missing Android Sing-box group" }
+                val sourceGroup = profileId(root.get("autoGroup")).toString()
+                requireNotNull(groupIds[sourceGroup]) { "Missing Android Sing-box group" }
             } else {
                 null
             }
@@ -130,8 +131,8 @@ internal class AndroidSingboxBackup private constructor(
                 val source = groupsJson.getJSONObject(index)
                 val group = restoreGroup(source, index, protected, seenIds, idMap)
                 if (source.has("id")) {
-                    val oldId = source.get("id").toString()
-                    require(oldId.isNotBlank() && groupIds.put(oldId, group.id) == null)
+                    val oldId = profileId(source.get("id"))
+                    require(oldId > 0 && groupIds.put(oldId.toString(), group.id) == null)
                 }
                 if (source.getBoolean("autoUpdate") && group.updateWhenConnectedOnly) {
                     paused = true

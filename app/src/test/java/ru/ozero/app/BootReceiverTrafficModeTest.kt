@@ -201,10 +201,18 @@ class BootReceiverTrafficModeTest {
             coroutineDispatcher = StandardTestDispatcher(testScheduler)
         }
         BootReceiver.setAutoStart(app, true)
+        ShadowVpnService.setPrepareResult(null)
         sendBroadcastTo(receiver, app, Intent(Intent.ACTION_BOOT_COMPLETED))
         advanceUntilIdle()
 
         assertTrue(shadowApplication.getAllStartedServices().isEmpty())
+
+        val repository = SettingsRepositoryImpl(dataStore, BootReceiverAutoStartGateway(app))
+        repository.confirmEngineSelection()
+        sendBroadcastTo(receiver, app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        advanceUntilIdle()
+        assertTrue(shadowApplication.getAllStartedServices().isEmpty())
+        assertFalse(repository.settings.first().autoStart)
     }
 
     @Test
