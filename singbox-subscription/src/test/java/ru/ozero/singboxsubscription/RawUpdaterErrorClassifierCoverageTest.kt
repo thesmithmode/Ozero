@@ -225,10 +225,15 @@ class RawUpdaterErrorClassifierCoverageTest {
         )
         profileDao.profiles.add(existing)
         var retries = 0
-        val updater = RawUpdater(OkHttpClient(), groupDao, profileDao, proxySession = fixedProxy {
-            retries++
-            null
-        })
+        val updater = RawUpdater(
+            OkHttpClient(),
+            groupDao,
+            profileDao,
+            proxySession = fixedProxy {
+                retries++
+                null
+            },
+        )
 
         assertRefreshCode(updater, group, SubscriptionRefreshErrorCode.BODY_TOO_LARGE)
         assertEquals(0, retries)

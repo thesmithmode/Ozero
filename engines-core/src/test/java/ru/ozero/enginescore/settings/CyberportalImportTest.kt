@@ -43,8 +43,14 @@ class CyberportalImportTest {
         )
         assertEquals(listOf(second), planCyberportalImport(listOf(first, withPort, second), listOf(withPort.url)))
         assertEquals(listOf(second), planCyberportalImport(listOf(withPort, first, second), listOf(first.url)))
-        assertEquals(listOf(second), planCyberportalImport(listOf(first, withPort, second), emptyList(), listOf(withPort.url)))
-        assertEquals(listOf(second), planCyberportalImport(listOf(withPort, first, second), emptyList(), listOf(first.url)))
+        assertEquals(
+            listOf(second),
+            planCyberportalImport(listOf(first, withPort, second), emptyList(), listOf(withPort.url)),
+        )
+        assertEquals(
+            listOf(second),
+            planCyberportalImport(listOf(withPort, first, second), emptyList(), listOf(first.url)),
+        )
         assertEquals(listOf(first, second), planCyberportalImport(listOf(first, withPort, second), unrelated))
         assertEquals(listOf(withPort, second), planCyberportalImport(listOf(withPort, first, second), unrelated))
     }
