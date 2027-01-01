@@ -25,7 +25,7 @@ internal fun DesktopAppState.changeSingboxChainMember(id: String, add: Boolean, 
         }
     }
     saveLocalizedPreferenceChange(
-        userPreferences.copy(singboxChainProfileIds = updated),
+        { it.copy(singboxChainProfileIds = updated) },
         "desktop_action_chain_save",
     )
 }
@@ -68,6 +68,6 @@ internal fun DesktopAppState.moveSingboxChainMember(id: String, delta: Int) {
         return
     }
     saveLocalizedPreferenceChange(
-        userPreferences.copy(singboxChainProfileIds = updated), "desktop_action_chain_save",
+        { it.copy(singboxChainProfileIds = updated) }, "desktop_action_chain_save",
     )
 }

@@ -32,7 +32,7 @@ internal class DesktopHomeManualSelectionPersistenceTest : MainDesktopActionFixt
                         saveSelection = { target ->
                             entered.countDown()
                             check(release.await(5, TimeUnit.SECONDS))
-                            savePreferenceChange(userPreferences.copy(manualEngineId = target), "save failed")
+                            savePreferenceChange({ it.copy(manualEngineId = target) }, "save failed")
                         },
                         startSwitch = {
                             assertEquals("OPERA", DesktopPreferencesStore().load().manualEngineId)
