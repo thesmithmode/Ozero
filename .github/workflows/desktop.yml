@@ -216,7 +216,7 @@ jobs:
     name: Desktop Kotlin Linux tests
     needs: [desktop-coverage-scope, native-linux-test-runtimes, native-artifact-reuse]
     if: >-
-      always() &&
+      always() && !cancelled() &&
       needs.desktop-coverage-scope.outputs.required == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 40
@@ -490,7 +490,7 @@ jobs:
     name: Desktop Kotlin Linux lint
     needs: [desktop-coverage-scope]
     if: >-
-      always() &&
+      always() && !cancelled() &&
       needs.desktop-coverage-scope.outputs.required == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 40
@@ -523,7 +523,7 @@ jobs:
     name: Desktop Kotlin tests, lint, and coverage report
     needs: [desktop-coverage-scope, desktop-kotlin-tests, desktop-kotlin-lint, windows-tests, linux-deb]
     if: >-
-      always() &&
+      always() && !cancelled() &&
       needs.desktop-coverage-scope.outputs.required == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 30
