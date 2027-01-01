@@ -241,6 +241,65 @@ class ArtifactPrivacyTest(ArtifactPrivacyFixture):
 
 
 class ArtifactDiagnosticsPrivacyTest(ArtifactPrivacyFixture):
+    def test_contact_diagnostics_identify_kind_encoding_and_location_without_content(self):
+        target = self.root / "private-name.class"
+        cases = (
+            (b"telegram: @private_name", b"HANDLE", b"RAW"),
+            (b"private-name@contact.internal", b"EMAIL", b"RAW"),
+            ("phone=+000000000000".encode("utf-16le"), b"PHONE", b"NUL_STRIPPED"),
+        )
+        for value, kind, encoding in cases:
+            with self.subTest(kind=kind, encoding=encoding):
+                target.write_bytes(b"\xca\xfe\xba\xbe" + value)
+                result = self.check("--diagnostics", target)
+                self.assertEqual(1, result.returncode)
+                self.assertEqual(b"", result.stdout)
+                self.assertEqual(
+                    b"Artifact withheld: possible credential detected. Rule: CONTACT Kind: " + kind
+                    + b" Encoding: " + encoding + b" Location: CONTENT\nCategory: CLASS",
+                    result.stderr.strip(),
+                )
+
+    def test_contact_diagnostics_locate_nested_archive_and_tar_fields(self):
+        nested = self.root / "private-name.zip"
+        nested.write_bytes(archive("inner.zip", archive("data.txt", b"private-name@contact.internal")))
+        target = self.root / "private-name.tar"
+        for location in (b"NAME", b"METADATA"):
+            stream = io.BytesIO()
+            with tarfile.open(fileobj=stream, mode="w") as package:
+                entry = tarfile.TarInfo("telegram: @private_name" if location == b"NAME" else "safe")
+                if location == b"METADATA":
+                    entry.type = tarfile.SYMTYPE
+                    entry.linkname = "telegram: @private_name"
+                package.addfile(entry)
+            target.write_bytes(stream.getvalue())
+            with self.subTest(location=location):
+                result = self.check("--diagnostics", target)
+                self.assertEqual(1, result.returncode)
+                self.assertEqual(b"", result.stdout)
+                self.assertEqual(
+                    b"Artifact withheld: possible credential detected. Rule: CONTACT Kind: HANDLE"
+                    b" Encoding: RAW Location: " + location, result.stderr.strip(),
+                )
+        result = self.check("--diagnostics", nested)
+        self.assertEqual(1, result.returncode)
+        self.assertEqual(b"", result.stdout)
+        self.assertEqual(
+            b"Artifact withheld: possible credential detected. Rule: CONTACT Kind: EMAIL"
+            b" Encoding: RAW Location: CONTENT", result.stderr.strip(),
+        )
+
+    def test_non_contact_diagnostic_keeps_existing_message(self):
+        target = self.root / "private-name.class"
+        target.write_bytes(TOKEN)
+        result = self.check("--diagnostics", target)
+        self.assertEqual(1, result.returncode)
+        self.assertEqual(b"", result.stdout)
+        self.assertEqual(
+            b"Artifact withheld: possible credential detected. Rule: GITHUB_TOKEN\nCategory: CLASS",
+            result.stderr.strip(),
+        )
+
     def test_diagnostics_detect_private_paths_and_contacts_without_printing_them(self):
         log = self.root / "private-name.log"
         for value in (

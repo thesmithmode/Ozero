@@ -13,9 +13,11 @@ from enum import Enum, auto
 from pathlib import Path
 
 from check_repository import CONTENT_RULES
+from class_contacts import numeric_ranges
 
 BLOCK_SIZE = 256 * 1024
 OVERLAP = 2048
+MAX_CLASS_BYTES = 4 * 1024**2
 MAX_DEPTH = 5
 MAX_BYTES = 8 * 1024**3
 # Compiled parsers contain the header itself. Require the beginning of a key body.
@@ -53,6 +55,30 @@ class SensitiveData(Exception):
         self.rule = rule
 
 
+class ContactKind(Enum):
+    HANDLE = auto()
+    EMAIL = auto()
+    PHONE = auto()
+
+
+class ContactLocation(Enum):
+    CONTENT = auto()
+    NAME = auto()
+    METADATA = auto()
+
+
+class ContactData(SensitiveData):
+    def __init__(self, kind):
+        super().__init__(Rule.CONTACT)
+        self.kind = kind
+        self.location = ContactLocation.CONTENT
+        self.nul_stripped = False
+
+    def describe(self):
+        encoding = "NUL_STRIPPED" if self.nul_stripped else "RAW"
+        return f" Kind: {self.kind.name} Encoding: {encoding} Location: {self.location.name}"
+
+
 HOME_PATH = re.compile(
     rb"""(?<![a-z0-9._/-])(?:[a-z]:/{1,2}users/{1,2}|/(?:home|users)/)([^/\s"<>:*?|]{1,255})"""
 )
@@ -88,21 +114,32 @@ def inspect_home_paths(lower):
             raise SensitiveData(Rule.HOME_PATH)
 
 
-def inspect_contacts(lower):
+def inspect_emails(lower, class_bytes):
+    ranges = None
+    for match in EMAIL.finditer(lower):
+        if (b"." + match[1]).endswith(RESERVED_DOMAINS):
+            continue
+        if class_bytes is not None:
+            if ranges is None:
+                ranges = numeric_ranges(class_bytes)
+            if any(start <= match.start() and match.end() <= end for start, end in ranges):
+                continue
+        raise ContactData(ContactKind.EMAIL)
+
+
+def inspect_contacts(lower, class_bytes):
     if b"@" in lower:
         if HANDLE.search(lower):
-            raise SensitiveData(Rule.CONTACT)
-        for match in EMAIL.finditer(lower):
-            if not (b"." + match[1]).endswith(RESERVED_DOMAINS):
-                raise SensitiveData(Rule.CONTACT)
+            raise ContactData(ContactKind.HANDLE)
+        inspect_emails(lower, class_bytes)
     if (b"phone" in lower or b"mobile" in lower or b"tel" in lower) and PHONE.search(lower):
-        raise SensitiveData(Rule.CONTACT)
+        raise ContactData(ContactKind.PHONE)
 
 
-def inspect_diagnostics(lower, log_fields):
+def inspect_diagnostics(lower, log_fields, class_bytes):
     if b"/home/" in lower or b"users" in lower:
         inspect_home_paths(lower)
-    inspect_contacts(lower)
+    inspect_contacts(lower, class_bytes)
     if b"eyj" in lower and JWT.search(lower):
         raise SensitiveData(Rule.JWT)
     fields = (b"password", b"token", b"secret", b"private", b"authorization")
@@ -132,13 +169,20 @@ def inspect_credentials(value):
         raise SensitiveData(Rule.PRIVATE_KEY)
 
 
-def inspect_bytes(data, diagnostics=False, log_fields=False, kotlin_source=False):
+def inspect_bytes(data, diagnostics=False, log_fields=False, kotlin_source=False, *,
+                  location=ContactLocation.CONTENT, complete_file=False):
     for value in (data, data.replace(b"\x00", b"")) if b"\x00" in data else (data,):
         inspect_credentials(value)
         lower = value.lower()
         if diagnostics:
             diagnostics_text = KOTLIN_RECEIVER.sub(rb"\1 ", value).lower() if kotlin_source else lower
-            inspect_diagnostics(diagnostics_text, log_fields)
+            binary_class = complete_file and data.startswith(b"\xca\xfe\xba\xbe") and value is not data
+            try:
+                inspect_diagnostics(diagnostics_text, log_fields, data if binary_class else None)
+            except ContactData as contact:
+                contact.nul_stripped = value is not data
+                contact.location = location
+                raise
         if b"key" in lower and WIREGUARD.search(lower):
             raise SensitiveData(Rule.WIREGUARD)
         if (b"token" in lower or b"/sub" in lower) and SUBSCRIPTION.search(lower):
@@ -171,19 +215,25 @@ class Scanner:
             raise ValueError
         return block
 
-    def inspect_stream(self, stream, copy=None, log_fields=False, kotlin_source=False):
+    def inspect_stream(self, stream, copy=None, log_fields=False, kotlin_source=False, size=None):
         tail = b""
         while block := self.read(stream):
+            # Keep bounded JVM files intact for numeric offset validation. Larger
+            # or incomplete files get the ordinary, conservative streaming scan.
+            if self.diagnostics and not tail and size and len(block) < size <= MAX_CLASS_BYTES:
+                if block.startswith(b"\xca\xfe\xba\xbe"):
+                    block += self.read(stream, size - len(block))
             if copy is not None:
                 copy.write(block)
             data = tail + block
-            inspect_bytes(data, self.diagnostics, log_fields, kotlin_source)
+            inspect_bytes(data, self.diagnostics, log_fields, kotlin_source,
+                          complete_file=not tail and size == len(block))
             tail = data[-OVERLAP:]
 
     def inspect_file(self, stream, name, size, depth=0):
         if size > self.remaining or depth > MAX_DEPTH:
             raise ValueError
-        inspect_bytes(name.encode("utf-8"), self.diagnostics)
+        inspect_bytes(name.encode("utf-8"), self.diagnostics, location=ContactLocation.NAME)
         if name.lower().endswith(".tar"):
             self.inspect_tar(stream, depth)
         elif name.lower().endswith((".apk", ".jar", ".zip", ".gz")):
@@ -198,7 +248,7 @@ class Scanner:
         else:
             # Assignment syntax identifies credentials in logs, but also JVM formatting templates.
             fields = name.lower().endswith((".log", ".txt", ".json", ".jsonl", ".xml", ".csv", ".md"))
-            self.inspect_stream(stream, log_fields=fields, kotlin_source=name.lower().endswith(".kt.html"))
+            self.inspect_stream(stream, log_fields=fields, kotlin_source=name.lower().endswith(".kt.html"), size=size)
 
     def inspect_compressed(self, stream, name, depth):
         stream.seek(0)
@@ -210,11 +260,11 @@ class Scanner:
 
     def inspect_zip(self, stream, depth):
         with zipfile.ZipFile(stream) as package:
-            inspect_bytes(package.comment, self.diagnostics)
+            inspect_bytes(package.comment, self.diagnostics, location=ContactLocation.METADATA)
             for entry in package.infolist():
-                inspect_bytes(entry.orig_filename.encode("utf-8"), self.diagnostics)
-                inspect_bytes(entry.comment, self.diagnostics)
-                inspect_bytes(entry.extra, self.diagnostics)
+                inspect_bytes(entry.orig_filename.encode("utf-8"), self.diagnostics, location=ContactLocation.NAME)
+                inspect_bytes(entry.comment, self.diagnostics, location=ContactLocation.METADATA)
+                inspect_bytes(entry.extra, self.diagnostics, location=ContactLocation.METADATA)
                 if entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
                     raise ValueError
                 if not entry.is_dir() or entry.file_size:
@@ -225,9 +275,10 @@ class Scanner:
         reader = ArchiveReader(output, self)
         with tarfile.open(fileobj=reader, mode="r|") as archive:
             for member in archive:
-                for field in (member.name, member.linkname, member.uname, member.gname,
+                inspect_bytes(member.name.encode("utf-8"), self.diagnostics, location=ContactLocation.NAME)
+                for field in (member.linkname, member.uname, member.gname,
                               *member.pax_headers, *member.pax_headers.values()):
-                    inspect_bytes(field.encode("utf-8"), self.diagnostics)
+                    inspect_bytes(field.encode("utf-8"), self.diagnostics, location=ContactLocation.METADATA)
                 if member.isfile():
                     with archive.extractfile(member) as item:
                         self.inspect_file(item, member.name, member.size, depth + 1)
@@ -252,7 +303,7 @@ class Scanner:
     def inspect_tree(self, path):
         if self.diagnostics:
             self.category = report_category(path)
-        inspect_bytes(path.name.encode("utf-8"), self.diagnostics)
+        inspect_bytes(path.name.encode("utf-8"), self.diagnostics, location=ContactLocation.NAME)
         reject_link(path)
         if path.is_dir():
             for child in path.iterdir():
@@ -326,7 +377,8 @@ def main():
         for pattern in args.paths:
             inspect_pattern(scanner, pattern, args.optional)
     except SensitiveData as blocked:
-        print(f"Artifact withheld: possible credential detected. Rule: {blocked.rule.name}", file=sys.stderr)
+        detail = blocked.describe() if isinstance(blocked, ContactData) else ""
+        print(f"Artifact withheld: possible credential detected. Rule: {blocked.rule.name}{detail}", file=sys.stderr)
         if scanner.category:
             print(f"Category: {scanner.category}", file=sys.stderr)
         return 1
