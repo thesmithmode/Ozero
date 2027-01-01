@@ -3,6 +3,7 @@ package ru.ozero.app.ui.settings.engines
 import android.app.Application
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -123,7 +124,7 @@ class UrnetworkLiveStateComposeTest {
                 )
             }
         }
-        rule.onNodeWithTag("traffic_value").assertExists()
+        rule.onNodeWithTag("traffic_value", useUnmergedTree = true).assertTextEquals("0 B")
         rule.onNodeWithText("0 B").assertExists()
         rule.onNodeWithText("Waiting").assertExists()
         rule.onNodeWithText("Connect before checking IP").assertExists()
@@ -134,6 +135,7 @@ class UrnetworkLiveStateComposeTest {
         rule.onNodeWithText("Waiting").assertDoesNotExist()
         rule.onNodeWithText("Connect before checking IP").assertDoesNotExist()
         rule.onNodeWithText("8 KB").assertExists()
+        rule.onNodeWithTag("traffic_value", useUnmergedTree = true).assertTextEquals("8 KB")
         rule.onNodeWithText("Updated").assertExists()
         rule.onNodeWithTag("check_ip").performClick()
         rule.runOnIdle {

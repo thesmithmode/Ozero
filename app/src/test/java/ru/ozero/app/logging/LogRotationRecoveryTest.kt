@@ -24,11 +24,15 @@ class LogRotationRecoveryTest {
         every { context.filesDir } returns dir
         val target = requireNotNull(LogFileStore.init(context))
         val archive = requireNotNull(LogFileStore.prev())
-        RandomAccessFile(target, "rw").use { it.setLength(LogFileStore.MAX_BYTES) }
+        RandomAccessFile(target, "rw").use {
+            it.setLength(LogFileStore.MAX_BYTES)
+            it.seek(LogFileStore.MAX_BYTES - 1)
+            it.writeByte('\n'.code)
+        }
         val lock = File(target.parentFile, ".ozero.log.lock")
         RandomAccessFile(lock, "rw").use { holder ->
             holder.channel.lock().use {
-                UnifiedLogger.writeRawSync("first\n")
+                UnifiedLogger.writeRawSync("first")
                 assertTrue(target.length() > LogFileStore.MAX_BYTES)
                 assertFalse(archive.exists())
             }
@@ -43,7 +47,7 @@ class LogRotationRecoveryTest {
         assertTrue(archive.delete())
 
         LogFileStore.rotateIfTooLarge(target)
-        UnifiedLogger.writeRawSync("third\n")
+        UnifiedLogger.writeRawSync("third")
         assertEquals("first\nsecond\nthird\n", UnifiedLogger.readTail(19))
         assertEquals("third\n", target.readText())
     }

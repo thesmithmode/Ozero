@@ -52,6 +52,7 @@ class UrnetworkLocationsRetryCancellationTest {
             runCurrent()
             assertEquals(1, opens)
             tunnel.reset()
+            tunnel.onProbing()
             tunnel.onConnecting(ru.ozero.enginescore.EngineId.URNETWORK)
             runCurrent()
             assertTrue(model.isUrnetworkActive.value)

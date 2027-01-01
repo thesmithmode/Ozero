@@ -30,9 +30,13 @@ class RoutingPresetConcurrentChangesComposeTest {
 
     @Test
     fun changedGroupOrderAndSourcesRejectStalePresetAndAllowRetryAgainstCurrentPolicy() {
-        val first = RoutingGroup("first", "First", true, RoutingGroupAction.Block)
-        val second = first.copy(id = "second", name = "Second")
-        val third = first.copy(id = "third", name = "Third")
+        fun group(id: String) = RoutingGroup(
+            id, id, true, RoutingGroupAction.Block,
+            RoutingGroupSources(domains = listOf("$id.example")),
+        )
+        val first = group("first")
+        val second = group("second")
+        val third = group("third")
         val initial = RoutingConfig(groups = listOf(first, second, third))
         val config = mutableStateOf(initial)
         val attempts = mutableListOf<RoutingConfig>()
