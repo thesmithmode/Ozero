@@ -559,26 +559,3 @@ class GfVpnV2EngineLifecycleTest {
         }
     }
 }
-
-internal class GfVpnRemovalObservation(private val delete: (Path) -> Unit = { removeGfVpnRuntimeDirectory(it) }) {
-    enum class Outcome { NOT_ENTERED, ENTERED, RETURNED, IO_DENIED, IO_OTHER, OTHER }
-
-    var first = Outcome.NOT_ENTERED
-        private set
-
-    fun remove(directory: Path) {
-        if (first != Outcome.NOT_ENTERED) return delete(directory)
-        first = Outcome.ENTERED
-        try {
-            delete(directory)
-            first = Outcome.RETURNED
-        } catch (failure: Exception) {
-            first = when (if (failure is UncheckedIOException) failure.cause else failure) {
-                is AccessDeniedException -> Outcome.IO_DENIED
-                is IOException -> Outcome.IO_OTHER
-                else -> Outcome.OTHER
-            }
-            throw failure
-        }
-    }
-}

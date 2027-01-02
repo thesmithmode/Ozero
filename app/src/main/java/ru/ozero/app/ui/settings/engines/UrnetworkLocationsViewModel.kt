@@ -40,6 +40,7 @@ import ru.ozero.engineurnetwork.byClientJwt
 import ru.ozero.engineurnetwork.setCachedLocations
 import ru.ozero.engineurnetwork.setSelectedLocation
 import ru.ozero.engineurnetwork.walletAddress
+import ru.ozero.engineurnetwork.withUrnetworkLocationWrite
 import java.util.Locale
 import javax.inject.Inject
 
@@ -105,7 +106,8 @@ class UrnetworkLocationsViewModel @Inject constructor(
     private var allCities: List<UrnetworkLocationItem> = emptyList()
     private var allBestMatches: List<UrnetworkLocationItem> = emptyList()
     private var storedSelection: UrnetworkLocationSelection = UrnetworkLocationSelection.EMPTY
-    private var observedStoreSelection: UrnetworkLocationSelection? = null
+
+    @Volatile private var observedStoreSelection: UrnetworkLocationSelection? = null
     private var storeObservationRevision = 0L
     private var pendingOfflineSelection: UrnetworkLocationSelection? = null
     private val selectionWriteMutex = Mutex()
@@ -339,36 +341,40 @@ class UrnetworkLocationsViewModel @Inject constructor(
         }
     }
 
-    private suspend fun persistSelection(selection: UrnetworkLocationSelection) {
-        val country = selection.normalized()?.countryCode
+    private suspend fun persistSelection(selection: UrnetworkLocationSelection): Unit = withUrnetworkLocationWrite {
+        if (latestSelectionWrite !== selection) return@withUrnetworkLocationWrite
+        val normalized = selection.normalized()
+        val country = normalized?.countryCode
         // The engine falls back to the legacy country only when detailed storage has no country.
         if (country == null) settingsRepository.setUrnetworkCountryCode(null)
         persistingDetailedSelection = selection
-        try {
+        val acknowledged = try {
             configStore.setSelectedLocation(selection)
             acknowledgeDetailedCommit(selection)
         } finally {
             persistingDetailedSelection = null
         }
-        if (country != null) {
+        if (country != null && acknowledged) {
             // Detailed country is already authoritative; a failed compatibility mirror cannot undo it.
-            runCatching { settingsRepository.setUrnetworkCountryCode(country) }.onFailure {
+            runCatching {
+                settingsRepository.setUrnetworkCountryCodeIfCurrent(country) { observedStoreSelection == normalized }
+            }.onFailure {
                 if (it is CancellationException) throw it
             }
         }
     }
 
-    private suspend fun acknowledgeDetailedCommit(selection: UrnetworkLocationSelection) {
+    private suspend fun acknowledgeDetailedCommit(selection: UrnetworkLocationSelection): Boolean {
         // A long-lived observer may coalesce several commits. A fresh read retires this local
         // acknowledgement before a later external restore, without keeping previous write values.
         val revisionBeforeRead = storeObservationRevision
         val confirmed = runCatching { configStore.config().first().selectedLocation }.onFailure {
             if (it is CancellationException) throw it
-        }.getOrNull() ?: return
+        }.getOrNull() ?: return false
         val normalized = confirmed.normalized()
-        if (normalized != selection.normalized()) return
+        if (normalized != selection.normalized()) return false
         // The fresh read may itself suspend while the observer accepts a newer external selection.
-        if (storeObservationRevision != revisionBeforeRead && normalized != observedStoreSelection) return
+        if (storeObservationRevision != revisionBeforeRead && normalized != observedStoreSelection) return false
         val changed = normalized != observedStoreSelection
         if (changed) storeObservationRevision++
         observedStoreSelection = normalized
@@ -387,6 +393,7 @@ class UrnetworkLocationsViewModel @Inject constructor(
                 }
             }
         }
+        return true
     }
 
     private fun recoverFailedOfflineSelection(request: UrnetworkLocationSelection?) {

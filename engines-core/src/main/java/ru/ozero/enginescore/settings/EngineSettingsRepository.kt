@@ -30,4 +30,6 @@ interface EngineSettingsRepository {
     suspend fun setUrnetworkJwt(jwt: String?)
 
     suspend fun setUrnetworkCountryCode(code: String?)
+
+    suspend fun setUrnetworkCountryCodeIfCurrent(code: String, isCurrent: () -> Boolean) = Unit
 }

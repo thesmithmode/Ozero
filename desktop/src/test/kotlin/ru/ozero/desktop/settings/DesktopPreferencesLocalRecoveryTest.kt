@@ -87,6 +87,29 @@ class DesktopPreferencesLocalRecoveryTest {
     }
 
     @Test
+    fun `recovery refuses login registration when the recovered engine disables auto connect`() {
+        val path = directory.resolve("preferences.properties")
+        val store = DesktopPreferencesStore(path)
+        Files.createDirectory(path)
+        assertThrows(IOException::class.java) { store.loadForStartup() }
+        Files.delete(path)
+        val original = "manualEngineId=MasterDns\nlastEngineId=MasterDns\nautoConnect=true\n".toByteArray()
+        Files.write(path, original)
+        val fallback = DesktopUserPreferences()
+        var registrations = 0
+
+        assertThrows(IOException::class.java) {
+            store.saveChange(fallback, DesktopLoginChange(null) { registrations++ }) {
+                it.copy(autoConnect = true)
+            }
+        }
+
+        assertEquals(0, registrations)
+        assertArrayEquals(original, Files.readAllBytes(path))
+        assertThrows(IOException::class.java) { store.save(fallback) }
+    }
+
+    @Test
     fun `recovery refuses a missing or damaged file and keeps protecting later writes`() {
         val path = directory.resolve("preferences.properties")
         val store = DesktopPreferencesStore(path)

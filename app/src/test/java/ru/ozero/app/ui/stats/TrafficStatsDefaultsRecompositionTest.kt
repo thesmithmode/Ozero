@@ -48,15 +48,21 @@ class TrafficStatsDefaultsRecompositionTest {
             OzeroTheme {
                 SharedTrafficStatsScreen(
                     onBack = {}, snackbarHostState = snackbar,
-                    periodLabels = mapOf(TrafficTimeframe.DAY to "Day", TrafficTimeframe.ALL to "All time"),
-                    period = period.value, onPeriod = { period.value = it },
-                    engines = emptyList(), selectedEngines = emptySet(), onEngine = {}, onClearEngines = {},
-                    colorForEngine = { Color.Cyan }, received = "0 B", sent = "0 B", sessionCountText = "1 session",
-                    chart = null, engineSummaries = emptyList(),
-                    sessions = listOf(TrafficStatsSessionItem("one", "09:00", "1 KB")),
-                    sessionsExpanded = true, onToggleSessions = {}, sortLabels = mapOf("time" to "Newest"),
-                    sort = "time", onSort = {}, onClearSessions = { clears += period.value },
-                    onDeleteSession = {}, labels = labels, historyKey = key.value,
+                    filters = TrafficStatsFilters(
+                        periodLabels = mapOf(TrafficTimeframe.DAY to "Day", TrafficTimeframe.ALL to "All time"),
+                        period = period.value, onPeriod = { period.value = it },
+                        engines = emptyList(), selectedEngines = emptySet(), onEngine = {}, onClearEngines = {},
+                    ),
+                    overview = TrafficStatsOverview(
+                        received = "0 B", sent = "0 B", sessionCountText = "1 session",
+                        chart = null, engineSummaries = emptyList(),
+                    ),
+                    history = TrafficStatsHistory(
+                        sessions = listOf(TrafficStatsSessionItem("one", "09:00", "1 KB")),
+                        expanded = true, onToggle = {}, sortLabels = mapOf("time" to "Newest"),
+                        sort = "time", onSort = {}, onClear = { clears += period.value }, onDelete = {},
+                    ),
+                    colorForEngine = { Color.Cyan }, labels = labels, historyKey = key.value,
                 )
             }
         }

@@ -33,8 +33,8 @@ class SavedStrategyPendingEditTest : StrategyScreenFixture() {
                         events += "pin:$id:$pinned"
                         items.value = items.value.map { if (it.id == id) it.copy(isPinned = pinned) else it }
                     },
-                    onEdit = { id, name, command, done ->
-                        events += "edit:$id:$name:$command"
+                    onEdit = { edit, done ->
+                        events += "edit:${edit.id}:${edit.name}:${edit.command}"
                         receipt = done
                     },
                     onAddManual = { _, _, done -> done(SavedStrategyAddResult.SAVED) },

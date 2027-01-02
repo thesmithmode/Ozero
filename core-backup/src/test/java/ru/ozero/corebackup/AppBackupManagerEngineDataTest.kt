@@ -2,19 +2,61 @@ package ru.ozero.corebackup
 
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
+import ru.ozero.enginescore.settings.SettingsKeys
 import ru.ozero.engineurnetwork.UrnetworkLocationSelection
 import ru.ozero.engineurnetwork.UrnetworkProvideControlMode
 import ru.ozero.engineurnetwork.UrnetworkProvideNetworkMode
 import ru.ozero.engineurnetwork.UrnetworkWindowType
 import ru.ozero.engineurnetwork.auth.InMemoryUrnetworkDeviceIdentity
+import ru.ozero.engineurnetwork.withUrnetworkLocationWrite
 import ru.ozero.enginewarp.AwgParams
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class AppBackupManagerEngineDataTest {
 
     private val fixture = AppBackupManagerFixture()
+
+    @Test
+    fun `URnetwork restore waits for the shared location writer before either store changes`() = runTest {
+        val original = fixture.makeMinimalBackup()
+        val backup = original.copy(
+            settings = original.settings.copy(urnetworkCountryCode = "DE"),
+            urnetwork = BackupUrnetwork(selectedLocation = BackupUrnetworkLocation("DE", "Bavaria", "Munich")),
+        )
+
+        val originalLocation = fixture.urnStore.config().first().selectedLocation
+        val restore = withUrnetworkLocationWrite {
+            launch { fixture.manager.import(backup, setOf(BackupCategory.URNETWORK)) }.also {
+                runCurrent()
+                assertNull(fixture.ozeroDs.data.first()[SettingsKeys.URNETWORK_COUNTRY_CODE])
+                assertEquals(originalLocation, fixture.urnStore.config().first().selectedLocation)
+            }
+        }
+        restore.join()
+
+        assertEquals("DE", fixture.ozeroDs.data.first()[SettingsKeys.URNETWORK_COUNTRY_CODE])
+        assertEquals("DE", fixture.urnStore.config().first().selectedLocation?.countryCode)
+    }
+
+    @Test
+    fun `restore without URnetwork does not wait for the location writer`() = runTest {
+        val original = fixture.makeMinimalBackup()
+        val backup = original.copy(settings = original.settings.copy(ipv6Enabled = true))
+
+        withUrnetworkLocationWrite {
+            val restore = launch { fixture.manager.import(backup, setOf(BackupCategory.GENERAL_SETTINGS)) }
+            runCurrent()
+            assertTrue(restore.isCompleted)
+            assertEquals(true, fixture.ozeroDs.data.first()[SettingsKeys.IPV6_ENABLED])
+        }
+    }
 
     @Test
     fun `export — WARP слоты конвертируются корректно`() = runTest {

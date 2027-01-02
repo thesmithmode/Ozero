@@ -135,5 +135,4 @@ class SubscriptionDownloadRouteTest {
         }
         assertEquals(0, lookups)
     }
-
 }

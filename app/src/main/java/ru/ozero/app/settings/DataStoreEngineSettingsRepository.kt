@@ -138,13 +138,21 @@ internal class DataStoreEngineSettingsRepository(
     }
 
     override suspend fun setUrnetworkCountryCode(code: String?) {
+        dataStore.edit { prefs -> prefs.writeUrnetworkCountryCode(code) }
+    }
+
+    override suspend fun setUrnetworkCountryCodeIfCurrent(code: String, isCurrent: () -> Boolean) {
         dataStore.edit { prefs ->
-            val cleaned = code?.trim()?.uppercase()?.takeIf { it.length == 2 && it.all { ch -> ch.isLetter() } }
-            if (cleaned == null) {
-                prefs.remove(SettingsKeys.URNETWORK_COUNTRY_CODE)
-            } else {
-                prefs[SettingsKeys.URNETWORK_COUNTRY_CODE] = cleaned
-            }
+            if (isCurrent()) prefs.writeUrnetworkCountryCode(code)
+        }
+    }
+
+    private fun MutablePreferences.writeUrnetworkCountryCode(code: String?) {
+        val cleaned = code?.trim()?.uppercase()?.takeIf { it.length == 2 && it.all { ch -> ch.isLetter() } }
+        if (cleaned == null) {
+            remove(SettingsKeys.URNETWORK_COUNTRY_CODE)
+        } else {
+            this[SettingsKeys.URNETWORK_COUNTRY_CODE] = cleaned
         }
     }
 }

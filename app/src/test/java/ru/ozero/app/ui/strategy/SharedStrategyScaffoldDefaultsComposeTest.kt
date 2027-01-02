@@ -27,7 +27,7 @@ class SharedStrategyScaffoldDefaultsComposeTest : StrategyScreenFixture() {
             title = "Scan", back = "Back", domainLists = "Domains", savedStrategies = "Saved",
             fast = "Fast", deep = "Deep", start = "Start", stop = "Stop", save = "Save", apply = "Apply",
             candidateBuilding = "Building", initialPopulation = "Initial", generation = { a, b -> "$a/$b" },
-            finished = "Finished", stagnating = "Stagnating", population = "Population",
+            finished = "Finished", stagnating = "Stagnating", population = "Population", settingsTitle = "Settings",
         )
         compose.setContent {
             OzeroTheme {

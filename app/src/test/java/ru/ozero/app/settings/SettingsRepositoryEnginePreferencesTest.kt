@@ -13,6 +13,21 @@ import kotlin.test.assertTrue
 
 class SettingsRepositoryEnginePreferencesTest : SettingsRepositoryFixture() {
     @Test
+    fun `guarded URnetwork mirror only writes while its selection is current`() = runTest {
+        val engine = DataStoreEngineSettingsRepository(dataStore)
+        engine.setUrnetworkCountryCode("DE")
+
+        engine.setUrnetworkCountryCodeIfCurrent("NL") { false }
+        assertEquals("DE", dataStore.data.first()[SettingsKeys.URNETWORK_COUNTRY_CODE])
+        engine.setUrnetworkCountryCodeIfCurrent(" nl ") { true }
+        assertEquals("NL", dataStore.data.first()[SettingsKeys.URNETWORK_COUNTRY_CODE])
+
+        engine.setUrnetworkCountryCode(null)
+        engine.setUrnetworkCountryCodeIfCurrent("DE") { false }
+        assertNull(dataStore.data.first()[SettingsKeys.URNETWORK_COUNTRY_CODE])
+    }
+
+    @Test
     fun `Opera address selection from an outdated region preserves current address`() = runTest {
         repository.setOperaRegion("AS")
         repository.setOperaServerAddress("new.example,192.0.2.9:443")

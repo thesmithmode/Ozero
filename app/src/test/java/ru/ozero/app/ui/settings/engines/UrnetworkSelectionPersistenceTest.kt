@@ -10,10 +10,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.SettingsRepository
@@ -23,6 +26,7 @@ import ru.ozero.engineurnetwork.UrnetworkCachedLocation
 import ru.ozero.engineurnetwork.UrnetworkConfig
 import ru.ozero.engineurnetwork.UrnetworkConfigStore
 import ru.ozero.engineurnetwork.UrnetworkLocationSelection
+import ru.ozero.engineurnetwork.withUrnetworkLocationWrite
 import java.io.IOException
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -359,8 +363,9 @@ internal class UrnetworkSelectionPersistenceTest : UrnetworkLocationsViewModelFi
         }
     }
 
-    @Test
-    fun `acknowledgement snapshot cannot supersede a newer external observation`() = runTest {
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `acknowledgement snapshot cannot supersede a newer external observation`(clear: Boolean) = runTest {
         val germany = UrnetworkCachedLocation("Germany", "DE")
         val norway = UrnetworkCachedLocation("Norway", "NO")
         val sweden = UrnetworkCachedLocation("Sweden", "SE")
@@ -390,21 +395,100 @@ internal class UrnetworkSelectionPersistenceTest : UrnetworkLocationsViewModelFi
                 pauseNextRead = true
             }
         }
-        val model = vm(store = delayed)
+        val settings = RecordingCountryMirror("DE")
+        val model = UrnetworkLocationsViewModel(FakeUrnetworkBridge(), settings, delayed, idleTunnel())
+        val restored = if (clear) null else "SE"
+        val restoredLocation = if (clear) null else sweden
         try {
             assertEquals(germany, awaitReadyState(model).selectedLocation)
             advanceUntilIdle()
             model.selectLocation(FakeLocationToken("NO"))
             snapshotTaken.await()
-            backing.update { it.copy(selectedLocation = UrnetworkLocationSelection("SE", null, null)) }
+            backing.update { it.copy(selectedLocation = UrnetworkLocationSelection(restored, null, null)) }
+            settings.setUrnetworkCountryCode(restored)
             runCurrent()
-            assertEquals(sweden, awaitReadyState(model).selectedLocation)
+            assertEquals(restoredLocation, awaitReadyState(model).selectedLocation)
             resumeSnapshot.complete(Unit)
             advanceUntilIdle()
-            assertEquals(sweden, awaitReadyState(model).selectedLocation)
-            assertEquals("SE", backing.config().first().selectedLocation.countryCode)
+            assertEquals(restoredLocation, awaitReadyState(model).selectedLocation)
+            assertEquals(restored, backing.config().first().selectedLocation.countryCode)
+            assertEquals(restored, settings.settings.first().urnetworkCountryCode)
         } finally {
             resumeSnapshot.complete(Unit)
+            model.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `suspended concrete mirror cannot overwrite externally cleared detail and mirror`() = runTest {
+        val germany = UrnetworkCachedLocation("Germany", "DE")
+        val norway = UrnetworkCachedLocation("Norway", "NO")
+        val backing = InMemoryUrnetworkConfigStore(
+            UrnetworkConfig(
+                selectedLocation = UrnetworkLocationSelection("DE", null, null),
+                cachedCountries = listOf(germany, norway),
+            ),
+        )
+        val mirrorEntered = CompletableDeferred<Unit>()
+        val releaseMirror = CompletableDeferred<Unit>()
+        val settings = RecordingCountryMirror("DE") { code ->
+            if (code == "NO") {
+                mirrorEntered.complete(Unit)
+                releaseMirror.await()
+            }
+        }
+        val model = UrnetworkLocationsViewModel(FakeUrnetworkBridge(), settings, backing, idleTunnel())
+        try {
+            assertEquals(germany, awaitReadyState(model).selectedLocation)
+            model.selectLocation(FakeLocationToken("NO"))
+            mirrorEntered.await()
+            backing.update { it.copy(selectedLocation = UrnetworkLocationSelection.EMPTY) }
+            settings.setUrnetworkCountryCode(null)
+            runCurrent()
+            assertNull(awaitReadyState(model).selectedLocation)
+            releaseMirror.complete(Unit)
+            advanceUntilIdle()
+            assertNull(awaitReadyState(model).selectedLocation)
+            assertNull(backing.config().first().selectedLocation.normalized())
+            assertNull(settings.settings.first().urnetworkCountryCode)
+        } finally {
+            releaseMirror.complete(Unit)
+            model.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `superseded local selection waiting for the shared write lock never persists`() = runTest {
+        val norway = UrnetworkCachedLocation("Norway", "NO")
+        val sweden = UrnetworkCachedLocation("Sweden", "SE")
+        val store = InMemoryUrnetworkConfigStore(UrnetworkConfig(cachedCountries = listOf(norway, sweden)))
+        val writes = mutableListOf<String?>()
+        val settings = RecordingCountryMirror { writes += it }
+        val model = UrnetworkLocationsViewModel(FakeUrnetworkBridge(), settings, store, idleTunnel())
+        val held = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val holder = launch {
+            withUrnetworkLocationWrite {
+                held.complete(Unit)
+                release.await()
+            }
+        }
+        try {
+            held.await()
+            assertNull(awaitReadyState(model).selectedLocation)
+            model.selectLocation(FakeLocationToken("NO"))
+            runCurrent()
+            model.selectLocation(FakeLocationToken("SE"))
+            runCurrent()
+            assertNull(store.config().first().selectedLocation.normalized())
+            release.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(listOf<String?>("SE"), writes)
+            assertEquals("SE", store.config().first().selectedLocation.countryCode)
+            assertEquals("SE", settings.settings.first().urnetworkCountryCode)
+        } finally {
+            release.complete(Unit)
+            holder.cancel()
             model.viewModelScope.cancel()
         }
     }
@@ -418,6 +502,11 @@ internal class UrnetworkSelectionPersistenceTest : UrnetworkLocationsViewModelFi
         override suspend fun setUrnetworkCountryCode(code: String?) {
             beforeSave(code)
             settings.value = settings.value.copy(urnetworkCountryCode = code)
+        }
+
+        override suspend fun setUrnetworkCountryCodeIfCurrent(code: String, isCurrent: () -> Boolean) {
+            beforeSave(code)
+            if (isCurrent()) settings.value = settings.value.copy(urnetworkCountryCode = code)
         }
     }
 }

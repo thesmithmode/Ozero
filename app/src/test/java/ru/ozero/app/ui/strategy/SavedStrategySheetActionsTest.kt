@@ -35,8 +35,8 @@ class SavedStrategySheetActionsTest : StrategyScreenFixture() {
                         failure.value = "Delete failed"
                     },
                     onPin = { id, pinned -> events += "pin:$id:$pinned" },
-                    onEdit = { id, name, command, receipt ->
-                        events += "edit:$id:$name:$command"
+                    onEdit = { edit, receipt ->
+                        events += "edit:${edit.id}:${edit.name}:${edit.command}"
                         failure.value = "Edit failed"
                         receipt(false)
                     },
