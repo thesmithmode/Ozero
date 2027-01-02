@@ -8,6 +8,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -201,7 +203,12 @@ class ImportedXhttpRuntimeTest {
             },
         )
         val staged = StagedGfVpnV2Engine(engine, workspace)
-        try {
+        val cleanup = StagedXhttpCleanup(
+            staged, xray, workspace,
+            childAlive = { process?.isAlive == true },
+            fallbackStop = { stopProcessIfAlive(process) },
+        )
+        cleanup.use {
             val failure = assertThrows(IllegalStateException::class.java) {
                 engine.startImported(V2RayFmt.parseVLESS(link))
             }
@@ -223,16 +230,52 @@ class ImportedXhttpRuntimeTest {
                     }
                 },
             )
-        } finally {
-            Thread.interrupted()
-            try {
-                staged.close()
-            } finally {
-                stopProcessIfAlive(process)
-            }
+            cleanup.assertionsCompleted = true
         }
         assertTrue(Files.notExists(workspace))
         assertEquals("untouched", Files.readString(sentinel))
+    }
+
+    @Test
+    fun preservesPrimaryAndBothCleanupFailures(@TempDir workspace: Path) {
+        val xray = workspace.resolve("xray.exe")
+        val denied = AccessDeniedException(xray.toString())
+        val primary = AssertionError("fixture assertion")
+        val fallback = IOException("fixture fallback")
+        val messages = mutableListOf<String>()
+        val cleanup = StagedXhttpCleanup(
+            AutoCloseable { throw denied }, xray, workspace,
+            childAlive = { false }, fallbackStop = { throw fallback }, report = { messages.add(it) },
+        )
+        val failure = assertThrows(AssertionError::class.java) { cleanup.use { throw primary } }
+        assertSame(primary, failure)
+        assertSame(denied, failure.suppressed.single())
+        assertSame(fallback, denied.suppressed.single())
+        assertEquals(
+            listOf("XHTTP_STAGED_CLEANUP_DENIED target=STAGED_EXECUTABLE assertionsCompleted=false childAlive=false"),
+            messages,
+        )
+    }
+
+    @Test
+    fun reportsDeniedTargetAndCompletedAssertionsWithoutPath(@TempDir workspace: Path) {
+        val xray = workspace.resolve("xray.exe")
+        for ((path, target) in listOf(workspace to "WORKSPACE_ROOT", workspace.resolve("other") to "OTHER")) {
+            val denied = AccessDeniedException(path.toString())
+            val messages = mutableListOf<String>()
+            var stopped = false
+            val cleanup = StagedXhttpCleanup(
+                AutoCloseable { throw denied }, xray, workspace,
+                childAlive = { true }, fallbackStop = { stopped = true }, report = { messages.add(it) },
+            )
+            cleanup.assertionsCompleted = true
+            assertSame(denied, assertThrows(AccessDeniedException::class.java) { cleanup.use { } })
+            assertTrue(stopped)
+            assertEquals(
+                listOf("XHTTP_STAGED_CLEANUP_DENIED target=$target assertionsCompleted=true childAlive=true"),
+                messages,
+            )
+        }
     }
 
     private fun assertCancelled(
@@ -287,5 +330,36 @@ class ImportedXhttpRuntimeTest {
             session.close()
         }
         assertFalse(Files.list(temp.resolve("work")).use { it.findAny().isPresent })
+    }
+}
+
+private class StagedXhttpCleanup(
+    private val staged: AutoCloseable,
+    private val xray: Path,
+    private val workspace: Path,
+    private val childAlive: () -> Boolean,
+    private val fallbackStop: () -> Unit,
+    private val report: (String) -> Unit = { System.err.println(it) },
+) : AutoCloseable {
+    var assertionsCompleted = false
+
+    override fun close() {
+        Thread.interrupted()
+        AutoCloseable(fallbackStop).use {
+            try {
+                staged.close()
+            } catch (denied: AccessDeniedException) {
+                val target = when (denied.file) {
+                    xray.toString() -> "STAGED_EXECUTABLE"
+                    workspace.toString() -> "WORKSPACE_ROOT"
+                    else -> "OTHER"
+                }
+                report(
+                    "XHTTP_STAGED_CLEANUP_DENIED target=$target " +
+                        "assertionsCompleted=$assertionsCompleted childAlive=${childAlive()}",
+                )
+                throw denied
+            }
+        }
     }
 }
