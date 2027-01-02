@@ -2,11 +2,15 @@ package ru.ozero.desktop
 
 import java.nio.file.Files
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
+import ru.ozero.enginefptn.FptnBypassMethod
 
 internal class DesktopStartupProfileRecoveryTest : MainDesktopActionFixture() {
     private fun reloadState(): DesktopAppState = with(desktop) {
@@ -25,6 +29,153 @@ internal class DesktopStartupProfileRecoveryTest : MainDesktopActionFixture() {
             initialOnboarding = true,
             setup = DesktopAppSetup(byeDpiCapabilities = byeDpiCapabilities),
         )
+    }
+
+    private fun recoverAfterInitialReadFailure(original: DesktopUserPreferences): DesktopAppState {
+        desktop.preferencesStore.save(original)
+        val path = DesktopPaths.current.preferences()
+        val held = path.resolveSibling("held-preferences.properties")
+        Files.move(path, held)
+        Files.createDirectory(path)
+        val failed = reloadState()
+        assertEquals(DesktopUserPreferences(), failed.userPreferences)
+        Files.delete(path)
+        Files.move(held, path)
+        return failed
+    }
+
+    @Test
+    fun `enabling another engine preserves the restored custom order`() {
+        val original = DesktopUserPreferences(engineAutoPriority = listOf("FPTN", "WARP"))
+        val state = recoverAfterInitialReadFailure(original)
+
+        state.setGfVpnAutoEnabled(true)
+
+        val expected = original.copy(engineAutoPriority = listOf("FPTN", "WARP", "GFVPN"))
+        assertEquals(expected, state.userPreferences)
+        assertEquals(expected, reloadState().userPreferences)
+    }
+
+    @Test
+    fun `explicit default probe timeout supersedes a different value on disk`() {
+        val original = DesktopUserPreferences(languageTag = "fr", singboxProbeTimeoutSeconds = 10)
+        val state = recoverAfterInitialReadFailure(original)
+
+        state.saveSingboxProbeTimeout(3)
+
+        val expected = original.copy(singboxProbeTimeoutSeconds = 3)
+        assertEquals(expected, state.userPreferences)
+        assertEquals(expected, reloadState().userPreferences)
+    }
+
+    @Test
+    fun `first FPTN method change after temporary read failure preserves the selected profile`() {
+        val group = cachedSource("Cached")
+        val original = DesktopUserPreferences(
+            languageTag = "fr",
+            lastEngineId = "singbox",
+            selectedServerId = "sb-${group.profiles.first().id}",
+            autoConnect = true,
+            fptnBypassMethod = FptnBypassMethod.SNI,
+            fptnSniDomain = "recovered.example.org",
+        )
+        desktop.subscriptionStore.save(listOf(group))
+        val state = recoverAfterInitialReadFailure(original)
+
+        state.updateFptnBypassMethod(FptnBypassMethod.OBFUSCATION)
+
+        val expected = original.copy(fptnBypassMethod = FptnBypassMethod.OBFUSCATION)
+        assertEquals(expected, state.userPreferences)
+        assertNull(state.fptnServerPreferenceError)
+        assertEquals(original.fptnSniDomain, state.fptnSni)
+        assertEquals(original.fptnSniDomain, state.fptnSniDraft)
+        assertTrue(state.singboxConfiguredForStart)
+        assertEquals(expected, reloadState().userPreferences)
+    }
+
+    @Test
+    fun `explicit SNI reset after a failed read takes priority over the restored domain`() {
+        val original = DesktopUserPreferences(fptnSniDomain = "recovered.example.org", languageTag = "fr")
+        val state = recoverAfterInitialReadFailure(original)
+
+        state.resetFptnSni()
+
+        val expected = original.copy(fptnSniDomain = DesktopUserPreferences().fptnSniDomain)
+        assertNull(state.fptnSniError)
+        assertEquals(expected, state.userPreferences)
+        assertEquals(expected.fptnSniDomain, state.fptnSni)
+        assertEquals(expected, reloadState().userPreferences)
+    }
+
+    @Test
+    fun `recovering the saved SNI leaves a different unsaved draft alone`() {
+        val original = DesktopUserPreferences(fptnSniDomain = "recovered.example.org")
+        val state = recoverAfterInitialReadFailure(original)
+        state.fptnSniDraft = "draft.example.org"
+
+        state.saveIpv6Preference(true)
+
+        assertEquals(original.fptnSniDomain, state.fptnSni)
+        assertEquals("draft.example.org", state.fptnSniDraft)
+        assertEquals(original.copy(ipv6Enabled = true), reloadState().userPreferences)
+    }
+
+    @Test
+    fun `first login change after a temporary read failure preserves unrelated settings`() {
+        val original = DesktopUserPreferences(languageTag = "fr", operaRegion = "AS", operaSelection = "FIRST")
+        val state = recoverAfterInitialReadFailure(original)
+        state.installTestRegistry(DesktopTestRunRegistry(), home)
+        assertFalse(state.autoStartManager.isEnabled())
+
+        state.updateAutoStartPreference(true)
+
+        val expected = original.copy(autoConnect = true)
+        assertEquals(expected, state.userPreferences)
+        assertEquals(expected, reloadState().userPreferences)
+        assertTrue(state.autoStartManager.isRegisteredForCurrentLauncher())
+        assertNull(state.autoStartError)
+    }
+
+    @Test
+    fun `failed login registration does not release the protection on stale startup defaults`() {
+        val original = DesktopUserPreferences(languageTag = "fr", operaRegion = "AS", operaSelection = "FIRST")
+        val state = recoverAfterInitialReadFailure(original)
+        state.installTestRegistry(DesktopTestRunRegistry().apply { unavailable = true }, home)
+
+        state.updateAutoStartPreference(true)
+
+        assertFalse(state.autoStartManager.isEnabled())
+        assertEquals(original, state.preferencesStore.load())
+        assertTrue(state.savePreferenceChange({ it.copy(languageTag = "en") }, "save failed"))
+        assertEquals(original.copy(languageTag = "en"), reloadState().userPreferences)
+    }
+
+    @Test
+    fun `settings change after temporary read failure preserves the restored profile`() {
+        val group = cachedSource("Cached")
+        val original = DesktopUserPreferences(
+            languageTag = "fr",
+            lastEngineId = "singbox",
+            selectedServerId = "sb-${group.profiles.first().id}",
+            autoConnect = true,
+            operaRegion = "AS",
+            operaSelection = "FIRST",
+        )
+        val policy = desktop.routingPolicyStore.load().copy(defaultAction = DesktopRoutingAction.BLOCK)
+        desktop.routingPolicyStore.save(policy)
+        desktop.subscriptionStore.save(listOf(group))
+        val failed = recoverAfterInitialReadFailure(original)
+
+        assertTrue(failed.savePreferenceChange({ it.copy(languageTag = "en") }, "save failed"))
+
+        assertEquals(original.copy(languageTag = "en"), failed.userPreferences)
+        assertTrue(failed.singboxConfiguredForStart)
+        val expectedProfile = SingboxDesktopProfile.parse(group.profiles.first().profileJson)
+        assertEquals(expectedProfile.sourceJson, failed.manualSingboxProfileForStart?.sourceJson)
+        val restarted = reloadState()
+        assertEquals(original.copy(languageTag = "en"), restarted.userPreferences)
+        assertEquals(policy, restarted.routingPolicyStore.load())
+        assertEquals(listOf(group), restarted.subscriptionStore.load())
     }
 
     @Test

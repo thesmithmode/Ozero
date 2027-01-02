@@ -37,6 +37,12 @@ $text = Get-Content -LiteralPath '{helper}' -Raw
 $source = [regex]::Match($text, "(?s)\\`$source = @'\\r?\\n(.*?)\\r?\\n'@").Groups[1].Value
 Add-Type -TypeDefinition $source
 $userSid = [System.Security.Principal.SecurityIdentifier]::new('S-1-5-21-1-2-3-1001')
+$privateAcl = [Ozero.Ci.RestrictedTokenProcess]::PrivateObjectAcl($userSid)
+if ($privateAcl.Count -ne 1 -or $privateAcl[0].SecurityIdentifier -ne $userSid -or
+    $privateAcl[0].AceQualifier -ne 'AccessAllowed' -or $privateAcl[0].AccessMask -ne 0x10000000 -or
+    $privateAcl[0].AceFlags -ne 'None') {{
+    throw 'The limited runner must create private objects for its own user only'
+}}
 $cases = @(
     @('D:(A;;GA;;;S-1-5-21-1-2-3-1001)', 'user-allow-present'),
     @('D:(A;;GA;;;SY)', 'user-allow-absent'),
@@ -225,6 +231,7 @@ if ([Ozero.Ci.RestrictedTokenProcess]::DescribeDefaultDacl($null, $userSid) -cne
             "package:pipe-late-noninherited-pipe-probe-ok",
             "package:pipe-probe-ok",
             "package:pipe-probe-access-denied",
+            "package:pipe-private-pipe-probe-ok",
             "package:generated-warp-runtime-stop-started",
             "package:warp-installed-result-ACTIVE",
             "package:warp-rollback-failure-ROUTE_CONFIGURATION",
@@ -256,6 +263,7 @@ if ([Ozero.Ci.RestrictedTokenProcess]::DescribeDefaultDacl($null, $userSid) -cne
         for line in (
             "package:pipe-early-inherited-pipe-probe-ok-private-secret",
             "package:pipe-probe-access-denied-private-secret",
+            "package:pipe-private-pipe-probe-ok-private-secret",
             r"C:\Users" r"\runner\secret.txt",
             "https://private.example/profile?token=secret",
             "package:../../secret.txt",
@@ -365,6 +373,7 @@ if ([Ozero.Ci.RestrictedTokenProcess]::DescribeDefaultDacl($null, $userSid) -cne
             fixture.write_text("\n".join([
                 "package:pipe-early-inherited-pipe-probe-access-denied",
                 "package:pipe-early-noninherited-pipe-probe-ok",
+                "package:pipe-private-pipe-probe-ok",
                 "package:pipe-early-token-dacl-user-allow-absent",
                 "package:pipe-runner-token-dacl-user-allow-present",
                 "package:pipe-restricted-token-dacl-user-allow-absent",
@@ -382,6 +391,7 @@ if ([Ozero.Ci.RestrictedTokenProcess]::DescribeDefaultDacl($null, $userSid) -cne
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("package:pipe-early-inherited-pipe-probe-access-denied", result.stdout)
         self.assertIn("package:pipe-early-noninherited-pipe-probe-ok", result.stdout)
+        self.assertIn("package:pipe-private-pipe-probe-ok", result.stdout)
         self.assertIn("package:pipe-early-token-dacl-user-allow-absent", result.stdout)
         self.assertIn("package:pipe-runner-token-dacl-user-allow-present", result.stdout)
         self.assertIn("package:pipe-restricted-token-dacl-user-allow-absent", result.stdout)
@@ -491,6 +501,8 @@ if ([Ozero.Ci.RestrictedTokenProcess]::DescribeDefaultDacl($null, $userSid) -cne
         self.assertIn("DuplicateToken(token, SecurityImpersonation, out impersonationToken)", administrator_check)
         self.assertIn("CheckTokenMembership(impersonationToken, adminSid, out member)", administrator_check)
         self.assertIn("CloseHandle(impersonationToken)", administrator_check)
+        self.assertIn("TokenAdjustDefault = 0x0080", smoke_helper)
+        self.assertIn("TokenAssignPrimary | TokenAdjustDefault, out parentToken", smoke_helper)
         self.assertIn("OpenProcessToken(processInfo.hProcess, TokenQuery | TokenDuplicate, out childToken)", smoke_helper)
         self.assertIn("CreateRestrictedToken(", smoke_helper)
         self.assertIn("DISABLE_MAX_PRIVILEGE | LUA_TOKEN", smoke_helper)
@@ -586,9 +598,15 @@ class WindowsServiceWarpSmokeChecks:
         backend = (SERVICE_SOURCE / "WindowsWarpTunnelServiceBackend.kt").read_text(encoding="utf-8")
         self.assertIn('if (desktopPackageSmokes) "src/smoke/kotlin" else "src/production/kotlin"', build)
         self.assertIn('kotlin.srcDir(packageChecksSource)', build)
+        self.assertIn('if (desktopPackageSmokes) resources.srcDir(layout.buildDirectory.dir("generated/windows-warp-smoke-binding"))', build)
         self.assertIn('.orElse(false)', build[build.index('val desktopPackageSmokes'):build.index('val packageChecksSource')])
         self.assertRegex(release, r'internal fun installedWindowsWarpSmokePlan\([\s\S]*?RoutePlan\? = null')
-        self.assertIn("WindowsWarpRollbackSmokePlan.build(config, tunnelName, bypassLan, egressOnly)", acceptance)
+        self.assertIn("WindowsWarpRollbackSmokePlan.buildBound(config, tunnelName, bypassLan, egressOnly)", acceptance)
+        self.assertIn("boundPlan(config, tunnelName, bypassLan, egressOnly, binding)", plan_source := (
+            ROOT / "desktop/src/smoke/kotlin/ru/ozero/desktop/WindowsWarpRollbackSmokePlan.kt"
+        ).read_text(encoding="utf-8"))
+        self.assertIn("if (packageBinding == null) return null", plan_source)
+        self.assertIn("if (identity.commitment() != packageBinding) return null", plan_source)
         self.assertNotIn("WindowsWarpRollbackSmokePlan", release)
         self.assertNotIn("System.getenv", release)
         self.assertIn("smokePlan(config, tunnelName, bypassLan, egressOnly)?.let { return it }", backend)

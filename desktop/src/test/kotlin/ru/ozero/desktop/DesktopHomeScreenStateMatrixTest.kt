@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -16,12 +17,16 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -139,6 +144,22 @@ class DesktopHomeScreenStateMatrixTest {
         val name = if (connected) "connected" else "failed"
         val selected = if (connected) "WARP" else "SINGBOX"
         onNodeWithTag("desktop_traffic_stats").assertExists()
+        if (!connected) {
+            val row = onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG)
+            val chip = onNodeWithTag(DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX + selected)
+                .assertIsSelected().assertIsDisplayed()
+            val rowBounds = row.fetchSemanticsNode().boundsInRoot
+            val chipBounds = chip.fetchSemanticsNode().boundsInRoot
+            assertTrue(chipBounds.left >= rowBounds.left && chipBounds.right <= rowBounds.right)
+            val target = rowBounds.right - 16f * density.density
+            val scroll = onNode(
+                SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy) and
+                    hasAnyAncestor(hasTestTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG)),
+                useUnmergedTree = true,
+            )
+            scroll.performSemanticsAction(SemanticsActions.ScrollBy) { it(chipBounds.right - target, 0f) }
+            assertEquals(target, chip.fetchSemanticsNode().boundsInRoot.right, 1f)
+        }
         saveComparisonScreenshot(viewport, "home-$name-360x720.png")
         (listOf("AUTO") + visibleTransportOrder(homeComparisonEngineOrder).map { it.name }).forEach { id ->
             val chip = onNodeWithTag(DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX + id).performScrollTo().assertIsDisplayed()

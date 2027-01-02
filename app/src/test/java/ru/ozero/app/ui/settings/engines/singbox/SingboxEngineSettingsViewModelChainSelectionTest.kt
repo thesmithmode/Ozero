@@ -290,6 +290,22 @@ class SingboxEngineSettingsViewModelChainSelectionTest : SingboxSettingsViewMode
     }
 
     @Test
+    fun `manual selection ignores a profile whose protocol changed while its card was visible`() = runTest {
+        val current = profile(1, 1, "Current", 0)
+        val stale = profile(2, 1, "Stale", 1)
+        val harness = Harness(initialProfiles = listOf(current, stale))
+        harness.viewModel.onPinProfile(current)
+        advanceUntilIdle()
+        val pinned = harness.prefsFlow.value
+
+        harness.profilesFlow.value = listOf(current, stale.copy(protocolType = 1))
+        harness.viewModel.onProfileSelect(stale)
+        advanceUntilIdle()
+
+        assertEquals(pinned, harness.prefsFlow.value)
+    }
+
+    @Test
     fun `automatic selection ignores a group deleted while its card was visible`() = runTest {
         val current = profile(1, 1, "Current", 0)
         val first = group(1, 0)

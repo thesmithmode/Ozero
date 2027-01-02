@@ -130,6 +130,7 @@ internal object DesktopWindowsPackageSmoke {
 
         override suspend fun verifyGeneratedWarp(reportStage: (String) -> Unit) {
             WindowsPipeProbe.reportAt(WindowsPipeProbe.Point.EARLY, reportStage)
+            WindowsPipeProbe.reportPrivate(reportStage)
             DesktopWarpPackageSmoke.verifyGeneratedIpv4OnlyProfile(linux = false, reportStage = reportStage)
         }
 

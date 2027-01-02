@@ -34,6 +34,7 @@ internal class DesktopConnectionMonitor(
     private val singboxState: StateFlow<SingboxDesktopConnection.VersionedSnapshot>? = null,
     private val fptnState: StateFlow<FptnDesktopConnection.VersionedSnapshot>? = null,
     private val warpState: StateFlow<DesktopWarpConnection.VersionedSnapshot>? = null,
+    private val elapsedClock: (() -> Long)? = null,
 ) {
     private val current = MutableStateFlow(read())
     private val tickMutex = Mutex()
@@ -68,7 +69,7 @@ internal class DesktopConnectionMonitor(
                 warp = warpState?.value?.snapshot ?: next.warp,
             )
         }
-        val update = withContext(io) { traffic.observe(merged, clock()) }
+        val update = withContext(io) { traffic.observe(merged, clock(), elapsedClock?.invoke()) }
         val transition = desktopConnectionTransition(lastTransitionSnapshot, merged)
         lastTransitionSnapshot = merged
         DesktopConnectionTick(merged, transition, update)

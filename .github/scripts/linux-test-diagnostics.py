@@ -143,6 +143,11 @@ def format_failure(event, project_files):
     frames = project_frames(event, project_files)
     output = [f'LINUX_TEST_FAILURE class={owner} method_id={method} exception={exception} '
               f'duration_ms={duration} frames={frames}']
+    if owner == 'ru.ozero.desktop.engines.singbox.BundledSingboxModernSessionsTest':
+        message = event.get('message')
+        if isinstance(message, str) and re.fullmatch(
+                r'OZERO_ROUTE_TIMEOUT stage=(EMPTY|INBOUND|OUTBOUND|CLOSED|FINISHED|ERROR)', message):
+            output.append(message)
     return '\n'.join(output + icon_metrics(owner, event) + handover_counts(owner, event))
 
 

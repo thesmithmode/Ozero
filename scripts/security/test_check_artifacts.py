@@ -23,7 +23,7 @@ def archive(name, payload):
     return stream.getvalue()
 
 
-class ArtifactPrivacyTest(unittest.TestCase):
+class ArtifactPrivacyFixture(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -42,6 +42,18 @@ class ArtifactPrivacyTest(unittest.TestCase):
         self.assertNotIn(TOKEN, result.stderr + result.stdout)
         self.assertNotIn(b"private-name", result.stderr + result.stdout)
         self.assertNotIn(b"Traceback", result.stderr)
+
+
+class ArtifactPrivacyTest(ArtifactPrivacyFixture):
+    def test_block_message_identifies_only_the_rule_even_inside_archives(self):
+        target = self.root / "private-name.jar"
+        for payload, rule in [(TOKEN, b"GITHUB_TOKEN"), (b"subscriptionToken=" + b"x" * 20, b"SUBSCRIPTION")]:
+            with self.subTest(rule=rule):
+                target.write_bytes(archive("private-name", payload))
+                result = self.check(target)
+                self.assertEqual(1, result.returncode)
+                self.assertEqual(b"", result.stdout)
+                self.assertEqual(b"Artifact withheld: possible credential detected. Rule: " + rule, result.stderr.strip())
 
     def test_scans_every_apk_and_nested_compressed_asset(self):
         (self.root / "first.apk").write_bytes(archive("classes.dex", b"public"))
@@ -176,16 +188,21 @@ class ArtifactPrivacyTest(unittest.TestCase):
 
     def test_coverage_stage_cannot_republish_junit_or_classes(self):
         build = self.root / "app/build"
+        junit = "test-results/testDebugUnitTest/TEST-example.AppTest.xml"
+        bytecode = "tmp/kotlin-classes/debug/Test.class"
+        extra = "test-results/testDebugUnitTest/report.xml"
         for rel in ("reports/jacoco/jacocoTestReport.xml", "jacoco/testDebugUnitTest.exec",
-                    "test-results/test/report.xml", "tmp/kotlin-classes/debug/Test.class"):
+                    junit, bytecode, extra):
             path = build / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"clean")
-        for idx, (rel, payload) in enumerate((
-            (None, b""),
-            ("test-results/test/report.xml", TOKEN),
-            ("tmp/kotlin-classes/debug/Test.class", TOKEN),
-            ("test-results/test/report.xml", b"private-name" + b"@contact.internal"),
+        for idx, (rel, payload, category) in enumerate((
+            (None, b"", None),
+            (junit, TOKEN, b"JUNIT"),
+            (bytecode, TOKEN, b"CLASS"),
+            (junit, b"private-name" + b"@contact.internal", b"JUNIT"),
+            ("jacoco/testDebugUnitTest.exec", TOKEN, b"EXECUTION"),
+            ("reports/jacoco/jacocoTestReport.xml", TOKEN, b"COVERAGE"),
         )):
             if rel:
                 (build / rel).write_bytes(payload)
@@ -197,10 +214,17 @@ class ArtifactPrivacyTest(unittest.TestCase):
             if rel:
                 self.assertNotEqual(0, result.returncode)
                 self.assertIn(b"possible credential detected", result.stderr)
+                self.assertIn(b"Category: " + category, result.stderr)
+                self.assertNotIn(Path(rel).name.encode(), result.stderr + result.stdout)
                 self.assertNotIn(TOKEN, result.stderr + result.stdout)
+                self.assertNotIn(b"private-name", result.stderr + result.stdout)
                 (build / rel).write_bytes(b"clean")
             else:
                 self.assertEqual(0, result.returncode)
+                staged = self.root / f"stage{idx}" / "app/build"
+                self.assertEqual(b"clean", (staged / junit).read_bytes())
+                self.assertEqual(b"clean", (staged / bytecode).read_bytes())
+                self.assertFalse((staged / extra).exists())
 
     def test_native_coverage_expansion_is_checked_and_bounded(self):
         path = self.root / "obj/code.gcov.json.gz"
@@ -214,6 +238,85 @@ class ArtifactPrivacyTest(unittest.TestCase):
         scanner.remaining = 1024
         with self.assertRaises(ValueError):
             scanner.inspect_path(path)
+
+
+class ArtifactDiagnosticsPrivacyTest(ArtifactPrivacyFixture):
+    def test_withheld_tar_reports_only_the_affected_member_category(self):
+        target = self.root / "private-archive.tar"
+        contact = "private-name@contact.internal".encode("utf-16le")
+        for suffix, category in (("class", b"CLASS"), ("exec", b"EXECUTION")):
+            with self.subTest(suffix=suffix):
+                with tarfile.open(target, "w") as package:
+                    entry = tarfile.TarInfo("private-member." + suffix)
+                    entry.size = len(contact)
+                    package.addfile(entry, io.BytesIO(contact))
+                result = self.check("--diagnostics", target)
+                self.assertEqual(1, result.returncode)
+                self.assertEqual(b"", result.stdout)
+                self.assertEqual(
+                    b"Artifact withheld: possible credential detected. Rule: CONTACT Kind: EMAIL"
+                    b" Encoding: NUL_STRIPPED Location: CONTENT\nCategory: " + category,
+                    result.stderr.strip(),
+                )
+
+    def test_contact_diagnostics_identify_kind_encoding_and_location_without_content(self):
+        target = self.root / "private-name.class"
+        cases = (
+            (b"telegram: @private_name", b"HANDLE", b"RAW"),
+            (b"private-name@contact.internal", b"EMAIL", b"RAW"),
+            ("phone=+000000000000".encode("utf-16le"), b"PHONE", b"NUL_STRIPPED"),
+        )
+        for value, kind, encoding in cases:
+            with self.subTest(kind=kind, encoding=encoding):
+                target.write_bytes(b"\xca\xfe\xba\xbe" + value)
+                result = self.check("--diagnostics", target)
+                self.assertEqual(1, result.returncode)
+                self.assertEqual(b"", result.stdout)
+                self.assertEqual(
+                    b"Artifact withheld: possible credential detected. Rule: CONTACT Kind: " + kind
+                    + b" Encoding: " + encoding + b" Location: CONTENT\nCategory: CLASS",
+                    result.stderr.strip(),
+                )
+
+    def test_contact_diagnostics_locate_nested_archive_and_tar_fields(self):
+        nested = self.root / "private-name.zip"
+        nested.write_bytes(archive("inner.zip", archive("data.txt", b"private-name@contact.internal")))
+        target = self.root / "private-name.tar"
+        for location in (b"NAME", b"METADATA"):
+            stream = io.BytesIO()
+            with tarfile.open(fileobj=stream, mode="w") as package:
+                entry = tarfile.TarInfo("telegram: @private_name" if location == b"NAME" else "safe")
+                if location == b"METADATA":
+                    entry.type = tarfile.SYMTYPE
+                    entry.linkname = "telegram: @private_name"
+                package.addfile(entry)
+            target.write_bytes(stream.getvalue())
+            with self.subTest(location=location):
+                result = self.check("--diagnostics", target)
+                self.assertEqual(1, result.returncode)
+                self.assertEqual(b"", result.stdout)
+                self.assertEqual(
+                    b"Artifact withheld: possible credential detected. Rule: CONTACT Kind: HANDLE"
+                    b" Encoding: RAW Location: " + location, result.stderr.strip(),
+                )
+        result = self.check("--diagnostics", nested)
+        self.assertEqual(1, result.returncode)
+        self.assertEqual(b"", result.stdout)
+        self.assertEqual(
+            b"Artifact withheld: possible credential detected. Rule: CONTACT Kind: EMAIL"
+            b" Encoding: RAW Location: CONTENT", result.stderr.strip(),
+        )
+
+    def test_non_contact_diagnostic_keeps_existing_message(self):
+        target = self.root / "private-name.class"
+        target.write_bytes(TOKEN)
+        result = self.check("--diagnostics", target)
+        self.assertEqual(1, result.returncode)
+        self.assertEqual(b"", result.stdout)
+        self.assertEqual(
+            b"Artifact withheld: possible credential detected. Rule: GITHUB_TOKEN\nCategory: CLASS",
+            result.stderr.strip(),
+        )
 
     def test_diagnostics_detect_private_paths_and_contacts_without_printing_them(self):
         log = self.root / "private-name.log"
@@ -386,6 +489,32 @@ class ArtifactWorkflowTest(unittest.TestCase):
             if step_id == "linux-jacoco-package":
                 self.assertIn('check_artifacts.py --diagnostics "$RUNNER_TEMP/desktop-jacoco-linux.tar"',
                               inspect.split("tar --hard-dereference")[1])
+
+    def test_linux_package_retains_junit_and_execution_data_without_gradle_private_logs(self):
+        workflow = (ROOT / ".github/workflows/desktop.yml").read_text()
+        step = workflow.split("id: linux-jacoco-package", 1)[1].split("run: |", 1)[1]
+        script = step.split("python3 scripts/security/check_artifacts.py", 1)[0]
+        script = script.replace("${{ steps.linux-test-completeness.outcome }}", "success")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            required = {"desktop/build/jacoco/test.exec", "shared-routing-ui/build/jacoco/jvmTest.exec",
+                        "desktop/build/classes/kotlin/main/One.class",
+                        "shared-routing-ui/build/classes/kotlin/jvm/main/Two.class"}
+            private = set()
+            for directory in ("desktop/build/test-results/test", "shared-routing-ui/build/test-results/jvmTest"):
+                required.update({f"{directory}/TEST-A.xml", f"{directory}/TEST-B.xml"})
+                private.update({f"{directory}/binary/output.bin", f"{directory}/notes.xml"})
+            for name in required | private:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"fixture")
+            env = dict(os.environ, RUNNER_TEMP=temp, GITHUB_RUN_ID="1", GITHUB_SHA="a" * 40)
+            subprocess.run(["bash", "-c", script], cwd=root, env=env, check=True)
+            with tarfile.open(root / "desktop-jacoco-linux.tar") as package:
+                names = set(package.getnames())
+            self.assertFalse(required - names)
+            self.assertFalse(private & names)
+            self.assertIn("desktop/build/jacoco/linux-completed.txt", names)
 
     def test_native_coverage_uploads_require_matching_scans(self):
         workflow = (ROOT / ".github/workflows/coverage-only.yml").read_text()

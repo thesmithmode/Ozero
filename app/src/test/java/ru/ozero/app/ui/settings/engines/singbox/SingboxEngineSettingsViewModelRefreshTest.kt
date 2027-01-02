@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Test
 import ru.ozero.singboxsubscription.SubscriptionRefreshErrorCode
+import java.io.IOException
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -53,6 +54,57 @@ class SingboxEngineSettingsViewModelRefreshTest : SingboxSettingsViewModelTestFi
 
         assertTrue(harness.groupsFlow.value.isEmpty())
         assertTrue(harness.viewModel.state.value.groups.isEmpty())
+    }
+
+    @Test
+    fun `deleting a group removes its shown TLS confirmation and keeps the next group confirmation`() = runTest {
+        val first = group(id = 1L, userOrder = 0)
+        val second = group(id = 2L, userOrder = 1)
+        val harness = Harness(initialGroups = listOf(first, second))
+        coEvery { harness.rawUpdater.refresh(any(), false) } returns
+            Result.failure(IOException(SubscriptionRefreshErrorCode.TLS_CERTIFICATE))
+        harness.startStateCollection(backgroundScope)
+        advanceUntilIdle()
+
+        harness.viewModel.onRefresh()
+        advanceUntilIdle()
+        assertEquals(first.id, harness.viewModel.state.value.pendingInsecureRefreshGroupId)
+
+        harness.viewModel.onDeleteGroup(first)
+        advanceUntilIdle()
+        assertEquals(listOf(second.id), harness.groupsFlow.value.map { it.id })
+        assertEquals(second.id, harness.viewModel.state.value.pendingInsecureRefreshGroupId)
+        harness.viewModel.onConfirmInsecureRefresh(false)
+        advanceUntilIdle()
+        assertNull(harness.viewModel.state.value.pendingInsecureRefreshGroupId)
+    }
+
+    @Test
+    fun `late TLS failure after deletion cannot queue confirmation behind another group`() = runTest {
+        val first = group(id = 1L, userOrder = 0)
+        val second = group(id = 2L, userOrder = 1)
+        val harness = Harness(initialGroups = listOf(first, second))
+        val releaseFirst = CompletableDeferred<Unit>()
+        coEvery { harness.rawUpdater.refresh(any(), false) } coAnswers {
+            if (firstArg<ru.ozero.singboxroom.entity.SubscriptionGroup>().id == first.id) releaseFirst.await()
+            Result.failure(IOException(SubscriptionRefreshErrorCode.TLS_CERTIFICATE))
+        }
+        harness.startStateCollection(backgroundScope)
+        advanceUntilIdle()
+
+        harness.viewModel.onRefresh()
+        advanceUntilIdle()
+        assertEquals(second.id, harness.viewModel.state.value.pendingInsecureRefreshGroupId)
+        harness.viewModel.onDeleteGroup(first)
+        advanceUntilIdle()
+        assertEquals(listOf(second.id), harness.groupsFlow.value.map { it.id })
+        releaseFirst.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(second.id, harness.viewModel.state.value.pendingInsecureRefreshGroupId)
+        harness.viewModel.onConfirmInsecureRefresh(false)
+        advanceUntilIdle()
+        assertNull(harness.viewModel.state.value.pendingInsecureRefreshGroupId)
     }
 
     @Test

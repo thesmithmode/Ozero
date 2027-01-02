@@ -241,6 +241,15 @@ class LinuxTestDiagnosticsTest(unittest.TestCase):
         self.assertNotIn('private', process.stdout + process.stderr)
         self.assertNotIn('secret', process.stdout + process.stderr)
 
+    def test_route_timeout_reports_only_a_known_stage_for_the_native_session(self):
+        marker = 'OZERO_ROUTE_TIMEOUT stage=CLOSED'
+        event = {'class': 'ru.ozero.desktop.engines.singbox.BundledSingboxModernSessionsTest',
+                 'message': marker}
+        self.assertIn(marker, diagnostics.format_failure(event, set()))
+        for message in (marker + ' private', 'OZERO_ROUTE_TIMEOUT stage=PRIVATE'):
+            self.assertNotIn('OZERO_ROUTE_TIMEOUT', diagnostics.format_failure(dict(event, message=message), set()))
+        self.assertNotIn(marker, diagnostics.format_failure(dict(event, **{'class': 'other'}), set()))
+
     def test_failure_reports_only_approved_fields_and_project_frames(self):
         event = {
             'class': 'ru.ozero.desktop.ExampleTest', 'method_id': '012345abcdef',

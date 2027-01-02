@@ -4,7 +4,6 @@ import java.io.DataInputStream
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
@@ -13,11 +12,13 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.TimeoutCancellationException
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -30,6 +31,7 @@ import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.startParentBoundProcess
 import ru.ozero.desktop.engines.awaitSingleProxyRoute
 import ru.ozero.desktop.engines.withFreshRouteLog
+import ru.ozero.enginescore.RouteLogEvent
 import ru.ozero.enginescore.RouteLogs
 import ru.ozero.enginescore.RouteNetwork
 import ru.ozero.enginescore.RouteOutbound
@@ -115,7 +117,7 @@ class BundledSingboxModernSessionsTest {
         bean: ModernTlsBean,
         cert: Path,
         emptyCertDir: Path,
-    ) {
+    ) = SingboxExchange().use { exchange ->
         val socksPort = availableSingboxTestPort(bean.serverPort, trapPort, target.port)
         val config = JSONObject(
             ConfigBuilder.buildProfileChainProxyConfig(bean, emptyList(), socksPort, ipv6Enabled = false),
@@ -133,29 +135,46 @@ class BundledSingboxModernSessionsTest {
         ).use { engine ->
             target.enqueue(MockResponse().setBody("routed-session").setSocketPolicy(SocketPolicy.DISCONNECT_AT_END))
             val failure = CompletableFuture<Pair<RouteNetwork, RouteOutbound>>()
-            engine.start(config.toString()) { network, hop -> failure.complete(network to hop) }.use { session ->
+            val trace = if (expected == RouteOutbound.ANYTLS) SingboxRouteTrace() else null
+            val client = engine.start(config.toString(), trace, exchange) { network, hop ->
+                failure.complete(network to hop)
+            }
+            client.use { session ->
                 assertTrue(RouteLogs.buffer.events.value.isEmpty())
-                val response = request(socksPort, trapPort)
+                val response = exchange.exchange(
+                    InetSocketAddress(loopback, trapPort), sessionRequest, 10_000,
+                ).decodeToString()
                 assertTrue(
                     response.startsWith("HTTP/1.1 200") && response.endsWith("routed-session"),
                     bean.javaClass.simpleName,
                 )
                 assertEquals("/session", target.takeRequest(5, TimeUnit.SECONDS)?.path)
-                val confirmed = awaitSingleProxyRoute(RouteNetwork.TCP, expected)
-                assertNoDirectConnection(trap)
-                if (expected == RouteOutbound.ANYTLS) {
-                    assertEquals(DesktopSingboxProcess.State.Stopped, peer.stop())
-                    assertTrue(session.isAlive())
-                    assertTrue(!failure.isDone)
-                    assertRequestFails(socksPort, trapPort)
-                    assertEquals(RouteNetwork.TCP to expected, failure.get(5, TimeUnit.SECONDS))
-                    assertNoDirectConnection(trap)
-                    assertTrue(session.isAlive())
-                    assertEquals(1, target.requestCount)
-                }
+                val confirmed = checkRouteAndPeer(
+                    { awaitRoute(trace) },
+                    {
+                        assertNoDirectConnection(trap)
+                        if (expected == RouteOutbound.ANYTLS) {
+                            assertEquals(DesktopSingboxProcess.State.Stopped, peer.stop())
+                            assertTrue(session.isAlive())
+                            assertTrue(!failure.isDone)
+                            assertRequestFails(socksPort, trapPort)
+                            assertEquals(RouteNetwork.TCP to expected, failure.get(5, TimeUnit.SECONDS))
+                            assertNoDirectConnection(trap)
+                            assertTrue(session.isAlive())
+                            assertEquals(1, target.requestCount)
+                        }
+                    },
+                )
                 assertEquals(listOf(confirmed), RouteLogs.buffer.events.value)
             }
         }
+    }
+
+    private fun LocalRoute.awaitRoute(trace: SingboxRouteTrace?) = try {
+        awaitSingleProxyRoute(RouteNetwork.TCP, expected)
+    } catch (timeout: TimeoutCancellationException) {
+        if (trace == null) throw timeout
+        throw AssertionError("OZERO_ROUTE_TIMEOUT stage=" + trace.stage.name, timeout)
     }
 
     private fun assertNoDirectConnection(trap: ServerSocket) {
@@ -215,14 +234,6 @@ class BundledSingboxModernSessionsTest {
 
     private val sessionRequest = "GET /session HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n".toByteArray()
 
-    private fun request(socksPort: Int, destinationPort: Int): String =
-        Socket(Proxy(Proxy.Type.SOCKS, InetSocketAddress(loopback, socksPort))).use { socket ->
-            socket.soTimeout = 10_000
-            socket.connect(InetSocketAddress(loopback, destinationPort), 10_000)
-            socket.getOutputStream().write(sessionRequest)
-            socket.getInputStream().bufferedReader().readText()
-        }
-
     private fun createCertificate(): Path {
         val cert = root.resolve("cert.pem")
         val process = ProcessBuilder(
@@ -262,4 +273,16 @@ class BundledSingboxModernSessionsTest {
             .put("route", JSONObject().put("rules", JSONArray().put(rule).put(JSONObject().put("action", "reject"))))
             .toString()
     }
+}
+
+internal fun checkRouteAndPeer(
+    awaitRoute: () -> RouteLogEvent,
+    checkPeer: () -> Unit,
+): RouteLogEvent {
+    lateinit var confirmed: RouteLogEvent
+    assertAll(
+        { confirmed = awaitRoute() },
+        { checkPeer() },
+    )
+    return confirmed
 }

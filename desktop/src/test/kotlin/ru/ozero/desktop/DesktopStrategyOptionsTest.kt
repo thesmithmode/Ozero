@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -13,7 +12,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -68,7 +66,7 @@ internal class DesktopStrategyOptionsTest {
             assertEquals(14, restored.timeoutSeconds)
             assertEquals(false, restored.evolutionMode)
         }
-        onNodeWithTag("strategy_settings_sheet").performSemanticsAction(SemanticsActions.Dismiss)
+        dismissStrategySettingsSheet()
         runOnIdle { state.value = DesktopByeDpiStrategyState(results = listOf(result)) }
         onNodeWithTag("strategy_apply_0").performScrollTo().assertIsDisplayed()
         onNodeWithTag("scan_mode_deep").performClick()

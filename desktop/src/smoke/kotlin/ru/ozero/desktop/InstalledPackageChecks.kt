@@ -25,7 +25,7 @@ internal fun installedWindowsWarpSmokePlan(
     bypassLan: Boolean,
     egressOnly: Boolean,
 ): ru.ozero.desktop.vpn.routing.RoutePlan? =
-    WindowsWarpRollbackSmokePlan.build(config, tunnelName, bypassLan, egressOnly)
+    WindowsWarpRollbackSmokePlan.buildBound(config, tunnelName, bypassLan, egressOnly)
 
 internal fun installedWindowsDirectSmokeRegistry(
     openPipe: (ru.ozero.desktop.vpn.windows.service.WindowsPipeCaller, java.util.UUID) ->

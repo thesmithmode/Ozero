@@ -71,6 +71,7 @@ gradle.rootProject { root ->
                         },
                     ]
                     if (owner in ['ru.ozero.desktop.DesktopWindowIconEvidenceTest',
+                                  'ru.ozero.desktop.engines.singbox.BundledSingboxModernSessionsTest',
                                   'ru.ozero.desktop.MainIsolatedHandoverPolicyTest']) {
                         event.message = (failure?.message ?: '').take(8192)
                     }

@@ -10,6 +10,10 @@ repositories {
     gradlePluginPortal()
 }
 
+jacoco {
+    toolVersion = "0.8.16"
+}
+
 dependencies {
     implementation("com.android.tools.build:gradle:8.7.3")
     implementation("org.jetbrains.kotlin:kotlin-gradle-plugin:2.0.20")
@@ -20,6 +24,7 @@ dependencies {
     implementation("com.squareup:javapoet:1.13.0")
     implementation("org.yaml:snakeyaml:2.6")
 
+    testImplementation("org.jacoco:org.jacoco.core:${project.jacoco.toolVersion}")
     testImplementation("org.junit.jupiter:junit-jupiter-api:5.11.0")
     testImplementation("org.junit.jupiter:junit-jupiter-params:5.11.0")
     testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.11.0")
@@ -36,10 +41,6 @@ configurations.all {
 
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
-}
-
-jacoco {
-    toolVersion = "0.8.14"
 }
 
 tasks.named<JacocoReport>("jacocoTestReport") {

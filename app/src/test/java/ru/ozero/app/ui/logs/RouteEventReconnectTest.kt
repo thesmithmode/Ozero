@@ -100,6 +100,61 @@ class RouteEventReconnectTest {
         assertEquals(listOf(later), newSource.events.map { it.second })
     }
 
+    @Test
+    fun `late local acknowledgement cannot take ownership of a newer cutoff`() = runTest {
+        val snapshots = RouteEventSnapshots()
+        val remote = FakeRouteSource(mutableListOf(15L to old, 30L to later))
+        snapshots.beginClear(10L)
+        snapshots.beginClear(20L)
+        snapshots.finishClear(10L)
+        snapshots.update(snapshots.generation, listOf(old))
+        assertEquals(emptyList<RouteLogEvent>(), snapshots.events.value)
+        snapshots.refresh(remote)
+        assertEquals(listOf(later), snapshots.events.value)
+        assertEquals(listOf(30L to later), remote.events)
+    }
+
+    @Test
+    fun `read completing after clear cannot replace the post clear snapshot`() = runTest {
+        val snapshots = RouteEventSnapshots()
+        val result = CompletableDeferred<List<RouteLogEvent>>()
+        val slow = object : RouteEventSource {
+            override suspend fun clearBefore(cutoffNanos: Long) = error("unexpected clear")
+            override suspend fun read() = result.await()
+        }
+        val read = launch { snapshots.refresh(slow) }
+        runCurrent()
+        snapshots.beginClear(20L)
+        snapshots.refresh(FakeRouteSource(mutableListOf(30L to later)))
+        result.complete(listOf(old))
+        read.join()
+        assertEquals(listOf(later), snapshots.events.value)
+    }
+
+    @Test
+    fun `retrying a read failure after a successful clear does not repeat the clear`() = runTest {
+        val snapshots = RouteEventSnapshots()
+        val cleared = mutableListOf<Long>()
+        var attempts = 0
+        val remote = object : RouteEventSource {
+            override suspend fun clearBefore(cutoffNanos: Long) {
+                cleared.add(cutoffNanos)
+            }
+
+            override suspend fun read(): List<RouteLogEvent> {
+                if (++attempts == 1) error("disconnected")
+                return listOf(later)
+            }
+        }
+        snapshots.update(snapshots.generation, listOf(old))
+        snapshots.beginClear(20L)
+        snapshots.refresh(remote)
+        assertEquals(emptyList<RouteLogEvent>(), snapshots.events.value)
+        snapshots.refresh(remote)
+        assertEquals(listOf(20L), cleared)
+        assertEquals(listOf(later), snapshots.events.value)
+    }
+
     private class FakeRouteSource(
         val events: MutableList<Pair<Long, RouteLogEvent>>,
         private val pause: CompletableDeferred<Unit>? = null,

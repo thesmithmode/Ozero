@@ -9,8 +9,12 @@ import java.nio.file.StandardCopyOption
 
 internal object DesktopLogExport {
     /** Re-sanitize cached/legacy log text at the final copy/export boundary. */
-    fun sanitize(contents: String): String =
-        LegacyLogRedaction().journal(contents) { DesktopLogStore.sanitizeForDisplay(it) }
+    fun sanitize(contents: String): String {
+        val privacy = LegacyLogRedaction()
+        return contents.splitToSequence("\r\n").joinToString(" \n") { segment ->
+            privacy.journal(segment) { DesktopLogStore.sanitizeForDisplay(it) }
+        }
+    }
 
     @Throws(IOException::class)
     fun write(target: Path, contents: String) {

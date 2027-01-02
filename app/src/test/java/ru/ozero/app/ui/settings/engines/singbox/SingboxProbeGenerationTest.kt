@@ -128,6 +128,30 @@ class SingboxProbeGenerationTest {
     }
 
     @Test
+    fun overlappingMeasurementsKeepTheProfileBusyUntilTheLastOneFinishes() = runTest(dispatcher) {
+        lateinit var progress: (Long, Boolean) -> Unit
+        coEvery { probe.probeAndAutoSelect(any(), any(), any(), false) } coAnswers {
+            progress = arg(1)
+            awaitCancellation()
+        }
+
+        vm.onPing(group.id)
+        advanceUntilIdle()
+        progress(row.id, true)
+        progress(row.id, true)
+        progress(row.id, false)
+        advanceUntilIdle()
+        assertEquals(setOf(row.id), vm.state.value.testingProfileIds)
+        assertTrue(vm.state.value.pendingProfileIds.isEmpty())
+
+        progress(row.id, false)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.testingProfileIds.isEmpty())
+        assertEquals(setOf(group.id), vm.state.value.isPinging)
+        vm.onCancel(ping = true)
+    }
+
+    @Test
     fun duplicateAndUnknownCompletionsCannotFinishAnotherPendingProfile() = runTest(dispatcher) {
         val second = row.copy(id = 22, name = "second")
         coEvery { profiles.getByGroupId(group.id) } returns listOf(row, second)
@@ -152,6 +176,49 @@ class SingboxProbeGenerationTest {
         advanceUntilIdle()
         assertTrue(vm.state.value.pendingProfileIds.isEmpty())
         assertTrue(vm.state.value.isPinging.isEmpty())
+        vm.onCancel(ping = true)
+    }
+
+    @Test
+    fun completingOneGroupThenReplacingProbeIgnoresOldGroupCallbacks() = runTest(dispatcher) {
+        val otherGroup = group.copy(id = 6, name = "other")
+        val otherRow = row.copy(id = 22, groupId = otherGroup.id)
+        coEvery { groups.getAll() } returns listOf(group, otherGroup)
+        coEvery { profiles.getByGroupId(otherGroup.id) } returns listOf(otherRow)
+        coEvery { profiles.countByGroupId(otherGroup.id) } returns 1
+        coEvery { profiles.getByGroupIdLimited(otherGroup.id, any()) } returns listOf(otherRow)
+        val progress = mutableListOf<(Long, Boolean) -> Unit>()
+        val complete = mutableListOf<(Long) -> Unit>()
+        coEvery { probe.probeAndAutoSelect(any(), any(), any(), false) } coAnswers {
+            progress += arg<(Long, Boolean) -> Unit>(1)
+            complete += arg<(Long) -> Unit>(2)
+            awaitCancellation()
+        }
+
+        vm.onPing()
+        advanceUntilIdle()
+        assertEquals(setOf(group.id, otherGroup.id), vm.state.value.isPinging)
+        assertEquals(setOf(row.id, otherRow.id), vm.state.value.pendingProfileIds)
+        complete[0](row.id)
+        advanceUntilIdle()
+        assertEquals(setOf(otherGroup.id), vm.state.value.isPinging)
+        assertEquals(setOf(otherRow.id), vm.state.value.pendingProfileIds)
+
+        vm.onPing(otherGroup.id)
+        advanceUntilIdle()
+        progress[0](otherRow.id, true)
+        complete[0](otherRow.id)
+        advanceUntilIdle()
+        assertEquals(setOf(otherGroup.id), vm.state.value.isPinging)
+        assertEquals(setOf(otherRow.id), vm.state.value.pendingProfileIds)
+        assertTrue(vm.state.value.testingProfileIds.isEmpty())
+        progress[1](otherRow.id, true)
+        complete[1](otherRow.id)
+        progress[1](otherRow.id, false)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.isPinging.isEmpty())
+        assertTrue(vm.state.value.pendingProfileIds.isEmpty())
+        assertTrue(vm.state.value.testingProfileIds.isEmpty())
         vm.onCancel(ping = true)
     }
 

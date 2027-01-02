@@ -384,13 +384,26 @@ class RawUpdaterIdentityTest : RawUpdaterTestFixture() {
                 ),
                 protocolType = RawUpdater.PROTOCOL_VLESS,
             )
-            val noFlowId = profileDao.insert(existingNoFlowProfile)
             profileDao.insert(existingVisionProfile)
+            val noFlowId = profileDao.insert(existingNoFlowProfile)
+            val originalProfiles = profileDao.profiles.toList()
 
             server.enqueue(MockResponse().setBody(withNoFlow))
+            server.enqueue(MockResponse().setBody(withVisionFlow.replace("#Vision", "#NoFlow")))
 
-            rawUpdater.refresh(g)
+            assertTrue(rawUpdater.refresh(g).isFailure)
+            assertEquals(originalProfiles, profileDao.profiles)
+            assertEquals(2, server.requestCount)
+            assertEquals(null, server.takeRequest().getHeader("Cache-Control"))
+            assertEquals("no-cache", server.takeRequest().getHeader("Cache-Control"))
 
+            server.enqueue(MockResponse().setBody(withNoFlow))
+            server.enqueue(MockResponse().setBody(withNoFlow))
+
+            assertEquals(1, rawUpdater.refresh(g).getOrThrow())
+            assertEquals(4, server.requestCount)
+            assertEquals(null, server.takeRequest().getHeader("Cache-Control"))
+            assertEquals("no-cache", server.takeRequest().getHeader("Cache-Control"))
             assertEquals(1, profileDao.profiles.size)
             val keptProfile = profileDao.profiles.single()
             assertEquals("NoFlow", keptProfile.name)

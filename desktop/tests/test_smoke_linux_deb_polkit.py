@@ -368,6 +368,7 @@ class PolkitFixtureLifecycleTest(unittest.TestCase):
              patch.object(lab, "report_polkit_backend_and_rule") as backend, \
              patch.object(lab, "report_polkit_backend_packages") as packages, \
              patch.object(lab, "report_active_polkit_backend") as active_backend, \
+             patch.object(lab, "report_active_polkit_version") as active_version, \
              patch.object(lab, "report_current_grant") as grant:
             with self.assertRaisesRegex(RuntimeError, "Stored authorization unexpectedly prompted again"):
                 lab.reject_unexpected_prompt("123", application)
@@ -378,7 +379,19 @@ class PolkitFixtureLifecycleTest(unittest.TestCase):
         backend.assert_called_once_with()
         packages.assert_called_once_with()
         active_backend.assert_called_once_with()
+        active_version.assert_called_once_with()
         grant.assert_called_once_with()
+
+    def test_legacy_authority_is_identified_only_for_a_verified_grant(self):
+        for backend, version, grant, expected in (
+            ("LOCAL", "0_105", True, "LOCAL_NO_JS"),
+            ("JS", "0_105", True, "UNRESOLVED"),
+            ("LOCAL", "UNKNOWN", True, "UNRESOLVED"),
+            ("LOCAL", "0_105", False, "UNRESOLVED"),
+        ):
+            with patch.object(lab, "stage") as stage:
+                lab.report_prompt_cause(backend, version, grant)
+            stage.assert_called_once_with("OZERO_POLKIT_PROMPT_" + expected)
 
     def test_running_authority_reports_only_known_backend_names(self):
         for result, marker in (
@@ -393,6 +406,15 @@ class PolkitFixtureLifecycleTest(unittest.TestCase):
                 lab.report_active_polkit_backend()
             self.assertEqual(query.call_args.args[0][-1], "BackendName")
             stage.assert_called_once_with("OZERO_POLKIT_ACTIVE_BACKEND_" + marker)
+
+    def test_running_backend_version_is_distinct_from_installed_package_version(self):
+        for output, expected in ((b's "0.105"\n', "0_105"), (b's "124"\n', "OTHER"),
+                                 (b's "private"\n', "UNKNOWN")):
+            with patch.object(lab.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=output)) as query, \
+                 patch.object(lab, "stage") as stage:
+                lab.report_active_polkit_version()
+            self.assertEqual(query.call_args.args[0][-1], "BackendVersion")
+            stage.assert_called_once_with("OZERO_POLKIT_ACTIVE_VERSION_" + expected)
 
     def test_current_grant_diagnostic_reports_fixed_file_and_verifier_states(self):
         for metadata, result, expected in (

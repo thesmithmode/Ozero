@@ -3,6 +3,7 @@ package ru.ozero.desktop
 import com.sun.jna.Pointer
 import com.sun.jna.ptr.PointerByReference
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 
 class WindowsPipeProbeTest {
@@ -26,6 +27,23 @@ class WindowsPipeProbeTest {
             ),
             stages,
         )
+    }
+
+    @Test
+    fun `explicit private ACL probe reports only a fixed stage`() {
+        val stages = mutableListOf<String>()
+        WindowsPipeProbe.reportPrivate(stages::add) { "pipe-probe-ok" }
+        WindowsPipeProbe.reportPrivate(stages::add) { error("secret") }
+        assertEquals(
+            listOf("package:pipe-private-pipe-probe-ok", "package:pipe-private-pipe-probe-unavailable"),
+            stages,
+        )
+    }
+
+    @Test
+    fun `private ACL permits a pipe for the current Windows user`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Windows"))
+        assertEquals("pipe-probe-ok", WindowsPrivatePipeProbe.probe())
     }
 
     @Test

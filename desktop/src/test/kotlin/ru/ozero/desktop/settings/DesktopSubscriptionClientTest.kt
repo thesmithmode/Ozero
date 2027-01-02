@@ -1,7 +1,10 @@
 package ru.ozero.desktop.settings
 
+import java.lang.reflect.Proxy
+import java.security.cert.CertificateFactory
 import java.util.Base64
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -11,13 +14,44 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 
 class DesktopSubscriptionClientTest {
+    @Test
+    fun `secure factory rejects an unverified hostname`() {
+        val certificate = CertificateFactory.getInstance("X.509").generateCertificate(
+            """
+            -----BEGIN CERTIFICATE-----
+            MIIBpTCCAUugAwIBAgIUD+jP6MILrSqwb8Z9Ju6YOE2gQ3MwCgYIKoZIzj0EAwIw
+            GjEYMBYGA1UEAwwPZml4dHVyZS5leGFtcGxlMB4XDTI3MDEwMjExNTg0MFoXDTM2
+            MTIzMDExNTg0MFowGjEYMBYGA1UEAwwPZml4dHVyZS5leGFtcGxlMFkwEwYHKoZI
+            zj0CAQYIKoZIzj0DAQcDQgAERYC0mpm3eGT6VrUaHQ6LwE+cYa39F7n3zMOjfIV8
+            txi0o23CfbFLArOJBMTS0VFVvsTu0mqe7IDzpbDncRVWQqNvMG0wHQYDVR0OBBYE
+            FIxhPmIsmaZ8z4Imz70jFyy/KMe6MB8GA1UdIwQYMBaAFIxhPmIsmaZ8z4Imz70j
+            Fyy/KMe6MA8GA1UdEwEB/wQFMAMBAf8wGgYDVR0RBBMwEYIPZml4dHVyZS5leGFt
+            cGxlMAoGCCqGSM49BAMCA0gAMEUCIQDiBQa9hjQRhcN1OVBvri4zgXtGOKn3kjDY
+            vVrOWlut/AIgT9Gxlc41W7kVm3uqCqmSiHR4xK/vwPyD7SQBeLFKvsw=
+            -----END CERTIFICATE-----
+            """.trimIndent().byteInputStream(),
+        )
+        val session = Proxy.newProxyInstance(
+            SSLSession::class.java.classLoader,
+            arrayOf(SSLSession::class.java),
+        ) { _, method, _ ->
+            check(method.name == "getPeerCertificates")
+            arrayOf(certificate)
+        } as SSLSession
+        val verifier = DesktopSubscriptionClient.buildSecureClient().hostnameVerifier
+        assertTrue(verifier.verify("fixture.example", session))
+        assertFalse(verifier.verify("example.org", session))
+    }
+
     @Test
     fun `cancellation during confirmation preserves the working profiles`() = runBlocking {
         val server = MockWebServer()

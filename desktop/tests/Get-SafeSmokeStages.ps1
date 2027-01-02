@@ -114,6 +114,7 @@ function Get-SafeSmokeStages {
         '^direct-child-probe-(profile-readable|cwd-readable|java-available|fallback-selected|child-available|attempted|started|stdin-closed|output-present|exited|exit-ok|cleanup-verified|unavailable)-(true|false)$',
         '^pipe-(early|runner|restricted)-token-dacl-(user-allow-present|user-allow-absent|null|unavailable)$',
         '^pipe-(early|late)-(inherited|noninherited)-pipe-probe-(ok|access-denied|other-error|invalid-handles|close-failed|unavailable)$',
+        '^pipe-private-pipe-probe-(ok|access-denied|other-error|invalid-handles|close-failed|unavailable)$',
         '^warp-rollback-phase-(profile-and-route-plan|initial-route-snapshot|start-and-inject-failure|active-lease-route-snapshot|stop-failed-start-lease|stopped-state-check|restored-route-snapshot|tunnel-service-absence|final-cleanup-failed)$',
         '^warp-rollback-failure-(NONE|ROUTE_CONFIGURATION|SECURITY|ILLEGAL_ARGUMENT|ILLEGAL_STATE|IO|UNSUPPORTED|NATIVE_LINKAGE|OTHER)$',
         '^warp-client-(native-handover-started|native-handover-completed|native-handover-failed|broker-pipe-open-started|broker-pipe-open-completed|broker-start-request-started|broker-start-response-accepted|broker-start-client-failed|broker-lease-publication-started|broker-lease-published|request-write-entered|request-write-complete|response-read-entered|response-decoded|response-correlated)$',
@@ -171,6 +172,8 @@ function Get-SafeSmokeStages {
         if ($null -ne $safeStage) {
             if ($safeStage -cmatch '^package:pipe-early-(inherited|noninherited)-pipe-probe-(ok|access-denied|other-error|invalid-handles|close-failed|unavailable)$') {
                 $earlyPipeStages[$Matches[1]] = $safeStage
+            } elseif ($safeStage -cmatch '^package:pipe-private-pipe-probe-(ok|access-denied|other-error|invalid-handles|close-failed|unavailable)$') {
+                $earlyPipeStages['private'] = $safeStage
             } elseif ($safeStage -cmatch '^package:pipe-(early|runner|restricted)-token-dacl-(user-allow-present|user-allow-absent|null|unavailable)$') {
                 $earlyPipeStages["$($Matches[1])-token-dacl"] = $safeStage
             } else {

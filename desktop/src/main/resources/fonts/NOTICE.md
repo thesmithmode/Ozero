@@ -22,6 +22,15 @@ under the SIL Open Font License, Version 1.1.
 - Noto Naskh Arabic UI Regular, version 1.08 uh. Copyright 2013 Google Inc. All Rights Reserved.
 - Noto Sans Devanagari UI Regular, version 1.06 uh. Copyright 2012 Google Inc. All Rights Reserved.
 
+OzeroCountryFlags.ttf is a renamed subset of Noto Color Emoji 2.018 (Copyright 2013 Google Inc.),
+from the same pinned Android distribution. It retains regional indicators, their country-flag
+ligatures, and the neutral flag; the glyph artwork is unchanged. It is distributed under the
+SIL Open Font License 1.1 below. The source font SHA-256 is
+`95c7bb08ea642d97e964bd72ef0bc48ec009f1efe667ce7f8c51d7f691570f90`.
+To reproduce the subset, run `desktop/scripts/subset-country-flags.py` with the pinned
+JAR as its sole argument using Python and fontTools 4.61.1. These tools are not used by
+the application build.
+
 Noto is a trademark of Google Inc.
 
 ```text

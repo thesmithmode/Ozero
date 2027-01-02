@@ -216,7 +216,7 @@ jobs:
     name: Desktop Kotlin Linux tests
     needs: [desktop-coverage-scope, native-linux-test-runtimes, native-artifact-reuse]
     if: >-
-      always() &&
+      always() && !cancelled() &&
       needs.desktop-coverage-scope.outputs.required == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 40
@@ -466,7 +466,7 @@ jobs:
           else
             echo '::warning::Linux JaCoCo inputs are incomplete; packaging available diagnostics.'
           fi
-          for path in desktop/build/jacoco/test.exec shared-routing-ui/build/jacoco/jvmTest.exec desktop/build/test-results/test shared-routing-ui/build/test-results/jvmTest desktop/build/classes/kotlin/main desktop/build/classes/java/main shared-routing-ui/build/classes/kotlin/jvm/main shared-routing-ui/build/classes/java/jvm/main; do
+          for path in desktop/build/jacoco/test.exec shared-routing-ui/build/jacoco/jvmTest.exec desktop/build/test-results/test/TEST-*.xml shared-routing-ui/build/test-results/jvmTest/TEST-*.xml desktop/build/classes/kotlin/main desktop/build/classes/java/main shared-routing-ui/build/classes/kotlin/jvm/main shared-routing-ui/build/classes/java/jvm/main; do
             if [[ -e "$path" ]]; then paths+=("$path"); fi
           done
           # These Android backup serializers are compiled only in desktop tests.
@@ -490,7 +490,7 @@ jobs:
     name: Desktop Kotlin Linux lint
     needs: [desktop-coverage-scope]
     if: >-
-      always() &&
+      always() && !cancelled() &&
       needs.desktop-coverage-scope.outputs.required == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 40
@@ -523,7 +523,7 @@ jobs:
     name: Desktop Kotlin tests, lint, and coverage report
     needs: [desktop-coverage-scope, desktop-kotlin-tests, desktop-kotlin-lint, windows-tests, linux-deb]
     if: >-
-      always() &&
+      always() && !cancelled() &&
       needs.desktop-coverage-scope.outputs.required == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 30
@@ -1978,7 +1978,7 @@ jobs:
           done
       - name: Install Debian packaging tools
         run: |
-          timeout 5m sudo apt-get update
+          timeout 8m sudo apt-get update -o Acquire::Languages=none -o Acquire::Retries=2
           timeout 5m sudo apt-get install -y fakeroot build-essential pkg-config libgtk-3-dev libpolkit-agent-1-dev libpolkit-gobject-1-dev libx11-dev xvfb xauth
       - name: Check Linux authentication request policy
         run: |
@@ -2212,14 +2212,14 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          agent="$RUNNER_TEMP/ozero-jacoco-agent-0.8.14.jar"
+          agent="$RUNNER_TEMP/ozero-jacoco-agent-0.8.16.jar"
           curl --fail --location --retry 2 --max-time 45 --output "$agent" \
-            https://repo.maven.apache.org/maven2/org/jacoco/org.jacoco.agent/0.8.14/org.jacoco.agent-0.8.14-runtime.jar
-          printf '%s  %s\n' 3fb76eea65f81bd9415202bab34b6571728841dff1ab8e6bbe81adc2e299face "$agent" | sha256sum -c --strict
-          cli="$RUNNER_TEMP/ozero-jacoco-cli-0.8.14.jar"
+            https://repo.maven.apache.org/maven2/org/jacoco/org.jacoco.agent/0.8.16/org.jacoco.agent-0.8.16-runtime.jar
+          printf '%s  %s\n' 37ae2f374ad77e85c59c6e5b46565226c3ac3cb460ac19de0bcb844ac2f43e33 "$agent" | sha256sum -c --strict
+          cli="$RUNNER_TEMP/ozero-jacoco-cli-0.8.16.jar"
           curl --fail --location --retry 2 --max-time 45 --output "$cli" \
-            https://repo.maven.apache.org/maven2/org/jacoco/org.jacoco.cli/0.8.14/org.jacoco.cli-0.8.14-nodeps.jar
-          printf '%s  %s\n' 811c7f8c6b358c5d68a8973cfa867f6892be7a671b697a4b13c4b447e6daf75c "$cli" | sha256sum -c --strict
+            https://repo.maven.apache.org/maven2/org/jacoco/org.jacoco.cli/0.8.16/org.jacoco.cli-0.8.16-nodeps.jar
+          printf '%s  %s\n' 1f2a806225623fbd9f53d1ee0e42a6975323de0adebe01c12fc464ed147d756a "$cli" | sha256sum -c --strict
           root="$(sudo mktemp -d /var/tmp/ozero-installed-coverage.XXXXXX)"
           trap 'sudo rm -rf -- "$root"' ERR
           sudo chmod 0755 "$root"
@@ -3786,6 +3786,10 @@ jobs:
         uses: ./.github/actions/stage-manual-runtimes
         with:
           target: windows-x86_64
+      - name: Provision one-use Windows WARP acceptance identity
+        id: warp-smoke-identity
+        shell: pwsh
+        run: ./desktop/tests/Invoke-WarpSmokeIdentity.ps1 -Mode prepare
       - name: Build Windows executable
         shell: pwsh
         run: |
@@ -3990,6 +3994,7 @@ jobs:
             # modifying it or creating the network service.
             $msiProducts = @(Get-OzeroMsiProducts)
             if ($msiProducts.Count -ne 1) { throw 'The generated MSI registration is missing or ambiguous.' }
+            & 'desktop/tests/Invoke-WarpSmokeIdentity.ps1' -Mode verify -InstalledAppRoot $installedAppRoot
             $originalLauncherHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installedLauncher).Hash
             & (Join-Path $smokeRoot 'Build-ServiceBootstrapper.ps1') -PackageRoot $smokeRoot -PublisherThumbprint $thumbprint
             $separateSetup = Join-Path $smokeRoot 'Ozero-Service-Setup.exe'
@@ -4090,6 +4095,7 @@ jobs:
               param($scriptPath, $directory)
               & $scriptPath -Directory $directory
             }
+            $env:OZERO_WINDOWS_WARP_IDENTITY_FILE = & 'desktop/tests/Invoke-WarpSmokeIdentity.ps1' -Mode client-path
             $env:OZERO_WINDOWS_PACKAGE_SMOKE_RESULT = $smokeResultPath
             $env:OZERO_WINDOWS_HEALTHCHECK_STAGE = $healthcheckStagePath
             try {
@@ -4097,6 +4103,7 @@ jobs:
                 -ArgumentList '--windows-package-smoke' `
                 -TimeoutSeconds 300
             } finally {
+              Remove-Item Env:OZERO_WINDOWS_WARP_IDENTITY_FILE -ErrorAction SilentlyContinue
               Remove-Item Env:OZERO_WINDOWS_HEALTHCHECK_STAGE -ErrorAction SilentlyContinue
               Remove-Item Env:OZERO_WINDOWS_ROUTE_OBSERVER_DIRECTORY -ErrorAction SilentlyContinue
               if ($routeObserverJob) {
@@ -4220,6 +4227,10 @@ jobs:
             Write-Host "::error title=Windows installed lifecycle cleanup failure::$cleanupMessage"
             throw $cleanupFailure
           }
+      - name: Remove one-use Windows WARP acceptance inputs
+        if: ${{ always() && steps.warp-smoke-identity.outcome == 'success' }}
+        shell: pwsh
+        run: ./desktop/tests/Invoke-WarpSmokeIdentity.ps1 -Mode cleanup
       - name: Inspect Windows health RPC diagnostics for credentials
         id: privacy-rpc
         if: always()

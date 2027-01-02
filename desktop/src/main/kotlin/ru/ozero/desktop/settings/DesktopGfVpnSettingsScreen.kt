@@ -881,17 +881,6 @@ private fun LazyListScope.gfVpnServerItems(
         item("empty") { Text(desktopString(emptyTextKey), style = MaterialTheme.typography.bodyMedium) }
         return
     }
-    item("measure") {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onMeasure, enabled = enabled, colors = desktopSurfaceOutlinedButtonColors()) {
-                Text(desktopString("desktop_gfvpn_measure"))
-            }
-            TextButton(
-                onClick = onOpenSources,
-                modifier = Modifier.testTag("gfvpn-go-to-sources"),
-            ) { Text(desktopString("desktop_gfvpn_sources")) }
-        }
-    }
     // A malformed or missing country cannot become a country selection; its node stays directly selectable.
     val groups = nodes.groupBy { node -> node.country?.takeIf { GfVpnCountries.normalize(it) == it } }
     val countries = gfVpnCountryItems(
@@ -927,6 +916,17 @@ private fun LazyListScope.gfVpnServerItems(
                 choiceModifier = { Modifier.testTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + it) },
             ),
         )
+    }
+    item("measure") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onMeasure, enabled = enabled, colors = desktopSurfaceOutlinedButtonColors()) {
+                Text(desktopString("desktop_gfvpn_measure"))
+            }
+            TextButton(
+                onClick = onOpenSources,
+                modifier = Modifier.testTag("gfvpn-go-to-sources"),
+            ) { Text(desktopString("desktop_gfvpn_sources")) }
+        }
     }
     items(groups[null].orEmpty(), key = { "node:" + it.key }) { node ->
         GfVpnOption(node.key, desktopGfVpnNodeLabel(node, latencies, languageTag), selection, enabled, onSelect)

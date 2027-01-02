@@ -12,6 +12,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -168,17 +169,20 @@ class ImportedXhttpRuntimeTest {
     @ParameterizedTest(name = "cancel packaged Xray after authenticated SOCKS = {0}")
     @ValueSource(booleans = [false, true])
     fun cancellationAfterPackagedXrayStartsStopsProcessAndRemovesDirectory(afterAuth: Boolean, @TempDir temp: Path) {
-        val xray = requireNotNull(GfVpnV2Runtime.bundled().stageForTesting(GfVpnRuntimeKind.XRAY, temp))
+        val workspace = Files.createDirectory(temp.resolve("runtime"))
+        val xray = requireNotNull(GfVpnV2Runtime.bundled().stageForTesting(GfVpnRuntimeKind.XRAY, workspace))
         val work = Files.createDirectory(temp.resolve("work"))
         val sentinel = Files.writeString(work.resolve("other-session"), "untouched")
         var process: Process? = null
         var directory: Path? = null
         var authenticatedPort: Int? = null
+        var removal = GfVpnRemovalObservation()
         val engine = GfVpnV2Engine(
             binaries = { xray }, workingRoot = work,
             ipv4Hosts = mapOf("node.example" to listOf("192.0.2.10")),
             processStarter = { builder ->
                 directory = builder.directory().toPath()
+                removal = GfVpnRemovalObservation()
                 val launched = builder.start()
                 process = launched
                 assertTrue(launched.isAlive)
@@ -192,30 +196,60 @@ class ImportedXhttpRuntimeTest {
                 Thread.currentThread().interrupt()
                 true
             },
+            removeDirectory = { path ->
+                if (path == directory) removal.remove(path) else removeGfVpnRuntimeDirectory(path)
+            },
         )
+        val staged = StagedGfVpnV2Engine(engine, workspace)
         try {
             val failure = assertThrows(IllegalStateException::class.java) {
                 engine.startImported(V2RayFmt.parseVLESS(link))
             }
-            assertTrue(failure.message.orEmpty().contains("прерван"))
-            assertTrue(Thread.interrupted())
-            assertTrue(checkNotNull(process).waitFor(5, TimeUnit.SECONDS))
-            assertFalse(Files.exists(checkNotNull(directory)))
-            assertNull(engine.activeNode)
-            assertEquals("untouched", Files.readString(sentinel))
-            assertEquals(afterAuth, authenticatedPort != null)
-            authenticatedPort?.let { port ->
-                assertThrows(ConnectException::class.java) {
-                    Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 5_000) }
-                }
-            }
+            val interrupted = Thread.interrupted()
+            val removalAtFailure = removal.first
+            assertAll(
+                { assertCancelled(failure, process, interrupted, authenticatedPort != null, removalAtFailure) },
+                { assertTrue(interrupted, "Startup should retain the interrupt flag") },
+                { assertTrue(checkNotNull(process).waitFor(5, TimeUnit.SECONDS), "Owned process should exit") },
+                { assertFalse(Files.exists(checkNotNull(directory)), "Owned directory should be removed") },
+                { assertNull(engine.activeNode) },
+                { assertEquals("untouched", Files.readString(sentinel)) },
+                { assertEquals(afterAuth, authenticatedPort != null) },
+                {
+                    authenticatedPort?.let { port ->
+                        assertThrows(ConnectException::class.java) {
+                            Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 5_000) }
+                        }
+                    }
+                },
+            )
         } finally {
             Thread.interrupted()
             try {
-                engine.closeOwnedProcess()
+                staged.close()
             } finally {
                 stopProcessIfAlive(process)
             }
+        }
+        assertTrue(Files.notExists(workspace))
+        assertEquals("untouched", Files.readString(sentinel))
+    }
+
+    private fun assertCancelled(
+        failure: IllegalStateException,
+        child: Process?,
+        interrupted: Boolean,
+        authenticated: Boolean,
+        removal: GfVpnRemovalObservation.Outcome,
+    ) {
+        assertTrue(failure.message.orEmpty().contains("прерван")) {
+            val reason = when {
+                failure.message == "Не удалось остановить runtime gfVPN" -> "cleanup"
+                failure.message?.startsWith("Не удалось подключиться к серверу gfVPN:") == true -> "startup"
+                else -> "other"
+            }
+            "Expected cancellation: reason=$reason, childStarted=${child != null}, childAlive=${child?.isAlive}, " +
+                "interrupted=$interrupted, authenticated=$authenticated, firstRemoval=$removal"
         }
     }
 

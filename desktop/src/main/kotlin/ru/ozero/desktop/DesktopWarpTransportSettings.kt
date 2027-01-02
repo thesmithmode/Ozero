@@ -22,7 +22,7 @@ internal fun DesktopAppState.AppSettingsWarpTransports(modifier: Modifier) {
         onApply = { choice ->
             val target = if (choice == WarpMasqueChoice.MASQUE) DesktopEngineOption.MASQUE else DesktopEngineOption.WARP
             saveLocalizedPreferenceChange(
-                userPreferences.copy(warpTransportId = target.name),
+                { it.copy(warpTransportId = target.name) },
                 "desktop_action_engine_save",
             )
         },

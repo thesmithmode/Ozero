@@ -6,6 +6,14 @@ WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/desktop.yml"
 
 
 class DebianParallelContract(unittest.TestCase):
+    def test_packaging_refreshes_only_needed_indexes_before_installing_tools(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        build = workflow.split("\n  linux-deb-build:\n", 1)[1].split("\n  linux-deb:", 1)[0]
+        install = build.split("      - name: Install Debian packaging tools\n", 1)[1].split("      - name:", 1)[0]
+        commands = [line.strip() for line in install.split("run: |", 1)[1].splitlines() if line.strip()]
+        self.assertEqual("timeout 8m sudo apt-get update -o Acquire::Languages=none -o Acquire::Retries=2", commands[0])
+        self.assertIn("sudo apt-get install -y fakeroot", commands[1])
+
     def test_fast_compression_is_limited_to_pc_dot_and_pull_request_validation(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         build = workflow.split("\n  linux-deb-build:\n", 1)[1].split("\n  linux-deb:", 1)[0]

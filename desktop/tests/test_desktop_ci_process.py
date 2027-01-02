@@ -27,6 +27,17 @@ class DesktopCiProcessTest(unittest.TestCase):
         end = match.end() + next_job.start() if next_job else len(self.desktop_workflow)
         return self.desktop_workflow[match.start() : end]
 
+    def test_kotlin_jobs_survive_failures_but_release_cancelled_runs(self):
+        for job in ("desktop-kotlin-tests", "desktop-kotlin-lint", "desktop-kotlin-coverage"):
+            with self.subTest(job=job):
+                header = self.job_block(job).split("    steps:", 1)[0]
+                condition = re.search(r"(?m)^    if: >-\n((?:      .+\n)+)", header)
+                self.assertIsNotNone(condition)
+                self.assertEqual(
+                    " ".join(condition.group(1).split()),
+                    "always() && !cancelled() && needs.desktop-coverage-scope.outputs.required == 'true'",
+                )
+
     def test_screenshot_comparison_requires_finished_producers_and_is_a_desktop_gate(self):
         comparison = self.job_block("compare-ui")
         self.assertIn("needs: [android-ci, desktop-kotlin-tests, windows-tests]", comparison)
@@ -43,8 +54,10 @@ class DesktopCiProcessTest(unittest.TestCase):
     def test_child_branch_pushes_do_not_duplicate_pull_request_checks(self):
         for workflow in (self.desktop_workflow, self.wrapper_workflow, self.ci_workflow):
             self.assertNotIn("pc/**", self.branches_for(workflow, "push"))
+        for workflow in (self.desktop_workflow, self.wrapper_workflow):
             self.assertIn("PC", self.branches_for(workflow, "pull_request"))
 
+        self.assertEqual({"main", "dev"}, self.branches_for(self.ci_workflow, "pull_request"))
         self.assertIn("PC", self.branches_for(self.desktop_workflow, "push"))
         self.assertIn("PC", self.branches_for(self.wrapper_workflow, "push"))
         self.assertNotIn("PC", self.branches_for(self.ci_workflow, "push"))

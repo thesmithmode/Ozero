@@ -27,6 +27,7 @@ import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.app.ui.EngineSettingsComparisonFixture
 import ru.ozero.app.ui.UrnetworkBalanceComparisonFixture
@@ -38,6 +39,7 @@ import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.SettingsDestination
 import ru.ozero.desktop.desktopScreenTitle
+import ru.ozero.desktop.engines.gfvpn.GfVpnShareLinks
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.saveComparisonScreenshot
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -65,6 +67,11 @@ class EngineSettingsSharedScreenshotTest {
 
     @Test
     fun productionGfVpnAt360Dp() = runComposeUiTest {
+        val links = (1..13).joinToString("\n") { "trojan://pw@ru$it.example:443#🇷🇺 RU$it" } +
+            "\ntrojan://pw@de.example:443#🇩🇪 Berlin"
+        val catalog = GfVpnShareLinks.parseAll(links)
+        val loaded = mutableStateOf(false)
+        val runtimeAvailable = mutableStateOf(true)
         setContent {
             OzeroDesktopTheme(languageTag = "ru") {
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
@@ -79,8 +86,9 @@ class EngineSettingsSharedScreenshotTest {
                                 onBack = {},
                             )
                             DesktopGfVpnSettingsScreen(
-                                settings = GfVpnV2Settings(),
-                                nodes = emptyList(),
+                                settings = GfVpnV2Settings(manualLinks = if (loaded.value) links else ""),
+                                nodes = if (loaded.value) catalog else emptyList(),
+                                runtimeSupported = runtimeAvailable.value,
                                 latencies = emptyMap(),
                                 autoEnabled = false,
                                 state = DesktopVpnController.State.STOPPED,
@@ -102,7 +110,18 @@ class EngineSettingsSharedScreenshotTest {
         assertEquals(DesktopPalette.Dark.Bg0.toArgb(), backgroundPixel.single())
         onNodeWithContentDescription("Дополнительные настройки gfVPN").assertIsDisplayed()
         onNodeWithText("Режим выбора сервера").assertIsDisplayed()
+        onNodeWithText("Ядро встроено. Выберите gfVPN на главном экране.").assertIsDisplayed()
+        onNodeWithText("Добавьте ссылку на сервер или подписку.").assertIsDisplayed()
+        runOnIdle { loaded.value = true }
+        onNodeWithText("🇷🇺 Россия — серверов: 13").assertIsDisplayed()
+        runOnIdle { runtimeAvailable.value = false }
+        onNodeWithText("На этом устройстве ядро gfVPN недоступно.").assertIsDisplayed()
+        onNodeWithText("🇷🇺 Россия — серверов: 13").assertIsDisplayed()
+        val firstCountry = onNodeWithTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + "country:RU")
+        assertTrue(firstCountry.getUnclippedBoundsInRoot().bottom <= viewport.getUnclippedBoundsInRoot().bottom)
         saveComparisonScreenshot(viewport, "gfvpn-production-360.png")
+        val sources = gfVpnNodeTag("gfvpn-go-to-sources").assertIsDisplayed()
+        assertTrue(firstCountry.getUnclippedBoundsInRoot().bottom < sources.getUnclippedBoundsInRoot().top)
     }
 
     @Test

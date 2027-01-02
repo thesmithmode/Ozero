@@ -85,6 +85,11 @@ class DesktopLogStore(
         synchronized(FILE_LOCK) {
             validateRegularFile(backupFile)
             validateRegularFile(logFile)
+            if (Files.exists(backupFile, LinkOption.NOFOLLOW_LINKS) &&
+                Files.exists(logFile, LinkOption.NOFOLLOW_LINKS)
+            ) {
+                independentCurrentTail(logFile, limit)?.let { return it.map(::sanitizeForDisplay) }
+            }
             val tail = ArrayDeque<String>(limit)
             val privacy = LegacyLogRedaction()
             for (file in listOf(backupFile, logFile)) {
@@ -352,4 +357,21 @@ class DesktopLogStore(
             return "$scheme ${stableIdentifier("srv", host)}"
         }
     }
+}
+
+private fun independentCurrentTail(file: Path, limit: Int): List<String>? {
+    val tail = ArrayDeque<String>(limit)
+    val privacy = LegacyLogRedaction.UnknownRotation()
+    Files.newBufferedReader(file, Charsets.UTF_8).useLines { lines ->
+        lines.forEach { raw ->
+            val line = privacy.line(raw)
+            if (line == null) {
+                tail.clear()
+            } else {
+                if (tail.size == limit) tail.removeFirst()
+                tail.addLast(line)
+            }
+        }
+    }
+    return tail.takeIf { it.size == limit }?.toList()
 }

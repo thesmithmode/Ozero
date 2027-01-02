@@ -183,8 +183,6 @@ private fun WindowsEgressGuard.addFullTunnelBlocks(filters: MutableList<FilterSp
             listOf(
                 interfaceCondition(tunnelLuid, FWP_MATCH_NOT_EQUAL),
                 loopbackCondition(FWP_MATCH_FLAGS_NONE_SET),
-                protocolCondition(IPPROTO_TCP, FWP_MATCH_NOT_EQUAL),
-                protocolCondition(IPPROTO_UDP, FWP_MATCH_NOT_EQUAL),
             ),
         )
         filters += FilterSpec(
@@ -228,8 +226,6 @@ private fun WindowsEgressGuard.addProtectedNetworkBlocks(
                 interfaceCondition(tunnelLuid, FWP_MATCH_NOT_EQUAL),
                 loopbackCondition(FWP_MATCH_FLAGS_NONE_SET),
                 remoteNetworkCondition(network.prefix),
-                protocolCondition(IPPROTO_TCP, FWP_MATCH_NOT_EQUAL),
-                protocolCondition(IPPROTO_UDP, FWP_MATCH_NOT_EQUAL),
             ),
         )
         filters += FilterSpec(
@@ -268,8 +264,6 @@ internal fun WindowsEgressGuard.buildTransferPolicyFilters(): List<FilterSpec> =
                 FWP_UINT8, 1, FWPM_FILTER_FLAG_PERSISTENT or FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
                 listOf(
                     loopbackCondition(FWP_MATCH_FLAGS_NONE_SET),
-                    protocolCondition(IPPROTO_TCP, FWP_MATCH_NOT_EQUAL),
-                    protocolCondition(IPPROTO_UDP, FWP_MATCH_NOT_EQUAL),
                 ),
             ),
         )

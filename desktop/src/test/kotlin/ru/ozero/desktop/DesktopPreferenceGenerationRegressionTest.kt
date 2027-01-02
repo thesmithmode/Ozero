@@ -20,7 +20,7 @@ internal class DesktopPreferenceGenerationRegressionTest : MainDesktopActionFixt
                 val reports = mutableListOf<String?>()
                 val queued = {
                     savePreferenceChange(
-                        userPreferences.copy(languageTag = "en"),
+                        { it.copy(languageTag = "en") },
                         "Language update failed",
                         reports::add,
                     )

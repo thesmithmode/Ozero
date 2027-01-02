@@ -488,6 +488,9 @@ private fun RoutingPreviewCard(
     ruleSetRevision: Int,
 ) {
     val languageTag = LocalDesktopLanguageTag.current
+    val processRules = config.enabledGroups.any {
+        it.sources.processNames.isNotEmpty() || it.sources.processPaths.isNotEmpty()
+    }
     RoutingRulePreviewCard(
         config = config,
         preview = { current, value ->
@@ -496,8 +499,8 @@ private fun RoutingPreviewCard(
         },
         previewKey = checker to ruleSetRevision,
         labels = RoutingRulePreviewLabels(
-            title = routingEditorText("preview_desktop_title", languageTag),
-            input = routingEditorText("preview_desktop_input", languageTag),
+            title = routingEditorText(if (processRules) "preview_desktop_title" else "preview_title", languageTag),
+            input = routingEditorText(if (processRules) "preview_desktop_input" else "preview_input", languageTag),
             inputTag = DesktopRoutingScreenTags.CHECK_INPUT,
             resultTag = DesktopRoutingScreenTags.CHECK_RESULT,
             languageTag = languageTag,
