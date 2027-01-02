@@ -361,6 +361,58 @@ class PolkitFixtureLifecycleTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 lab.require_lifecycle_evidence(result, prompts, markers)
 
+    def test_legacy_requires_real_prompt_and_complete_lifecycle(self):
+        mode = "OZERO_INSTALLED_LINUX_VPN_STAGE=real-polkit-agent-required"
+        complete = "OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_OK"
+        lab.require_lifecycle_evidence(0, {42: "100"}, {mode, complete}, legacy=True)
+        for result, prompts, markers in [
+            (1, {42: "100"}, {mode, complete}),
+            (0, {}, {mode, complete}),
+            (0, {42: "100"}, {complete}),
+            (0, {42: "100"}, {mode}),
+        ]:
+            with self.assertRaises(RuntimeError):
+                lab.require_lifecycle_evidence(result, prompts, markers, legacy=True)
+
+    def test_legacy_only_responds_once_to_each_verified_lifecycle_agent(self):
+        submitted = {}
+        application = unittest.mock.Mock()
+        with patch.object(lab, "verify_lifecycle_agent", return_value=200) as verify, \
+             patch.object(lab, "respond_to_prompt") as respond, \
+             patch.object(lab, "reject_unexpected_prompt") as reject, patch.object(lab, "stage"):
+            self.assertTrue(lab.inspect_lifecycle_window("123", application, submitted, b"fixture", legacy=True))
+            self.assertTrue(lab.inspect_lifecycle_window("123", application, submitted, b"fixture", legacy=True))
+            with self.assertRaisesRegex(RuntimeError, "authentication attempt was rejected"):
+                lab.inspect_lifecycle_window("456", application, submitted, b"fixture", legacy=True)
+        self.assertEqual(submitted, {200: "123"})
+        self.assertEqual(verify.call_count, 3)
+        respond.assert_called_once_with("123", b"fixture")
+        reject.assert_not_called()
+
+    def test_expected_backend_never_silently_downgrades_modern_acceptance(self):
+        for requested, observed, legacy in (("LOCAL", "LOCAL", True), ("JS", "JS", False),
+                                             ("JS", "LOCAL", None), ("LOCAL", "JS", None),
+                                             ("LOCAL", "UNKNOWN", None), ("other", "LOCAL", None)):
+            with self.subTest(requested=requested, observed=observed), \
+                 patch.dict(lab.os.environ, {"OZERO_POLKIT_EXPECT_BACKEND": requested}), \
+                 patch.object(lab, "report_active_polkit_backend", return_value=observed):
+                if legacy is None:
+                    with self.assertRaises(RuntimeError):
+                        lab.require_expected_backend()
+                else:
+                    self.assertEqual(lab.require_expected_backend(), legacy)
+
+    def test_legacy_requires_no_persistent_grant_and_actual_verifier_rejection(self):
+        with patch.object(lab, "report_current_grant", return_value=("MISSING", "REJECTED")), \
+             patch.object(lab, "stage") as stage:
+            lab.require_no_legacy_grant()
+            stage.assert_called_once_with("OZERO_POLKIT_LEGACY_NO_PERSISTENT_GRANT")
+        for observed in (("SAFE", "VALID"), ("MISSING", "VALID"), ("MISSING", "UNKNOWN"),
+                         ("UNSAFE", "REJECTED")):
+            with self.subTest(observed=observed), patch.object(lab, "report_current_grant", return_value=observed):
+                with self.assertRaises(RuntimeError):
+                    lab.require_no_legacy_grant()
+
     def test_unexpected_verified_prompt_is_cancelled_and_still_fails(self):
         application = unittest.mock.Mock()
         with patch.object(lab, "focus_window") as focus, patch.object(lab, "run") as command, \

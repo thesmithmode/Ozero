@@ -30,6 +30,8 @@ MENU_READY = "OZERO_POLKIT_ACTUAL_SEAT_MENU_OK"
 AUTH_READY = "OZERO_POLKIT_ACTIVE_SESSION_AUTHENTICATED_REAL_PAM_OK"
 AUTH_CANCELLED = "OZERO_POLKIT_ACTIVE_SESSION_CANCELLED_NO_AUTHORIZATION"
 LIFECYCLE_READY = "OZERO_POLKIT_ACTUAL_AGENT_CONTROLLED_VPN_LIFECYCLE_OK"
+LEGACY_READY = "OZERO_POLKIT_LEGACY_INTERACTIVE_LIFECYCLE_OK"
+REMEMBERED_READY = "OZERO_POLKIT_REMEMBERED_LIFECYCLE_OK"
 SERVICE_MARKERS = {
     "OZERO_POLKIT_SERVICE_CONTEXT_DENIED_BY_POLICY",
     "OZERO_POLKIT_SERVICE_CONTEXT_CANCELLED_NO_AUTHORIZATION",
@@ -513,8 +515,8 @@ def verify_lifecycle_agent(window, launcher_process):
     return pid
 
 
-def require_lifecycle_evidence(result, submitted, markers):
-    if (result != 0 or submitted
+def require_lifecycle_evidence(result, submitted, markers, *, legacy=False):
+    if (result != 0 or bool(submitted) != legacy
             or "OZERO_INSTALLED_LINUX_VPN_STAGE=real-polkit-agent-required" not in markers
             or "OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_OK" not in markers):
         raise RuntimeError("The installed VPN did not establish and clean up through actual Polkit")
@@ -611,6 +613,21 @@ def report_active_polkit_backend():
     except (OSError, subprocess.TimeoutExpired):
         pass
     stage("OZERO_POLKIT_ACTIVE_BACKEND_" + category)
+    return category
+
+
+def expected_backend():
+    expected = os.environ.get("OZERO_POLKIT_EXPECT_BACKEND")
+    if expected not in {"LOCAL", "JS"}:
+        raise RuntimeError("Missing expected Polkit backend")
+    return expected
+
+
+def require_expected_backend():
+    expected = expected_backend()
+    if report_active_polkit_backend() != expected:
+        raise RuntimeError("Unexpected active Polkit backend")
+    return expected == "LOCAL"
 
 
 def report_current_grant():
@@ -629,11 +646,18 @@ def report_current_grant():
                 pass
             result = subprocess.run(["/usr/libexec/ozero/ozero-auth-verify", account.pw_name],
                                     capture_output=True, timeout=5, check=False)
-            verifier_state = "VALID" if result.returncode == 0 else "REJECTED"
+            verifier_state = {0: "VALID", 1: "REJECTED"}.get(result.returncode, "UNKNOWN")
     except (KeyError, OSError, subprocess.TimeoutExpired):
         pass
     stage("OZERO_POLKIT_GRANT_FILE_" + file_state)
     stage("OZERO_POLKIT_GRANT_CALLER_" + verifier_state)
+    return file_state, verifier_state
+
+
+def require_no_legacy_grant():
+    if report_current_grant() != ("MISSING", "REJECTED"):
+        raise RuntimeError("Interactive authorization unexpectedly retained a persistent grant")
+    stage("OZERO_POLKIT_LEGACY_NO_PERSISTENT_GRANT")
 
 
 def reject_unexpected_prompt(window, application):
@@ -650,7 +674,7 @@ def reject_unexpected_prompt(window, application):
     raise RuntimeError("Stored authorization unexpectedly prompted again")
 
 
-def inspect_lifecycle_window(window, application, submitted):
+def inspect_lifecycle_window(window, application, submitted, password, *, legacy=False):
     try:
         pid = verify_lifecycle_agent(window, application)
     except (OSError, subprocess.CalledProcessError, RuntimeError):
@@ -662,18 +686,22 @@ def inspect_lifecycle_window(window, application, submitted):
         raise RuntimeError("The real app authentication attempt was rejected")
     if pid not in submitted:
         submitted[pid] = window
-        reject_unexpected_prompt(window, application)
+        if legacy:
+            respond_to_prompt(window, password)
+            stage("OZERO_POLKIT_LEGACY_LIFECYCLE_PROMPT_SUBMITTED")
+        else:
+            reject_unexpected_prompt(window, application)
     return True
 
 
-def wait_lifecycle(application, submitted):
+def wait_lifecycle(application, submitted, password, *, legacy=False):
     deadline = time.monotonic() + 250
     while application.poll() is None:
         if time.monotonic() >= deadline:
             raise RuntimeError("Authentic Polkit VPN lifecycle did not finish")
         windows = output_windows()
         if windows:
-            if not inspect_lifecycle_window(windows[0], application, submitted):
+            if not inspect_lifecycle_window(windows[0], application, submitted, password, legacy=legacy):
                 continue
         time.sleep(.1)
     result = application.returncode
@@ -681,7 +709,7 @@ def wait_lifecycle(application, submitted):
     return result
 
 
-def run_lifecycle(launcher, password, namespace):
+def run_lifecycle(launcher, password, namespace, *, legacy):
     require_private_network(namespace)
     require_active_session()
     report_actual_caller_tun()
@@ -699,12 +727,15 @@ def run_lifecycle(launcher, password, namespace):
         ) as application:
             submitted = {}
             try:
-                result = wait_lifecycle(application, submitted)
+                result = wait_lifecycle(application, submitted, password, legacy=legacy)
             finally:
                 retire_process(application)
                 markers = relay_markers(log)
-            require_lifecycle_evidence(result, submitted, markers)
+            require_lifecycle_evidence(result, submitted, markers, legacy=legacy)
     require_private_network(namespace)
+    if legacy:
+        require_no_legacy_grant()
+    stage(LEGACY_READY if legacy else REMEMBERED_READY)
     stage(LIFECYCLE_READY)
 
 
@@ -748,9 +779,12 @@ def probe(service, namespace, launcher):
     else:
         password = read_fixture_password(sys.stdin.buffer)
         require_active_session()
+        legacy = require_expected_backend()
         check_prompt(None, service=False, cancel=True)
         check_prompt(password, service=False)
-        run_lifecycle(launcher, password, namespace)
+        if legacy:
+            require_no_legacy_grant()
+        run_lifecycle(launcher, password, namespace, legacy=legacy)
 
 
 def worker(service, namespace, launcher, menu_script):
@@ -1189,6 +1223,7 @@ def run_fixture_login(user, namespace, namespace_path, target_sysfs, root, vt, s
         [*command, "--unit", login_unit, "--property=PAMName=login",
          "--setenv=XDG_SESSION_TYPE=x11", "--setenv=XDG_SESSION_CLASS=user",
          "--setenv=XDG_SEAT=seat0", f"--setenv=XDG_VTNR={vt}",
+         "--setenv=OZERO_POLKIT_EXPECT_BACKEND=" + expected_backend(),
          sys.executable, "-I", "-B", str(script), "--worker", "session",
          namespace, launcher, str(menu)],
         stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT,
@@ -1219,7 +1254,8 @@ def run_fixture_login(user, namespace, namespace_path, target_sysfs, root, vt, s
             login.stdin.close()
             del password
             result = login.wait(timeout=450)
-            if result != 0 or not {MENU_READY, AUTH_CANCELLED, AUTH_READY, LIFECYCLE_READY} <= set(log_markers(login_log)):
+            mode_ready = LEGACY_READY if expected_backend() == "LOCAL" else REMEMBERED_READY
+            if result != 0 or not {MENU_READY, AUTH_CANCELLED, AUTH_READY, LIFECYCLE_READY, mode_ready} <= set(log_markers(login_log)):
                 raise RuntimeError("Missing actual seat/menu/authentication/VPN acceptance evidence")
         finally:
             try:
@@ -1268,6 +1304,7 @@ def prepare_installed_fixture(launcher, menu_script):
 
 
 def installed_fixture(launcher, menu_script):
+    expected_backend()
     launcher, menu_script, state, vt, expected_gid = prepare_installed_fixture(launcher, menu_script)
     suffix = secrets.token_hex(5)
     namespace = NETNS_PREFIX + suffix
@@ -1374,6 +1411,9 @@ if __name__ == "__main__":
                 "Ordinary menu launch did not paint inside the active local session": "MENU_LAUNCH_FAILED",
                 "Ordinary menu launcher remained alive": "MENU_RETIREMENT_FAILED",
                 "Missing actual seat/menu/authentication/VPN acceptance evidence": "ACCEPTANCE_INCOMPLETE",
+                "Missing expected Polkit backend": "EXPECTED_BACKEND_MISSING",
+                "Unexpected active Polkit backend": "BACKEND_MISMATCH",
+                "Interactive authorization unexpectedly retained a persistent grant": "LEGACY_GRANT_RETAINED",
                 "Owned fixture namespace retained processes after account retirement": "NAMESPACE_PROCESSES_RETAINED",
                 "Authentic Polkit VPN fixture left helper journal state": "HELPER_JOURNAL_RETAINED",
                 "The fixture process is not in its owned network namespace": "NAMESPACE_IDENTITY_MISMATCH",

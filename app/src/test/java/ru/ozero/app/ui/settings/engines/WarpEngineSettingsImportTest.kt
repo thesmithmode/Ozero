@@ -15,6 +15,18 @@ import kotlin.test.assertNull
 class WarpEngineSettingsImportTest : WarpEngineSettingsTestFixtures() {
 
     @Test
+    fun `available picker clears only its own unavailable error`() = runTest {
+        vm.onImportPickerLaunch(false)
+        assertEquals(R.string.warp_import_error, vm.uiState.value.errorMessageRes)
+        vm.onImportPickerLaunch(true)
+        assertNull(vm.uiState.value.errorMessageRes)
+        vm.onImportOpenFailed(IOException("revoked"))
+        vm.onImportPickerLaunch(true)
+        assertEquals("revoked", vm.uiState.value.errorMessage)
+        assertEquals(0, store.slotCount())
+    }
+
+    @Test
     fun `unreadable document leaves the current catalog intact and another selection can succeed`() = runTest {
         vm.onImportFile({ null })
         vm.uiState.first { it.errorMessage == "Файл недоступен" }

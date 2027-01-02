@@ -392,9 +392,7 @@ class DesktopPreferencesStore(
             if (login != null) stored.setProperty(KEY_AUTO_CONNECT, updated.autoConnect.toString())
             receipt?.let { stored.setProperty(DesktopAutoStartDisableReceiptStore.KEY, it.encode()) }
             val merged = preferencesFrom(stored)
-            if (login != null && merged.autoConnect != updated.autoConnect) {
-                throw IOException("Recovered desktop preferences reject the requested login change")
-            }
+            login?.requireEffectiveAutoConnect(updated.autoConnect, merged.autoConnect)
             if (merged.autoConnect) stored.remove(DesktopAutoStartDisableReceiptStore.KEY)
             writePreferencesBytes(DesktopPreferencesFile.encode(stored))
             merged

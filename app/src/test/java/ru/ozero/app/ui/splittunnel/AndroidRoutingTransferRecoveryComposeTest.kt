@@ -88,6 +88,69 @@ class AndroidRoutingTransferRecoveryComposeTest {
     }
 
     @Test
+    fun onlyTheStillOwnedImportFailureReopensItsText() {
+        val original = RoutingConfig()
+        val replacement = original.copy(dnsProvider = DnsProvider.QUAD9)
+        val json = RoutingConfigCodec.toJson(replacement)
+        val state = mutableStateOf(AndroidRoutingPolicyState(config = original, loaded = true))
+        val editable = mutableStateOf(true)
+        val writes = mutableListOf<RoutingConfig>()
+        var attempt = 0L
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    AndroidRoutingPolicyTransfer(
+                        state.value.config,
+                        editable.value,
+                        writes = AndroidRoutingImportWrites(state.value, editable.value) { attempt },
+                    ) {
+                        writes += it
+                        attempt++
+                        state.value = state.value.copy(writeAttempt = attempt)
+                    }
+                }
+            }
+        }
+
+        fun submitImport() {
+            compose.onNodeWithText("Импорт").performScrollTo().performClick()
+            compose.onNodeWithText("Вставьте JSON правил").performScrollTo().performTextReplacement(json)
+            compose.onNodeWithText("Проверить импорт").performScrollTo().performClick()
+            compose.onNodeWithText("Заменить").performClick()
+        }
+        fun finishWrite(id: Long, error: String?) = compose.runOnIdle {
+            state.value = state.value.copy(lastWrite = AndroidRoutingWriteResult(id, error))
+        }
+
+        submitImport()
+        finishWrite(1, "Не удалось сохранить правила.")
+        compose.onNodeWithText("Вставьте JSON правил").performScrollTo().assertTextContains(json)
+        compose.onNodeWithText("Проверить импорт").performScrollTo().performClick()
+        compose.onNodeWithText("Заменить").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(replacement, replacement), writes)
+            assertEquals(2L, attempt)
+            attempt++
+            state.value = state.value.copy(writeAttempt = attempt)
+        }
+        finishWrite(3, "Не удалось сохранить правила.")
+        compose.onNodeWithText("Вставьте JSON правил").assertDoesNotExist()
+        finishWrite(2, "Не удалось сохранить правила.")
+        compose.onNodeWithText("Вставьте JSON правил").assertDoesNotExist()
+
+        submitImport()
+        compose.runOnIdle { editable.value = false }
+        finishWrite(4, "Не удалось сохранить правила.")
+        compose.runOnIdle { editable.value = true }
+        compose.onNodeWithText("Вставьте JSON правил").assertDoesNotExist()
+
+        submitImport()
+        finishWrite(5, null)
+        compose.onNodeWithText("Вставьте JSON правил").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(List(4) { replacement }, writes) }
+    }
+
+    @Test
     fun failedImportLeavesOriginalPolicyAndCanBeRetried() {
         val original = RoutingConfig()
         val replacement = original.copy(dnsProvider = DnsProvider.QUAD9)

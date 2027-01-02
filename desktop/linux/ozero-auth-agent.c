@@ -49,6 +49,7 @@ typedef struct {
     gboolean used;
     GPid child_pid;
     gboolean prompted;
+    gboolean remember_supported;
     int auth_failure_code;
     gboolean submitted;
     gboolean echo;
@@ -69,6 +70,15 @@ G_DEFINE_TYPE(OzeroListener, ozero_listener, POLKIT_AGENT_TYPE_LISTENER)
 static const char *tr(const char *en, const char *ru) {
     const char * const *langs = g_get_language_names();
     return langs[0] && g_str_has_prefix(langs[0], "ru") ? ru : en;
+}
+
+static gboolean backend_supports_remember(const gchar *name) {
+    return g_strcmp0(name, "js") == 0;
+}
+
+static const gchar *confirm_label(gboolean remember_supported) {
+    return remember_supported
+        ? tr("Authorize and remember", "Разрешить и запомнить") : tr("Authorize", "Разрешить");
 }
 
 typedef enum { AUTH_OK, AUTH_CANCELLED, AUTH_FAILED } AuthResult;
@@ -430,7 +440,7 @@ static gboolean embedded_prompt(OzeroListener *self, const gchar *prompt, gboole
     gchar *identity = g_base64_encode((const guchar *)(caption ? caption : ""), caption ? strlen(caption) : 0);
     const gchar *notice_text = self->retry_notice
         ? tr("Authentication failed. Try again.", "Авторизация не удалась. Повторите ввод.") : "";
-    const gchar *button_text = tr("Authorize and remember", "Разрешить и запомнить");
+    const gchar *button_text = confirm_label(self->remember_supported);
     gchar *notice = g_base64_encode((const guchar *)notice_text, strlen(notice_text));
     gchar *button = g_base64_encode((const guchar *)button_text, strlen(button_text));
     gchar *line = g_strdup_printf("Q %d %s %s %s %s\n", echo ? 1 : 0, encoded, identity, notice, button);
@@ -460,7 +470,7 @@ static void request(PolkitAgentSession *session, const gchar *prompt, gboolean e
     self->dialog = gtk_dialog_new_with_buttons("Ozero",
         NULL, GTK_DIALOG_MODAL,
         tr("Cancel", "Отмена"), GTK_RESPONSE_CANCEL,
-        tr("Authorize and remember", "Разрешить и запомнить"), GTK_RESPONSE_OK, NULL);
+        confirm_label(self->remember_supported), GTK_RESPONSE_OK, NULL);
     gtk_window_set_position(GTK_WINDOW(self->dialog), GTK_WIN_POS_CENTER);
     gtk_window_set_icon_name(GTK_WINDOW(self->dialog), "ozero-Ozero");
     gtk_window_set_resizable(GTK_WINDOW(self->dialog), FALSE);
@@ -665,6 +675,12 @@ int main(int argc, char **argv) {
         g_object_unref(listener);
         return 81;
     }
+    PolkitAuthority *authority = polkit_authority_get_sync(NULL, &error);
+    if (authority) {
+        listener->remember_supported = backend_supports_remember(polkit_authority_get_backend_name(authority));
+        g_object_unref(authority);
+    }
+    g_clear_error(&error);
     int null_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
     if (null_fd < 0) {
         polkit_agent_listener_unregister(registration);

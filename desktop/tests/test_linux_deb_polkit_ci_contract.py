@@ -17,6 +17,8 @@ class LinuxDebPolkitCiContract(unittest.TestCase):
         modern = job(source, "linux-deb-polkit-noble")
         self.assertIn("runs-on: ubuntu-22.04", old)
         self.assertIn("runs-on: ubuntu-24.04", modern)
+        self.assertIn("OZERO_POLKIT_EXPECT_BACKEND=LOCAL", old)
+        self.assertIn("OZERO_POLKIT_EXPECT_BACKEND=JS", modern)
         for candidate in (old, modern):
             self.assertIn("needs.linux-deb-build.outputs.candidate_artifact_id", candidate)
             self.assertIn("sha256sum -c SHA256SUMS", candidate)

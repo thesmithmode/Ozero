@@ -34,6 +34,7 @@ class OperaEngineSettingsScreenMatrixTest {
     @Test
     fun `stale region servers stay hidden until current region results arrive`() {
         val vm = mockk<OperaEngineSettingsViewModel>(relaxed = true)
+        every { vm.saveFailure } returns MutableStateFlow(null)
         val model = MutableStateFlow(SettingsModel.DEFAULT.copy(operaRegion = "EU", operaServerAddress = null))
         val stale = OperaProxyServer("JP", "Japan", "stale.example", "192.0.2.1", 443, 12L)
         val current = OperaProxyServer("DE", "Germany", "current.example", "192.0.2.2", 443, 30L)

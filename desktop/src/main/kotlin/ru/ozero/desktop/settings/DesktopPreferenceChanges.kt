@@ -1,5 +1,6 @@
 package ru.ozero.desktop.settings
 
+import java.io.IOException
 import java.util.Properties
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -53,6 +54,12 @@ internal class DesktopLoginChange(
     val pendingDisable: DesktopAutoStartDisableReceipt?,
     private val registration: () -> Unit,
 ) {
+    fun requireEffectiveAutoConnect(requested: Boolean, effective: Boolean) {
+        if (requested != effective) {
+            throw IOException("Recovered desktop preferences reject the requested login change")
+        }
+    }
+
     fun applyRegistration() = registration()
 }
 

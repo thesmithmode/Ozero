@@ -146,6 +146,8 @@ static void check_gtk_form(void) {
     g_assert_true(gtk_widget_get_visible(listener->dialog));
     GtkWindow *dialog = GTK_WINDOW(listener->dialog);
     g_assert_cmpstr(gtk_window_get_title(dialog), ==, "Ozero");
+    GtkWidget *confirm = gtk_dialog_get_widget_for_response(GTK_DIALOG(dialog), GTK_RESPONSE_OK);
+    g_assert_cmpstr(gtk_button_get_label(GTK_BUTTON(confirm)), ==, tr("Authorize", "Разрешить"));
     g_assert_true(gtk_window_get_modal(dialog));
     g_assert_true(gtk_window_get_focus(dialog) == listener->entry);
     g_assert_true(gtk_entry_get_activates_default(GTK_ENTRY(listener->entry)));
@@ -291,10 +293,11 @@ static void check_embedded_handshake(gboolean wrong_parent) {
     g_free(secret); g_free(path); g_free(directory);
 }
 
-static void check_embedded_channel(void) {
+static void check_embedded_channel(gboolean remember_supported) {
     int pair[2];
     g_assert_cmpint(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, pair), ==, 0);
     OzeroListener *listener = g_object_new(ozero_listener_get_type(), NULL);
+    listener->remember_supported = remember_supported;
     listener->channel = pair[0];
     listener->channel_input = g_byte_array_new();
     Result result = {0};
@@ -305,6 +308,11 @@ static void check_embedded_channel(void) {
     char frame[256] = {0};
     g_assert_cmpint(read(pair[1], frame, sizeof(frame)), >, 0);
     g_assert_true(g_str_has_prefix(frame, "Q 0 "));
+    const gchar *label = remember_supported
+        ? tr("Authorize and remember", "Разрешить и запомнить") : tr("Authorize", "Разрешить");
+    gchar *encoded_label = g_base64_encode((const guchar *)label, strlen(label));
+    g_assert_nonnull(strstr(frame, encoded_label));
+    g_free(encoded_label);
     const char *answer = "A dGVzdC1pbnB1dA==\n";
     g_assert_cmpint(write(pair[1], answer, strlen(answer)), ==, (ssize_t)strlen(answer));
     g_assert_true(embedded_read(pair[0], G_IO_IN, listener));
@@ -368,6 +376,12 @@ int main(int argc, char **argv) {
     check_protocol_streams(executable);
     g_free(executable);
     check_identity_matching();
+    g_assert_false(backend_supports_remember(NULL));
+    g_assert_false(backend_supports_remember("local"));
+    g_assert_false(backend_supports_remember("unknown"));
+    g_assert_true(backend_supports_remember("js"));
+    g_assert_cmpstr(confirm_label(FALSE), ==, tr("Authorize", "Разрешить"));
+    g_assert_cmpstr(confirm_label(TRUE), ==, tr("Authorize and remember", "Разрешить и запомнить"));
     g_assert_cmpint(reported_child_status(127, AUTH_REQUEST_REJECTED), ==, AUTH_REQUEST_REJECTED);
     g_assert_cmpint(reported_child_status(127, AUTH_NO_PROMPT), ==, AUTH_NO_PROMPT);
     g_assert_cmpint(reported_child_status(127, AUTH_REJECTED_AFTER_PROMPT), ==, AUTH_REJECTED_AFTER_PROMPT);
@@ -436,7 +450,8 @@ int main(int argc, char **argv) {
     g_assert_true(success.success);
     g_assert_no_error(success.error);
     g_object_unref(listener);
-    check_embedded_channel();
+    check_embedded_channel(FALSE);
+    check_embedded_channel(TRUE);
     check_embedded_rejects_duplicate_answer();
     check_embedded_handshake(FALSE);
     check_embedded_handshake(TRUE);

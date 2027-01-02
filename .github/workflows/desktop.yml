@@ -2280,7 +2280,7 @@ jobs:
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
         timeout-minutes: 12
         run: |
-          sudo env GITHUB_ACTIONS=true /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_polkit.py \
+          sudo env GITHUB_ACTIONS=true OZERO_POLKIT_EXPECT_BACKEND=LOCAL /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_polkit.py \
             "$OZERO_INSTALLED_LAUNCHER" .github/scripts/linux-deb-menu-smoke.sh
       - name: Verify installed Debian app connects, routes traffic, and restores the namespace
         if: ${{ !cancelled() && steps.installed-deb.outcome == 'success' }}
@@ -3222,7 +3222,7 @@ jobs:
       - name: Verify installed menu, real Polkit and controlled VPN traffic from an active login
         timeout-minutes: 12
         run: |
-          sudo env GITHUB_ACTIONS=true /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_polkit.py \
+          sudo env GITHUB_ACTIONS=true OZERO_POLKIT_EXPECT_BACKEND=JS /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_polkit.py \
             "$OZERO_INSTALLED_LAUNCHER" .github/scripts/linux-deb-menu-smoke.sh
 
   linux-deb-acceptance:
