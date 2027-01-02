@@ -165,6 +165,19 @@ class PairedScreenTest(unittest.TestCase):
             self.assertTrue(any(f"{platform}/home.png" in error for error in errors))
             self.assertTrue((self.output / platform / "home.png").is_file())
 
+    def test_failure_reports_rows_with_most_unmatched_pixels(self):
+        image = Image.open(self.linux / "home.png")
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((30, 101, 79, 110), fill="black")
+        draw.rectangle((30, 301, 59, 310), fill="black")
+        image.save(self.linux / "home.png")
+        errors = self.compare()
+        self.assertEqual(1, len(errors))
+        report = json.loads((self.output / "comparison.json").read_text(encoding="utf-8"))
+        bands = report["failure_bands"]["linux/home.png"]
+        self.assertEqual([(100, 125), (300, 325)], [(b["y_start"], b["y_end"]) for b in bands])
+        self.assertGreater(bands[0]["unmatched_pixels"], bands[1]["unmatched_pixels"])
+
     def test_blank_or_wrong_size_capture_is_not_a_reference(self):
         for size in ((360, 720), (720, 360)):
             image = Image.new("RGB", size, "black")

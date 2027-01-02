@@ -225,6 +225,7 @@ if ([Ozero.Ci.RestrictedTokenProcess]::DescribeDefaultDacl($null, $userSid) -cne
             "package:pipe-late-noninherited-pipe-probe-ok",
             "package:pipe-probe-ok",
             "package:pipe-probe-access-denied",
+            "package:pipe-private-pipe-probe-ok",
             "package:generated-warp-runtime-stop-started",
             "package:warp-installed-result-ACTIVE",
             "package:warp-rollback-failure-ROUTE_CONFIGURATION",
@@ -256,6 +257,7 @@ if ([Ozero.Ci.RestrictedTokenProcess]::DescribeDefaultDacl($null, $userSid) -cne
         for line in (
             "package:pipe-early-inherited-pipe-probe-ok-private-secret",
             "package:pipe-probe-access-denied-private-secret",
+            "package:pipe-private-pipe-probe-ok-private-secret",
             r"C:\Users" r"\runner\secret.txt",
             "https://private.example/profile?token=secret",
             "package:../../secret.txt",
@@ -365,6 +367,7 @@ if ([Ozero.Ci.RestrictedTokenProcess]::DescribeDefaultDacl($null, $userSid) -cne
             fixture.write_text("\n".join([
                 "package:pipe-early-inherited-pipe-probe-access-denied",
                 "package:pipe-early-noninherited-pipe-probe-ok",
+                "package:pipe-private-pipe-probe-ok",
                 "package:pipe-early-token-dacl-user-allow-absent",
                 "package:pipe-runner-token-dacl-user-allow-present",
                 "package:pipe-restricted-token-dacl-user-allow-absent",
@@ -382,6 +385,7 @@ if ([Ozero.Ci.RestrictedTokenProcess]::DescribeDefaultDacl($null, $userSid) -cne
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("package:pipe-early-inherited-pipe-probe-access-denied", result.stdout)
         self.assertIn("package:pipe-early-noninherited-pipe-probe-ok", result.stdout)
+        self.assertIn("package:pipe-private-pipe-probe-ok", result.stdout)
         self.assertIn("package:pipe-early-token-dacl-user-allow-absent", result.stdout)
         self.assertIn("package:pipe-runner-token-dacl-user-allow-present", result.stdout)
         self.assertIn("package:pipe-restricted-token-dacl-user-allow-absent", result.stdout)

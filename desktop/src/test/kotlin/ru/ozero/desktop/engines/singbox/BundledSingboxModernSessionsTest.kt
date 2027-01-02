@@ -13,6 +13,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.TimeoutCancellationException
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
@@ -133,7 +134,8 @@ class BundledSingboxModernSessionsTest {
         ).use { engine ->
             target.enqueue(MockResponse().setBody("routed-session").setSocketPolicy(SocketPolicy.DISCONNECT_AT_END))
             val failure = CompletableFuture<Pair<RouteNetwork, RouteOutbound>>()
-            engine.start(config.toString()) { network, hop -> failure.complete(network to hop) }.use { session ->
+            val trace = if (expected == RouteOutbound.ANYTLS) SingboxRouteTrace() else null
+            engine.start(config.toString(), trace) { network, hop -> failure.complete(network to hop) }.use { session ->
                 assertTrue(RouteLogs.buffer.events.value.isEmpty())
                 val response = request(socksPort, trapPort)
                 assertTrue(
@@ -141,7 +143,7 @@ class BundledSingboxModernSessionsTest {
                     bean.javaClass.simpleName,
                 )
                 assertEquals("/session", target.takeRequest(5, TimeUnit.SECONDS)?.path)
-                val confirmed = awaitSingleProxyRoute(RouteNetwork.TCP, expected)
+                val confirmed = awaitRoute(trace)
                 assertNoDirectConnection(trap)
                 if (expected == RouteOutbound.ANYTLS) {
                     assertEquals(DesktopSingboxProcess.State.Stopped, peer.stop())
@@ -156,6 +158,13 @@ class BundledSingboxModernSessionsTest {
                 assertEquals(listOf(confirmed), RouteLogs.buffer.events.value)
             }
         }
+    }
+
+    private fun LocalRoute.awaitRoute(trace: SingboxRouteTrace?) = try {
+        awaitSingleProxyRoute(RouteNetwork.TCP, expected)
+    } catch (timeout: TimeoutCancellationException) {
+        if (trace == null) throw timeout
+        throw AssertionError("OZERO_ROUTE_TIMEOUT stage=" + trace.stage.name, timeout)
     }
 
     private fun assertNoDirectConnection(trap: ServerSocket) {

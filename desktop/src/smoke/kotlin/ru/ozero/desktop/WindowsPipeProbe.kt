@@ -27,6 +27,11 @@ internal object WindowsPipeProbe {
         }
     }
 
+    internal fun reportPrivate(reportStage: (String) -> Unit, probe: () -> String = WindowsPrivatePipeProbe::probe) {
+        val result = runCatching { probe() }.getOrDefault("pipe-probe-unavailable")
+        runCatching { reportStage("package:pipe-private-$result") }
+    }
+
     private fun probeNative(inherited: Boolean): String {
         val stage = runCatching {
             val kernel = WindowsSystemLibraries.kernel32

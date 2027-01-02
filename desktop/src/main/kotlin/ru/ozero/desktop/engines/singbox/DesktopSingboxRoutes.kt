@@ -10,6 +10,7 @@ import ru.ozero.enginescore.SingboxRoutes
 internal class DesktopSingboxRoutes(
     catalog: SingboxRoutes,
     private val buffer: RouteLogBuffer = RouteLogs.buffer,
+    private val trace: SingboxRouteTrace? = null,
     private val onRouteError: (RouteNetwork, RouteOutbound) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     private var routes: SingboxRoutes? = catalog
@@ -36,7 +37,11 @@ internal class DesktopSingboxRoutes(
         when (level) {
             "INFO" -> observe(id, body)
             "DEBUG" -> finish(id, body)
+            "TRACE" -> if (body.startsWith("connection: connection download closed")) {
+                trace?.advance(id, SingboxRouteTrace.Stage.CLOSED)
+            }
             "ERROR" -> pending.remove(id)?.let { attempt ->
+                trace?.advance(id, SingboxRouteTrace.Stage.ERROR)
                 val hop = attempt.completeHop() ?: return
                 onRouteError(attempt.network, hop.outbound)
             }
@@ -49,6 +54,7 @@ internal class DesktopSingboxRoutes(
             val ingress = inbound.matchEntire(body) ?: return
             pending.remove(id)
             if (pending.size >= MAX_PENDING) pending.remove(pending.keys.first())
+            trace?.inbound(id)
             pending[id] = Attempt(network(ingress.groupValues[1]), buffer.generation())
         } else if (body.startsWith("outbound/")) {
             val attempt = pending[id] ?: return
@@ -59,7 +65,11 @@ internal class DesktopSingboxRoutes(
             }
             val (type, tag, packet) = egress.destructured
             val hop = routes?.resolve(tag, type)
-            if (hop == null || !attempt.observe(hop, network(packet))) pending.remove(id)
+            if (hop == null || !attempt.observe(hop, network(packet))) {
+                pending.remove(id)
+            } else {
+                trace?.advance(id, SingboxRouteTrace.Stage.OUTBOUND)
+            }
         }
     }
 
@@ -75,6 +85,7 @@ internal class DesktopSingboxRoutes(
         val attempt = pending.remove(id) ?: return
         if (attempt.network != network) return
         val route = attempt.completeHop() ?: return
+        trace?.advance(id, SingboxRouteTrace.Stage.FINISHED)
         buffer.recordIfCurrent(network, route, attempt.generation)
     }
 
@@ -97,7 +108,7 @@ internal class DesktopSingboxRoutes(
     private companion object {
         const val MAX_PENDING = 1024
         val frame = Regex(
-            """(INFO|DEBUG|WARN|ERROR|FATAL)\[\d{4,}] \[(\d{1,10}) (?:\d+ms|\d+\.\d+s|\d+m\d+s)] (.+)""",
+            """(INFO|DEBUG|WARN|ERROR|FATAL|TRACE)\[\d{4,}] \[(\d{1,10}) (?:\d+ms|\d+\.\d+s|\d+m\d+s)] (.+)""",
         )
         val inbound = Regex("""inbound/socks\[[^]]+]: inbound (packet )?connection(?: to .+)?""")
         val outbound = Regex(

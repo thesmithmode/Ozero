@@ -11,14 +11,22 @@ internal const val REALITY_VERIFICATION_FAILURE =
         "Обновите подписку или проверьте имя сервера (SNI), открытый ключ и Short ID."
 
 /** Only the owned SOCKS child can emit connection frames, exclusively into the private pipe. */
-internal fun singboxConfigWithPrivateLogging(config: String, observeRoutes: Boolean = false): String {
+internal fun singboxConfigWithPrivateLogging(
+    config: String,
+    observeRoutes: Boolean = false,
+    trace: SingboxRouteTrace? = null,
+): String {
     val root = try {
         JSONObject(config)
     } catch (_: JSONException) {
         throw IllegalArgumentException("Invalid sing-box JSON")
     }
     requireCanonicalSingboxFields(root, "log")
-    val level = if (observeRoutes) "debug" else "warn"
+    val level = when {
+        !observeRoutes -> "warn"
+        trace != null -> "trace"
+        else -> "debug"
+    }
     return root.put("log", JSONObject().put("level", level)).toString()
 }
 

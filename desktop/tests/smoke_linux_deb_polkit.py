@@ -613,6 +613,20 @@ def report_active_polkit_backend():
     stage("OZERO_POLKIT_ACTIVE_BACKEND_" + category)
 
 
+def report_active_polkit_version():
+    category = "UNKNOWN"
+    try:
+        result = subprocess.run(
+            ["/usr/bin/busctl", "--system", "get-property", "org.freedesktop.PolicyKit1",
+             "/org/freedesktop/PolicyKit1/Authority", "org.freedesktop.PolicyKit1.Authority", "BackendVersion"],
+            capture_output=True, timeout=3, check=False)
+        if result.returncode == 0 and re.fullmatch(rb's "[0-9][A-Za-z0-9.+:~\-]{0,127}"', result.stdout.strip()):
+            category = "0_105" if re.match(rb's "0\.105(?:[.+~\-]|"$)', result.stdout.strip()) else "OTHER"
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    stage("OZERO_POLKIT_ACTIVE_VERSION_" + category)
+
+
 def report_current_grant():
     file_state, verifier_state = "UNKNOWN", "UNKNOWN"
     try:
@@ -646,6 +660,7 @@ def reject_unexpected_prompt(window, application):
     report_polkit_backend_and_rule()
     report_polkit_backend_packages()
     report_active_polkit_backend()
+    report_active_polkit_version()
     report_current_grant()
     raise RuntimeError("Stored authorization unexpectedly prompted again")
 

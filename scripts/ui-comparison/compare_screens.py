@@ -65,13 +65,25 @@ def compare_images(android, desktop, path):
         "peak_unmatched_in_25px_square": round(local_peak / 255, 4),
         "unmatched_pixels": unmatched.histogram()[255],
         "mean_rgb_error": round(max(ImageStat.Stat(delta).mean), 4),
-    }
+    }, unmatched
+
+
+def most_unmatched_bands(unmatched):
+    width, height = unmatched.size
+    bands = []
+    for start in range(0, height, 25):
+        end = min(start + 25, height)
+        count = unmatched.crop((0, start, width, end)).histogram()[255]
+        if count:
+            bands.append({"y_start": start, "y_end": end, "unmatched_pixels": count})
+    return sorted(bands, key=lambda band: (-band["unmatched_pixels"], band["y_start"]))[:3]
 
 
 def compare(pairs, android, linux, windows, output):
     output.mkdir(parents=True, exist_ok=True)
     errors = []
     metrics = {}
+    failure_bands = {}
     for pair in pairs:
         filename = pair["file"]
         try:
@@ -84,10 +96,11 @@ def compare(pairs, android, linux, windows, output):
             key = f"{platform}/{filename}"
             try:
                 capture = load_capture(directory, pair)
-                result = compare_images(reference, capture, output / key)
+                result, unmatched = compare_images(reference, capture, output / key)
                 metrics[key] = result
                 if result["peak_unmatched_in_25px_square"] >= 0.13 or result["mean_rgb_error"] > 20:
-                    errors.append(f"{key}: {result}")
+                    failure_bands[key] = most_unmatched_bands(unmatched)
+                    errors.append(f"{key}: {result}; unmatched bands: {failure_bands[key]}")
             except (OSError, ValueError) as error:
                 errors.append(f"{key}: {error}")
     report = {
@@ -95,6 +108,7 @@ def compare(pairs, android, linux, windows, output):
         "android_run": os.getenv("ANDROID_RUN"),
         "desktop_run": os.getenv("DESKTOP_RUN"),
         "metrics": metrics,
+        "failure_bands": failure_bands,
         "errors": errors,
     }
     (output / "comparison.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
