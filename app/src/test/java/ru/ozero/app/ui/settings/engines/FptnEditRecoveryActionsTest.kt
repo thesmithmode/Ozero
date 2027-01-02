@@ -2,6 +2,7 @@ package ru.ozero.app.ui.settings.engines
 
 import android.app.Application
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -14,6 +15,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
 import org.junit.Test
@@ -26,6 +28,7 @@ import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.enginefptn.FptnToken
 import java.io.IOException
 import java.util.Base64
+import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w900dp-h1300dp-mdpi")
@@ -48,6 +51,34 @@ class FptnEditRecoveryActionsTest {
     private fun click(tag: String) = rule.onNodeWithTag(tag).performScrollTo().performClick()
     private fun edit(value: String) =
         rule.onNodeWithTag("fptn_token_field").performScrollTo().performTextReplacement(value)
+
+    @Test
+    fun queuedSaveActionsShareOneWrite() {
+        val original = token("Original")
+        val replacement = token("Replacement")
+        val release = CompletableDeferred<Unit>()
+        val model = mockk<FptnEngineSettingsViewModel>(relaxed = true)
+        every { model.uiState } returns MutableStateFlow(tokenState(original))
+        coEvery { model.onTokenSave(replacement) } coAnswers { release.await() }
+        rule.setContent { OzeroTheme { FptnEngineSettingsScreen(onBack = {}, viewModel = model) } }
+        click("fptn_token_edit")
+        edit(replacement)
+        val action = rule.onNodeWithTag("fptn_token_save").performScrollTo()
+            .fetchSemanticsNode().config[SemanticsActions.OnClick].action
+        try {
+            rule.runOnIdle {
+                // Two queued accessibility actions may arrive before the button recomposes as disabled.
+                assertTrue(requireNotNull(action).invoke())
+                action.invoke()
+            }
+            rule.waitForIdle()
+            coVerify(exactly = 1) { model.onTokenSave(replacement) }
+        } finally {
+            rule.runOnIdle { release.complete(Unit) }
+        }
+        rule.onNodeWithTag("fptn_token_edit").assertExists()
+        coVerify(exactly = 1) { model.onTokenSave(replacement) }
+    }
 
     @Test
     fun failedEditCanBeCorrectedAndSaved() {

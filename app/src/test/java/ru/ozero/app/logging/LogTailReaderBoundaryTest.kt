@@ -15,8 +15,9 @@ class LogTailReaderBoundaryTest {
 
     @Test
     fun `an unavailable parent cannot prove that the journal prefix is absent`() {
-        val active = Files.writeString(directory.resolve("active.log"), "ready").toFile()
-        val parent = Files.writeString(directory.resolve("not-a-directory"), "unavailable")
+        val active = Files.write(directory.resolve("active.log"), "ready".toByteArray(Charsets.UTF_8)).toFile()
+        val parent = directory.resolve("not-a-directory")
+        Files.write(parent, "unavailable".toByteArray(Charsets.UTF_8))
 
         val uncertain = LogTailReader.window(active, parent.resolve("previous.log").toFile(), 64, true)
         val absent = LogTailReader.window(active, directory.resolve("missing.log").toFile(), 64, true)
@@ -29,7 +30,7 @@ class LogTailReaderBoundaryTest {
 
     @Test
     fun `an unresolved legacy journal entry must keep its prefix uncertain`() {
-        val active = Files.writeString(directory.resolve("active.log"), "ready").toFile()
+        val active = Files.write(directory.resolve("active.log"), "ready".toByteArray(Charsets.UTF_8)).toFile()
         val unresolved = Files.createSymbolicLink(directory.resolve("previous.log"), directory.resolve("missing"))
 
         val window = LogTailReader.window(active, unresolved.toFile(), 64, true)
@@ -40,7 +41,7 @@ class LogTailReaderBoundaryTest {
 
     @Test
     fun `sparse prefix proof refuses visible nonpadding and oversized omitted history`() {
-        val visible = Files.writeString(directory.resolve("visible.log"), "oldready").toFile()
+        val visible = Files.write(directory.resolve("visible.log"), "oldready".toByteArray(Charsets.UTF_8)).toFile()
         val visibleTail = LogTailReader.window(visible, null, 5, true, proveSparsePrefix = true)
         assertEquals("ready", visibleTail.text)
         assertTrue(visibleTail.mayHaveOmittedPrefix)

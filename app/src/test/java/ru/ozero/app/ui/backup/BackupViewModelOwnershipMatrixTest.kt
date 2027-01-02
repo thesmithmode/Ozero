@@ -374,6 +374,32 @@ class BackupViewModelOwnershipMatrixTest {
     }
 
     @Test
+    fun `detached picker keeps its own reservation but a new host rejects its late result`() = runTest(dispatcher) {
+        val vm = BackupViewModel(manager, dispatcher)
+        val oldOwner = "old-host"
+        val newOwner = "new-host"
+        val retired = context { error("Retired document must not be read") }
+        val current = backup("ru")
+        assertNotNull(vm.requestImportDocument(oldOwner))
+        vm.setDocumentHostAttached(oldOwner, false)
+        assertNull(vm.requestImportDocument(oldOwner))
+        assertNull(vm.requestExportDocument(oldOwner))
+        assertNotNull(vm.requestImportDocument(newOwner))
+
+        vm.completeImportDocument(retired, uri, oldOwner)
+        advanceUntilIdle()
+        assertIs<BackupUiState.Idle>(vm.uiState.value)
+        assertNull(vm.preview.value)
+        assertNull(vm.requestExportDocument(newOwner))
+        vm.completeImportDocument(context { encoded(current).inputStream() }, uri, newOwner)
+        advanceUntilIdle()
+        vm.confirmPreview(assertNotNull(vm.preview.value).id, general)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { manager.import(current, general) }
+        assertIs<BackupUiState.ImportSuccess>(vm.uiState.value)
+    }
+
+    @Test
     fun `cancelled document read clears visible progress and permits a new import`() = runTest(dispatcher) {
         val vm = BackupViewModel(manager, dispatcher)
         val cancelled = context { throw CancellationException("provider cancelled") }

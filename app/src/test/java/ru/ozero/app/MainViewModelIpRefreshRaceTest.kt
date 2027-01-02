@@ -94,4 +94,48 @@ class MainViewModelIpRefreshRaceTest : MainViewModelFixture() {
             vm.viewModelScope.cancel()
         }
     }
+
+    @Test
+    fun activeManualLocationLookupOwnsResultAcrossPeriodicPolls() = runTest {
+        val manualLocation = CompletableDeferred<ExitNodeStrategy>()
+        var calls = 0
+        val plugin = object : EnginePlugin by urnetworkPlugin {
+            override suspend fun exitNodeStrategy(socksPort: Int): ExitNodeStrategy = when (++calls) {
+                1 -> ExitNodeStrategy.LocationOnly("Germany", "DE")
+                2 -> manualLocation.await()
+                else -> ExitNodeStrategy.LocationOnly("Sweden", "SE")
+            }
+        }
+        val vm = newViewModel(plugins = setOf(plugin))
+        try {
+            backgroundScope.launch { vm.ipInfo.collect {} }
+            tunnelController.onProbing(EngineId.URNETWORK)
+            tunnelController.onConnecting(EngineId.URNETWORK)
+            tunnelController.onEngineStarted(EngineId.URNETWORK, 0)
+            advanceTimeBy(500)
+            runCurrent()
+            assertEquals("DE", assertIs<IpInfoState.Loaded>(vm.ipInfo.value).info.countryCode)
+
+            vm.refreshIpInfo()
+            runCurrent()
+            assertIs<IpInfoState.Loading>(vm.ipInfo.value)
+            assertEquals(2, calls)
+            advanceTimeBy(7_500)
+            runCurrent()
+            assertEquals(2, calls)
+            assertIs<IpInfoState.Loading>(vm.ipInfo.value)
+
+            manualLocation.complete(ExitNodeStrategy.LocationOnly("Norway", "NO"))
+            runCurrent()
+            assertEquals("NO", assertIs<IpInfoState.Loaded>(vm.ipInfo.value).info.countryCode)
+            advanceTimeBy(4_000)
+            runCurrent()
+            assertEquals("SE", assertIs<IpInfoState.Loaded>(vm.ipInfo.value).info.countryCode)
+            assertEquals(3, calls)
+            assertEquals(0, ipInfoProvider.calls)
+        } finally {
+            manualLocation.cancel()
+            vm.viewModelScope.cancel()
+        }
+    }
 }

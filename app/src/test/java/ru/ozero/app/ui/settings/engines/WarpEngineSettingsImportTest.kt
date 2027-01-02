@@ -24,6 +24,15 @@ class WarpEngineSettingsImportTest : WarpEngineSettingsTestFixtures() {
         vm.onImportPickerLaunch(true)
         assertEquals("revoked", vm.uiState.value.errorMessage)
         assertEquals(0, store.slotCount())
+
+        importer.setConfig(sampleConfig)
+        vm.onImportFile({ ByteArrayInputStream(ByteArray(0)) })
+        vm.uiState.first { it.importSuccessCount == 1 }
+        vm.onImportFile({ ByteArrayInputStream(ByteArray(0)) })
+        vm.uiState.first { it.errorMessageRes == R.string.warp_duplicate_hint }
+        vm.onImportPickerLaunch(true)
+        assertEquals(R.string.warp_duplicate_hint, vm.uiState.value.errorMessageRes)
+        assertEquals(1, store.slotCount())
     }
 
     @Test

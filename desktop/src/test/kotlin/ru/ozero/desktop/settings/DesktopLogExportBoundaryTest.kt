@@ -28,7 +28,7 @@ class DesktopLogExportBoundaryTest {
     @Test
     fun `mixed export separators preserve masking across folded headers`() {
         val source = "Authorization:\r\nBearer\r\nprivate-value\n\r\nINFO [app] ready"
-        val expected = "Authorization=<redacted> \n<redacted> \n<redacted>\n \nINFO [app] ready"
+        val expected = "Authorization=<redacted>\n<redacted>\n<redacted>\n\nINFO [app] ready"
         assertEquals(expected, DesktopLogExport.sanitize(source))
     }
 

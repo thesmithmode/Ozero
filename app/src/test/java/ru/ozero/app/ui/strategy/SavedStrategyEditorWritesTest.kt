@@ -364,6 +364,35 @@ internal class SavedStrategyEditorWritesTest {
         }
     }
 
+    @Test
+    fun `partial edit receipt requires the actual requested field and retry can confirm it`() = runTest {
+        val disk = FileSavedStrategyStore(root.toFile()).also { it.save(listOf(initial)) }
+        for (rename in listOf(true, false)) {
+            disk.save(listOf(initial))
+            val restored = initial.copy(name = "Restored title", command = "restored command", isPinned = true)
+            var replace = true
+            val store = object : SavedStrategyStore by disk {
+                override fun update(transform: (List<SavedStrategy>) -> List<SavedStrategy>): List<SavedStrategy> =
+                    disk.update { current -> if (replace) listOf(restored) else transform(current) }
+            }
+            val rows = MutableStateFlow(listOf(initial))
+            val editor = SavedStrategyEditorWrites(store, rows)
+            suspend fun edit(): Boolean = if (rename) {
+                editor.rename(initial.id, "Draft title", Dispatchers.IO)
+            } else {
+                editor.editCommand(initial.id, "draft command", Dispatchers.IO)
+            }
+            assertFalse(edit())
+            assertEquals(listOf(restored), rows.value)
+            assertEquals(rows.value, disk.loadForBackup())
+            replace = false
+            assertTrue(edit())
+            val expected = if (rename) restored.copy(name = "Draft title") else restored.copy(command = "draft command")
+            assertEquals(listOf(expected), rows.value)
+            assertEquals(rows.value, disk.loadForBackup())
+        }
+    }
+
     private suspend fun refuseThenRetry(id: String?) {
         val parent = Files.createDirectory(root.resolve("metadata"))
         val file = parent.resolve("saved_strategies.json")
