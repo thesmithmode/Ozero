@@ -117,6 +117,9 @@ class DelayedManualLocaleReceiptTest {
     @Test
     fun cancelledReceiptIsNeverRetriedOrApplied() = checkReceipt(false, "fr", Write.CANCELLED_REREAD)
 
+    @Test
+    fun blankManualLanguageClearsCommittedLocale() = checkReceipt(false, "  ", Write.AFTER_RESTORE)
+
     private fun checkReceipt(
         onboarding: Boolean,
         manualTag: String?,
@@ -156,10 +159,11 @@ class DelayedManualLocaleReceiptTest {
                 select = viewModel::onUiLocaleSelect
             }
             val before = owner.viewModelScope.coroutineContext.job.children.toSet()
+            val choice = manualTag?.takeUnless(String::isBlank)
             select(manualTag)
             val write = (owner.viewModelScope.coroutineContext.job.children.toSet() - before).single()
             delayed.admitted.await()
-            val firstCommit = if (ordering == Write.BEFORE_RESTORE) manualTag else "en"
+            val firstCommit = if (ordering == Write.BEFORE_RESTORE) choice else "en"
             assertEquals(firstCommit, settings.settings.first().uiLocaleTag)
             manager.import(restored, general)
             assertEquals("ar", settings.settings.first().uiLocaleTag)
@@ -169,10 +173,10 @@ class DelayedManualLocaleReceiptTest {
             val stored = if (ordering == Write.BEFORE_RESTORE || ordering == Write.SUPERSEDED_REREAD) {
                 "ar"
             } else {
-                manualTag
+                choice
             }
             val effective = if (ordering == Write.AFTER_RESTORE || ordering == Write.RECOVERED_REREAD) {
-                manualTag.orEmpty()
+                choice.orEmpty()
             } else {
                 "ar"
             }
