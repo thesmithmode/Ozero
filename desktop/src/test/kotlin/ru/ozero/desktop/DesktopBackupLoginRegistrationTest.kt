@@ -17,6 +17,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.DesktopAutoStartManager
+import ru.ozero.desktop.settings.DesktopBackupArchive
 import ru.ozero.desktop.settings.DesktopBackupData
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopPaths
@@ -228,6 +229,70 @@ internal class DesktopBackupLoginRegistrationTest : MainOrchestrationFixture() {
             state.applyDesktopRestore(state.restoreDesktopBackup(archive(true), core, false, login))
             assertTrue(registry.enabled)
             assertTrue(state.userPreferences.autoConnect)
+        }
+    }
+
+    @Test
+    fun `validated core restore repairs malformed startup only after durable login commit`() {
+        val registry = Registry(false).apply { failAfterWrite = true }
+        val login = manager(registry)
+        val file = DesktopPaths.current.preferences()
+        Files.createDirectories(file.parent)
+        val malformed = "#Ozero desktop user preferences v2\nautoConnect=false\n".toByteArray()
+        Files.write(file, malformed)
+        val expected = DesktopUserPreferences(autoConnect = true, ipv6Enabled = true)
+        val data = DesktopBackupData(expected, emptyList())
+        val archiveFile = home.resolve("recovery.ozbk")
+        val password = "fixture-recovery-password".toCharArray()
+        DesktopBackupArchive.write(archiveFile, data, password)
+        val validated = DesktopBackupArchive.read(archiveFile, "fixture-recovery-password".toCharArray())
+        DesktopAppTestFixture(home).use { fixture ->
+            val state = fixture.contentState()
+            assertEquals(DesktopUserPreferences(), state.preferencesStore.loadForStartup())
+            assertTrue(state.preferencesStore.initialReadFailed)
+            assertThrows(IOException::class.java) { state.preferencesStore.save(expected) }
+            assertArrayEquals(malformed, Files.readAllBytes(file))
+
+            assertThrows(DesktopBackupStoreWriteException::class.java) {
+                state.restoreDesktopBackup(validated, core, false, login)
+            }
+            assertEquals(2, registry.changes, "The later registration failure must be reached and rolled back")
+            assertFalse(registry.enabled)
+            assertArrayEquals(malformed, Files.readAllBytes(file))
+            assertTrue(state.preferencesStore.initialReadFailed)
+            assertThrows(IOException::class.java) { state.preferencesStore.save(expected) }
+            assertFalse(Files.exists(DesktopPaths.current.backupRollbackJournal()))
+
+            state.applyDesktopRestore(state.restoreDesktopBackup(validated, core, false, login))
+            assertTrue(registry.enabled)
+            assertEquals(expected, state.preferencesStore.loadForBackup())
+            assertFalse(state.preferencesStore.initialReadFailed)
+            state.preferencesStore.save(expected.copy(ipv6Enabled = false))
+            assertFalse(state.preferencesStore.loadForBackup().ipv6Enabled)
+            assertFalse(Files.exists(DesktopPaths.current.backupRollbackJournal()))
+        }
+    }
+
+    @Test
+    fun `core restore cannot replace a nonregular preferences destination`() {
+        val registry = Registry(false)
+        val login = manager(registry)
+        val file = DesktopPaths.current.preferences()
+        Files.createDirectories(file)
+        val marker = file.resolve("local-data")
+        Files.writeString(marker, "preserve")
+        DesktopAppTestFixture(home).use { fixture ->
+            val state = fixture.contentState()
+            assertThrows(IOException::class.java) { state.preferencesStore.loadForStartup() }
+            assertTrue(state.preferencesStore.initialReadFailed)
+            assertThrows(DesktopBackupStoreWriteException::class.java) {
+                state.restoreDesktopBackup(archive(true), core, false, login)
+            }
+            assertTrue(Files.isDirectory(file))
+            assertEquals("preserve", Files.readString(marker))
+            assertTrue(state.preferencesStore.initialReadFailed)
+            assertEquals(0, registry.changes)
+            assertFalse(Files.exists(DesktopPaths.current.backupRollbackJournal()))
         }
     }
 

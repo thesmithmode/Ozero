@@ -226,15 +226,6 @@ class DesktopPreferencesStore(
         return preferences
     }
 
-    private fun clearLegacySetupMarker() {
-        runCatching {
-            Preferences.userRoot().node(LEGACY_PREFERENCES_NODE).apply {
-                remove(LEGACY_APP_MODE_KEY)
-                flush()
-            }
-        }
-    }
-
     private fun readForStartup(): Pair<Properties?, DesktopUserPreferences> {
         initialReadFailed = true
         if (Files.isRegularFile(directory)) return null to DesktopUserPreferences()
@@ -353,12 +344,23 @@ class DesktopPreferencesStore(
             pendingAutoStartDisable.preserveForSave(preferences.autoConnect),
     ) {
         if (initialReadFailed) throw IOException("Desktop preferences have not been loaded")
-        require(pendingDisable == null || !preferences.autoConnect)
+        saveForValidatedRestore(preferences, onboardingPending, pendingDisable)
+    }
+
+    internal fun saveForValidatedRestore(
+        preferences: DesktopUserPreferences, onboardingPending: Boolean,
+        receipt: DesktopAutoStartDisableReceipt? = pendingAutoStartDisable.preserveForSave(preferences.autoConnect),
+    ) {
+        require(receipt == null || !preferences.autoConnect)
         val properties = preferenceFields(preferences).apply {
             if (onboardingPending) setProperty(KEY_ONBOARDING_PENDING, "true")
-            pendingDisable?.let { setProperty(DesktopAutoStartDisableReceiptStore.KEY, it.encode()) }
+            receipt?.let { setProperty(DesktopAutoStartDisableReceiptStore.KEY, it.encode()) }
         }
         replacePreferencesBytes(DesktopPreferencesFile.encode(properties))
+    }
+
+    internal fun validatedRestoreCommitted() {
+        initialReadFailed = false
     }
 
     internal fun saveChange(
@@ -761,8 +763,6 @@ class DesktopPreferencesStore(
         private const val KEY_URNETWORK_PROVIDE_NETWORK = "urNetworkProvideNetwork"
         private const val KEY_COLOR_MODE = "colorMode"
         private const val KEY_APP_MODE = "appMode"
-        private const val LEGACY_PREFERENCES_NODE = "ru/ozero/desktop"
-        private const val LEGACY_APP_MODE_KEY = "app_mode"
 
         private const val TEMP_FILE_PREFIX = ".ozero-preferences-"
         private const val TEMP_FILE_SUFFIX = ".tmp"
@@ -770,3 +770,15 @@ class DesktopPreferencesStore(
 }
 
 private const val MAX_FILE_SIZE_BYTES = 16 * 1024L
+
+private const val LEGACY_PREFERENCES_NODE = "ru/ozero/desktop"
+private const val LEGACY_APP_MODE_KEY = "app_mode"
+
+private fun clearLegacySetupMarker() {
+    runCatching {
+        Preferences.userRoot().node(LEGACY_PREFERENCES_NODE).apply {
+            remove(LEGACY_APP_MODE_KEY)
+            flush()
+        }
+    }
+}
