@@ -31,7 +31,7 @@ internal object WindowsWfpLease {
             resourceFactory = { WfpEngine(dynamicSession = true) },
             installResource = { engine, flow ->
                 ensureLeaseProviderAndSublayer(engine)
-                engine.addFilters(listOf(buildUnderlayFlowPermit(tunnelInterfaceIndex, flow)))
+                engine.addFilters(scopedFlowFilters(buildUnderlayFlowPermit(tunnelInterfaceIndex, flow)))
             },
             pendingCleanupFailureMessage =
             "Could not close a failed Windows WFP underlay session; refusing another socket lease",
@@ -39,7 +39,7 @@ internal object WindowsWfpLease {
         private val warpTelegramFlowLeases = WindowsScopedFlowLeaseRegistry<WarpTelegramFlow, WfpEngine>(
             resourceFactory = { WfpEngine(dynamicSession = true) },
             installResource = { engine, flow ->
-                engine.addFilters(listOf(buildWarpTelegramFlowPermit(flow)))
+                engine.addFilters(scopedFlowFilters(buildWarpTelegramFlowPermit(flow)))
             },
             pendingCleanupFailureMessage =
             "Could not close a failed WARP scoped WFP session; refusing another socket lease",
@@ -48,7 +48,7 @@ internal object WindowsWfpLease {
             resourceFactory = { WfpEngine(dynamicSession = true) },
             installResource = { engine, flow ->
                 ensureLeaseProviderAndSublayer(engine)
-                engine.addFilters(listOf(buildDirectFlowPermit(tunnelInterfaceIndex, flow)))
+                engine.addFilters(scopedFlowFilters(buildDirectFlowPermit(tunnelInterfaceIndex, flow)))
             },
             pendingCleanupFailureMessage = "Could not close a failed Windows direct WFP session",
         )

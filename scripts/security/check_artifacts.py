@@ -248,7 +248,12 @@ class Scanner:
         else:
             # Assignment syntax identifies credentials in logs, but also JVM formatting templates.
             fields = name.lower().endswith((".log", ".txt", ".json", ".jsonl", ".xml", ".csv", ".md"))
-            self.inspect_stream(stream, log_fields=fields, kotlin_source=name.lower().endswith(".kt.html"), size=size)
+            try:
+                self.inspect_stream(stream, log_fields=fields, kotlin_source=name.lower().endswith(".kt.html"), size=size)
+            except SensitiveData:
+                if self.diagnostics and depth:
+                    self.category = report_category(Path(name)) or self.category
+                raise
 
     def inspect_compressed(self, stream, name, depth):
         stream.seek(0)

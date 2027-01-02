@@ -241,6 +241,24 @@ class ArtifactPrivacyTest(ArtifactPrivacyFixture):
 
 
 class ArtifactDiagnosticsPrivacyTest(ArtifactPrivacyFixture):
+    def test_withheld_tar_reports_only_the_affected_member_category(self):
+        target = self.root / "private-archive.tar"
+        contact = "private-name@contact.internal".encode("utf-16le")
+        for suffix, category in (("class", b"CLASS"), ("exec", b"EXECUTION")):
+            with self.subTest(suffix=suffix):
+                with tarfile.open(target, "w") as package:
+                    entry = tarfile.TarInfo("private-member." + suffix)
+                    entry.size = len(contact)
+                    package.addfile(entry, io.BytesIO(contact))
+                result = self.check("--diagnostics", target)
+                self.assertEqual(1, result.returncode)
+                self.assertEqual(b"", result.stdout)
+                self.assertEqual(
+                    b"Artifact withheld: possible credential detected. Rule: CONTACT Kind: EMAIL"
+                    b" Encoding: NUL_STRIPPED Location: CONTENT\nCategory: " + category,
+                    result.stderr.strip(),
+                )
+
     def test_contact_diagnostics_identify_kind_encoding_and_location_without_content(self):
         target = self.root / "private-name.class"
         cases = (
