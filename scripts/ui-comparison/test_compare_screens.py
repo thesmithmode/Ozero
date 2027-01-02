@@ -174,6 +174,8 @@ class PairedScreenTest(unittest.TestCase):
         errors = self.compare()
         self.assertEqual(1, len(errors))
         report = json.loads((self.output / "comparison.json").read_text(encoding="utf-8"))
+        self.assertEqual([30, 101, 80, 311], report["metrics"]["linux/home.png"]["unmatched_bounds"])
+        self.assertIsNone(report["metrics"]["windows/home.png"]["unmatched_bounds"])
         bands = report["failure_bands"]["linux/home.png"]
         self.assertEqual([(100, 125), (300, 325)], [(b["y_start"], b["y_end"]) for b in bands])
         self.assertGreater(bands[0]["unmatched_pixels"], bands[1]["unmatched_pixels"])

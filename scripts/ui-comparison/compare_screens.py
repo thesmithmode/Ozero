@@ -64,6 +64,7 @@ def compare_images(android, desktop, path):
     return {
         "peak_unmatched_in_25px_square": round(local_peak / 255, 4),
         "unmatched_pixels": unmatched.histogram()[255],
+        "unmatched_bounds": unmatched.getbbox(),
         "mean_rgb_error": round(max(ImageStat.Stat(delta).mean), 4),
     }, unmatched
 

@@ -4,7 +4,6 @@ import java.io.DataInputStream
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
@@ -118,7 +117,7 @@ class BundledSingboxModernSessionsTest {
         bean: ModernTlsBean,
         cert: Path,
         emptyCertDir: Path,
-    ) {
+    ) = SingboxExchange().use { exchange ->
         val socksPort = availableSingboxTestPort(bean.serverPort, trapPort, target.port)
         val config = JSONObject(
             ConfigBuilder.buildProfileChainProxyConfig(bean, emptyList(), socksPort, ipv6Enabled = false),
@@ -137,9 +136,14 @@ class BundledSingboxModernSessionsTest {
             target.enqueue(MockResponse().setBody("routed-session").setSocketPolicy(SocketPolicy.DISCONNECT_AT_END))
             val failure = CompletableFuture<Pair<RouteNetwork, RouteOutbound>>()
             val trace = if (expected == RouteOutbound.ANYTLS) SingboxRouteTrace() else null
-            engine.start(config.toString(), trace) { network, hop -> failure.complete(network to hop) }.use { session ->
+            val client = engine.start(config.toString(), trace, exchange) { network, hop ->
+                failure.complete(network to hop)
+            }
+            client.use { session ->
                 assertTrue(RouteLogs.buffer.events.value.isEmpty())
-                val response = request(socksPort, trapPort)
+                val response = exchange.exchange(
+                    InetSocketAddress(loopback, trapPort), sessionRequest, 10_000,
+                ).decodeToString()
                 assertTrue(
                     response.startsWith("HTTP/1.1 200") && response.endsWith("routed-session"),
                     bean.javaClass.simpleName,
@@ -229,14 +233,6 @@ class BundledSingboxModernSessionsTest {
     }
 
     private val sessionRequest = "GET /session HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n".toByteArray()
-
-    private fun request(socksPort: Int, destinationPort: Int): String =
-        Socket(Proxy(Proxy.Type.SOCKS, InetSocketAddress(loopback, socksPort))).use { socket ->
-            socket.soTimeout = 10_000
-            socket.connect(InetSocketAddress(loopback, destinationPort), 10_000)
-            socket.getOutputStream().write(sessionRequest)
-            socket.getInputStream().bufferedReader().readText()
-        }
 
     private fun createCertificate(): Path {
         val cert = root.resolve("cert.pem")

@@ -2,6 +2,7 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
@@ -9,26 +10,33 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.app.ui.UrnetworkLocationsComparisonFixture
 import ru.ozero.app.ui.UrnetworkSettingsComparisonFixture
+import ru.ozero.app.ui.settings.engines.UrnetworkProvideNetworkSection
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopLocationChoice
@@ -50,6 +58,30 @@ class UrnetworkSettingsScreen360Test {
         saveComparisonScreenshot(viewport, "urnetwork-card-shared-360.png")
         onNodeWithText("Shared traffic").performClick()
         assertEquals(1, clicks)
+    }
+
+    @Test
+    fun `provide network choices have equal bounds when a label wraps`() = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme(languageTag = "en") {
+                Column(Modifier.size(328.dp, 200.dp)) {
+                    UrnetworkProvideNetworkSection(
+                        title = "Share bandwidth", modeTitle = "Provide on network", description = null,
+                        choices = listOf("wifi" to "Only on an unmetered network", "all" to "On any network"),
+                        selected = "wifi", onSelect = {},
+                    )
+                }
+            }
+        }
+        val layouts = mutableListOf<TextLayoutResult>()
+        onNodeWithText("Only on an unmetered network", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertTrue(layouts.single().lineCount > 1)
+        val first = onNode(hasText("Only on an unmetered network") and hasClickAction())
+            .getUnclippedBoundsInRoot()
+        val second = onNode(hasText("On any network") and hasClickAction()).getUnclippedBoundsInRoot()
+        assertEquals(first.top, second.top)
+        assertEquals(first.bottom, second.bottom)
     }
 
     @Test
