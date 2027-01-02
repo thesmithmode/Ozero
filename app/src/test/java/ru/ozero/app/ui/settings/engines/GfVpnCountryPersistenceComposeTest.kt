@@ -132,8 +132,8 @@ class GfVpnCountryPersistenceComposeTest {
 
     @Test
     fun rejectedServerChoiceDoesNotEscapeTheUiCoroutineAndAnExplicitRetrySavesIt() {
-        val journey = journey()
         val previous = GfVpnOptions(serverSelection = "JP", transport = "H2", autoUpdate = false)
+        val journey = journey(previous)
         val model = journey.model
         val uncaught = Collections.synchronizedList(mutableListOf<Throwable>())
         val originalScope = model.viewModelScope
@@ -204,17 +204,28 @@ class GfVpnCountryPersistenceComposeTest {
         assertEquals(expected.encode(), runBlocking { journey.store.data.first()[SettingsKeys.GFVPN_OPTIONS] })
     }
 
-    private fun journey(): Journey {
+    private fun journey(seed: GfVpnOptions? = null): Journey {
         val activity = rule.activity
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val store = HeldStore(
-            PreferenceDataStoreFactory.create(scope = scope) {
-                File(activity.cacheDir, "gfvpn-choice.preferences_pb")
+        return try {
+            val store = HeldStore(
+                PreferenceDataStoreFactory.create(scope = scope) {
+                    File(activity.cacheDir, "gfvpn-choice.preferences_pb")
+                }
+            )
+            val repository = SettingsRepositoryImpl(store, mockk())
+            seed?.let { options ->
+                runBlocking {
+                    repository.updateGfVpnOptions { options }
+                    assertEquals(options.encode(), store.data.first()[SettingsKeys.GFVPN_OPTIONS])
+                }
             }
-        )
-        val repository = SettingsRepositoryImpl(store, mockk())
-        val model = rule.runOnIdle { GfVpnSettingsViewModel(repository, TunnelController()) }
-        return Journey(scope, repository, store, model)
+            val model = rule.runOnIdle { GfVpnSettingsViewModel(repository, TunnelController()) }
+            Journey(scope, repository, store, model)
+        } catch (failure: Throwable) {
+            scope.cancel()
+            throw failure
+        }
     }
 
     private fun archive(journey: Journey): Pair<AppBackupManager, AppBackupData> {
@@ -230,11 +241,16 @@ class GfVpnCountryPersistenceComposeTest {
     }
 
     private fun openCountrySettings(journey: Journey, options: GfVpnOptions) {
-        runBlocking { journey.repository.updateGfVpnOptions { options } }
+        runBlocking {
+            if (journey.store.data.first()[SettingsKeys.GFVPN_OPTIONS] != options.encode()) {
+                journey.repository.updateGfVpnOptions { options }
+            }
+        }
+        assertStored(journey, options)
+        waitFor { journey.model.settings.value.gfVpnOptions == options && journey.model.editable.value }
         fixture.register(journey.model)
         fixture.openExpertSettings()
         fixture.openSettingsRow("settings_gfvpn_row")
-        waitFor { journey.model.settings.value.gfVpnOptions == options && journey.model.editable.value }
     }
 
     private class Journey(

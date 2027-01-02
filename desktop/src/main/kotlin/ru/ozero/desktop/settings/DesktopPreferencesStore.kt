@@ -396,7 +396,10 @@ class DesktopPreferencesStore(
             val merged = preferencesFrom(stored)
             login?.requireEffectiveAutoConnect(updated.autoConnect, merged.autoConnect)
             if (merged.autoConnect) stored.remove(DesktopAutoStartDisableReceiptStore.KEY)
-            writePreferencesBytes(DesktopPreferencesFile.encode(stored))
+            DesktopPreferencesFile.writeLocal(
+                settingsFile, DesktopPreferencesFile.encode(stored), MAX_FILE_SIZE_BYTES,
+                TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX,
+            )
             merged
         }
         login?.applyRegistration()
@@ -473,16 +476,11 @@ class DesktopPreferencesStore(
     }
 
     private fun replacePreferencesBytes(contents: ByteArray) =
-        DesktopPreferenceChanges.write { writePreferencesBytes(contents) }
-
-    private fun writePreferencesBytes(contents: ByteArray) {
-        if (contents.size > MAX_FILE_SIZE_BYTES) {
-            throw IOException("Desktop preferences file exceeds the size limit")
+        DesktopPreferenceChanges.write {
+            DesktopPreferencesFile.writeLocal(
+                settingsFile, contents, MAX_FILE_SIZE_BYTES, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX,
+            )
         }
-        Files.createDirectories(directory)
-        DesktopPrivateFiles.restrictDirectory(directory)
-        DesktopPreferencesFile.replace(settingsFile, contents, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX, "preference")
-    }
 
     /**
      * Exports the non-secret preference allowlist. VPN profiles and credentials are never included.

@@ -59,7 +59,7 @@ class OperaCatalogSwitchComposeTest {
         val activity = rule.activity
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val actual = PreferenceDataStoreFactory.create(scope = scope) {
-            File(activity.cacheDir, "opera-region.preferences_pb")
+            File(activity.cacheDir, "opera-region-$lateFailure.preferences_pb")
         }
         val writes = AtomicInteger()
         val store = object : DataStore<Preferences> by actual {
@@ -72,7 +72,6 @@ class OperaCatalogSwitchComposeTest {
         val european = OperaProxyServer("DE", "Germany", "europe.example", "192.0.2.1", 443, 24L)
         val asian = OperaProxyServer("JP", "Japan", "asia.example", "192.0.2.2", 443, 12L)
         val catalog = RetryingCatalog(asian)
-        val model = OperaEngineSettingsViewModel(repository, catalog)
         val europe = activity.getString(R.string.opera_region_europe)
         val asia = activity.getString(R.string.opera_region_asia)
         val retry = activity.getString(R.string.opera_test_servers)
@@ -81,38 +80,46 @@ class OperaCatalogSwitchComposeTest {
         try {
             runBlocking { repository.setOperaServerAddress(european.selection) }
             assertNull(runBlocking { actual.data.first()[SettingsKeys.OPERA_REGION] })
-            rule.setContent {
-                DisposableEffect(model) { onDispose { model.viewModelScope.cancel() } }
-                OzeroTheme { OperaEngineSettingsScreen(onBack = {}, viewModel = model) }
-            }
-            awaitText(failure)
-            rule.onNodeWithText(europe).assertIsSelected().performClick()
-            awaitText(selected)
-            rule.onNodeWithText(retry).performScrollTo().performClick()
-            waitFor { catalog.retryStarted.isCompleted }
             assertEquals(european.selection, runBlocking { actual.data.first()[SettingsKeys.OPERA_SERVER_ADDRESS] })
-            rule.onNodeWithText(asia).performScrollTo().performClick()
-            awaitText(asian.host)
-            assertEquals(2, writes.get())
-            waitFor { catalog.retryCancelled.isCompleted }
-            rule.onNodeWithText(asia).assertIsSelected()
-            rule.onNodeWithText(asian.host).performScrollTo().performClick()
-            awaitText(activity.getString(R.string.opera_selected_server, asian.address))
-            if (lateFailure) {
-                catalog.oldResult.completeExceptionally(IOException("late catalog failure"))
-            } else {
-                catalog.oldResult.complete(listOf(european))
+            val model = OperaEngineSettingsViewModel(repository, catalog)
+            try {
+                waitFor { model.settings.value.operaServerAddress == european.selection }
+                rule.setContent {
+                    DisposableEffect(model) { onDispose { model.viewModelScope.cancel() } }
+                    OzeroTheme { OperaEngineSettingsScreen(onBack = {}, viewModel = model) }
+                }
+                awaitText(failure)
+                awaitText(selected)
+                rule.onNodeWithText(europe).assertIsSelected().performClick()
+                awaitText(selected)
+                assertEquals(european.selection, runBlocking { actual.data.first()[SettingsKeys.OPERA_SERVER_ADDRESS] })
+                rule.onNodeWithText(retry).performScrollTo().performClick()
+                waitFor { catalog.retryStarted.isCompleted }
+                assertEquals(european.selection, runBlocking { actual.data.first()[SettingsKeys.OPERA_SERVER_ADDRESS] })
+                rule.onNodeWithText(asia).performScrollTo().performClick()
+                awaitText(asian.host)
+                assertEquals(2, writes.get())
+                waitFor { catalog.retryCancelled.isCompleted }
+                rule.onNodeWithText(asia).assertIsSelected()
+                rule.onNodeWithText(asian.host).performScrollTo().performClick()
+                awaitText(activity.getString(R.string.opera_selected_server, asian.address))
+                if (lateFailure) {
+                    catalog.oldResult.completeExceptionally(IOException("late catalog failure"))
+                } else {
+                    catalog.oldResult.complete(listOf(european))
+                }
+                rule.waitForIdle()
+                rule.onNodeWithText(european.host).assertDoesNotExist()
+                rule.onNodeWithText(failure).assertDoesNotExist()
+                rule.onNodeWithText(asian.host).assertIsSelected()
+                assertEquals("AS", runBlocking { actual.data.first()[SettingsKeys.OPERA_REGION] })
+                assertEquals(asian.selection, runBlocking { actual.data.first()[SettingsKeys.OPERA_SERVER_ADDRESS] })
+                assertEquals(2, catalog.europeanRequests.get())
+                assertEquals(1, catalog.asianRequests.get())
+            } finally {
+                model.viewModelScope.cancel()
             }
-            rule.waitForIdle()
-            rule.onNodeWithText(european.host).assertDoesNotExist()
-            rule.onNodeWithText(failure).assertDoesNotExist()
-            rule.onNodeWithText(asian.host).assertIsSelected()
-            assertEquals("AS", runBlocking { actual.data.first()[SettingsKeys.OPERA_REGION] })
-            assertEquals(asian.selection, runBlocking { actual.data.first()[SettingsKeys.OPERA_SERVER_ADDRESS] })
-            assertEquals(2, catalog.europeanRequests.get())
-            assertEquals(1, catalog.asianRequests.get())
         } finally {
-            model.viewModelScope.cancel()
             scope.cancel()
         }
     }

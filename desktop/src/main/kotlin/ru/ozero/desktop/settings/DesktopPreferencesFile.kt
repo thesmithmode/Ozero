@@ -66,6 +66,14 @@ internal object DesktopPreferencesFile {
         return properties
     }
 
+    fun writeLocal(destination: Path, contents: ByteArray, maxSize: Long, prefix: String, suffix: String) {
+        checkSize(contents.size.toLong(), maxSize)
+        val parent = requireNotNull(destination.parent)
+        Files.createDirectories(parent)
+        DesktopPrivateFiles.restrictDirectory(parent)
+        replace(destination, contents, prefix, suffix, "preference")
+    }
+
     fun replace(destination: Path, contents: ByteArray, prefix: String, suffix: String, label: String) {
         val parent = requireNotNull(destination.parent)
         val temporaryFile = DesktopPrivateFiles.temporary(parent, prefix, suffix)
