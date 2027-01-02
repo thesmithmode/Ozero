@@ -57,8 +57,8 @@ class WarpEngineSettingsViewModel @Inject constructor(
     val uiState: StateFlow<WarpSettingsUiState> = _uiState.asStateFlow()
     private var registerJob: Job? = null
     private var editOrigin: WarpEditDraft? = null
-    private var latestDelete: Any? = null
-    private var deleteErrorId: String? = null
+    private val latestDelete = mutableMapOf<String, Any>()
+    private val failedDeletes = mutableSetOf<String>()
     init {
         viewModelScope.launch {
             runCatching { store.migrateIfNeeded() }
@@ -261,7 +261,17 @@ class WarpEngineSettingsViewModel @Inject constructor(
     }
 
     private fun publishStorageResult(saved: Boolean, deleteId: String? = null) {
-        deleteErrorId = if (saved) null else deleteId
+        // A different banner may have replaced a delete error since its publication.
+        if (deleteId == null || _uiState.value.errorMessageRes != R.string.error_generic) {
+            failedDeletes.clear()
+        }
+        if (deleteId != null) {
+            if (!saved) {
+                failedDeletes.add(deleteId)
+            } else if (!failedDeletes.remove(deleteId) || failedDeletes.isNotEmpty()) {
+                return
+            }
+        }
         _uiState.update {
             when {
                 !saved -> it.copy(errorMessage = null, errorMessageRes = R.string.error_generic)
@@ -273,11 +283,14 @@ class WarpEngineSettingsViewModel @Inject constructor(
 
     fun onDeleteSlot(id: String) {
         val attempt = Any()
-        latestDelete = attempt
+        latestDelete[id] = attempt
         viewModelScope.launch {
-            val deleted = trySlotWrite("delete") { store.delete(id) }
-            if (latestDelete !== attempt) return@launch
-            if (!deleted || deleteErrorId == id) publishStorageResult(deleted, id)
+            try {
+                val deleted = trySlotWrite("delete") { store.delete(id) }
+                if (latestDelete[id] === attempt) publishStorageResult(deleted, id)
+            } finally {
+                if (latestDelete[id] === attempt) latestDelete.remove(id)
+            }
         }
     }
 

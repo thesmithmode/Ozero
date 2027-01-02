@@ -39,11 +39,6 @@ private val ENGINE_ORDER =
 
 internal const val DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG = "desktop-traffic-stats-list"
 
-internal class DesktopTrafficWindowClock(
-    val nowMs: () -> Long,
-    val waitMs: suspend (Long) -> Unit,
-)
-
 private val SYSTEM_TRAFFIC_WINDOW_CLOCK = DesktopTrafficWindowClock(
     nowMs = System::currentTimeMillis,
     waitMs = { duration -> withContext(Dispatchers.Default) { delay(duration) } },
@@ -140,13 +135,9 @@ private fun rememberTrafficWindowTime(
         mutableLongStateOf(clock.nowMs())
     }
     LaunchedEffect(sessions, timeframe, engineFilter, sort, clock) {
-        while (true) {
-            val next = DesktopTrafficStatsModel.nextWindowBoundary(sessions, timeframe, now) ?: break
-            clock.waitMs((next - clock.nowMs()).coerceAtLeast(1L))
-            val updated = clock.nowMs()
-            if (updated == now) break
-            now = updated
-        }
+        watchTrafficWindowTime(now, clock, { observed ->
+            DesktopTrafficStatsModel.nextWindowBoundary(sessions, timeframe, observed)
+        }) { now = it }
     }
     return now
 }

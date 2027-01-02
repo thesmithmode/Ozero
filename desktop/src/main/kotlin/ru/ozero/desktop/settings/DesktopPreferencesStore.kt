@@ -22,6 +22,10 @@ private const val MAX_LANGUAGE_TAG_LENGTH = 63
 private const val MAX_OPERA_ADDRESS_LENGTH = OperaServerAddress.MAX_STORED_LENGTH
 internal const val DEFAULT_FPTN_SNI_DOMAIN = "ads.x5.ru"
 internal const val MAX_SINGBOX_CHAIN_PROFILES = 8
+private const val KEY_MANUAL_ENGINE_ID = "manualEngineId"
+private const val KEY_WARP_TRANSPORT_ID = "warpTransportId"
+private const val KEY_SINGBOX_EXCLUDED_COUNTRIES = "singboxExcludedCountries"
+private const val KEY_URNETWORK_LOCATION = "urNetworkLocation"
 private val IDENTIFIER = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 private val FPTN_SERVER_ID = Regex("fptn-[a-f0-9]{64}")
 private val LANGUAGE_TAG = Regex("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*")
@@ -49,6 +53,22 @@ internal fun decodeSingboxCountryExclusions(value: String): Map<String, Set<Stri
         values.toSet()
     }
 }
+
+private fun readUrnetworkLocation(properties: Properties): UrnetworkDesktopLocationChoice? =
+    properties.getProperty(KEY_URNETWORK_LOCATION)?.let {
+        runCatching { UrnetworkDesktopLocationChoice.decode(it) }.getOrNull()
+    }
+
+private fun readWarpTransport(properties: Properties): String =
+    properties.getProperty(KEY_WARP_TRANSPORT_ID)
+        ?.takeIf { it == "WARP" || it == "MASQUE" }
+        ?: if (properties.getProperty(KEY_MANUAL_ENGINE_ID) == "MASQUE") "MASQUE" else "WARP"
+
+private fun readSingboxCountryExclusions(properties: Properties): Map<String, Set<String>> =
+    runCatching {
+        decodeSingboxCountryExclusions(properties.getProperty(KEY_SINGBOX_EXCLUDED_COUNTRIES) ?: "{}")
+    }
+        .getOrDefault(emptyMap())
 
 private fun isFptnServerId(value: String): Boolean = FPTN_SERVER_ID.matches(value)
 
@@ -599,16 +619,6 @@ class DesktopPreferencesStore(
     }
 
     companion object {
-        private fun readUrnetworkLocation(properties: Properties): UrnetworkDesktopLocationChoice? =
-            properties.getProperty(KEY_URNETWORK_LOCATION)?.let {
-                runCatching { UrnetworkDesktopLocationChoice.decode(it) }.getOrNull()
-            }
-
-        private fun readWarpTransport(properties: Properties): String =
-            properties.getProperty(KEY_WARP_TRANSPORT_ID)
-                ?.takeIf { it == "WARP" || it == "MASQUE" }
-                ?: if (properties.getProperty(KEY_MANUAL_ENGINE_ID) == "MASQUE") "MASQUE" else "WARP"
-
         private fun readBackupAutomaticSelection(properties: Properties, backupVersion: String?): Boolean =
             if (backupVersion == AUTOMATIC_BACKUP_SCHEMA_VERSION || backupVersion == POLICY_BACKUP_SCHEMA_VERSION) {
                 when (properties.getProperty(KEY_SINGBOX_AUTO_SELECT)) {
@@ -704,12 +714,6 @@ class DesktopPreferencesStore(
             }
         }
 
-        private fun readSingboxCountryExclusions(properties: Properties): Map<String, Set<String>> =
-            runCatching {
-                decodeSingboxCountryExclusions(properties.getProperty(KEY_SINGBOX_EXCLUDED_COUNTRIES) ?: "{}")
-            }
-                .getOrDefault(emptyMap())
-
         internal fun revision(): Long = DesktopPreferenceChanges.revision()
 
         internal fun observeChanges(listener: () -> Unit): AutoCloseable =
@@ -741,8 +745,6 @@ class DesktopPreferencesStore(
             AUTOMATIC_BACKUP_SCHEMA_VERSION,
             POLICY_BACKUP_SCHEMA_VERSION,
         )
-        private const val KEY_MANUAL_ENGINE_ID = "manualEngineId"
-        private const val KEY_WARP_TRANSPORT_ID = "warpTransportId"
         private const val KEY_SINGBOX_CHAIN_PROFILE_IDS = "singboxChainProfileIds"
         private const val KEY_ENGINE_AUTO_PRIORITY = "engineAutoPriority"
         private const val KEY_DESKTOP_PROXY_CHAIN_ENABLED = "desktopProxyChainEnabled"
@@ -757,10 +759,8 @@ class DesktopPreferencesStore(
         private const val KEY_SINGBOX_AUTO_SELECT = "singboxAutoSelect"
         private const val KEY_SINGBOX_AUTO_GROUP_ID = "singboxAutoGroupId"
         private const val KEY_SINGBOX_PINNED_PROFILE_ID = "singboxPinnedProfileId"
-        private const val KEY_SINGBOX_EXCLUDED_COUNTRIES = "singboxExcludedCountries"
         private const val KEY_URNETWORK_TERMS_ACCEPTED = "urNetworkTermsAccepted"
         private const val KEY_URNETWORK_PERFORMANCE = "urNetworkPerformance"
-        private const val KEY_URNETWORK_LOCATION = "urNetworkLocation"
         private const val KEY_URNETWORK_PROVIDE_NETWORK = "urNetworkProvideNetwork"
         private const val KEY_COLOR_MODE = "colorMode"
         private const val KEY_APP_MODE = "appMode"

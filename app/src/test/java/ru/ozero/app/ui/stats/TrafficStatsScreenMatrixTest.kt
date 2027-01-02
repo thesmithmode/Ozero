@@ -312,6 +312,110 @@ class TrafficStatsScreenMatrixTest {
     }
 
     @Test
+    @Config(qualifiers = "en-rUS-w480dp-h950dp-mdpi")
+    fun englishWeeklyInteriorDateAlignsWithThePlottedPeak() = verifyWeeklyInteriorDateAlignment()
+
+    @Test
+    @Config(qualifiers = "ar-rSA-w480dp-h950dp-mdpi")
+    fun arabicWeeklyInteriorDateAlignsWithThePlottedPeak() = verifyWeeklyInteriorDateAlignment()
+
+    private fun verifyWeeklyInteriorDateAlignment() {
+        val start = Instant.parse("2026-01-01T12:00:00Z").toEpochMilli()
+        val buckets = List(8) { start + it * 86_400_000L }
+        val dates = buildBucketLabels(buckets, TrafficTimeframe.WEEK)
+        val largeText = mutableStateOf(false)
+        lateinit var view: View
+        composeRule.setContent {
+            view = LocalView.current
+            val density = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, if (largeText.value) 1.5f else 1f),
+            ) {
+                OzeroTheme {
+                    val peak = if (largeText.value) 3 else 1
+                    val labels = if (largeText.value) listOf(dates.first(), dates[2], dates.last()) else dates
+                    StatsTrafficChart(
+                        data = StatsChartData(
+                            bucketCount = buckets.size,
+                            lines = mapOf(ENGINE_ID_ALL to List(buckets.size) { if (it == peak) 1024L else 0L }),
+                            maximum = 1024f, axisSteps = 3, axisLabels = listOf("1 KB", "0 B"),
+                            bucketLabels = labels, colors = mapOf(ENGINE_ID_ALL to Color.Cyan),
+                            axisColor = Color.Gray,
+                        ),
+                        modifier = Modifier.size(320.dp, 240.dp),
+                    )
+                }
+            }
+        }
+        fun verify(date: String, visible: List<String>) {
+            verifyWeeklyDateBounds(visible)
+            val bounds = composeRule.onNodeWithTag("traffic_chart_plot").fetchSemanticsNode().boundsInRoot
+            val label = composeRule.onNode(
+                hasAnyAncestor(hasTestTag("traffic_chart_x_axis")) and hasText(date), useUnmergedTree = true,
+            ).fetchSemanticsNode().boundsInRoot
+            val width = bounds.width.toInt()
+            val height = bounds.height.toInt()
+            val pixels = composeRule.runOnIdle {
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                try {
+                    view.draw(Canvas(bitmap).apply { translate(-bounds.left, -bounds.top) })
+                    IntArray(width * height).also { bitmap.getPixels(it, 0, width, 0, 0, width, height) }
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+            val highest = pixels.indexOf(Color.Cyan.toArgb())
+            assertTrue("The plotted peak must be present", highest >= 0)
+            assertEquals(
+                "The date must be centered under its actual peak", (highest % width).toFloat(),
+                label.center.x - bounds.left, 3f,
+            )
+        }
+        verify(dates[1], dates)
+        composeRule.runOnIdle { largeText.value = true }
+        verify(dates[2], listOf(dates.first(), dates[2], dates.last()))
+    }
+
+    private fun verifyWeeklyDateBounds(visible: List<String>) {
+        val nodes = visible.map { item ->
+            composeRule.onNode(
+                hasAnyAncestor(hasTestTag("traffic_chart_x_axis")) and hasText(item), useUnmergedTree = true,
+            )
+        }
+        nodes.forEach { node ->
+            node.assertIsDisplayed()
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertFalse("Date text remains readable", layouts.single().didOverflowWidth)
+            assertFalse("Date text remains readable", layouts.single().didOverflowHeight)
+            val nodeBounds = node.fetchSemanticsNode().boundsInRoot
+            assertEquals(
+                "No date's measured text may be vertically clipped",
+                layouts.single().size.height.toFloat(), nodeBounds.height, 0.5f,
+            )
+        }
+        val labels = nodes.map { it.fetchSemanticsNode().boundsInRoot }.sortedBy { it.left }
+        val axis = composeRule.onNodeWithTag("traffic_chart_x_axis").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "No date may be clipped by the axis",
+            labels.all {
+                it.left >= axis.left &&
+                    it.top >= axis.top &&
+                    it.right <= axis.right &&
+                    it.bottom <= axis.bottom &&
+                    it.width > 0f &&
+                    it.height > 0f
+            },
+        )
+        assertTrue(
+            "Dates must not overlap",
+            labels.indices.all { i ->
+                (i + 1 until labels.size).all { j -> !labels[i].overlaps(labels[j]) }
+            },
+        )
+    }
+
+    @Test
     fun timeframeSelectionReportsEachRange() {
         val selected = mutableListOf<TrafficTimeframe>()
 

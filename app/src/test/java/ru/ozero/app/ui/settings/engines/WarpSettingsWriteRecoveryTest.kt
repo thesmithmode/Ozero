@@ -104,6 +104,193 @@ class WarpSettingsWriteRecoveryTest {
     }
 
     @Test
+    fun earlierFailedDeleteRemainsVisibleWhenAnotherProfileDeleteSucceeds() = runTest(dispatcher) {
+        val other = existing.copy(id = "other", isActive = false)
+        slots.value = listOf(existing, other)
+        val releaseFirst = CompletableDeferred<Unit>()
+        coEvery { store.delete(other.id) } coAnswers {
+            releaseFirst.await()
+            throw IOException("first refused")
+        }
+        coEvery { store.delete(existing.id) } coAnswers {
+            releaseFirst.await()
+            slots.value = listOf(other)
+        }
+        model.onDeleteSlot(other.id)
+        runCurrent()
+        model.onDeleteSlot(existing.id)
+        runCurrent()
+        assertEquals(listOf(existing, other), state.slots)
+        releaseFirst.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(other), state.slots)
+        assertEquals(R.string.error_generic, state.errorMessageRes)
+
+        coEvery { store.delete(other.id) } coAnswers { slots.value = emptyList() }
+        model.onDeleteSlot(other.id)
+        runCurrent()
+        assertEquals(emptyList(), state.slots)
+        assertNull(state.errorMessageRes)
+    }
+
+    @Test
+    fun retryOfOneFailedDeleteDoesNotAcknowledgeAnotherFailedDelete() = runTest(dispatcher) {
+        val other = existing.copy(id = "other", isActive = false)
+        slots.value = listOf(existing, other)
+        coEvery { store.delete(existing.id) } throws IOException("first refused")
+        coEvery { store.delete(other.id) } throws IOException("second refused")
+        model.onDeleteSlot(existing.id)
+        model.onDeleteSlot(other.id)
+        runCurrent()
+        assertEquals(R.string.error_generic, state.errorMessageRes)
+
+        coEvery { store.delete(other.id) } coAnswers { slots.value = listOf(existing) }
+        model.onDeleteSlot(other.id)
+        runCurrent()
+        assertEquals(listOf(existing), state.slots)
+        assertEquals(R.string.error_generic, state.errorMessageRes)
+
+        coEvery { store.delete(existing.id) } coAnswers { slots.value = emptyList() }
+        model.onDeleteSlot(existing.id)
+        runCurrent()
+        assertEquals(emptyList(), state.slots)
+        assertNull(state.errorMessageRes)
+    }
+
+    @Test
+    fun failedEarlierDeleteOfSameProfileDoesNotOverwriteItsSuccessfulRetry() = runTest(dispatcher) {
+        val releaseFirst = CompletableDeferred<Unit>()
+        var calls = 0
+        coEvery { store.delete(existing.id) } coAnswers {
+            if (++calls == 1) {
+                releaseFirst.await()
+                throw IOException("first refused")
+            }
+            slots.value = emptyList()
+        }
+        model.onDeleteSlot(existing.id)
+        runCurrent()
+        model.onDeleteSlot(existing.id)
+        runCurrent()
+        releaseFirst.complete(Unit)
+        runCurrent()
+        assertEquals(2, calls)
+        assertEquals(emptyList(), state.slots)
+        assertNull(state.errorMessageRes)
+    }
+
+    @Test
+    fun successfulEditRetiresEarlierDeleteErrorBeforeAnotherDeleteRetry() = runTest(dispatcher) {
+        val other = existing.copy(id = "other", isActive = false)
+        slots.value = listOf(existing, other)
+        advanceUntilIdle()
+        coEvery { store.delete(existing.id) } throws IOException("first refused")
+        model.onDeleteSlot(existing.id)
+        runCurrent()
+        assertEquals(R.string.error_generic, state.errorMessageRes)
+
+        val renamed = other.copy(name = "renamed")
+        coEvery { store.rename(other.id, renamed.name) } coAnswers { slots.value = listOf(existing, renamed) }
+        model.onStartEdit(other.id)
+        model.onEditDraftChange(assertNotNull(state.editDraft).copy(name = renamed.name))
+        model.onSaveEdit()
+        runCurrent()
+        assertEquals(listOf(existing, renamed), state.slots)
+        assertNull(state.editDraft)
+        assertNull(state.errorMessageRes)
+
+        coEvery { store.delete(other.id) } throws IOException("second refused")
+        model.onDeleteSlot(other.id)
+        runCurrent()
+        assertEquals(R.string.error_generic, state.errorMessageRes)
+        coEvery { store.delete(other.id) } coAnswers { slots.value = listOf(existing) }
+        model.onDeleteSlot(other.id)
+        runCurrent()
+        assertEquals(listOf(existing), state.slots)
+        assertNull(state.errorMessageRes)
+    }
+
+    @Test
+    fun pickerFailureRetiresEarlierDeleteErrorBeforeAnotherDeleteRetry() = runTest(dispatcher) {
+        val other = existing.copy(id = "other", isActive = false)
+        slots.value = listOf(existing, other)
+        coEvery { store.delete(existing.id) } throws IOException("first refused")
+        model.onDeleteSlot(existing.id)
+        runCurrent()
+        assertEquals(R.string.error_generic, state.errorMessageRes)
+        model.onImportPickerLaunch(available = false)
+        assertEquals(R.string.warp_import_error, state.errorMessageRes)
+
+        coEvery { store.delete(other.id) } throws IOException("second refused")
+        model.onDeleteSlot(other.id)
+        runCurrent()
+        assertEquals(R.string.error_generic, state.errorMessageRes)
+        coEvery { store.delete(other.id) } coAnswers { slots.value = listOf(existing) }
+        model.onDeleteSlot(other.id)
+        runCurrent()
+        assertEquals(listOf(existing), state.slots)
+        assertNull(state.errorMessageRes)
+    }
+
+    @Test
+    fun availablePickerDoesNotRetireStillVisibleDeleteError() = runTest(dispatcher) {
+        val other = existing.copy(id = "other", isActive = false)
+        slots.value = listOf(existing, other)
+        coEvery { store.delete(existing.id) } throws IOException("first refused")
+        model.onDeleteSlot(existing.id)
+        runCurrent()
+        assertEquals(R.string.error_generic, state.errorMessageRes)
+        model.onImportPickerLaunch(available = true)
+        assertEquals(R.string.error_generic, state.errorMessageRes)
+
+        coEvery { store.delete(other.id) } throws IOException("second refused")
+        model.onDeleteSlot(other.id)
+        runCurrent()
+        assertEquals(R.string.error_generic, state.errorMessageRes)
+        coEvery { store.delete(other.id) } coAnswers { slots.value = listOf(existing) }
+        model.onDeleteSlot(other.id)
+        runCurrent()
+        assertEquals(listOf(existing), state.slots)
+        assertEquals(R.string.error_generic, state.errorMessageRes)
+
+        coEvery { store.delete(existing.id) } coAnswers { slots.value = emptyList() }
+        model.onDeleteSlot(existing.id)
+        runCurrent()
+        assertNull(state.errorMessageRes)
+    }
+
+    @Test
+    fun pendingDeleteFailurePublishedAfterSuccessfulEditStillRequiresRetry() = runTest(dispatcher) {
+        val other = existing.copy(id = "other", isActive = false)
+        slots.value = listOf(existing, other)
+        advanceUntilIdle()
+        val release = CompletableDeferred<Unit>()
+        coEvery { store.delete(existing.id) } coAnswers {
+            release.await()
+            throw IOException("first refused")
+        }
+        model.onDeleteSlot(existing.id)
+        runCurrent()
+        model.onStartEdit(other.id)
+        model.onSaveEdit()
+        runCurrent()
+        assertNull(state.editDraft)
+        assertNull(state.errorMessageRes)
+
+        release.complete(Unit)
+        runCurrent()
+        assertEquals(R.string.error_generic, state.errorMessageRes)
+        coEvery { store.delete(other.id) } coAnswers { slots.value = listOf(existing) }
+        model.onDeleteSlot(other.id)
+        runCurrent()
+        assertEquals(R.string.error_generic, state.errorMessageRes)
+        coEvery { store.delete(existing.id) } coAnswers { slots.value = emptyList() }
+        model.onDeleteSlot(existing.id)
+        runCurrent()
+        assertNull(state.errorMessageRes)
+    }
+
+    @Test
     fun deletingAProfileDoesNotAcknowledgeAnUnrelatedActivationFailure() = runTest(dispatcher) {
         val other = existing.copy(id = "other", isActive = false)
         slots.value = listOf(existing, other)
