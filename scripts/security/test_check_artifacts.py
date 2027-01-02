@@ -490,6 +490,32 @@ class ArtifactWorkflowTest(unittest.TestCase):
                 self.assertIn('check_artifacts.py --diagnostics "$RUNNER_TEMP/desktop-jacoco-linux.tar"',
                               inspect.split("tar --hard-dereference")[1])
 
+    def test_linux_package_retains_junit_and_execution_data_without_gradle_private_logs(self):
+        workflow = (ROOT / ".github/workflows/desktop.yml").read_text()
+        step = workflow.split("id: linux-jacoco-package", 1)[1].split("run: |", 1)[1]
+        script = step.split("python3 scripts/security/check_artifacts.py", 1)[0]
+        script = script.replace("${{ steps.linux-test-completeness.outcome }}", "success")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            required = {"desktop/build/jacoco/test.exec", "shared-routing-ui/build/jacoco/jvmTest.exec",
+                        "desktop/build/classes/kotlin/main/One.class",
+                        "shared-routing-ui/build/classes/kotlin/jvm/main/Two.class"}
+            private = set()
+            for directory in ("desktop/build/test-results/test", "shared-routing-ui/build/test-results/jvmTest"):
+                required.update({f"{directory}/TEST-A.xml", f"{directory}/TEST-B.xml"})
+                private.update({f"{directory}/binary/output.bin", f"{directory}/notes.xml"})
+            for name in required | private:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"fixture")
+            env = dict(os.environ, RUNNER_TEMP=temp, GITHUB_RUN_ID="1", GITHUB_SHA="a" * 40)
+            subprocess.run(["bash", "-c", script], cwd=root, env=env, check=True)
+            with tarfile.open(root / "desktop-jacoco-linux.tar") as package:
+                names = set(package.getnames())
+            self.assertFalse(required - names)
+            self.assertFalse(private & names)
+            self.assertIn("desktop/build/jacoco/linux-completed.txt", names)
+
     def test_native_coverage_uploads_require_matching_scans(self):
         workflow = (ROOT / ".github/workflows/coverage-only.yml").read_text()
         steps = workflow.split("      - name: ")

@@ -466,7 +466,7 @@ jobs:
           else
             echo '::warning::Linux JaCoCo inputs are incomplete; packaging available diagnostics.'
           fi
-          for path in desktop/build/jacoco/test.exec shared-routing-ui/build/jacoco/jvmTest.exec desktop/build/test-results/test shared-routing-ui/build/test-results/jvmTest desktop/build/classes/kotlin/main desktop/build/classes/java/main shared-routing-ui/build/classes/kotlin/jvm/main shared-routing-ui/build/classes/java/jvm/main; do
+          for path in desktop/build/jacoco/test.exec shared-routing-ui/build/jacoco/jvmTest.exec desktop/build/test-results/test/TEST-*.xml shared-routing-ui/build/test-results/jvmTest/TEST-*.xml desktop/build/classes/kotlin/main desktop/build/classes/java/main shared-routing-ui/build/classes/kotlin/jvm/main shared-routing-ui/build/classes/java/jvm/main; do
             if [[ -e "$path" ]]; then paths+=("$path"); fi
           done
           # These Android backup serializers are compiled only in desktop tests.
