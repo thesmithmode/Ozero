@@ -6,6 +6,7 @@ import java.nio.channels.FileChannel
 import java.nio.file.AccessDeniedException
 import java.nio.file.FileSystemException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -19,6 +20,18 @@ import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 
 class GfVpnRuntimeDirectoryTest {
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun closingStagedEngineUnlinksDanglingWorkspaceWithoutFollowingIt(@TempDir parent: Path) {
+        val workspace = Files.createSymbolicLink(parent.resolve("runtime"), parent.resolve("missing"))
+        val engine = GfVpnV2Engine(binaries = { null }, workingRoot = parent)
+
+        StagedGfVpnV2Engine(engine, workspace).close()
+
+        assertTrue(Files.notExists(workspace, LinkOption.NOFOLLOW_LINKS))
+        assertTrue(Files.isDirectory(parent))
+    }
+
     @Test
     fun observesOnlyTheFirstRemovalOfAnOwnedDirectory(@TempDir tempDir: Path) {
         val directory = Files.createDirectories(tempDir.resolve("owned").resolve("nested")).parent
