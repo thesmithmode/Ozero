@@ -40,8 +40,10 @@ class DesktopSubscriptionClientTest {
             -----END CERTIFICATE-----
             """.trimIndent().byteInputStream(),
         )
-        val session = Proxy.newProxyInstance(SSLSession::class.java.classLoader, arrayOf(SSLSession::class.java)) {
-                _, method, _ ->
+        val session = Proxy.newProxyInstance(
+            SSLSession::class.java.classLoader,
+            arrayOf(SSLSession::class.java),
+        ) { _, method, _ ->
             check(method.name == "getPeerCertificates")
             arrayOf(certificate)
         } as SSLSession

@@ -1,13 +1,25 @@
 package ru.ozero.desktop.engines.singbox
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.opentest4j.MultipleFailuresError
 import ru.ozero.enginescore.RouteLogBuffer
 import ru.ozero.enginescore.RouteOutbound
 import ru.ozero.enginescore.SingboxRoutes
 
 class SingboxRouteTraceTest {
+    @Test
+    fun `route timeout does not hide a second failure after stopping the peer`() {
+        val timeout = AssertionError("route timeout")
+        val disconnected = AssertionError("missing error event")
+        val failures = assertThrows(MultipleFailuresError::class.java) {
+            checkRouteAndPeer({ throw timeout }, { throw disconnected })
+        }
+        assertEquals(listOf(timeout, disconnected), failures.failures)
+    }
+
     @Test
     fun `peer close is diagnostic only and unrelated streams cannot confirm the route`() {
         val trace = SingboxRouteTrace()

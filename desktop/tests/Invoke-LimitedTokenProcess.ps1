@@ -26,6 +26,7 @@ namespace Ozero.Ci
         private const UInt32 TokenAssignPrimary = 0x0001;
         private const UInt32 TokenDuplicate = 0x0002;
         private const UInt32 TokenQuery = 0x0008;
+        private const UInt32 TokenAdjustDefault = 0x0080;
         private const UInt32 DISABLE_MAX_PRIVILEGE = 0x0001;
         private const UInt32 LUA_TOKEN = 0x0004;
         private const UInt32 CREATE_SUSPENDED = 0x00000004;
@@ -63,7 +64,7 @@ namespace Ozero.Ci
             Boolean processCreated = false;
             try
             {
-                if (!OpenProcessToken(GetCurrentProcess(), TokenQuery | TokenDuplicate | TokenAssignPrimary, out parentToken))
+                if (!OpenProcessToken(GetCurrentProcess(), TokenQuery | TokenDuplicate | TokenAssignPrimary | TokenAdjustDefault, out parentToken))
                 {
                     ThrowLastError("Could not open the runner access token");
                 }
@@ -92,7 +93,9 @@ namespace Ozero.Ci
                 }
 
                 VerifyLimitedToken(restrictedToken, parentSid, parentSession, "restricted runner token");
-                RecordStage("package:pipe-restricted-token-dacl-" + ReadDefaultDaclCategory(restrictedToken));
+                // The hosted runner can grant pipe access solely through its now-disabled admin group.
+                SetPrivateObjectAcl(restrictedToken, new SecurityIdentifier(parentSid));
+                RequirePrivateObjectAcl(restrictedToken, "restricted");
 
                 STARTUPINFO startupInfo = new STARTUPINFO();
                 startupInfo.cb = Marshal.SizeOf(typeof(STARTUPINFO));
@@ -124,7 +127,7 @@ namespace Ozero.Ci
                 }
                 VerifyLimitedToken(childToken, parentSid, parentSession, "installed smoke token");
                 RecordStage("child-token-verified");
-                RecordStage("package:pipe-early-token-dacl-" + ReadDefaultDaclCategory(childToken));
+                RequirePrivateObjectAcl(childToken, "early");
 
                 if (ResumeThread(processInfo.hThread) == 0xFFFFFFFF)
                 {
@@ -302,7 +305,39 @@ namespace Ozero.Ci
             }
         }
 
-        private static String ReadDefaultDaclCategory(IntPtr token)
+        public static RawAcl PrivateObjectAcl(SecurityIdentifier user)
+        {
+            RawAcl acl = new RawAcl(GenericAcl.AclRevision, 1);
+            acl.InsertAce(0, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed, 0x10000000, user, false, null));
+            return acl;
+        }
+
+        private static void SetPrivateObjectAcl(IntPtr token, SecurityIdentifier user)
+        {
+            RawAcl acl = PrivateObjectAcl(user);
+            Byte[] data = new Byte[acl.BinaryLength];
+            acl.GetBinaryForm(data, 0);
+            IntPtr buffer = Marshal.AllocHGlobal(IntPtr.Size + data.Length);
+            try
+            {
+                IntPtr pointer = IntPtr.Add(buffer, IntPtr.Size);
+                Marshal.Copy(data, 0, pointer, data.Length);
+                Marshal.WriteIntPtr(buffer, pointer);
+                if (!SetTokenInformation(token, TokenDefaultDaclClass, buffer, (UInt32)IntPtr.Size))
+                    ThrowLastError("Could not set private limited-token object permissions");
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
+        }
+
+        private static void RequirePrivateObjectAcl(IntPtr token, String stage)
+        {
+            String category = ReadDefaultDaclCategory(token, true);
+            RecordStage("package:pipe-" + stage + "-token-dacl-" + category);
+            if (category != "user-allow-present")
+                throw new InvalidOperationException("Limited-token object permissions were not retained");
+        }
+
+        private static String ReadDefaultDaclCategory(IntPtr token, Boolean requirePrivate = false)
         {
             IntPtr buffer = IntPtr.Zero;
             try
@@ -320,7 +355,11 @@ namespace Ozero.Ci
                 if (length < 8) return "unavailable";
                 Byte[] data = new Byte[length];
                 Marshal.Copy(acl, data, 0, length);
-                return DescribeDefaultDacl(new RawAcl(data, 0), new SecurityIdentifier(ReadUserSid(token)));
+                RawAcl actual = new RawAcl(data, 0);
+                SecurityIdentifier user = new SecurityIdentifier(ReadUserSid(token));
+                if (requirePrivate && (actual.Count != 1 || !actual[0].Equals(PrivateObjectAcl(user)[0])))
+                    return "unavailable";
+                return DescribeDefaultDacl(actual, user);
             }
             catch { return "unavailable"; }
             finally { if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer); }
@@ -465,6 +504,10 @@ namespace Ozero.Ci
             UInt32 restrictedSidCount,
             IntPtr sidsToRestrict,
             out IntPtr newToken);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern Boolean SetTokenInformation(
+            IntPtr token, Int32 informationClass, IntPtr information, UInt32 informationLength);
 
         [DllImport("advapi32.dll", SetLastError = true)]
         private static extern Boolean GetTokenInformation(

@@ -37,6 +37,12 @@ $text = Get-Content -LiteralPath '{helper}' -Raw
 $source = [regex]::Match($text, "(?s)\\`$source = @'\\r?\\n(.*?)\\r?\\n'@").Groups[1].Value
 Add-Type -TypeDefinition $source
 $userSid = [System.Security.Principal.SecurityIdentifier]::new('S-1-5-21-1-2-3-1001')
+$privateAcl = [Ozero.Ci.RestrictedTokenProcess]::PrivateObjectAcl($userSid)
+if ($privateAcl.Count -ne 1 -or $privateAcl[0].SecurityIdentifier -ne $userSid -or
+    $privateAcl[0].AceQualifier -ne 'AccessAllowed' -or $privateAcl[0].AccessMask -ne 0x10000000 -or
+    $privateAcl[0].AceFlags -ne 'None') {{
+    throw 'The limited runner must create private objects for its own user only'
+}}
 $cases = @(
     @('D:(A;;GA;;;S-1-5-21-1-2-3-1001)', 'user-allow-present'),
     @('D:(A;;GA;;;SY)', 'user-allow-absent'),
@@ -495,6 +501,8 @@ if ([Ozero.Ci.RestrictedTokenProcess]::DescribeDefaultDacl($null, $userSid) -cne
         self.assertIn("DuplicateToken(token, SecurityImpersonation, out impersonationToken)", administrator_check)
         self.assertIn("CheckTokenMembership(impersonationToken, adminSid, out member)", administrator_check)
         self.assertIn("CloseHandle(impersonationToken)", administrator_check)
+        self.assertIn("TokenAdjustDefault = 0x0080", smoke_helper)
+        self.assertIn("TokenAssignPrimary | TokenAdjustDefault, out parentToken", smoke_helper)
         self.assertIn("OpenProcessToken(processInfo.hProcess, TokenQuery | TokenDuplicate, out childToken)", smoke_helper)
         self.assertIn("CreateRestrictedToken(", smoke_helper)
         self.assertIn("DISABLE_MAX_PRIVILEGE | LUA_TOKEN", smoke_helper)

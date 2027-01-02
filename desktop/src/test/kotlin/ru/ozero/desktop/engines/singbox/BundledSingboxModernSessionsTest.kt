@@ -19,6 +19,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -31,6 +32,7 @@ import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.startParentBoundProcess
 import ru.ozero.desktop.engines.awaitSingleProxyRoute
 import ru.ozero.desktop.engines.withFreshRouteLog
+import ru.ozero.enginescore.RouteLogEvent
 import ru.ozero.enginescore.RouteLogs
 import ru.ozero.enginescore.RouteNetwork
 import ru.ozero.enginescore.RouteOutbound
@@ -143,18 +145,22 @@ class BundledSingboxModernSessionsTest {
                     bean.javaClass.simpleName,
                 )
                 assertEquals("/session", target.takeRequest(5, TimeUnit.SECONDS)?.path)
-                val confirmed = awaitRoute(trace)
-                assertNoDirectConnection(trap)
-                if (expected == RouteOutbound.ANYTLS) {
-                    assertEquals(DesktopSingboxProcess.State.Stopped, peer.stop())
-                    assertTrue(session.isAlive())
-                    assertTrue(!failure.isDone)
-                    assertRequestFails(socksPort, trapPort)
-                    assertEquals(RouteNetwork.TCP to expected, failure.get(5, TimeUnit.SECONDS))
-                    assertNoDirectConnection(trap)
-                    assertTrue(session.isAlive())
-                    assertEquals(1, target.requestCount)
-                }
+                val confirmed = checkRouteAndPeer(
+                    { awaitRoute(trace) },
+                    {
+                        assertNoDirectConnection(trap)
+                        if (expected == RouteOutbound.ANYTLS) {
+                            assertEquals(DesktopSingboxProcess.State.Stopped, peer.stop())
+                            assertTrue(session.isAlive())
+                            assertTrue(!failure.isDone)
+                            assertRequestFails(socksPort, trapPort)
+                            assertEquals(RouteNetwork.TCP to expected, failure.get(5, TimeUnit.SECONDS))
+                            assertNoDirectConnection(trap)
+                            assertTrue(session.isAlive())
+                            assertEquals(1, target.requestCount)
+                        }
+                    },
+                )
                 assertEquals(listOf(confirmed), RouteLogs.buffer.events.value)
             }
         }
@@ -271,4 +277,16 @@ class BundledSingboxModernSessionsTest {
             .put("route", JSONObject().put("rules", JSONArray().put(rule).put(JSONObject().put("action", "reject"))))
             .toString()
     }
+}
+
+internal fun checkRouteAndPeer(
+    awaitRoute: () -> RouteLogEvent,
+    checkPeer: () -> Unit,
+): RouteLogEvent {
+    lateinit var confirmed: RouteLogEvent
+    assertAll(
+        { confirmed = awaitRoute() },
+        { checkPeer() },
+    )
+    return confirmed
 }

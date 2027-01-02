@@ -382,6 +382,17 @@ class PolkitFixtureLifecycleTest(unittest.TestCase):
         active_version.assert_called_once_with()
         grant.assert_called_once_with()
 
+    def test_legacy_authority_is_identified_only_for_a_verified_grant(self):
+        for backend, version, grant, expected in (
+            ("LOCAL", "0_105", True, "LOCAL_NO_JS"),
+            ("JS", "0_105", True, "UNRESOLVED"),
+            ("LOCAL", "UNKNOWN", True, "UNRESOLVED"),
+            ("LOCAL", "0_105", False, "UNRESOLVED"),
+        ):
+            with patch.object(lab, "stage") as stage:
+                lab.report_prompt_cause(backend, version, grant)
+            stage.assert_called_once_with("OZERO_POLKIT_PROMPT_" + expected)
+
     def test_running_authority_reports_only_known_backend_names(self):
         for result, marker in (
             (SimpleNamespace(returncode=0, stdout=b's "local"\n'), "LOCAL"),

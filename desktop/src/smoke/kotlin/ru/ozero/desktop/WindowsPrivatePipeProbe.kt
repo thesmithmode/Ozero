@@ -16,16 +16,20 @@ internal object WindowsPrivatePipeProbe {
         val close = kernel.getFunction("CloseHandle", Function.ALT_CONVENTION)
         val token = PointerByReference()
         val process = kernel.getFunction("GetCurrentProcess", Function.ALT_CONVENTION).invokePointer(emptyArray())
-        check(advapi.getFunction("OpenProcessToken", Function.ALT_CONVENTION)
-            .invokeInt(arrayOf(process, 8, token)) != 0)
+        check(
+            advapi.getFunction("OpenProcessToken", Function.ALT_CONVENTION)
+                .invokeInt(arrayOf(process, 8, token)) != 0,
+        )
         val sid = try {
             Advapi32Util.getTokenAccount(WinNT.HANDLE(token.value)).sidString
         } finally {
             close.invokeInt(arrayOf(token.value))
         }
         val descriptor = PointerByReference()
-        check(advapi.getFunction("ConvertStringSecurityDescriptorToSecurityDescriptorW", Function.ALT_CONVENTION)
-            .invokeInt(arrayOf(WString("D:P(A;;GA;;;$sid)"), 1, descriptor, Pointer.NULL)) != 0)
+        check(
+            advapi.getFunction("ConvertStringSecurityDescriptorToSecurityDescriptorW", Function.ALT_CONVENTION)
+                .invokeInt(arrayOf(WString("D:P(A;;GA;;;$sid)"), 1, descriptor, Pointer.NULL)) != 0,
+        )
         try {
             val attributes = WindowsPipeProbe.PipeSecurityAttributes().apply {
                 securityDescriptor = descriptor.value

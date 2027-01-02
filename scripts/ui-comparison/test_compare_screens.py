@@ -5,7 +5,7 @@ import unittest
 
 from PIL import Image, ImageDraw
 
-from compare_screens import compare, load_capture, validate_source
+from compare_screens import compare, load_capture, most_unmatched_bands, validate_source
 from scripts.coverage.screen_pairs import HERE, shard_for
 
 
@@ -177,6 +177,15 @@ class PairedScreenTest(unittest.TestCase):
         bands = report["failure_bands"]["linux/home.png"]
         self.assertEqual([(100, 125), (300, 325)], [(b["y_start"], b["y_end"]) for b in bands])
         self.assertGreater(bands[0]["unmatched_pixels"], bands[1]["unmatched_pixels"])
+
+    def test_unmatched_bounds_are_per_band_with_exclusive_right_edge(self):
+        mask = Image.new("L", (360, 53))
+        draw = ImageDraw.Draw(mask)
+        draw.rectangle((30, 1, 299, 2), fill=255)
+        draw.point((359, 52), fill=255)
+        bands = most_unmatched_bands(mask)
+        self.assertEqual([(30, 300), (359, 360)], [(b["x_start"], b["x_end"]) for b in bands])
+        self.assertEqual([], most_unmatched_bands(Image.new("L", (360, 53))))
 
     def test_blank_or_wrong_size_capture_is_not_a_reference(self):
         for size in ((360, 720), (720, 360)):

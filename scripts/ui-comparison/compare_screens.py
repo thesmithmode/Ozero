@@ -73,9 +73,11 @@ def most_unmatched_bands(unmatched):
     bands = []
     for start in range(0, height, 25):
         end = min(start + 25, height)
-        count = unmatched.crop((0, start, width, end)).histogram()[255]
-        if count:
-            bands.append({"y_start": start, "y_end": end, "unmatched_pixels": count})
+        band = unmatched.crop((0, start, width, end))
+        bounds = band.getbbox()
+        if bounds:
+            bands.append({"y_start": start, "y_end": end, "x_start": bounds[0], "x_end": bounds[2],
+                          "unmatched_pixels": band.histogram()[255]})
     return sorted(bands, key=lambda band: (-band["unmatched_pixels"], band["y_start"]))[:3]
 
 

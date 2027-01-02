@@ -611,6 +611,7 @@ def report_active_polkit_backend():
     except (OSError, subprocess.TimeoutExpired):
         pass
     stage("OZERO_POLKIT_ACTIVE_BACKEND_" + category)
+    return category
 
 
 def report_active_polkit_version():
@@ -625,6 +626,7 @@ def report_active_polkit_version():
     except (OSError, subprocess.TimeoutExpired):
         pass
     stage("OZERO_POLKIT_ACTIVE_VERSION_" + category)
+    return category
 
 
 def report_current_grant():
@@ -648,6 +650,12 @@ def report_current_grant():
         pass
     stage("OZERO_POLKIT_GRANT_FILE_" + file_state)
     stage("OZERO_POLKIT_GRANT_CALLER_" + verifier_state)
+    return file_state == "SAFE" and verifier_state == "VALID"
+
+
+def report_prompt_cause(backend, version, verified):
+    legacy = backend == "LOCAL" and version == "0_105" and verified
+    stage("OZERO_POLKIT_PROMPT_" + ("LOCAL_NO_JS" if legacy else "UNRESOLVED"))
 
 
 def reject_unexpected_prompt(window, application):
@@ -659,9 +667,9 @@ def reject_unexpected_prompt(window, application):
     report_polkit_package_version()
     report_polkit_backend_and_rule()
     report_polkit_backend_packages()
-    report_active_polkit_backend()
-    report_active_polkit_version()
-    report_current_grant()
+    backend = report_active_polkit_backend()
+    version = report_active_polkit_version()
+    report_prompt_cause(backend, version, report_current_grant())
     raise RuntimeError("Stored authorization unexpectedly prompted again")
 
 
