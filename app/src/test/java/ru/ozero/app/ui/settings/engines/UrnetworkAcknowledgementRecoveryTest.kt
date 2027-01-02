@@ -2,6 +2,7 @@ package ru.ozero.app.ui.settings.engines
 
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
@@ -10,6 +11,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.runCurrent
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
@@ -20,6 +22,7 @@ import ru.ozero.engineurnetwork.UrnetworkCachedLocation
 import ru.ozero.engineurnetwork.UrnetworkConfig
 import ru.ozero.engineurnetwork.UrnetworkConfigStore
 import ru.ozero.engineurnetwork.UrnetworkLocationSelection
+import ru.ozero.engineurnetwork.UrnetworkSdkBridge
 import java.io.IOException
 import kotlin.test.assertEquals
 
@@ -156,6 +159,154 @@ internal class UrnetworkAcknowledgementRecoveryTest : UrnetworkLocationsViewMode
             assertEquals("NO", backing.config().first().selectedLocation.countryCode)
             assertEquals(listOf<String?>("NO"), settings.countryCodeUpdates)
         } finally {
+            model.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `offline failure after SDK starts cannot undo active bridge selection`() = runTest {
+        val germany = UrnetworkCachedLocation("Germany", "DE")
+        val norway = UrnetworkCachedLocation("Norway", "NO")
+        val backing = InMemoryUrnetworkConfigStore(
+            UrnetworkConfig(
+                selectedLocation = UrnetworkLocationSelection("DE", null, null),
+                cachedCountries = listOf(germany, norway),
+            ),
+        )
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val store = object : UrnetworkConfigStore by backing {
+            override suspend fun update(transform: (UrnetworkConfig) -> UrnetworkConfig) {
+                entered.complete(Unit)
+                release.await()
+                throw IOException("fixture unavailable preference")
+            }
+        }
+        val preferred = FakeUrnetworkBridge()
+        var running = false
+        val bridge = object : UrnetworkSdkBridge by preferred {
+            override fun isRunning() = running
+        }
+        val settings = FakeSettingsRepo()
+        val model = UrnetworkLocationsViewModel(bridge, settings, store, idleTunnel())
+        try {
+            assertEquals("DE", awaitReadyState(model).selectedLocation?.countryCode)
+            model.selectLocation(FakeLocationToken("NO"))
+            entered.await()
+            // SDK startup can precede publication of the tunnel controller's active state.
+            running = true
+            release.complete(Unit)
+            advanceUntilIdle()
+            assertEquals("DE", backing.config().first().selectedLocation.countryCode)
+            assertEquals("NO", awaitReadyState(model).selectedLocation?.countryCode)
+            assertEquals("NO", preferred.lastPreferredLocation?.countryCode)
+            assertEquals(emptyList<String?>(), settings.countryCodeUpdates)
+        } finally {
+            release.complete(Unit)
+            model.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `older committed own selection cannot replace a newer pending concrete choice`() = runTest {
+        val germany = UrnetworkCachedLocation("Germany", "DE")
+        val norway = UrnetworkCachedLocation("Norway", "NO")
+        val sweden = UrnetworkCachedLocation("Sweden", "SE")
+        val backing = InMemoryUrnetworkConfigStore(
+            UrnetworkConfig(
+                selectedLocation = UrnetworkLocationSelection("DE", null, null),
+                cachedCountries = listOf(germany, norway, sweden),
+            ),
+        )
+        val entered = CompletableDeferred<Unit>()
+        val publish = CompletableDeferred<Unit>()
+        val published = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val store = object : UrnetworkConfigStore by backing {
+            override suspend fun update(transform: (UrnetworkConfig) -> UrnetworkConfig) {
+                val next = transform(backing.config().first())
+                if (next.selectedLocation.countryCode == "NO") {
+                    entered.complete(Unit)
+                    publish.await()
+                    backing.update(transform)
+                    published.complete(Unit)
+                    finish.await()
+                } else {
+                    backing.update(transform)
+                }
+            }
+        }
+        val settings = FakeSettingsRepo()
+        val model = UrnetworkLocationsViewModel(FakeUrnetworkBridge(), settings, store, idleTunnel())
+        try {
+            assertEquals("DE", awaitReadyState(model).selectedLocation?.countryCode)
+            model.selectLocation(FakeLocationToken("NO"))
+            entered.await()
+            model.selectLocation(FakeLocationToken("SE"))
+            runCurrent()
+            assertEquals("SE", awaitReadyState(model).selectedLocation?.countryCode)
+            publish.complete(Unit)
+            published.await()
+            runCurrent()
+            // The observer sees the older durable write while acknowledgement and B are still pending.
+            assertEquals("NO", backing.config().first().selectedLocation.countryCode)
+            assertEquals("SE", awaitReadyState(model).selectedLocation?.countryCode)
+            finish.complete(Unit)
+            advanceUntilIdle()
+            assertEquals("SE", backing.config().first().selectedLocation.countryCode)
+            assertEquals("SE", awaitReadyState(model).selectedLocation?.countryCode)
+            assertEquals("SE", settings.countryCodeUpdates.last())
+        } finally {
+            publish.complete(Unit)
+            finish.complete(Unit)
+            model.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `pending Automatic preference does not hide a live SDK location`() = runTest {
+        val germany = UrnetworkCachedLocation("Germany", "DE")
+        val sweden = UrnetworkCachedLocation("Sweden", "SE")
+        val backing = InMemoryUrnetworkConfigStore(
+            UrnetworkConfig(
+                selectedLocation = UrnetworkLocationSelection("DE", null, null),
+                cachedCountries = listOf(germany),
+            ),
+        )
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val preferences = FakeSettingsRepo()
+        val settings = object : SettingsRepository by preferences {
+            override suspend fun setUrnetworkCountryCode(code: String?) {
+                entered.complete(Unit)
+                release.await()
+                preferences.setUrnetworkCountryCode(code)
+            }
+        }
+        val sdk = FakeUrnetworkBridge(initialLocation = germany)
+        var running = false
+        val bridge = object : UrnetworkSdkBridge by sdk {
+            override fun isRunning() = running
+        }
+        val model = UrnetworkLocationsViewModel(bridge, settings, backing, idleTunnel())
+        try {
+            assertEquals("DE", awaitReadyState(model).selectedLocation?.countryCode)
+            model.selectLocation(null)
+            entered.await()
+            assertEquals(null, awaitReadyState(model).selectedLocation)
+            // Live SDK state can arrive while a persisted Automatic preference remains queued.
+            running = true
+            backing.update { it.copy(cachedCountries = listOf(germany, sweden)) }
+            runCurrent()
+            assertEquals("DE", awaitReadyState(model).selectedLocation?.countryCode)
+            assertEquals("DE", backing.config().first().selectedLocation.countryCode)
+            release.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(null, backing.config().first().selectedLocation.normalized())
+            assertEquals(listOf<String?>(null), preferences.countryCodeUpdates)
+            assertEquals("DE", awaitReadyState(model).selectedLocation?.countryCode)
+        } finally {
+            release.complete(Unit)
             model.viewModelScope.cancel()
         }
     }
