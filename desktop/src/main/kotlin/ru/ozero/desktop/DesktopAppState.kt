@@ -48,7 +48,6 @@ import ru.ozero.desktop.settings.DesktopFptnTokenStore
 import ru.ozero.desktop.settings.DesktopGfVpnSettingsStore
 import ru.ozero.desktop.settings.DesktopGfVpnController
 import ru.ozero.desktop.settings.DesktopLiveTraffic
-import ru.ozero.desktop.settings.DesktopTrafficElapsedClock
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopMasqueProfileStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
@@ -62,6 +61,7 @@ import ru.ozero.desktop.engines.singbox.DesktopSingboxAutomaticCatalog
 import ru.ozero.desktop.settings.DesktopSubscriptionClient
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
+import ru.ozero.desktop.settings.DesktopTrafficElapsedClock
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
@@ -198,7 +198,7 @@ internal class DesktopAppState(
     val operaAttemptLock = Any()
     private val userPreferencesState = mutableStateOf(
         runCatching {
-            if (initialOnboarding) preferencesStore.load() else preferencesStore.loadMigratingLegacySetup()
+            if (initialOnboarding) preferencesStore.loadForStartup() else preferencesStore.loadMigratingLegacySetup()
         }.getOrDefault(DesktopUserPreferences()),
     )
     var userPreferences: DesktopUserPreferences
@@ -268,22 +268,7 @@ internal class DesktopAppState(
                     before.id != after.id || before.userOrder != after.userOrder || before.profiles != after.profiles
                 }
         }
-    private val initialProfile: SingboxDesktopProfile? = run {
-        if (userPreferences.isLocalSingboxSelection()) {
-            try {
-                singboxProfileStore.load()?.takeIf { userPreferences.singboxSelectionId == it.desktopSelectionId() }
-            } catch (_: Exception) {
-                singboxImportError = "Не удалось загрузить сохранённый профиль sing-box."
-                null
-            }
-        } else {
-            val id = userPreferences.selectedSingboxSubscriptionId()
-            subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }
-                .firstOrNull { it.id == id }
-                ?.let { runCatching { SingboxDesktopProfile.parse(it.profileJson) }.getOrNull() }
-        }
-    }
-    var profile: SingboxDesktopProfile? by invalidatingConfigState(initialProfile)
+    var profile: SingboxDesktopProfile? by invalidatingConfigState(loadSelectedSingboxProfile())
     var importedSingboxProfile: WeakReference<SingboxDesktopProfile>? by mutableStateOf(null)
 
     // Endpoint-based selection IDs survive edits; Save must reflect the committed config, not just the endpoint.

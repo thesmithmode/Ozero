@@ -39,10 +39,8 @@ internal object DesktopFptnSniSettings {
     ): FptnSniSaveResult {
         val domain = validate(candidate)
             ?: return FptnSniSaveResult(error = FptnSniSaveError.INVALID)
-        val updated = current.copy(fptnSniDomain = domain)
         return try {
-            store.save(updated)
-            FptnSniSaveResult(preferences = updated)
+            FptnSniSaveResult(preferences = store.saveChange(current) { it.copy(fptnSniDomain = domain) })
         } catch (_: Exception) {
             FptnSniSaveResult(error = FptnSniSaveError.SAVE)
         }

@@ -42,6 +42,35 @@ class SettingsScreenStateMatrixTest {
     val composeRule = createComposeRule()
 
     @Test
+    fun returningToLoadingHidesSettingsAndKeepsBackAvailable() {
+        val state = mutableStateOf<SettingsUiState>(SettingsUiState.Loading)
+        var backCount = 0
+        composeRule.setContent {
+            OzeroTheme {
+                SettingsScreenContent(
+                    state = state.value,
+                    onBack = { backCount++ },
+                    onIpv6Toggle = {},
+                    onAutoStartToggle = {},
+                    onManualEngineSelect = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(SettingsTestTags.LOADING).assertIsDisplayed()
+        composeRule.onNodeWithTag(SettingsTestTags.SECTION_CONNECTION).assertDoesNotExist()
+        composeRule.onNodeWithTag(SettingsTestTags.BACK).performClick()
+        composeRule.runOnIdle { state.value = SettingsUiState.Content(SettingsModel.DEFAULT) }
+        composeRule.onNodeWithTag(SettingsTestTags.LOADING).assertDoesNotExist()
+        composeRule.onNodeWithTag(SettingsTestTags.SECTION_CONNECTION).assertIsDisplayed()
+        composeRule.runOnIdle { state.value = SettingsUiState.Loading }
+        composeRule.onNodeWithTag(SettingsTestTags.LOADING).assertIsDisplayed()
+        composeRule.onNodeWithTag(SettingsTestTags.SECTION_CONNECTION).assertDoesNotExist()
+        composeRule.onNodeWithTag(SettingsTestTags.BACK).performClick()
+        composeRule.runOnIdle { assertEquals(2, backCount) }
+    }
+
+    @Test
     fun languageRowDisplaysTheSelectedLanguageAndFallsBackToSystem() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val language = mutableStateOf<String?>(null)

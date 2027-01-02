@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import kotlin.math.ceil
@@ -31,6 +32,7 @@ import ru.ozero.app.ui.components.LocalLanguageNameFonts
 import ru.ozero.app.ui.components.OzeroBackground
 import ru.ozero.app.ui.components.OzeroBackgroundState
 import ru.ozero.app.ui.icons.OzeroIcons
+import ru.ozero.app.ui.settings.engines.LocalImportMenuLabelWidth
 import ru.ozero.app.ui.settings.engines.LocalSingboxDialogPresentation
 import ru.ozero.app.ui.settings.engines.SingboxDialogPresentation
 import ru.ozero.app.ui.theme.LocalCountryFlagFont
@@ -91,6 +93,15 @@ internal fun OzeroDesktopTheme(
         // Skia can report a fractional line end beyond the rounded intrinsic width.
         LocalChartLabelWidth provides { layout ->
             maxOf(layout.size.width, ceil(layout.getLineRight(0)).toInt())
+        },
+        // Android LayoutIntrinsics reserves half a pixel for nonzero letter spacing.
+        LocalImportMenuLabelWidth provides { layout ->
+            val spacing = layout.layoutInput.style.letterSpacing
+            if (spacing != TextUnit.Unspecified && spacing.value != 0f) {
+                ceil(layout.multiParagraph.maxIntrinsicWidth + 0.5f).toInt()
+            } else {
+                layout.size.width
+            }
         },
         LocalOzeroMonospace provides desktopMonospace,
         LocalCountryFlagFont provides desktopCountryFlags,

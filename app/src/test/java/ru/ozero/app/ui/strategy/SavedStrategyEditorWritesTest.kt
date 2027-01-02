@@ -318,6 +318,31 @@ internal class SavedStrategyEditorWritesTest {
     }
 
     @Test
+    fun `blank name clears title and edited command is trimmed`() = runTest {
+        val disk = FileSavedStrategyStore(root.toFile()).also { it.save(listOf(initial)) }
+        val rows = MutableStateFlow(listOf(initial))
+        val editor = SavedStrategyEditorWrites(disk, rows)
+
+        assertTrue(editor.write(initial.id, "  ", "  changed command  ", Dispatchers.IO))
+        val expected = listOf(initial.copy(name = null, command = "changed command"))
+        assertEquals(expected, disk.load())
+        assertEquals(expected, rows.value)
+    }
+
+    @Test
+    fun `manual addition preserves command whitespace and clears blank title`() = runTest {
+        val disk = FileSavedStrategyStore(root.toFile()).also { it.save(listOf(initial)) }
+        val rows = MutableStateFlow(listOf(initial))
+        val editor = SavedStrategyEditorWrites(disk, rows)
+
+        assertTrue(editor.write(null, "  ", "  new command  ", Dispatchers.IO))
+        assertEquals(disk.load(), rows.value)
+        val added = rows.value.single { it.id != initial.id }
+        assertEquals(null, added.name)
+        assertEquals("  new command  ", added.command)
+    }
+
+    @Test
     fun `receipt requires name and command to match the same durable row`() = runTest {
         val disk = FileSavedStrategyStore(root.toFile()).also { it.save(listOf(initial)) }
         val projections = listOf<(SavedStrategy) -> SavedStrategy>(

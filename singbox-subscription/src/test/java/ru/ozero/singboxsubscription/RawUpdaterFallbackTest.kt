@@ -93,11 +93,13 @@ class RawUpdaterFallbackTest : RawUpdaterTestFixture() {
         }.build()
         var sessions = 0
         rawUpdater = RawUpdater(
-            direct, groupDao, profileDao,
+            direct,
+            groupDao,
+            profileDao,
             proxySession = fixedProxy {
                 sessions++
                 OkHttpClient()
-            }
+            },
         )
         server.enqueue(MockResponse().setBody(vless1))
         server.enqueue(MockResponse().setResponseCode(403))
@@ -223,11 +225,13 @@ class RawUpdaterFallbackTest : RawUpdaterTestFixture() {
                 chain.proceed(chain.request())
             }.build()
             rawUpdater = RawUpdater(
-                direct, groupDao, profileDao,
+                direct,
+                groupDao,
+                profileDao,
                 proxySession = fixedProxy {
                     retries.incrementAndGet()
                     proxy
-                }
+                },
             )
             server.enqueue(MockResponse().setBody(vless1))
 
@@ -384,11 +388,13 @@ class RawUpdaterFallbackTest : RawUpdaterTestFixture() {
             }.build()
             var retries = 0
             rawUpdater = RawUpdater(
-                client, groupDao, profileDao,
+                client,
+                groupDao,
+                profileDao,
                 proxySession = fixedProxy {
                     retries++
                     null
-                }
+                },
             )
 
             val failure = assertNotNull(rawUpdater.refresh(g).exceptionOrNull())

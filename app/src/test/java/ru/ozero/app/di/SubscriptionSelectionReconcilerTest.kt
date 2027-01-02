@@ -123,6 +123,26 @@ class SubscriptionSelectionReconcilerTest {
         assertNull(prefs[SingboxProbeService.BEAN_KEY])
     }
 
+    @Test
+    fun `missing selection clears cached bean without removing a different pin`() = runBlocking {
+        val data = ImmediateStore()
+        val profiles = mockk<ProxyProfileDao>()
+        coEvery { profiles.getById(42L) } returns null
+        data.edit {
+            it[SingboxProbeService.SELECTED_PROFILE_KEY] = 42L
+            it[SINGBOX_PINNED_PROFILE_KEY] = 7L
+            it[SingboxProbeService.BEAN_KEY] = byteArrayOf(1, 2)
+        }
+
+        reconcileSubscriptionSelection(data, profiles)
+
+        val prefs = data.data.first()
+        assertNull(prefs[SingboxProbeService.SELECTED_PROFILE_KEY])
+        assertNull(prefs[SingboxProbeService.BEAN_KEY])
+        assertEquals(7L, prefs[SINGBOX_PINNED_PROFILE_KEY])
+        coVerify(exactly = 1) { profiles.getById(42L) }
+    }
+
     private class ImmediateStore : DataStore<Preferences> {
         private val state = MutableStateFlow<Preferences>(emptyPreferences())
         override val data: Flow<Preferences> get() = state

@@ -21,8 +21,8 @@ import ru.ozero.desktop.engines.linux.DesktopLinuxTrafficSampler
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DesktopSessionStatus
-import ru.ozero.desktop.settings.desktopHomeTrafficModel
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
+import ru.ozero.desktop.settings.desktopHomeTrafficModel
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 import ru.ozero.desktop.vpn.windows.WindowsTunTrafficSampler
 

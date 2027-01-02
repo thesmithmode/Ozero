@@ -61,7 +61,7 @@ class AndroidOfflineCatalogTest : SingboxBackupStoreTestFixture() {
             trusted,
             supplied.mapValues { (_, text) ->
                 BundledSubscriptionProfiles.Payload(version, text.encodeToByteArray())
-            }
+            },
         )
     }
 

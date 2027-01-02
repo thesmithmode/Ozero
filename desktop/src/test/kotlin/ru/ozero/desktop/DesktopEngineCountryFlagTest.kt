@@ -18,15 +18,44 @@ import java.util.Locale
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.app.ui.components.ExitNodeValue
 import ru.ozero.app.ui.settings.engines.FptnServerRow
 import ru.ozero.app.ui.settings.engines.GfVpnCountryCard
+import ru.ozero.app.ui.settings.engines.UrnetworkLocationRow
 import ru.ozero.app.ui.settings.engines.fptnCountryFlag
 import ru.ozero.app.ui.settings.engines.gfVpnCountryItems
 import ru.ozero.app.ui.theme.LocalCountryFlagFont
+import ru.ozero.commonnet.CountryFlag
 import ru.ozero.desktop.settings.desktopString
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopEngineCountryFlagTest {
+    @Test
+    fun `the exit country is displayed as a colored flag`() = runComposeUiTest {
+        val flag = CountryFlag.emoji("DE")
+        setContent {
+            OzeroDesktopTheme(languageTag = "en") {
+                Column { ExitNodeValue("192.0.2.7", "Example", "Town", flag, "Unknown") }
+            }
+        }
+        onNodeWithText("192.0.2.7").assertIsDisplayed()
+        onNodeWithText(flag).assertIsDisplayed().assertGermanFlagColors()
+    }
+
+    @Test
+    fun `URnetwork shows the country flag alongside its selectable location`() = runComposeUiTest {
+        val flag = CountryFlag.emoji("DE")
+        val selected = mutableStateOf(false)
+        setContent {
+            OzeroDesktopTheme(languageTag = "en") {
+                UrnetworkLocationRow("Berlin", flag, 3, selected.value, { selected.value = true })
+            }
+        }
+        onNodeWithText(flag, useUnmergedTree = true).assertIsDisplayed().assertGermanFlagColors()
+        onNodeWithText("Berlin").performClick().assertIsSelected()
+        onNodeWithText("3", useUnmergedTree = true).assertIsDisplayed()
+    }
+
     @Test
     fun `FPTN country glyph has its colors and the server remains selectable`() = runComposeUiTest {
         val flag = fptnCountryFlag("DE")

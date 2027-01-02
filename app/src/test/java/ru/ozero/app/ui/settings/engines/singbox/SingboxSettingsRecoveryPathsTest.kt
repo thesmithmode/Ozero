@@ -201,6 +201,39 @@ class SingboxSettingsRecoveryPathsTest : SingboxSettingsRecoveryFixture() {
     }
 
     @Test
+    fun staleCatalogStorageFailureCannotReplaceNewNetworkErrorOrPreventRetry() = runTest(dispatcher) {
+        val first = CompletableDeferred<Unit>()
+        coEvery { catalog.importCatalog() } coAnswers { withContext(NonCancellable) { first.await() } }
+        vm.onAddGroupDialog(true)
+        vm.onAddGroupFieldChanged(url = CyberportalCatalog.CATALOG_URL)
+        vm.onAddGroupConfirm()
+        runCurrent()
+        coVerify(exactly = 1) { catalog.importCatalog() }
+        vm.onAddGroupDialog(false)
+
+        coEvery { catalog.importCatalog() } throws java.io.IOException("offline")
+        vm.onAddGroupDialog(true)
+        vm.onAddGroupFieldChanged(name = "Retry", url = CyberportalCatalog.CATALOG_URL)
+        vm.onAddGroupConfirm()
+        runCurrent()
+        assertEquals("network", vm.state.value.addGroupError)
+
+        first.completeExceptionally(ru.ozero.app.di.CyberportalStorageException(SQLiteException("old")))
+        runCurrent()
+        assertEquals("network", vm.state.value.addGroupError)
+        assertEquals("Retry", vm.state.value.addGroupName)
+        assertTrue(vm.state.value.showAddGroupDialog)
+
+        coEvery { catalog.importCatalog() } returns Unit
+        vm.onAddGroupConfirm()
+        advanceUntilIdle()
+        coVerify(exactly = 3) { catalog.importCatalog() }
+        assertFalse(vm.state.value.showAddGroupDialog)
+        assertNull(vm.state.value.addGroupError)
+        assertEquals("", vm.state.value.addGroupUrl)
+    }
+
+    @Test
     fun catalogStorageFailurePreservesInputAndReportsStorageError() = runTest(dispatcher) {
         coEvery {
             catalog.importCatalog()

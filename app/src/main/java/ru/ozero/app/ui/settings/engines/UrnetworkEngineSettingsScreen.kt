@@ -3,6 +3,7 @@ package ru.ozero.app.ui.settings.engines
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -22,7 +23,7 @@ fun UrnetworkEngineSettingsScreen(
     locationsVm: UrnetworkLocationsViewModel = hiltViewModel(),
 ) {
     BackHandler(onBack = onBack)
-    val state by locationsVm.uiState.collectAsStateWithLifecycle()
+    val state by key(locationsVm) { locationsVm.uiState.collectAsStateWithLifecycle() }
     val insufficientBalance by settingsVm.insufficientBalance.collectAsStateWithLifecycle()
     UrnetworkSettingsScreen(
         title = stringResource(R.string.urnetwork_settings_title),

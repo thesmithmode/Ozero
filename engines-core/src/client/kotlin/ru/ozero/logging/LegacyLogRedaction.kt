@@ -43,9 +43,13 @@ internal class LegacyLogRedaction(private var foldedHeader: Boolean = false) {
 
         fun line(raw: String): String? {
             if (states.size == 1) return states.single().line(raw)
-            val outputs = states.map { it.line(raw) }
+            var agreed: String? = states.first().line(raw)
+            // Advance every state even after disagreement, as the next line may be unambiguous.
+            for (index in 1 until states.size) {
+                if (states[index].line(raw) != agreed) agreed = null
+            }
             states = states.distinctBy { Triple(it.foldedHeader, it.hostArray, it.waitingForValue) }
-            return outputs.first().takeIf { first -> outputs.all { it == first } }
+            return agreed
         }
     }
 

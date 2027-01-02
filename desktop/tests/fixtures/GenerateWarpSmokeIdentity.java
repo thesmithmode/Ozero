@@ -24,6 +24,7 @@ class GenerateWarpSmokeIdentity {
             var digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(identity));
             Files.writeString(Path.of(args[0]), digest, StandardOpenOption.CREATE_NEW);
             System.out.write(identity);
+            System.out.flush();
         } finally {
             Arrays.fill(secret, (byte) 0);
             Arrays.fill(identity, (byte) 0);

@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -25,6 +26,7 @@ internal fun SemanticsNodeInteractionsProvider.openAndCheckSingboxImportMenu(): 
     reportImportMenuBounds(popup.fetchSemanticsNode())
     for (label in listOf("Add subscription", "Add links manually", "Import from file")) {
         val item = onNodeWithText(label).assertIsDisplayed().getBoundsInRoot()
+        assertEquals(147.dp, item.right - item.left, "$label menu width at 360 dp")
         val text = onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
         val bounds = text.getUnclippedBoundsInRoot()
         val layouts = mutableListOf<TextLayoutResult>()

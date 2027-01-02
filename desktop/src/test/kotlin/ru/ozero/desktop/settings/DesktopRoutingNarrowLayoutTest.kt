@@ -5,8 +5,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -87,6 +89,7 @@ class DesktopRoutingNarrowLayoutTest {
         val state = DesktopRoutingEditorState(store, "Linux")
         var opened = 0
         val preset = ru.ozero.enginewarp.DnsPresets.ALL.first()
+        val engines = mutableStateOf(emptyList<String>())
         setContent {
             OzeroDesktopTheme(languageTag = "ru") {
                 Surface(
@@ -96,7 +99,7 @@ class DesktopRoutingNarrowLayoutTest {
                     Column(Modifier.fillMaxSize()) {
                         DesktopHeader(desktopScreenTitle(DesktopTab.SplitTunnel, null), onBack = {})
                         DesktopRoutingScreen(
-                            state, listOf("warp"), DesktopRuleSetStore(root.resolve("ozero/rulesets")),
+                            state, engines.value, DesktopRuleSetStore(root.resolve("ozero/rulesets")),
                             DesktopRoutingChecker { _, _ -> error("Unexpected check") },
                             { emptyList() }, DesktopSplitTunnelMode.ALL, {}, {},
                             modifier = Modifier.weight(1f),
@@ -107,26 +110,9 @@ class DesktopRoutingNarrowLayoutTest {
                 }
             }
         }
-        onNodeWithText("Маршрутизация и DNS").assertIsDisplayed()
-        onNodeWithText("Проверить правило").assertIsDisplayed()
+        captureDomainRules()
+        runOnIdle { engines.value = listOf("warp") }
         onNodeWithText("Движок WARP").assertIsDisplayed()
-        onNodeWithText("Домен, имя процесса или путь").assertIsDisplayed()
-        val viewport = onNodeWithTag("routing_360_capture").assertIsDisplayed()
-        val viewportBounds = viewport.getUnclippedBoundsInRoot()
-        assertEquals(360.dp, viewportBounds.right - viewportBounds.left)
-        onNodeWithText("Проверка условий и порядка групп", substring = true).assertDoesNotExist()
-        onNodeWithText("Маршрутизация").assertDoesNotExist()
-        onNodeWithTag("routing_dns_provider_engine").assertIsSelected()
-        onNodeWithText("DNS-провайдер").assertExists()
-        val image = viewport.captureToImage()
-        val pixels = IntArray(image.width * image.height)
-        image.readPixels(pixels)
-        assertTrue(pixels.any { it != pixels.first() }, "Blank routing viewport")
-        val output = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        output.setRGB(0, 0, image.width, image.height, pixels, 0, image.width)
-        val directory = File("build/reports/ui-screens")
-        directory.mkdirs()
-        assertTrue(ImageIO.write(output, "png", directory.resolve("routing-360.png")))
         onNodeWithText("DNS для TUN").performScrollTo().performClick()
         assertEquals(1, opened)
         onNodeWithTag("routing_dns_provider_google").performScrollTo().performClick().assertIsSelected()
@@ -153,6 +139,59 @@ class DesktopRoutingNarrowLayoutTest {
         editFirst.performScrollTo().performClick()
         mainClock.advanceTimeBy(2_000)
         onNode(hasSetTextAction() and hasText(groups.first().name)).assertIsDisplayed()
+    }
+
+    private fun ComposeUiTest.captureDomainRules() {
+        onNodeWithText("Маршрутизация и DNS").assertIsDisplayed()
+        onNodeWithText("Проверить правило").assertIsDisplayed()
+        onNodeWithText("Движок WARP").assertDoesNotExist()
+        onNodeWithText("Домен, например example.org").assertIsDisplayed()
+        val viewport = onNodeWithTag("routing_360_capture").assertIsDisplayed()
+        val viewportBounds = viewport.getUnclippedBoundsInRoot()
+        assertEquals(360.dp, viewportBounds.right - viewportBounds.left)
+        onNodeWithText("Проверка условий и порядка групп", substring = true).assertDoesNotExist()
+        onNodeWithText("Маршрутизация").assertDoesNotExist()
+        onNodeWithTag("routing_dns_provider_engine").assertIsSelected()
+        onNodeWithText("DNS-провайдер").assertExists()
+        val image = viewport.captureToImage()
+        val pixels = IntArray(image.width * image.height)
+        image.readPixels(pixels)
+        assertTrue(pixels.any { it != pixels.first() }, "Blank routing viewport")
+        val output = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
+        output.setRGB(0, 0, image.width, image.height, pixels, 0, image.width)
+        val directory = File("build/reports/ui-screens")
+        directory.mkdirs()
+        assertTrue(ImageIO.write(output, "png", directory.resolve("routing-360.png")))
+    }
+
+    @Test
+    fun `preview identifies process inputs only for active process rules`() = runComposeUiTest {
+        val store = DesktopRoutingPolicyStore(root.resolve("policy.json"))
+        val state = DesktopRoutingEditorState(store, "Linux")
+        val process = RoutingGroup(
+            "app", "Приложение", true, RoutingGroupAction.Block,
+            RoutingGroupSources(processNames = listOf("client")),
+        )
+        setContent {
+            OzeroDesktopTheme(languageTag = "ru") {
+                DesktopRoutingScreen(
+                    state, emptyList(), DesktopRuleSetStore(root.resolve("ozero/rulesets")),
+                    DesktopRoutingChecker { _, _ -> error("Unexpected check") },
+                    { emptyList() }, DesktopSplitTunnelMode.ALL, {}, {},
+                )
+            }
+        }
+        val path = process.copy(sources = RoutingGroupSources(processPaths = listOf("/opt/client")))
+        listOf(process, path).forEach { group ->
+            runOnIdle { state.displayRestoredConfig(RoutingConfig(groups = listOf(group))) }
+            onNodeWithText("Проверить домен или процесс").assertExists()
+            onNodeWithText("Домен, имя процесса или путь").assertExists()
+        }
+        runOnIdle {
+            state.displayRestoredConfig(RoutingConfig(groups = listOf(path.copy(enabled = false))))
+        }
+        onNodeWithText("Проверить правило").assertExists()
+        onNodeWithText("Домен, например example.org").assertExists()
     }
 
     @Test

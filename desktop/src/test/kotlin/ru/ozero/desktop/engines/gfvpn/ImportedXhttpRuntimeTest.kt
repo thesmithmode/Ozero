@@ -169,7 +169,8 @@ class ImportedXhttpRuntimeTest {
     @ParameterizedTest(name = "cancel packaged Xray after authenticated SOCKS = {0}")
     @ValueSource(booleans = [false, true])
     fun cancellationAfterPackagedXrayStartsStopsProcessAndRemovesDirectory(afterAuth: Boolean, @TempDir temp: Path) {
-        val xray = requireNotNull(GfVpnV2Runtime.bundled().stageForTesting(GfVpnRuntimeKind.XRAY, temp))
+        val workspace = Files.createDirectory(temp.resolve("runtime"))
+        val xray = requireNotNull(GfVpnV2Runtime.bundled().stageForTesting(GfVpnRuntimeKind.XRAY, workspace))
         val work = Files.createDirectory(temp.resolve("work"))
         val sentinel = Files.writeString(work.resolve("other-session"), "untouched")
         var process: Process? = null
@@ -196,9 +197,10 @@ class ImportedXhttpRuntimeTest {
                 true
             },
             removeDirectory = { path ->
-                if (path == directory) removal.remove(path) else GfVpnV2Engine.deleteTree(path)
+                if (path == directory) removal.remove(path) else removeGfVpnRuntimeDirectory(path)
             },
         )
+        val staged = StagedGfVpnV2Engine(engine, workspace)
         try {
             val failure = assertThrows(IllegalStateException::class.java) {
                 engine.startImported(V2RayFmt.parseVLESS(link))
@@ -224,11 +226,13 @@ class ImportedXhttpRuntimeTest {
         } finally {
             Thread.interrupted()
             try {
-                engine.closeOwnedProcess()
+                staged.close()
             } finally {
                 stopProcessIfAlive(process)
             }
         }
+        assertTrue(Files.notExists(workspace))
+        assertEquals("untouched", Files.readString(sentinel))
     }
 
     private fun assertCancelled(

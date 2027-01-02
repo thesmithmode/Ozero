@@ -44,5 +44,9 @@ internal class SingboxRefreshOwnership(private val onIdle: (Long) -> Unit) {
         }
     }
 
+    fun forget(groupId: Long) {
+        if (ownersByGroup.remove(groupId) != null) onIdle(groupId)
+    }
+
     fun cancelAll() = ownersByGroup.clear()
 }

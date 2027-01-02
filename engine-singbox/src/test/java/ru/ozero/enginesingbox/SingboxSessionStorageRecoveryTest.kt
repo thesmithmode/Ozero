@@ -82,7 +82,7 @@ class SingboxSessionStorageRecoveryTest {
             TrojanBean().apply {
                 serverAddress = "edge.example"
                 password = "pw"
-            }
+            },
         )
         val row = ProxyProfile(
             id = 42, groupId = 1, name = "old", beanBlob = blob, protocolType = SingboxEngine.PROTOCOL_TROJAN,

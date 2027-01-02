@@ -1,6 +1,5 @@
 package ru.ozero.singboxfmt
 
-import org.junit.jupiter.api.Test
 import java.io.EOFException
 import java.io.IOException
 import java.net.ProtocolException
@@ -11,9 +10,11 @@ import java.security.cert.CertPathValidatorException
 import java.security.cert.CertificateException
 import java.util.concurrent.CancellationException
 import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
+import org.junit.jupiter.api.Test
 
 class SubscriptionDownloadRouteTest {
     private val direct = Any()
@@ -116,4 +117,23 @@ class SubscriptionDownloadRouteTest {
         }
         assertEquals(0, lookups)
     }
+
+    @Test
+    fun `response trust and cancellation errors override an outer transport failure`() {
+        val response = IOException("HTTP 503")
+        val route = route(responseFailure = { it === response })
+        val causes = listOf(
+            response,
+            SSLHandshakeException("TLS"),
+            CertificateException(),
+            CertPathValidatorException(),
+            CancellationException(),
+        )
+        for (cause in causes) {
+            val failure = SocketException().apply { initCause(cause) }
+            assertSame(failure, assertFailsWith<IOException> { route.retry(failure) })
+        }
+        assertEquals(0, lookups)
+    }
+
 }

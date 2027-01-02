@@ -7,7 +7,6 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.SecureRandom
-import java.util.Comparator
 import java.util.HexFormat
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -43,7 +42,7 @@ class GfVpnV2Engine(
     private val ipv6Enabled: Boolean = ipv4Hosts == null,
     private val processStarter: (ProcessBuilder) -> Process = { it.start() },
     private val trafficProbe: ((Int, SocksCredentials) -> Boolean)? = null,
-    private val removeDirectory: (Path) -> Unit = { deleteTree(it) },
+    private val removeDirectory: (Path) -> Unit = { removeGfVpnRuntimeDirectory(it) },
     private val overallStartupTimeoutMs: Long = DEFAULT_OVERALL_STARTUP_TIMEOUT_MS,
     private val record: (String) -> Unit = { message ->
         DesktopLogStore().append(DesktopLogStore.Level.INFO, "gfVPN", message)
@@ -490,11 +489,6 @@ class GfVpnV2Engine(
 
         private fun createPrivateDirectory(parent: Path): Path =
             Files.createTempDirectory(parent, "gfvpn2-").let(::secureNewGfVpnDirectory)
-
-        internal fun deleteTree(root: Path) {
-            if (!Files.exists(root)) return
-            Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
-        }
 
         /** RFC 1928/1929 username-password negotiation against the runtime's listener. */
         internal fun probeAuthenticatedSocks(

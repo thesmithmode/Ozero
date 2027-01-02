@@ -112,9 +112,7 @@ class OzeroApp : Application(), Configuration.Provider {
         )
 
     private fun readProcessNameLegacy(): String? = runCatching {
-        val bytes = java.io.File("/proc/self/cmdline").readBytes()
-        val end = bytes.indexOf(0.toByte()).takeIf { it >= 0 } ?: bytes.size
-        String(bytes, 0, end, Charsets.UTF_8)
+        processNameFromCmdline(java.io.File("/proc/self/cmdline").readBytes())
     }.getOrNull()
 
     private companion object {

@@ -208,7 +208,7 @@ class GfVpnV2EngineLifecycleTest {
         var fail = true
         val observation = GfVpnRemovalObservation {
             if (fail) throw denied
-            GfVpnV2Engine.deleteTree(it)
+            removeGfVpnRuntimeDirectory(it)
         }
         assertSame(denied, assertThrows(UncheckedIOException::class.java) { observation.remove(directory) })
         assertEquals(GfVpnRemovalObservation.Outcome.IO_DENIED, observation.first)
@@ -560,7 +560,7 @@ class GfVpnV2EngineLifecycleTest {
     }
 }
 
-internal class GfVpnRemovalObservation(private val delete: (Path) -> Unit = { GfVpnV2Engine.deleteTree(it) }) {
+internal class GfVpnRemovalObservation(private val delete: (Path) -> Unit = { removeGfVpnRuntimeDirectory(it) }) {
     enum class Outcome { NOT_ENTERED, ENTERED, RETURNED, IO_DENIED, IO_OTHER, OTHER }
 
     var first = Outcome.NOT_ENTERED

@@ -25,7 +25,6 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopProvideNetwork
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopServices
-import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
@@ -63,6 +62,7 @@ import ru.ozero.desktop.settings.UrnetworkDesktopSettingsScreen
 import ru.ozero.desktop.settings.WarpProfileActions
 import ru.ozero.desktop.settings.desktopWarpProfile
 import ru.ozero.desktop.settings.desktopMoveAutoChoice
+import ru.ozero.desktop.settings.withAutoEngine
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @Composable
@@ -117,7 +117,7 @@ private fun DesktopAppState.AppGeneralSettings(modifier: Modifier) {
             currentTag = userPreferences.languageTag,
             saveError = profileSaveError,
             onSelect = { tag ->
-                saveLocalizedPreferenceChange(userPreferences.copy(languageTag = tag), "desktop_pref_language")
+                saveLocalizedPreferenceChange({ it.copy(languageTag = tag) }, "desktop_pref_language")
             },
         )
         else -> SettingsDestinationPage(
@@ -294,7 +294,7 @@ private fun DesktopAppState.singboxSubscriptionSelection(automaticUnavailable: B
             val idle = !cachedSingboxSelectionBlocked(includeLive = true) && !desktopProbeBlocksConnection
             if (idle && (!enabled || byeDpiCapabilities.availableForFullTunnel)) {
                 saveLocalizedPreferenceChange(
-                    userPreferences.copy(desktopProxyChainEnabled = enabled),
+                    { it.copy(desktopProxyChainEnabled = enabled) },
                     "desktop_onboarding_save_failed",
                 )
             }
@@ -512,8 +512,10 @@ private fun DesktopAppState.AppSettingsAutoMode(modifier: Modifier) {
             val current = userPreferences.engineAutoPriority
             val reordered = desktopMoveAutoChoice(current, engineId, delta)
             if (reordered != current) {
-                val updated = userPreferences.copy(engineAutoPriority = reordered)
-                saveLocalizedPreferenceChange(updated, "desktop_pref_auto_order")
+                saveLocalizedPreferenceChange(
+                    { it.copy(engineAutoPriority = desktopMoveAutoChoice(it.engineAutoPriority, engineId, delta)) },
+                    "desktop_pref_auto_order",
+                )
             }
         },
     )
@@ -533,15 +535,11 @@ private fun DesktopAppState.AppSettingsOpera(modifier: Modifier) {
         saveError = operaSaveErrorMessage.value ?: operaAutoSaveErrorMessage.value,
         onCheckServers = checkOperaServers,
         onAutoEnabledChange = { enabled ->
-            val priority = if (enabled) {
-                (userPreferences.engineAutoPriority + DesktopEngineOption.OPERA.name).distinct()
-            } else {
-                userPreferences.engineAutoPriority
-                    .filterNot { it == DesktopEngineOption.OPERA.name }
-                    .ifEmpty { DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY }
-            }
-            val updated = userPreferences.copy(engineAutoPriority = priority)
-            saveLocalizedPreferenceChange(updated, "desktop_pref_opera_auto", operaAutoSaveErrorMessage)
+            saveLocalizedPreferenceChange(
+                { it.withAutoEngine(DesktopEngineOption.OPERA, enabled) },
+                "desktop_pref_opera_auto",
+                operaAutoSaveErrorMessage,
+            )
         },
         onSave = { region, selection, address -> saveOperaSettings(region, selection, address) },
         onSelectAddress = { region, address -> selectOperaServerAddress(region, address) },
@@ -716,7 +714,7 @@ private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
                 false
             } else {
                 saveLocalizedPreferenceChange(
-                    userPreferences.copy(urNetworkLocation = location),
+                    { it.copy(urNetworkLocation = location) },
                     "desktop_pref_ur_region",
                 )
             }
@@ -726,7 +724,7 @@ private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
                 false
             } else {
                 saveLocalizedPreferenceChange(
-                    userPreferences.copy(urNetworkPerformance = settings),
+                    { it.copy(urNetworkPerformance = settings) },
                     "desktop_pref_ur_mode",
                 )
             }
@@ -740,7 +738,7 @@ private fun DesktopAppState.urNetworkSettingsBlocked(): Boolean =
 private fun DesktopAppState.saveUrnetworkProvideNetwork(network: UrnetworkDesktopProvideNetwork): Boolean {
     if (urNetworkSettingsBlocked()) return false
     return saveLocalizedPreferenceChange(
-        userPreferences.copy(urNetworkProvideNetwork = network),
+        { it.copy(urNetworkProvideNetwork = network) },
         "desktop_pref_ur_mode",
     )
 }
@@ -797,15 +795,7 @@ internal fun DesktopAppState.AppSplitTunnel(modifier: Modifier) {
         },
         error = splitTunnelError,
         onModeChange = { mode ->
-            val updated = userPreferences.copy(splitTunnelMode = mode)
-            runCatching { preferencesStore.save(updated) }
-                .onSuccess {
-                    userPreferences = updated
-                    splitTunnelError = null
-                }
-                .onFailure {
-                    splitTunnelError = text("mode_failed")
-                }
+            savePreferenceChange({ it.copy(splitTunnelMode = mode) }, text("mode_failed")) { splitTunnelError = it }
         },
     )
 }

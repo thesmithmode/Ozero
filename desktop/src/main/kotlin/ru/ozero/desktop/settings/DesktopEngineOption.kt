@@ -78,6 +78,18 @@ internal fun desktopVisibleEngineId(engineId: String?): String? =
 internal fun desktopEngineForSelection(choice: String?, current: String?): String? =
     if (choice == DesktopEngineOption.WARP.name && current == DesktopEngineOption.MASQUE.name) current else choice
 
+internal fun DesktopUserPreferences.withAutoEngine(
+    option: DesktopEngineOption,
+    enabled: Boolean,
+): DesktopUserPreferences {
+    val priority = if (enabled) {
+        (engineAutoPriority + option.name).distinct()
+    } else {
+        engineAutoPriority.filterNot { it == option.name }.ifEmpty { DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY }
+    }
+    return copy(engineAutoPriority = priority)
+}
+
 /** Keep saved transport order until the user explicitly moves that row. */
 internal fun desktopMoveAutoChoice(priority: List<String>, id: String, delta: Int): List<String> =
     moveTransportPriority(priority, id, delta)

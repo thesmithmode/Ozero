@@ -40,7 +40,7 @@ extensions.configure<org.jlleitschuh.gradle.ktlint.KtlintExtension> {
 }
 
 jacoco {
-    toolVersion = "0.8.14"
+    toolVersion = "0.8.16"
 }
 
 // Only the installed-package acceptance workflow opts into embedding the harness.

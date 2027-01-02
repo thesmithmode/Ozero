@@ -1,9 +1,9 @@
 package ru.ozero.desktop
 
-import ru.ozero.desktop.settings.LocalDesktopLanguageTag
-import ru.ozero.shared.routing.routingEditorText
-
 import ru.ozero.desktop.settings.DesktopEngineOption
+import ru.ozero.desktop.settings.LocalDesktopLanguageTag
+import ru.ozero.desktop.settings.desktopString
+import ru.ozero.shared.routing.routingEditorText
 
 internal fun desktopNavigationTarget(
     tab: DesktopTab,
@@ -30,14 +30,11 @@ internal fun desktopHomeEngineSettingsDestination(engineId: String?): SettingsDe
 internal fun desktopEngineLogLabel(engineId: String?): String =
     DesktopEngineOption.entries.firstOrNull { it.name == engineId }?.displayName ?: "Auto"
 
-internal enum class DesktopTab(
-    val icon: OzeroDesktopNavigationIcon,
-    val screenTitle: String,
-) {
-    Home(OzeroDesktopNavigationIcon.Home, "Главная"),
-    Servers(OzeroDesktopNavigationIcon.Servers, "Серверы"),
-    SplitTunnel(OzeroDesktopNavigationIcon.SplitTunnel, "Туннелирование"),
-    Settings(OzeroDesktopNavigationIcon.Settings, "Настройки"),
+internal enum class DesktopTab(val icon: OzeroDesktopNavigationIcon) {
+    Home(OzeroDesktopNavigationIcon.Home),
+    Servers(OzeroDesktopNavigationIcon.Servers),
+    SplitTunnel(OzeroDesktopNavigationIcon.SplitTunnel),
+    Settings(OzeroDesktopNavigationIcon.Settings),
 }
 
 /** Android string resource of the dock label. */
@@ -53,20 +50,16 @@ internal fun DesktopTab.dockTitleKey(): String = when (this) {
  */
 @androidx.compose.runtime.Composable
 internal fun desktopScreenTitle(tab: DesktopTab, destination: SettingsDestination?): String {
-    if (tab == DesktopTab.SplitTunnel && destination == null) {
-        return routingEditorText("policy_title", LocalDesktopLanguageTag.current)
+    if (destination != null) {
+        return destination.titleKey?.let { desktopString(it) } ?: destination.title
     }
-    val key = destination?.titleKey ?: if (destination == null) tab.screenTitleKey else null
-    return key?.let { ru.ozero.desktop.settings.desktopString(it) } ?: destination?.title ?: tab.screenTitle
+    return when (tab) {
+        DesktopTab.Home -> desktopString("tab_main")
+        DesktopTab.Settings -> desktopString("settings_title")
+        DesktopTab.SplitTunnel -> routingEditorText("policy_title", LocalDesktopLanguageTag.current)
+        DesktopTab.Servers -> desktopString("desktop_servers_heading")
+    }
 }
-
-private val DesktopTab.screenTitleKey: String?
-    get() = when (this) {
-        DesktopTab.Home -> "tab_main"
-        DesktopTab.Settings -> "settings_title"
-        DesktopTab.SplitTunnel -> "tab_tunneling"
-        DesktopTab.Servers -> "desktop_servers_heading"
-    }
 
 internal enum class SettingsDestination(val title: String, val titleKey: String? = null) {
     Servers("Серверы — Double-hop", "servers_title"),

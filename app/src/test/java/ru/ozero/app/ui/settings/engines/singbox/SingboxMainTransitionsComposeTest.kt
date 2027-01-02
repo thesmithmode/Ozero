@@ -64,6 +64,24 @@ class SingboxMainTransitionsComposeTest : SingboxProfilesComposeFixture() {
     }
 
     @Test
+    fun cancellingBulkProbeWhileGroupsDisappearDoesNotProbeRestoredGroups() {
+        render()
+        val ping = compose.onNodeWithTag("singbox_ping_all_button")
+        ping.performClick()
+        update { copy(groups = emptyList()) }
+        text(R.string.singbox_cancel).performClick()
+        text(R.string.singbox_probe_all_privacy_message).assertDoesNotExist()
+        ping.assertIsNotEnabled()
+
+        update { copy(groups = listOf(group)) }
+        ping.assertIsEnabled().performClick()
+        text(R.string.singbox_probe_all_privacy_message).assertExists()
+        verify(exactly = 0) { model.onPing() }
+        verify(exactly = 0) { model.onPing(group.id) }
+        verify(exactly = 0) { model.onRefresh() }
+    }
+
+    @Test
     fun bulkActionsFollowTheAvailabilityOfGroupsAndRefreshSources() {
         val local = group.copy(subscriptionUrl = "")
         render(state.value.copy(groups = emptyList()))

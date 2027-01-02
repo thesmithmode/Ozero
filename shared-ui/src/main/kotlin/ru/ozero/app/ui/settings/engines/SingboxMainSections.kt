@@ -28,28 +28,36 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+
+internal val LocalImportMenuLabelWidth = staticCompositionLocalOf<((TextLayoutResult) -> Int)?> { null }
 
 @Composable
 private fun ImportMenuLabel(label: String) {
-    val measurer = rememberTextMeasurer()
+    val platformWidth = LocalImportMenuLabelWidth.current
+    if (platformWidth == null) {
+        Text(label)
+        return
+    }
     val style = LocalTextStyle.current
+    val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    // Android and Skia may round the same glyph advance to a half or a whole pixel.
-    val minimum = remember(label, style, density, measurer) {
-        val intrinsic = measurer.measure(label, style, softWrap = false).multiParagraph.maxIntrinsicWidth
-        with(density) { (intrinsic.toInt() + 1).toDp() }
+    val minimum = remember(label, style, measurer, density, platformWidth) {
+        val layout = measurer.measure(label, style, softWrap = false)
+        with(density) { platformWidth(layout).toDp() }
     }
     Text(label, Modifier.widthIn(min = minimum))
 }

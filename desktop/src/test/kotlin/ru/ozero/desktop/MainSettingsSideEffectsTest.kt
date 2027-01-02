@@ -9,13 +9,10 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onNodeWithText
-import java.io.IOException
-import java.nio.file.Files
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -25,41 +22,13 @@ import ru.ozero.desktop.settings.DesktopAutoStartManager
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopPaths
-import ru.ozero.desktop.settings.WindowsRunRegistry
 
 @OptIn(ExperimentalTestApi::class)
 internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
-    private class Registry : WindowsRunRegistry {
-        val commands = mutableMapOf<String, String>()
-        var unavailable = false
-
-        override fun put(name: String, command: String) {
-            if (unavailable) throw IOException()
-            commands[name] = command
-        }
-
-        override fun remove(name: String) {
-            commands.remove(name)
-        }
-
-        override fun contains(name: String) = name in commands
-        override fun get(name: String): String? = commands[name]
-    }
-
     private val autoStart = isToggleable() and isEnabled() and !hasTestTag("desktop-ipv6-toggle")
 
-    private fun DesktopAppState.settingsWithRegistry(registry: Registry) {
-        val launcher = Files.createFile(home.resolve("Ozero VPN.exe"))
-        launcher.toFile().setExecutable(true, true)
-        val manager = DesktopAutoStartManager(
-            osName = "Windows",
-            launcherProvider = { launcher },
-            windowsRunRegistry = registry,
-        )
-        val field = DesktopAppState::class.java.getDeclaredField("autoStartManager")
-        field.isAccessible = true
-        field.set(this, manager)
-        assertSame(manager, autoStartManager)
+    private fun DesktopAppState.settingsWithRegistry(registry: DesktopTestRunRegistry) {
+        installTestRegistry(registry, home)
         navigationState.openTab(DesktopTab.Settings)
     }
 
@@ -108,7 +77,7 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
     fun `a failed settings write reverses the registry change before the next toggle`(initial: Boolean) {
-        val registry = Registry()
+        val registry = DesktopTestRunRegistry()
         content(configure = {
             settingsWithRegistry(registry)
             if (initial) autoStartManager.enable()
@@ -139,7 +108,7 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
     @Test
     fun `a new login registration cannot resurrect the startup attempt cancelled earlier in the same session`() {
         DesktopPreferencesStore().save(DesktopUserPreferences(autoConnect = true, manualEngineId = "WARP"))
-        val registry = Registry()
+        val registry = DesktopTestRunRegistry()
         registry.commands[DesktopAutoStartManager.APP_VALUE_NAME] = "\"C:\\fixture\\old\\Ozero.exe\""
         content(configure = {
             settingsWithRegistry(registry)
@@ -166,7 +135,7 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
 
     @Test
     fun `disabling a foreign login command preserves saved intent until an owned entry can be removed`() {
-        val registry = Registry()
+        val registry = DesktopTestRunRegistry()
         val original = "existing"
         registry.commands[DesktopAutoStartManager.APP_VALUE_NAME] = original
         content(configure = {
@@ -209,7 +178,7 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
 
     @Test
     fun `a stale disabled preference does not replace or delete an existing login command`() {
-        val registry = Registry()
+        val registry = DesktopTestRunRegistry()
         val original = "managed-launcher --existing-option"
         registry.commands[DesktopAutoStartManager.APP_VALUE_NAME] = original
         content(configure = { settingsWithRegistry(registry) }) { state ->
@@ -233,7 +202,7 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
 
     @Test
     fun `an unlabelled launcher failure leaves preferences intact and a retry installs the command`() {
-        val registry = Registry().apply { unavailable = true }
+        val registry = DesktopTestRunRegistry().apply { unavailable = true }
         content(configure = { settingsWithRegistry(registry) }) { state ->
             runOnIdle { state.settingsScrollState.requestScrollToItem(6) }
             settle()
@@ -296,7 +265,7 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
 
     @Test
     fun `a preference write failure never exposes the settings path and follows language changes`() {
-        content(configure = { settingsWithRegistry(Registry()) }) { state ->
+        content(configure = { settingsWithRegistry(DesktopTestRunRegistry()) }) { state ->
             blockWrites(DesktopPaths.current.preferences()) {
                 runOnIdle { state.updateAutoStartPreference(true) }
                 assertEquals("Не удалось сохранить настройку запуска при входе.", state.autoStartError)

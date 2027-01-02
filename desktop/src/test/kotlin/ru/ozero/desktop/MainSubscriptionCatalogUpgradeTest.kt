@@ -57,7 +57,7 @@ internal class MainSubscriptionCatalogUpgradeTest : MainDesktopActionFixture() {
             trusted,
             supplied.mapValues { (_, text) ->
                 BundledSubscriptionProfiles.Payload(version, text.encodeToByteArray())
-            }
+            },
         )
     }
 
@@ -160,7 +160,7 @@ internal class MainSubscriptionCatalogUpgradeTest : MainDesktopActionFixture() {
     }
 
     @Test
-    fun `offline Freeport candidates become eligible without inheriting subscription metadata probes`() = runBlocking {
+    fun `offline Freeport candidates qualify without inheriting a probe from subscription metadata`() = runBlocking {
         withContext(Dispatchers.Main) {
             with(desktop) {
                 onboarding = false

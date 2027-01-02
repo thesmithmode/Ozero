@@ -4,11 +4,11 @@ on:
   push:
     branches:
       - dev
+  # PC pull requests call this workflow from desktop.yml to share run artifacts.
   pull_request:
     branches:
       - main
       - dev
-      - PC
     types:
       - opened
       - synchronize

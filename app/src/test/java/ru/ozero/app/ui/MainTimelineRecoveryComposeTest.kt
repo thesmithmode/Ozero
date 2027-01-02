@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -183,6 +185,17 @@ class MainTimelineRecoveryComposeTest {
         val name = if (connectedState) "connected" else "failed"
         val selected = if (connectedState) "WARP" else "SINGBOX"
         rule.onNodeWithTag(MainScreenTestTags.TRAFFIC_STATS).assertExists()
+        if (!connectedState) {
+            val row = rule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIPS_ROW)
+            val index = 1 + visibleTransportOrder(homeComparisonEngineOrder).indexOf(EngineId.SINGBOX)
+            row.performScrollToIndex(index)
+            val chip = rule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIP_PREFIX + selected)
+                .assertIsSelected().assertIsDisplayed()
+            val target = row.fetchSemanticsNode().boundsInRoot.right - 16f * rule.density.density
+            val delta = chip.fetchSemanticsNode().boundsInRoot.right - target
+            row.performSemanticsAction(SemanticsActions.ScrollBy) { it(delta, 0f) }
+            assertEquals(target, chip.fetchSemanticsNode().boundsInRoot.right, 1f)
+        }
         rule.runOnIdle { saveComparisonScreenshot(view, bounds, "home-$name-360x720.png") }
         assertComparisonChips(selected)
         if (connectedState) {

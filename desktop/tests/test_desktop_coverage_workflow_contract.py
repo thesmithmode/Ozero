@@ -35,7 +35,7 @@ class DesktopCoverageWorkflowContractTest(unittest.TestCase):
         self.assertIn("tasks=(test :shared-routing-ui:jvmTest)", workflow)
         self.assertIn("Generate and verify desktop JaCoCo report from completed tests", workflow)
 
-    def test_repository_coverage_runs_for_the_same_repo_dot2_validation_pr(self):
+    def test_repository_coverage_runs_for_the_same_repo_dot2_and_dot3_validation_pr(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         scope = workflow.split("  OZERO_REPOSITORY_COVERAGE: >-", 1)[1].split("\njobs:", 1)[0]
         scope = " ".join(scope.split()).removeprefix("${{ ").removesuffix(" }}")
@@ -46,7 +46,7 @@ class DesktopCoverageWorkflowContractTest(unittest.TestCase):
             self.assertIn(f"github.ref == 'refs/heads/{branch}'", scope)
         self.assertIn(
             "(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC' && "
-            "github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'dot2')",
+            "github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'dot2' || github.event.pull_request.head.ref == 'dot3'))",
             scope,
         )
         for label in ("Inspect Python coverage", "Upload Python coverage", "Inspect repository Desktop", "Upload repository Desktop"):

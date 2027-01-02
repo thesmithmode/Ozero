@@ -177,10 +177,9 @@ internal class AndroidGfVpnPackageTransferTest : MainDesktopActionFixture() {
     @Test
     fun `lost packages and restricted or unrelated sources do not offer a gfVPN restore`() {
         val existing = DesktopBackupData(
-            DesktopUserPreferences(), emptyList(),
-            gfVpnSettings = GfVpnV2Settings(
-                subscriptionUrls = listOf(first),
-            )
+            DesktopUserPreferences(),
+            emptyList(),
+            gfVpnSettings = GfVpnV2Settings(subscriptionUrls = listOf(first)),
         )
         val input = home.resolve("android.ozrb")
         val unrelated = archive(

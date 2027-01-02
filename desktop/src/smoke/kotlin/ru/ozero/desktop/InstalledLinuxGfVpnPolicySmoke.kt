@@ -6,10 +6,8 @@ import java.net.ProtocolException
 import java.net.Proxy
 import java.net.Socket
 import java.nio.file.Files
-import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.Base64
-import java.util.UUID
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
@@ -41,19 +39,6 @@ import ru.ozero.shared.routingui.RoutingGroupSources
 import ru.ozero.singboxconfig.ConfigBuilder
 import ru.ozero.singboxfmt.VLESSBean
 
-private fun readGfVpnFixtureUuid(): String {
-    val path = Path.of("/run/ozero-policy-lab/gfvpn-fixture-id")
-    require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && Files.size(path) == 36L) {
-        "Missing isolated gfVPN fixture identity."
-    }
-    val identity = Files.readString(path, Charsets.US_ASCII)
-    val parsed = runCatching { UUID.fromString(identity) }.getOrNull()
-    require(parsed != null && parsed.version() == 4 && parsed.variant() == 2 && parsed.toString() == identity) {
-        "Invalid isolated gfVPN fixture identity."
-    }
-    return identity
-}
-
 /** Only runs in the root-owned isolated Debian policy lab; both egresses use packaged engines. */
 internal object InstalledLinuxGfVpnPolicySmoke {
     private const val PEER = "192.0.2.2"
@@ -63,7 +48,7 @@ internal object InstalledLinuxGfVpnPolicySmoke {
     private const val UNUSED_CANDIDATE = "198.51.100.7"
     private const val MARKER = "policy-gfvpn"
     private const val PORT = 18080
-    private val fixtureUuid by lazy(::readGfVpnFixtureUuid)
+    private val fixtureUuid by lazy { readGfVpnFixtureUuid(Path.of("/run/ozero-policy-lab/gfvpn-fixture-id")) }
 
     fun exercise(dependencies: RunDependencies) {
         BundledSingboxRuntime.extract().use { bundle ->
