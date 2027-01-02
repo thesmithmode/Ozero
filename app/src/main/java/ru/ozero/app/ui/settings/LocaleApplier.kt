@@ -6,11 +6,14 @@ import android.os.Build
 import android.os.LocaleList
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import ru.ozero.enginescore.PersistentLoggers
 import ru.ozero.enginescore.settings.SettingsRepository
+import java.io.IOException
 
 object LocaleApplier {
 
@@ -35,8 +38,16 @@ object LocaleApplier {
     internal suspend fun select(repository: SettingsRepository, tag: String?) {
         val choice = tag?.takeUnless(String::isBlank)
         repository.setUiLocaleTag(choice)
-        reconcile(choice, { repository.settings.first().uiLocaleTag }) { apply(choice) }
+        reconcile(choice, { readManualLocale(repository) }) { apply(choice) }
     }
+
+    private suspend fun readManualLocale(repository: SettingsRepository): String? =
+        try {
+            repository.settings.first().uiLocaleTag
+        } catch (_: IOException) {
+            currentCoroutineContext().ensureActive()
+            repository.settings.first().uiLocaleTag
+        }
 
     internal suspend fun restore(context: Context, tag: String, current: suspend () -> String?) {
         if (tag.isBlank() || tag !in SUPPORTED_TAGS) return
@@ -51,7 +62,9 @@ object LocaleApplier {
 
     private suspend fun reconcile(requested: String?, current: suspend () -> String?, apply: () -> Unit) {
         platformUpdates.withLock {
-            if (current() == requested) apply()
+            val committed = current()
+            currentCoroutineContext().ensureActive()
+            if (committed == requested) apply()
         }
     }
 

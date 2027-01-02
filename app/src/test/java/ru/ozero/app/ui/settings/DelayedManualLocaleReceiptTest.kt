@@ -11,12 +11,14 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.job
@@ -42,7 +44,14 @@ import java.io.IOException
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = Application::class)
 class DelayedManualLocaleReceiptTest {
-    private enum class Write { BEFORE_RESTORE, AFTER_RESTORE, FAILED_REREAD }
+    private enum class Write {
+        BEFORE_RESTORE,
+        AFTER_RESTORE,
+        FAILED_REREAD,
+        RECOVERED_REREAD,
+        SUPERSEDED_REREAD,
+        CANCELLED_REREAD,
+    }
 
     private class DelayedSettings(
         private val delegate: SettingsRepository,
@@ -51,10 +60,20 @@ class DelayedManualLocaleReceiptTest {
         val admitted = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
 
-        override val settings = if (ordering == Write.FAILED_REREAD) {
-            flow { throw IOException("locale receipt read failed") }
-        } else {
-            delegate.settings
+        var receiptReads = 0
+            private set
+
+        override val settings = when (ordering) {
+            Write.FAILED_REREAD, Write.RECOVERED_REREAD, Write.SUPERSEDED_REREAD, Write.CANCELLED_REREAD -> flow {
+                receiptReads++
+                if (ordering == Write.CANCELLED_REREAD) throw CancellationException()
+                if (ordering == Write.FAILED_REREAD || receiptReads == 1) {
+                    if (ordering == Write.SUPERSEDED_REREAD) delegate.setUiLocaleTag("ar")
+                    throw IOException("locale receipt read failed")
+                }
+                emitAll(delegate.settings)
+            }
+            else -> delegate.settings
         }
 
         override suspend fun setUiLocaleTag(tag: String?) {
@@ -84,6 +103,19 @@ class DelayedManualLocaleReceiptTest {
     @Test
     fun unreadableOnboardingReceiptDoesNotResetAnAlreadyAppliedLanguage() =
         checkReceipt(true, null, Write.FAILED_REREAD)
+
+    @Test
+    fun transientReadFailureRecoversCommittedLanguage() = checkReceipt(false, "fr", Write.RECOVERED_REREAD)
+
+    @Test
+    fun transientReadFailureRecoversCommittedSystemChoice() = checkReceipt(true, null, Write.RECOVERED_REREAD)
+
+    @Test
+    fun retryDoesNotApplyAChoiceSupersededAfterTheFirstRead() =
+        checkReceipt(false, "fr", Write.SUPERSEDED_REREAD)
+
+    @Test
+    fun cancelledReceiptIsNeverRetriedOrApplied() = checkReceipt(false, "fr", Write.CANCELLED_REREAD)
 
     private fun checkReceipt(
         onboarding: Boolean,
@@ -134,11 +166,19 @@ class DelayedManualLocaleReceiptTest {
             assertEquals("ar", AppCompatDelegate.getApplicationLocales().toLanguageTags())
             delayed.release.complete(Unit)
             write.join()
-            val stored = if (ordering == Write.BEFORE_RESTORE) "ar" else manualTag
-            val effective = if (ordering == Write.AFTER_RESTORE) manualTag.orEmpty() else "ar"
+            val stored = if (ordering == Write.BEFORE_RESTORE || ordering == Write.SUPERSEDED_REREAD) {
+                "ar"
+            } else {
+                manualTag
+            }
+            val effective = if (ordering == Write.AFTER_RESTORE || ordering == Write.RECOVERED_REREAD) {
+                manualTag.orEmpty()
+            } else {
+                "ar"
+            }
             assertEquals(stored, settings.settings.first().uiLocaleTag)
             assertEquals(effective, AppCompatDelegate.getApplicationLocales().toLanguageTags())
-            if (ordering == Write.FAILED_REREAD) verifyReadFailure(onboarding)
+            verifyReceiptReads(ordering, delayed.receiptReads, onboarding, write.isCancelled)
             owner.viewModelScope.cancel()
         } finally {
             if (ordering == Write.FAILED_REREAD) unmockkObject(PersistentLoggers)
@@ -147,6 +187,21 @@ class DelayedManualLocaleReceiptTest {
             scope.cancel()
         }
     }
+    private fun verifyReceiptReads(ordering: Write, reads: Int, onboarding: Boolean, cancelled: Boolean) {
+        when (ordering) {
+            Write.FAILED_REREAD -> {
+                assertEquals(2, reads)
+                verifyReadFailure(onboarding)
+            }
+            Write.RECOVERED_REREAD, Write.SUPERSEDED_REREAD -> assertEquals(2, reads)
+            Write.CANCELLED_REREAD -> {
+                assertEquals(1, reads)
+                assertEquals(true, cancelled)
+            }
+            else -> Unit
+        }
+    }
+
     private fun verifyReadFailure(onboarding: Boolean) {
         val tag = if (onboarding) "OnboardingViewModel" else "SettingsViewModel"
         val message = if (onboarding) "locale write failed" else "settings write failed"

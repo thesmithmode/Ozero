@@ -23,14 +23,15 @@ import ru.ozero.enginescore.EngineId
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainSpeedHistorySessionTest {
     @Suppress("UNCHECKED_CAST")
-    private fun sessionTotals(stats: TunnelStats, now: Long): List<SpeedSample> {
+    private fun sessionTotals(stats: TunnelStats, now: Long, elapsedNow: Long = 0L): List<SpeedSample> {
         val companion = MainViewModel::class.java.getDeclaredField("Companion").apply { isAccessible = true }.get(null)
         val method = companion.javaClass.getDeclaredMethod(
             "buildSpeedHistoryFromSessionTotals",
             TunnelStats::class.java,
             Long::class.javaPrimitiveType,
+            Long::class.javaPrimitiveType,
         ).apply { isAccessible = true }
-        return method.invoke(companion, stats, now) as List<SpeedSample>
+        return method.invoke(companion, stats, now, elapsedNow) as List<SpeedSample>
     }
 
     @Test
@@ -44,6 +45,27 @@ class MainSpeedHistorySessionTest {
         assertTrue(samples.isNotEmpty())
         assertEquals(400f, samples.last().rxBps, 0f)
         assertEquals(200f, samples.last().txBps, 0f)
+    }
+
+    @Test
+    fun sessionTotalsUseElapsedTimeWithoutBackfillingCorrectedWallClock() {
+        val stats = TunnelStats(
+            0, 50_000L, 0, 100_000L, 0L,
+            sessionStartMs = 100_000L,
+            sessionStartElapsedMs = 10_000L,
+        )
+        val elapsedNow = 20_000L
+        for (wallNow in listOf(90_000L, 101_000L, 200_000L)) {
+            val restored = sessionTotals(stats, wallNow, elapsedNow)
+            assertEquals(listOf(SpeedSample(wallNow, 10_000f, 5_000f)), restored)
+            val next = SpeedSample(wallNow + 1_000L, 123f, 456f)
+            assertEquals(restored + next, appendLiveSpeedSample(restored, next, 100))
+        }
+        val unchanged = sessionTotals(stats, 110_000L, elapsedNow)
+        assertEquals(10, unchanged.size)
+        assertEquals((101_000L..110_000L step 1_000L).toList(), unchanged.map { it.tsMs })
+        assertTrue(unchanged.all { it.rxBps == 10_000f && it.txBps == 5_000f })
+        assertTrue(sessionTotals(stats, 200_000L, 10_000L).isEmpty())
     }
 
     @Test
