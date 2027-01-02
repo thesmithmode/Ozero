@@ -423,27 +423,27 @@ class DesktopSubscriptionClient(
         }
     }
 
-    private companion object {
-        const val USER_AGENT = "OzeroVPN Desktop"
-        const val CALL_TIMEOUT_SECONDS = 60L
-        const val MAX_REDIRECTS = 20
-        val REDIRECT_CODES = setOf(300, 301, 302, 303, 307, 308)
-        const val MAX_BODY_BYTES = 8 * 1024 * 1024
-        const val MAX_PROFILES_PER_GROUP = 50
-        const val MAX_PROFILE_NAME_LENGTH = 256
+    internal companion object {
+        private const val USER_AGENT = "OzeroVPN Desktop"
+        private const val CALL_TIMEOUT_SECONDS = 60L
+        private const val MAX_REDIRECTS = 20
+        private val REDIRECT_CODES = setOf(300, 301, 302, 303, 307, 308)
+        private const val MAX_BODY_BYTES = 8 * 1024 * 1024
+        private const val MAX_PROFILES_PER_GROUP = 50
+        private const val MAX_PROFILE_NAME_LENGTH = 256
 
-        const val ERROR_HTTP = "http"
-        const val ERROR_NO_PROFILES = "no_profiles"
-        const val ERROR_INVALID_URL = "invalid_url"
-        const val ERROR_UNKNOWN = "unknown"
+        private const val ERROR_HTTP = "http"
+        private const val ERROR_NO_PROFILES = "no_profiles"
+        private const val ERROR_INVALID_URL = "invalid_url"
+        private const val ERROR_UNKNOWN = "unknown"
 
-        fun buildSecureClient(): OkHttpClient = OkHttpClient.Builder()
+        internal fun buildSecureClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
             .callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .build()
 
-        fun buildInsecureClient(): OkHttpClient {
+        private fun buildInsecureClient(): OkHttpClient {
             val trustManager = object : X509TrustManager {
                 override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
                 override fun checkClientTrusted(chain: Array<out X509Certificate>, authType: String) = Unit

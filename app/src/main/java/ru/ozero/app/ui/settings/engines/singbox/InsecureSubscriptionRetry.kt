@@ -2,6 +2,7 @@ package ru.ozero.app.ui.settings.engines.singbox
 
 import java.util.ArrayDeque
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -17,7 +18,8 @@ internal class InsecureSubscriptionRetry(
     private val pendingInsecureRefreshes = ArrayDeque<InsecureRefreshConsent>()
     private val confirmedInsecureRefreshes = ArrayDeque<InsecureRefreshConsent>()
     private val pendingInsecureRefreshLock = Any()
-    private val secureRefreshGenerations = mutableMapOf<Long, Long>()
+    private var nextGeneration = 0L
+    private val secureRefreshes = mutableMapOf<Long, SecureRefresh>()
     private var insecureRetryJob: Job? = null
 
     fun confirm(confirmed: Boolean) {
@@ -27,10 +29,33 @@ internal class InsecureSubscriptionRetry(
     }
 
     fun beginSecureRefresh(groupId: Long): Long = synchronized(pendingInsecureRefreshLock) {
-        val generation = (secureRefreshGenerations[groupId] ?: 0L) + 1L
-        secureRefreshGenerations[groupId] = generation
+        nextGeneration += 1L
+        val generation = nextGeneration
+        secureRefreshes.put(groupId, SecureRefresh(generation))?.activeRetry?.cancel()
         removeInsecureRefreshGroupLocked(groupId)
         generation
+    }
+
+    fun recordSecureResult(groupId: Long, generation: Long): Long? = synchronized(pendingInsecureRefreshLock) {
+        val current = secureRefreshes[groupId] ?: return@synchronized null
+        if (current.generation == generation) {
+            current.received = true
+            generation
+        } else if (current.received) {
+            // A waiter can run a new flight after a newer request completed. Never reuse an old consent.
+            val resultGeneration = beginSecureRefresh(groupId)
+            secureRefreshes.getValue(groupId).received = true
+            resultGeneration
+        } else {
+            null
+        }
+    }
+
+    fun forgetGroup(groupId: Long) {
+        synchronized(pendingInsecureRefreshLock) {
+            secureRefreshes.remove(groupId)?.activeRetry?.cancel()
+            removeInsecureRefreshGroupLocked(groupId)
+        }
     }
 
     fun updateInsecureRefreshEligibility(
@@ -38,7 +63,7 @@ internal class InsecureSubscriptionRetry(
         errorCode: String?,
         generation: Long,
     ) = synchronized(pendingInsecureRefreshLock) {
-        if (secureRefreshGenerations[group.id] != generation) return@synchronized
+        if (secureRefreshes[group.id]?.generation != generation) return@synchronized
         if (!group.isBuiltin && errorCode == SubscriptionRefreshErrorCode.TLS_CERTIFICATE) {
             enqueuePendingInsecureRefreshLocked(InsecureRefreshConsent(group.id, generation))
         } else {
@@ -48,7 +73,7 @@ internal class InsecureSubscriptionRetry(
 
     fun removeInsecureRefreshIfCurrent(groupId: Long, generation: Long) {
         synchronized(pendingInsecureRefreshLock) {
-            if (secureRefreshGenerations[groupId] == generation) {
+            if (secureRefreshes[groupId]?.generation == generation) {
                 removeInsecureRefreshGroupLocked(groupId)
             }
         }
@@ -78,29 +103,33 @@ internal class InsecureSubscriptionRetry(
 
     private fun enqueueConfirmedInsecureRefresh(consent: InsecureRefreshConsent) {
         synchronized(pendingInsecureRefreshLock) {
-            if (secureRefreshGenerations[consent.groupId] != consent.secureGeneration) return
+            if (secureRefreshes[consent.groupId]?.generation != consent.secureGeneration) return
             if (confirmedInsecureRefreshes.none { it.groupId == consent.groupId }) {
                 confirmedInsecureRefreshes.addLast(consent)
             }
             if (insecureRetryJob?.isActive == true) return
             insecureRetryJob = scope.launch {
                 while (true) {
-                    val nextConsent = pollConfirmedInsecureRefresh() ?: return@launch
-                    retry(nextConsent.groupId)
+                    val nextRetry = pollConfirmedInsecureRefresh() ?: return@launch
+                    nextRetry.join()
                 }
             }
         }
     }
 
-    private fun pollConfirmedInsecureRefresh(): InsecureRefreshConsent? = synchronized(pendingInsecureRefreshLock) {
+    private fun CoroutineScope.pollConfirmedInsecureRefresh(): Job? = synchronized(pendingInsecureRefreshLock) {
         while (true) {
             val next = confirmedInsecureRefreshes.pollFirst()
             if (next == null) {
                 insecureRetryJob = null
                 return@synchronized null
             }
-            if (secureRefreshGenerations[next.groupId] == next.secureGeneration) {
-                return@synchronized next
+            val refresh = secureRefreshes[next.groupId] ?: continue
+            if (refresh.generation == next.secureGeneration) {
+                // Attach before starting so a secure refresh can revoke even a suspended retry.
+                val job = launch(start = CoroutineStart.LAZY) { retry(next.groupId) }
+                refresh.activeRetry = job
+                return@synchronized job
             }
         }
         @Suppress("UNREACHABLE_CODE")
@@ -124,10 +153,16 @@ internal class InsecureSubscriptionRetry(
     fun cancel() {
         insecureRetryJob?.cancel()
         synchronized(pendingInsecureRefreshLock) {
+            secureRefreshes.clear()
             pendingInsecureRefreshes.clear()
             confirmedInsecureRefreshes.clear()
             uiState.update { it.copy(pendingInsecureRefreshGroupId = null) }
         }
+    }
+
+    private class SecureRefresh(val generation: Long) {
+        var received = false
+        var activeRetry: Job? = null
     }
 
     private data class InsecureRefreshConsent(

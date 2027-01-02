@@ -28,6 +28,7 @@ import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.settings.FptnDesktopServerSelection
 import ru.ozero.desktop.settings.desktopString
 import ru.ozero.desktop.settings.resolveDesktopWarpProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -161,16 +162,32 @@ private fun DesktopAppState.homeOtherOperationPending(proxyOperationPending: Boo
 internal val DesktopAppState.preferenceGenerationBlocked: Boolean get() =
     desktopBackupRestoring || desktopBackupRecoveryRequired || subscriptionCatalogCommitting
 
+internal fun DesktopAppState.applySavedPreferences(saved: DesktopUserPreferences) {
+    val selectionChanged = userPreferences.selectedSingboxSubscriptionId() != saved.selectedSingboxSubscriptionId()
+    if (saved.fptnSniDomain != userPreferences.fptnSniDomain) {
+        if (fptnSniDraft == fptnSni) fptnSniDraft = saved.fptnSniDomain
+        fptnSni = saved.fptnSniDomain
+    }
+    if (saved.fptnServerId != userPreferences.fptnServerId) {
+        selectedFptnServer = FptnDesktopServerSelection.resolve(saved.fptnServerId, fptnToken?.servers.orEmpty()).server
+    }
+    userPreferences = saved
+    if (selectionChanged) {
+        profile = loadSelectedSingboxProfile()
+        persistedLocalSingboxProfile = profile?.takeIf { saved.isLocalSingboxSelection() }
+    }
+}
+
 internal fun DesktopAppState.savePreferenceChange(
-    updated: DesktopUserPreferences,
+    change: (DesktopUserPreferences) -> DesktopUserPreferences,
     error: String,
     reportError: (String?) -> Unit = { profileSaveError = it },
 ): Boolean {
     // A queued settings callback must not overwrite a generation owned by restore or catalog commit.
     if (preferenceGenerationBlocked) return false
-    return runCatching { preferencesStore.save(updated) }
-        .onSuccess {
-            userPreferences = updated
+    return runCatching { preferencesStore.saveChange(userPreferences, change = change) }
+        .onSuccess { saved ->
+            applySavedPreferences(saved)
             reportError(null)
         }
         .onFailure { reportError(error) }
@@ -178,22 +195,22 @@ internal fun DesktopAppState.savePreferenceChange(
 }
 
 internal fun DesktopAppState.saveLocalizedPreferenceChange(
-    updated: DesktopUserPreferences,
+    change: (DesktopUserPreferences) -> DesktopUserPreferences,
     errorKey: String,
     errorMessage: DesktopLocalizedMessageState = profileSaveErrorMessage,
-): Boolean = savePreferenceChange(updated, errorKey) { error ->
+): Boolean = savePreferenceChange(change, errorKey) { error ->
     if (error == null) errorMessage.value = null else errorMessage.setResource(error)
 }
 
 private fun DesktopAppState.saveManualEngine(engineId: String?) = saveLocalizedPreferenceChange(
-    userPreferences.copy(manualEngineId = engineId),
+    { it.copy(manualEngineId = engineId) },
     "desktop_action_engine_save",
 )
 
 internal fun DesktopAppState.saveIpv6Preference(enabled: Boolean) {
     if (backupImportBlocked) return
     saveLocalizedPreferenceChange(
-        userPreferences.copy(ipv6Enabled = enabled),
+        { it.copy(ipv6Enabled = enabled) },
         "desktop_action_ipv6_save",
         errorMessage = ipv6SaveErrorMessage,
     )

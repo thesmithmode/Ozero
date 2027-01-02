@@ -1,5 +1,6 @@
 package ru.ozero.commonvpn
 
+import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -20,7 +21,11 @@ class TunnelController(
     val state: StateFlow<TunnelState> = _state.asStateFlow()
 
     // Unlike the UI state, two connections using the same engine and port are distinct sessions.
-    class ConnectedSession internal constructor(val engineId: EngineId, val socksPort: Int)
+    class ConnectedSession internal constructor(
+        val engineId: EngineId,
+        val socksPort: Int,
+        internal val elapsedStartMs: Long,
+    )
     private val _connectedSession = MutableStateFlow<ConnectedSession?>(null)
     val connectedSession: StateFlow<ConnectedSession?> = _connectedSession.asStateFlow()
     private val _stats = MutableStateFlow<TunnelStats?>(null)
@@ -93,12 +98,14 @@ class TunnelController(
 
     fun onConnecting(engineId: EngineId) = transition(TunnelState.Connecting(engineId))
 
-    fun onEngineStarted(engineId: EngineId, socksPort: Int): Unit = synchronized(lock) {
+    fun onEngineStarted(engineId: EngineId, socksPort: Int): ConnectedSession? = synchronized(lock) {
         if (_state.value.isStaleEngineSignal(engineId)) {
             PersistentLoggers.warn(TAG, "ignore stale engine started: engine=$engineId port=$socksPort")
-            return@synchronized
+            return@synchronized null
         }
+        val previous = _connectedSession.value
         transition(TunnelState.Connected(engineId, socksPort))
+        _connectedSession.value?.takeUnless { it === previous }
     }
 
     fun onEngineDied(engineId: EngineId, reason: String): Unit = synchronized(lock) {
@@ -214,19 +221,25 @@ class TunnelController(
     fun updateStats(raw: TunnelStats, session: ConnectedSession? = null) {
         synchronized(lock) {
             if (session != null && _connectedSession.value !== session) return
-            val dtMs = (raw.timestampMs - prevTimestampMs).coerceAtLeast(1L)
-            val rawBpsIn: Double = if (prevTimestampMs > 0L) {
-                ((raw.rxBytes - prevRxBytes).coerceAtLeast(0L) * 1000.0) / dtMs
+            if (prevTimestampMs > 0L && raw.timestampMs < prevTimestampMs) {
+                // A clock correction has no measurable interval. Rebase the rate, not the session totals.
+                smoothedBpsIn = 0.0
+                smoothedBpsOut = 0.0
             } else {
-                0.0
+                val dtMs = (raw.timestampMs - prevTimestampMs).coerceAtLeast(1L)
+                val rawBpsIn: Double = if (prevTimestampMs > 0L) {
+                    ((raw.rxBytes - prevRxBytes).coerceAtLeast(0L) * 1000.0) / dtMs
+                } else {
+                    0.0
+                }
+                val rawBpsOut: Double = if (prevTimestampMs > 0L) {
+                    ((raw.txBytes - prevTxBytes).coerceAtLeast(0L) * 1000.0) / dtMs
+                } else {
+                    0.0
+                }
+                smoothedBpsIn = EWMA_ALPHA * rawBpsIn + (1.0 - EWMA_ALPHA) * smoothedBpsIn
+                smoothedBpsOut = EWMA_ALPHA * rawBpsOut + (1.0 - EWMA_ALPHA) * smoothedBpsOut
             }
-            val rawBpsOut: Double = if (prevTimestampMs > 0L) {
-                ((raw.txBytes - prevTxBytes).coerceAtLeast(0L) * 1000.0) / dtMs
-            } else {
-                0.0
-            }
-            smoothedBpsIn = EWMA_ALPHA * rawBpsIn + (1.0 - EWMA_ALPHA) * smoothedBpsIn
-            smoothedBpsOut = EWMA_ALPHA * rawBpsOut + (1.0 - EWMA_ALPHA) * smoothedBpsOut
             prevTxBytes = raw.txBytes
             prevRxBytes = raw.rxBytes
             prevTimestampMs = raw.timestampMs
@@ -247,6 +260,7 @@ class TunnelController(
                 bpsIn = smoothedBpsIn,
                 bpsOut = smoothedBpsOut,
                 sessionStartMs = sessionStartMs,
+                sessionStartElapsedMs = _connectedSession.value?.elapsedStartMs,
             )
             val newlyStagnant = isConnected && stagnationMonitor.observe(normalized.txBytes, normalized.rxBytes)
             if (newlyStagnant != _stagnant.value) {
@@ -260,6 +274,7 @@ class TunnelController(
 
     private fun beginConnectedSession(target: TunnelState.Connected): ConnectedSession {
         sessionStartMs = System.currentTimeMillis()
+        val elapsedStartMs = SystemClock.elapsedRealtime()
         prevTxBytes = 0L
         prevRxBytes = 0L
         prevTimestampMs = 0L
@@ -270,7 +285,7 @@ class TunnelController(
         _stagnant.value = false
         _stats.value = null
         _rawStats.value = null
-        return ConnectedSession(target.engineId, target.socksPort)
+        return ConnectedSession(target.engineId, target.socksPort, elapsedStartMs)
     }
 
     private fun transition(target: TunnelState, markError: Boolean = false) {

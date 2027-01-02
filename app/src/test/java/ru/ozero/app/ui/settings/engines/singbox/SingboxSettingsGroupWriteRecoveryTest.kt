@@ -4,10 +4,13 @@ import android.database.sqlite.SQLiteException
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -203,6 +206,11 @@ class SingboxSettingsGroupWriteRecoveryTest : SingboxSettingsRecoveryFixture() {
         entered.await()
         runCurrent()
         assertTrue(vm.state.value.savingManualLinks)
+        vm.onShowAddManualLinksDialog(true)
+        assertTrue(vm.state.value.showAddManualLinksDialog)
+        assertTrue(vm.state.value.savingManualLinks)
+        assertEquals(link, vm.state.value.manualLinksInput)
+        assertEquals("Home", vm.state.value.manualLinksGroupName)
         assertTrue(first === vm.onConfirmManualLinks())
         release.complete(Unit)
         first.join()
@@ -219,6 +227,65 @@ class SingboxSettingsGroupWriteRecoveryTest : SingboxSettingsRecoveryFixture() {
         assertTrue(!vm.state.value.savingManualLinks)
         assertNull(vm.state.value.manualLinksError)
         coVerify(exactly = 2) { groups.insertWithProfiles(any(), any()) }
+    }
+
+    @Test
+    fun failedRollbackFromDismissedManualDraftDoesNotReachReopenedDialog() = runTest(dispatcher) {
+        val entered = CompletableDeferred<Unit>()
+        val failure = mockk<SQLiteException>(relaxed = true)
+        coEvery { groups.getAll() } returns emptyList()
+        coEvery { groups.insertWithProfiles(any(), any()) } coAnswers {
+            entered.complete(Unit)
+            try {
+                awaitCancellation()
+            } catch (_: CancellationException) {
+                // The cancelled transaction reports its rollback failure to the caller.
+                throw failure
+            }
+        }
+        vm.onShowAddManualLinksDialog(true)
+        vm.onManualLinksFieldChanged(input = "trojan://fixture@profile.invalid:443#Local")
+        val operation = requireNotNull(vm.onConfirmManualLinks())
+        entered.await()
+
+        vm.onShowAddManualLinksDialog(false)
+        vm.onShowAddManualLinksDialog(true)
+        operation.join()
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.showAddManualLinksDialog)
+        assertFalse(vm.state.value.savingManualLinks)
+        assertEquals("", vm.state.value.manualLinksInput)
+        assertNull(vm.state.value.manualLinksError)
+    }
+
+    @Test
+    fun oldManualTransactionCompletionCannotCloseReopenedDialog() = runTest(dispatcher) {
+        val entered = CompletableDeferred<Unit>()
+        lateinit var finishWrite: () -> Unit
+        coEvery { groups.getAll() } returns emptyList()
+        coEvery { groups.insertWithProfiles(any(), any()) } coAnswers {
+            suspendCoroutine<Unit> { continuation ->
+                finishWrite = { continuation.resume(Unit) }
+                entered.complete(Unit)
+            }
+        }
+        vm.onShowAddManualLinksDialog(true)
+        vm.onManualLinksFieldChanged(input = "trojan://fixture@profile.invalid:443#Local")
+        val operation = requireNotNull(vm.onConfirmManualLinks())
+        entered.await()
+
+        vm.onShowAddManualLinksDialog(false)
+        vm.onShowAddManualLinksDialog(true)
+        finishWrite()
+        operation.join()
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.showAddManualLinksDialog)
+        assertFalse(vm.state.value.savingManualLinks)
+        assertEquals("", vm.state.value.manualLinksInput)
+        assertNull(vm.state.value.manualLinksError)
+        coVerify(exactly = 1) { groups.insertWithProfiles(any(), any()) }
     }
 
     @Test

@@ -1,5 +1,6 @@
 package ru.ozero.app.ui
 
+import android.os.SystemClock
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -32,6 +33,7 @@ import ru.ozero.app.ui.components.HomePowerControl
 import ru.ozero.app.ui.components.HomeCardsModel
 import ru.ozero.app.ui.components.OzeroBackground
 import ru.ozero.app.ui.components.OzeroBackgroundState
+import ru.ozero.app.ui.components.HomeSessionElapsedClock
 import ru.ozero.app.ui.components.HomeTrafficModel
 import ru.ozero.app.ui.components.HomeTrafficSample
 import ru.ozero.app.ui.components.PowerDiscState
@@ -176,7 +178,12 @@ internal fun ExpertMainContent(
             state = powerState,
             onClick = onConnectClick,
             description = stringResource(
-                if (isConnected) R.string.a11y_disconnect_button else R.string.a11y_connect_button,
+                when (tunnelState) {
+                    TunnelState.Idle, is TunnelState.Failed -> R.string.a11y_connect_button
+                    is TunnelState.Probing, is TunnelState.Connecting,
+                    is TunnelState.Connected, TunnelState.Disconnecting,
+                    -> R.string.a11y_disconnect_button
+                },
             ),
             logo = painterResource(R.drawable.ozero_logo_white),
         ),
@@ -372,6 +379,9 @@ private fun homeTrafficModel(
         formatSpeed = BytesFormatter::humanReadablePerSec,
         formatTotal = BytesFormatter::humanReadable,
         formatUptime = { context.getString(R.string.stats_uptime, BytesFormatter.durationHms(it)) },
+        elapsedClock = stats?.sessionStartElapsedMs?.let {
+            HomeSessionElapsedClock(it, SystemClock::elapsedRealtime)
+        },
     )
 }
 

@@ -15,6 +15,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
@@ -71,13 +73,15 @@ internal fun FptnCategoryContent(categories: FptnCategories) {
 private fun FptnOptionRow(option: FptnOption, nested: Boolean) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().selectable(selected = option.selected, onClick = option.select)
+        modifier = Modifier.fillMaxWidth()
+            .selectable(selected = option.selected, role = Role.RadioButton, onClick = option.select)
             .padding(
                 start = if (nested) 32.dp else 0.dp, end = 16.dp,
                 top = if (nested) 2.dp else 4.dp, bottom = if (nested) 2.dp else 4.dp,
-            ).testTag(option.tag),
+            ).testTag(option.tag)
+            .radioChoiceSemantics(option.label, option.selected),
     ) {
-        RadioButton(selected = option.selected, onClick = option.select)
+        RadioButton(selected = option.selected, onClick = null, modifier = Modifier.minimumInteractiveComponentSize())
         Text(option.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 8.dp))
     }
 }

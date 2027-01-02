@@ -236,7 +236,7 @@ private fun DesktopAppState.persistDesktopRestore(
                 }
             }
             replace(DesktopBackupStoreKey.PREFERENCES, preferencesStore::snapshot, preferencesStore::restoreSnapshot) {
-                preferencesStore.save(restored.preferences, onboardingPending = onboardingImport)
+                preferencesStore.saveForValidatedRestore(restored.preferences, onboardingPending = onboardingImport)
             }
         }
         if (BackupCategory.BYEDPI in backup.categories) {
@@ -250,6 +250,7 @@ private fun DesktopAppState.persistDesktopRestore(
             restoreLoginRegistration(restored, login)
         }
     }
+    if (BackupCategory.CORE in backup.categories) preferencesStore.validatedRestoreCommitted()
 }
 
 private fun DesktopBackupStoreTransaction.restoreLoginRegistration(

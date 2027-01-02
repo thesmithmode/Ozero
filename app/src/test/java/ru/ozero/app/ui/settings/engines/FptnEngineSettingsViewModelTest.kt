@@ -2,8 +2,14 @@ package ru.ozero.app.ui.settings.engines
 
 import android.util.Base64
 import io.mockk.every
+import io.mockk.mockkObject
 import io.mockk.mockkStatic
+import io.mockk.unmockkObject
 import io.mockk.unmockkStatic
+import io.mockk.verify
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.collect
@@ -21,6 +27,8 @@ import ru.ozero.enginefptn.FptnBypassMethod
 import ru.ozero.enginefptn.FptnConfig
 import ru.ozero.enginefptn.FptnConfigStore
 import ru.ozero.enginefptn.InMemoryFptnConfigStore
+import ru.ozero.enginescore.PersistentLoggers
+import java.io.IOException
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -197,6 +205,58 @@ class FptnEngineSettingsViewModelTest {
     }
 
     @Test
+    fun `rejected server choice keeps previous state and explicit retry commits`() = runTest {
+        val manual = FptnConfig(token = validToken(), selectedServerName = "Exit A", autoSelect = false)
+        val automatic = manual.copy(selectedServerName = null, autoSelect = true)
+        val backing = InMemoryFptnConfigStore(manual)
+        var rejected: Exception? = null
+        val store = object : FptnConfigStore by backing {
+            override suspend fun update(transform: (FptnConfig) -> FptnConfig) {
+                rejected?.let {
+                    rejected = null
+                    throw it
+                }
+                backing.update(transform)
+            }
+        }
+        val model = FptnEngineSettingsViewModel(store)
+        val attempts = listOf(
+            Triple(manual, automatic, IOException()),
+            Triple(automatic, manual, IOException()),
+            Triple(manual, automatic, CancellationException()),
+        )
+        mockkObject(PersistentLoggers)
+        try {
+            every { PersistentLoggers.warn(any(), any(), any()) } returns Unit
+            collectState(model)
+            for ((before, after, failure) in attempts) {
+                fun select() {
+                    if (after.autoSelect) model.onAutoSelect() else model.onServerSelect("Exit A")
+                }
+                rejected = failure
+                select()
+                advanceUntilIdle()
+                assertNull(rejected)
+                assertTrue(backing.snapshot == before)
+                assertEquals(before.selectedServerName, model.uiState.value.selectedServerName)
+                assertEquals(before.autoSelect, model.uiState.value.autoSelect)
+
+                select()
+                advanceUntilIdle()
+                assertTrue(backing.snapshot == after)
+                assertEquals(after.selectedServerName, model.uiState.value.selectedServerName)
+                assertEquals(after.autoSelect, model.uiState.value.autoSelect)
+            }
+            verify(exactly = 2) {
+                PersistentLoggers.warn("FptnEngineSettingsViewModel", "settings write failed", null)
+            }
+        } finally {
+            model.viewModelScope.cancel()
+            unmockkObject(PersistentLoggers)
+        }
+    }
+
+    @Test
     fun `stale server selection does not overwrite replacement token`() = runTest {
         val store = InMemoryFptnConfigStore(FptnConfig(token = validToken("Removed exit")))
         val viewModel = FptnEngineSettingsViewModel(store)
@@ -210,6 +270,18 @@ class FptnEngineSettingsViewModelTest {
         advanceUntilIdle()
         assertEquals("Exit A", store.snapshot.selectedServerName)
         assertFalse(store.snapshot.autoSelect)
+    }
+
+    @Test
+    fun `server tap queued before token removal cannot recreate a manual selection`() = runTest {
+        val store = InMemoryFptnConfigStore(FptnConfig(token = validToken()))
+        val viewModel = FptnEngineSettingsViewModel(store)
+
+        viewModel.onServerSelect("Exit A")
+        store.update { FptnConfig() }
+        advanceUntilIdle()
+
+        assertEquals(FptnConfig(), store.snapshot)
     }
 
     @Test

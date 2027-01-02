@@ -71,6 +71,38 @@ class SettingsRepositoryEngineSelectionTest : SettingsRepositoryFixture() {
     }
 
     @Test
+    fun `confirming a retired engine never restores an implicitly saved autostart`() = runTest {
+        for (priority in listOf<String?>(null, "MASTERDNS,TGWSS")) {
+            dataStore.edit { prefs ->
+                prefs[SettingsKeys.MANUAL_ENGINE] = "MASTERDNS"
+                prefs[SettingsKeys.AUTO_START] = true
+                prefs[SettingsKeys.IPV6_ENABLED] = true
+                if (priority == null) {
+                    prefs.remove(SettingsKeys.ENGINE_AUTO_PRIORITY)
+                } else {
+                    prefs[SettingsKeys.ENGINE_AUTO_PRIORITY] = priority
+                }
+            }
+            autoStartGateway.invocations.clear()
+            assertTrue(repository.settings.first().engineConfirmationRequired)
+            assertFalse(repository.settings.first().autoStart)
+
+            repository.confirmEngineSelection()
+            val confirmed = repository.settings.first()
+            assertFalse(confirmed.engineConfirmationRequired)
+            assertFalse(confirmed.autoStart)
+            assertNull(confirmed.manualEngine)
+            assertTrue(confirmed.ipv6Enabled)
+            assertNull(dataStore.data.first()[SettingsKeys.ENGINE_AUTO_PRIORITY])
+            assertTrue(autoStartGateway.invocations.isEmpty())
+
+            repository.setAutoStart(true)
+            assertTrue(repository.settings.first().autoStart)
+            assertEquals(listOf(true), autoStartGateway.invocations)
+        }
+    }
+
+    @Test
     fun `legacy preference migration is idempotent and disables automatic connection`() = runTest {
         dataStore.edit {
             it[SettingsKeys.MANUAL_ENGINE] = "MASTERDNS"
@@ -178,6 +210,26 @@ class SettingsRepositoryEngineSelectionTest : SettingsRepositoryFixture() {
             assertFalse(repository.settings.first().autoStart)
             repository.setAutoStart(true)
             assertTrue(repository.settings.first().autoStart)
+        }
+    }
+
+    @Test
+    fun `confirming retired selection cleans persisted priority without losing active engines`() = runTest {
+        for ((priority, expected) in listOf(null to null, "TGWSS" to null, "TGWSS,WARP,FPTN" to "WARP,FPTN")) {
+            dataStore.edit { prefs ->
+                prefs.clear()
+                prefs[SettingsKeys.MANUAL_ENGINE] = "TGWSS"
+                prefs[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED] = true
+                if (priority != null) prefs[SettingsKeys.ENGINE_AUTO_PRIORITY] = priority
+            }
+
+            repository.confirmEngineSelection()
+
+            val saved = dataStore.data.first()
+            assertNull(saved[SettingsKeys.MANUAL_ENGINE])
+            assertNull(saved[SettingsKeys.ENGINE_CONFIRMATION_REQUIRED])
+            assertEquals(expected, saved[SettingsKeys.ENGINE_AUTO_PRIORITY])
+            assertFalse(repository.settings.first().engineConfirmationRequired)
         }
     }
 

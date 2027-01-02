@@ -8,13 +8,16 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -168,17 +171,20 @@ class ImportedXhttpRuntimeTest {
     @ParameterizedTest(name = "cancel packaged Xray after authenticated SOCKS = {0}")
     @ValueSource(booleans = [false, true])
     fun cancellationAfterPackagedXrayStartsStopsProcessAndRemovesDirectory(afterAuth: Boolean, @TempDir temp: Path) {
-        val xray = requireNotNull(GfVpnV2Runtime.bundled().stageForTesting(GfVpnRuntimeKind.XRAY, temp))
+        val workspace = Files.createDirectory(temp.resolve("runtime"))
+        val xray = requireNotNull(GfVpnV2Runtime.bundled().stageForTesting(GfVpnRuntimeKind.XRAY, workspace))
         val work = Files.createDirectory(temp.resolve("work"))
         val sentinel = Files.writeString(work.resolve("other-session"), "untouched")
         var process: Process? = null
         var directory: Path? = null
         var authenticatedPort: Int? = null
+        var removal = GfVpnRemovalObservation()
         val engine = GfVpnV2Engine(
             binaries = { xray }, workingRoot = work,
             ipv4Hosts = mapOf("node.example" to listOf("192.0.2.10")),
             processStarter = { builder ->
                 directory = builder.directory().toPath()
+                removal = GfVpnRemovalObservation()
                 val launched = builder.start()
                 process = launched
                 assertTrue(launched.isAlive)
@@ -192,30 +198,101 @@ class ImportedXhttpRuntimeTest {
                 Thread.currentThread().interrupt()
                 true
             },
+            removeDirectory = { path ->
+                if (path == directory) removal.remove(path) else removeGfVpnRuntimeDirectory(path)
+            },
         )
-        try {
+        val staged = StagedGfVpnV2Engine(engine, workspace)
+        val cleanup = StagedXhttpCleanup(
+            staged, xray, workspace,
+            childAlive = { process?.isAlive == true },
+            fallbackStop = { stopProcessIfAlive(process) },
+        )
+        cleanup.use {
             val failure = assertThrows(IllegalStateException::class.java) {
                 engine.startImported(V2RayFmt.parseVLESS(link))
             }
-            assertTrue(failure.message.orEmpty().contains("прерван"))
-            assertTrue(Thread.interrupted())
-            assertTrue(checkNotNull(process).waitFor(5, TimeUnit.SECONDS))
-            assertFalse(Files.exists(checkNotNull(directory)))
-            assertNull(engine.activeNode)
-            assertEquals("untouched", Files.readString(sentinel))
-            assertEquals(afterAuth, authenticatedPort != null)
-            authenticatedPort?.let { port ->
-                assertThrows(ConnectException::class.java) {
-                    Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 5_000) }
-                }
+            val interrupted = Thread.interrupted()
+            val removalAtFailure = removal.first
+            assertAll(
+                { assertCancelled(failure, process, interrupted, authenticatedPort != null, removalAtFailure) },
+                { assertTrue(interrupted, "Startup should retain the interrupt flag") },
+                { assertTrue(checkNotNull(process).waitFor(5, TimeUnit.SECONDS), "Owned process should exit") },
+                { assertFalse(Files.exists(checkNotNull(directory)), "Owned directory should be removed") },
+                { assertNull(engine.activeNode) },
+                { assertEquals("untouched", Files.readString(sentinel)) },
+                { assertEquals(afterAuth, authenticatedPort != null) },
+                {
+                    authenticatedPort?.let { port ->
+                        assertThrows(ConnectException::class.java) {
+                            Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 5_000) }
+                        }
+                    }
+                },
+            )
+            cleanup.assertionsCompleted = true
+        }
+        assertTrue(Files.notExists(workspace))
+        assertEquals("untouched", Files.readString(sentinel))
+    }
+
+    @Test
+    fun preservesPrimaryAndBothCleanupFailures(@TempDir workspace: Path) {
+        val xray = workspace.resolve("xray.exe")
+        val denied = AccessDeniedException(xray.toString())
+        val primary = AssertionError("fixture assertion")
+        val fallback = IOException("fixture fallback")
+        val messages = mutableListOf<String>()
+        val cleanup = StagedXhttpCleanup(
+            AutoCloseable { throw denied }, xray, workspace,
+            childAlive = { false }, fallbackStop = { throw fallback }, report = { messages.add(it) },
+        )
+        val failure = assertThrows(AssertionError::class.java) { cleanup.use { throw primary } }
+        assertSame(primary, failure)
+        assertSame(denied, failure.suppressed.single())
+        assertSame(fallback, denied.suppressed.single())
+        assertEquals(
+            listOf("XHTTP_STAGED_CLEANUP_DENIED target=STAGED_EXECUTABLE assertionsCompleted=false childAlive=false"),
+            messages,
+        )
+    }
+
+    @Test
+    fun reportsDeniedTargetAndCompletedAssertionsWithoutPath(@TempDir workspace: Path) {
+        val xray = workspace.resolve("xray.exe")
+        for ((path, target) in listOf(workspace to "WORKSPACE_ROOT", workspace.resolve("other") to "OTHER")) {
+            val denied = AccessDeniedException(path.toString())
+            val messages = mutableListOf<String>()
+            var stopped = false
+            val cleanup = StagedXhttpCleanup(
+                AutoCloseable { throw denied }, xray, workspace,
+                childAlive = { true }, fallbackStop = { stopped = true }, report = { messages.add(it) },
+            )
+            cleanup.assertionsCompleted = true
+            assertSame(denied, assertThrows(AccessDeniedException::class.java) { cleanup.use { } })
+            assertTrue(stopped)
+            assertEquals(
+                listOf("XHTTP_STAGED_CLEANUP_DENIED target=$target assertionsCompleted=true childAlive=true"),
+                messages,
+            )
+        }
+    }
+
+    private fun assertCancelled(
+        failure: IllegalStateException,
+        child: Process?,
+        interrupted: Boolean,
+        authenticated: Boolean,
+        removal: GfVpnRemovalObservation.Outcome,
+    ) {
+        assertTrue(failure.message.orEmpty().contains("прерван")) {
+            val reason = when {
+                failure.message == "Не удалось остановить runtime gfVPN" -> "cleanup"
+                failure.message?.startsWith("Не удалось подключиться к серверу gfVPN:") == true -> "startup"
+                else -> "other"
             }
-        } finally {
-            Thread.interrupted()
-            try {
-                engine.closeOwnedProcess()
-            } finally {
-                stopProcessIfAlive(process)
-            }
+            "Expected cancellation: reason=$reason, childStarted=${child != null}, childAlive=${child?.isAlive}, " +
+                "interrupted=$interrupted, authenticated=$authenticated, firstRemoval=$removal"
         }
     }
 
@@ -253,5 +330,36 @@ class ImportedXhttpRuntimeTest {
             session.close()
         }
         assertFalse(Files.list(temp.resolve("work")).use { it.findAny().isPresent })
+    }
+}
+
+private class StagedXhttpCleanup(
+    private val staged: AutoCloseable,
+    private val xray: Path,
+    private val workspace: Path,
+    private val childAlive: () -> Boolean,
+    private val fallbackStop: () -> Unit,
+    private val report: (String) -> Unit = { System.err.println(it) },
+) : AutoCloseable {
+    var assertionsCompleted = false
+
+    override fun close() {
+        Thread.interrupted()
+        AutoCloseable(fallbackStop).use {
+            try {
+                staged.close()
+            } catch (denied: AccessDeniedException) {
+                val target = when (denied.file) {
+                    xray.toString() -> "STAGED_EXECUTABLE"
+                    workspace.toString() -> "WORKSPACE_ROOT"
+                    else -> "OTHER"
+                }
+                report(
+                    "XHTTP_STAGED_CLEANUP_DENIED target=$target " +
+                        "assertionsCompleted=$assertionsCompleted childAlive=${childAlive()}",
+                )
+                throw denied
+            }
+        }
     }
 }

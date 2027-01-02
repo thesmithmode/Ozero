@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -307,6 +308,87 @@ class UrnetworkLocationSelectionComposeTest {
         scroll.performScrollToNode(hasText("Germany"))
         rule.onNodeWithText("Germany").assertIsSelected()
         verify(exactly = 0) { locations.selectLocation(any()) }
+    }
+
+    @Test
+    fun replacingCachedRegionsWhileSearchingPreservesQueryAndSelectsOnlyTheNewCatalog() {
+        val berlin = UrnetworkCachedLocation("Berlin", "DE", "Berlin", providerCount = 2)
+        val bern = UrnetworkCachedLocation("Bern", "CH", "Bern", providerCount = 3)
+        val bavaria = UrnetworkCachedLocation("Bavaria", "DE", "Bavaria", providerCount = 1)
+        val previous = UrnetworkLocationSelection("DE", "Berlin", null)
+        val replacement = UrnetworkLocationSelection("CH", "Bern", null)
+        val store = InMemoryUrnetworkConfigStore(
+            UrnetworkConfig(cachedRegions = listOf(berlin), selectedLocation = previous),
+        )
+        val repository = FakeSettingsRepo()
+        val bridge = FakeUrnetworkBridge()
+        val owner = object : ViewModelStoreOwner {
+            override val viewModelStore = ViewModelStore()
+        }
+        val factory = object : ViewModelProvider.Factory {
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                requireNotNull(modelClass.cast(UrnetworkLocationsViewModel(bridge, repository, store, idleTunnel())))
+        }
+        try {
+            lateinit var locations: UrnetworkLocationsViewModel
+            rule.runOnUiThread {
+                locations = ViewModelProvider(owner, factory)[UrnetworkLocationsViewModel::class.java]
+            }
+            val settings = settingsViewModel(insufficientBalance = false)
+            rule.setContent { OzeroTheme { UrnetworkEngineSettingsScreen({}, {}, settings, locations) } }
+            rule.waitUntil(5_000) { locations.uiState.value is UrnetworkSettingsUiState.Ready }
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            val connectFirst = app.getString(R.string.urnetwork_location_connect_first)
+            val best = app.getString(R.string.urnetwork_location_best_available)
+            val scroll = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+            scroll.performScrollToNode(hasSetTextAction())
+            rule.onNode(hasSetTextAction()).performTextReplacement("Ber")
+            scroll.performScrollToNode(hasText("Berlin"))
+            rule.onNodeWithText("Berlin").assertIsEnabled().assertIsSelected()
+
+            rule.runOnIdle { store.inject { it.copy(cachedRegions = emptyList()) } }
+            rule.waitUntil(5_000) { locations.uiState.value == UrnetworkSettingsUiState.NotConnected }
+            rule.onNodeWithText(connectFirst).assertExists()
+            rule.onNodeWithText("Berlin").assertDoesNotExist()
+            rule.onNode(hasSetTextAction()).assertDoesNotExist()
+            rule.onNodeWithText(best).assertDoesNotExist()
+
+            rule.runOnIdle { store.inject { it.copy(cachedRegions = listOf(bern, bavaria)) } }
+            rule.waitUntil(5_000) { locations.uiState.value is UrnetworkSettingsUiState.Ready }
+            scroll.performScrollToNode(hasSetTextAction())
+            rule.onNode(hasSetTextAction() and hasText("Ber")).assertExists()
+            scroll.performScrollToNode(hasText("Bern"))
+            rule.onNodeWithText("Bern").assertIsEnabled().assertIsNotSelected()
+            rule.onNodeWithText("Berlin").assertDoesNotExist()
+            rule.onNodeWithText("Bavaria").assertDoesNotExist()
+            rule.runOnIdle {
+                val ready = locations.uiState.value as UrnetworkSettingsUiState.Ready
+                assertEquals(listOf("Bern"), ready.regions.map { it.name })
+                assertEquals(previous, store.snapshot.selectedLocation)
+                assertTrue(repository.countryCodeUpdates.isEmpty())
+            }
+            scroll.performScrollToNode(hasSetTextAction())
+            rule.onNode(hasSetTextAction()).performTextReplacement("")
+            scroll.performScrollToNode(hasText(best))
+            rule.onNodeWithText(best).assertIsNotSelected()
+            scroll.performScrollToNode(hasText("Bavaria"))
+            rule.onNodeWithText("Bavaria").assertIsEnabled().assertIsNotSelected()
+            rule.runOnIdle {
+                val ready = locations.uiState.value as UrnetworkSettingsUiState.Ready
+                assertEquals(listOf("Bern", "Bavaria"), ready.regions.map { it.name })
+            }
+            scroll.performScrollToNode(hasText("Bern"))
+            rule.onNodeWithText("Bern").performClick().assertIsSelected()
+            rule.waitUntil(5_000) { store.snapshot.selectedLocation == replacement }
+            rule.runOnIdle {
+                assertEquals(listOf("CH"), repository.countryCodeUpdates)
+                assertEquals(replacement, bridge.lastPreferredLocation)
+                assertEquals(0, bridge.connectToCallCount.get())
+                assertEquals(0, bridge.connectPreferredLocationCallCount.get())
+            }
+        } finally {
+            rule.runOnUiThread { owner.viewModelStore.clear() }
+        }
     }
 
     @Test

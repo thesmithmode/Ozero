@@ -164,6 +164,52 @@ class BackupViewModelOwnershipMatrixTest {
     }
 
     @Test
+    fun `cancelled older restore keeps newer error until its acknowledgement`() = runTest(dispatcher) {
+        val vm = BackupViewModel(manager, dispatcher)
+        val first = backup("fr")
+        val next = backup("en")
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        coEvery { manager.import(first, general) } coAnswers {
+            entered.complete(Unit)
+            release.await()
+            throw CancellationException("fixture cancellation")
+        }
+        try {
+            vm.beginImport(context { encoded(first).inputStream() }, uri)
+            advanceUntilIdle()
+            val oldPreview = assertNotNull(vm.preview.value).id
+            vm.confirmPreview(oldPreview, general)
+            runCurrent()
+            assertTrue(entered.isCompleted)
+            vm.beginImport(context { "invalid archive".byteInputStream() }, uri)
+            advanceUntilIdle()
+            val failure = assertNotNull(vm.receipt.value)
+            assertIs<BackupUiState.Error>(failure.state)
+            release.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(failure, vm.receipt.value)
+            assertEquals(failure.state, vm.uiState.value)
+            assertFalse(vm.durableBlocked.value)
+            vm.confirmPreview(oldPreview, general)
+            vm.dismissReceipt(failure.id)
+            assertNull(vm.receipt.value)
+            assertIs<BackupUiState.Idle>(vm.uiState.value)
+
+            vm.beginImport(context { encoded(next).inputStream() }, uri)
+            advanceUntilIdle()
+            vm.confirmPreview(assertNotNull(vm.preview.value).id, general)
+            advanceUntilIdle()
+            coVerify(exactly = 1) { manager.import(first, general) }
+            coVerify(exactly = 1) { manager.import(next, general) }
+            assertIs<BackupUiState.ImportSuccess>(vm.uiState.value)
+        } finally {
+            release.complete(Unit)
+            advanceUntilIdle()
+        }
+    }
+
+    @Test
     fun `parse error and completed restore keep separate receipts and dismissal identities`() = runTest(dispatcher) {
         val vm = BackupViewModel(manager, dispatcher)
         val first = backup("fr")
@@ -207,7 +253,7 @@ class BackupViewModelOwnershipMatrixTest {
             vm.beginImport(context { encoded(backup("en")).inputStream() }, uri)
             advanceUntilIdle()
             val preview = assertNotNull(vm.preview.value)
-            vm.abandonDocumentRequest(stale, "obsolete picker error")
+            vm.abandonDocumentRequest(stale, unavailable = true)
             advanceUntilIdle()
             assertEquals(preview, vm.preview.value)
             assertEquals(BackupUiState.PendingImport(general), vm.uiState.value)
@@ -215,12 +261,12 @@ class BackupViewModelOwnershipMatrixTest {
 
             vm.cancelPreview(preview.id)
             val current = assertNotNull(vm.requestImportDocument())
-            vm.abandonDocumentRequest(current, "document picker unavailable")
+            vm.abandonDocumentRequest(current, unavailable = true)
             advanceUntilIdle()
             val error = assertNotNull(vm.receipt.value)
-            assertEquals("document picker unavailable", assertIs<BackupUiState.Error>(error.state).message)
+            assertEquals(BackupUiState.PickerUnavailable, error.state)
             vm.dismissReceipt(error.id)
-            vm.abandonDocumentRequest(current, "duplicate error")
+            vm.abandonDocumentRequest(current, unavailable = true)
             advanceUntilIdle()
             assertIs<BackupUiState.Idle>(vm.uiState.value)
             assertNull(vm.receipt.value)
@@ -325,6 +371,32 @@ class BackupViewModelOwnershipMatrixTest {
         advanceUntilIdle()
         coVerify(exactly = 0) { manager.export(any()) }
         coVerify(exactly = 0) { manager.import(any(), any()) }
+    }
+
+    @Test
+    fun `detached picker keeps its own reservation but a new host rejects its late result`() = runTest(dispatcher) {
+        val vm = BackupViewModel(manager, dispatcher)
+        val oldOwner = "old-host"
+        val newOwner = "new-host"
+        val retired = context { error("Retired document must not be read") }
+        val current = backup("ru")
+        assertNotNull(vm.requestImportDocument(oldOwner))
+        vm.setDocumentHostAttached(oldOwner, false)
+        assertNull(vm.requestImportDocument(oldOwner))
+        assertNull(vm.requestExportDocument(oldOwner))
+        assertNotNull(vm.requestImportDocument(newOwner))
+
+        vm.completeImportDocument(retired, uri, oldOwner)
+        advanceUntilIdle()
+        assertIs<BackupUiState.Idle>(vm.uiState.value)
+        assertNull(vm.preview.value)
+        assertNull(vm.requestExportDocument(newOwner))
+        vm.completeImportDocument(context { encoded(current).inputStream() }, uri, newOwner)
+        advanceUntilIdle()
+        vm.confirmPreview(assertNotNull(vm.preview.value).id, general)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { manager.import(current, general) }
+        assertIs<BackupUiState.ImportSuccess>(vm.uiState.value)
     }
 
     @Test

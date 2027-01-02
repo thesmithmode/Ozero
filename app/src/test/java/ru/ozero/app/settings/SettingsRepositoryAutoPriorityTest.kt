@@ -139,4 +139,45 @@ class SettingsRepositoryAutoPriorityTest : SettingsRepositoryFixture() {
             repository.settings.first().engineAutoPriority,
         )
     }
+
+    @Test
+    fun guardedMoveRecognizesDefaultPriorityAndRejectsAnAlreadySupersededTap() = runTest {
+        val before = repository.settings.first().engineAutoPriority
+        val after = listOf(before[1], before[0]) + before.drop(2)
+        assertNull(dataStore.data.first()[SettingsKeys.ENGINE_AUTO_PRIORITY])
+        assertTrue(repository.setEngineAutoPriorityIfCurrent(before, after))
+        assertEquals(after, repository.settings.first().engineAutoPriority)
+        val committed = dataStore.data.first()
+        assertFalse(repository.setEngineAutoPriorityIfCurrent(before, after))
+        assertEquals(committed, dataStore.data.first())
+        assertNull(committed[SettingsKeys.OPERA_AUTO_ENABLED])
+    }
+
+    @Test
+    fun guardedMoveUsesLegacyEffectiveOrderAndPreservesTheCurrentOperaConsent() = runTest {
+        dataStore.edit {
+            it[SettingsKeys.OPERA_AUTO_ENABLED] = true
+            it[SettingsKeys.IPV6_ENABLED] = false
+            it[SettingsKeys.ENGINE_AUTO_PRIORITY] = " WARP,TGWSS,OPERA,BYEDPI "
+        }
+        val enabled = repository.settings.first().engineAutoPriority
+        val moved = listOf(enabled[1], enabled[0]) + enabled.drop(2)
+        assertTrue(EngineId.OPERA in enabled)
+        assertTrue(repository.setEngineAutoPriorityIfCurrent(enabled, moved))
+        assertEquals(moved, repository.settings.first().engineAutoPriority)
+        assertEquals(true, dataStore.data.first()[SettingsKeys.OPERA_AUTO_ENABLED])
+        repository.setOperaAutoEnabled(false)
+        val disabled = repository.settings.first().engineAutoPriority
+        val committed = dataStore.data.first()
+        assertFalse(repository.setEngineAutoPriorityIfCurrent(moved, enabled))
+        assertEquals(committed, dataStore.data.first())
+
+        val after = listOf(disabled[1], disabled[0]) + disabled.drop(2)
+        assertTrue(repository.setEngineAutoPriorityIfCurrent(disabled, after))
+        assertEquals(after, repository.settings.first().engineAutoPriority)
+        val prefs = dataStore.data.first()
+        assertEquals(false, prefs[SettingsKeys.OPERA_AUTO_ENABLED])
+        assertEquals(false, prefs[SettingsKeys.IPV6_ENABLED])
+        assertFalse(EngineId.OPERA in after)
+    }
 }

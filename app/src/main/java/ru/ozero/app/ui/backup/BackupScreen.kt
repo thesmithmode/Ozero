@@ -6,11 +6,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -19,6 +21,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
 import ru.ozero.corebackup.BackupCategory
+import java.util.UUID
 
 @Composable
 fun BackupScreen(
@@ -79,12 +82,10 @@ internal fun rememberOnboardingBackupController(
     val receipt by viewModel.receipt.collectAsStateWithLifecycle()
     val durableBlocked by viewModel.durableBlocked.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
-    val documents = rememberBackupDocumentActions(viewModel, stringResource(R.string.backup_filename))
-    BackupResultEffects(
-        receipt, snackbar, stringResource(R.string.backup_export_success),
-        stringResource(R.string.backup_import_success), stringResource(R.string.backup_error, ""),
-        stringResource(R.string.error_generic), viewModel,
-    )
+    val documents = key(viewModel) {
+        rememberBackupDocumentActions(viewModel, stringResource(R.string.backup_filename))
+    }
+    BackupResultEffects(receipt, snackbar, viewModel)
     return OnboardingBackupController(
         state == BackupUiState.InProgress,
         state == BackupUiState.Idle && !durableBlocked,
@@ -120,7 +121,11 @@ private fun rememberBackupDocumentActions(
     filename: String,
 ): BackupDocumentActions {
     val context = LocalContext.current
-    val pickerError = stringResource(R.string.error_generic)
+    val owner = rememberSaveable { UUID.randomUUID().toString() }
+    DisposableEffect(viewModel, owner) {
+        viewModel.setDocumentHostAttached(owner, true)
+        onDispose { viewModel.setDocumentHostAttached(owner, false) }
+    }
     var pendingExportCategories by remember { mutableStateOf<Set<BackupCategory>>(emptySet()) }
 
     val exportLauncher = rememberLauncherForActivityResult(
@@ -128,34 +133,34 @@ private fun rememberBackupDocumentActions(
     ) { uri: Uri? ->
         val cats = pendingExportCategories
         pendingExportCategories = emptySet()
-        viewModel.completeExportDocument(context, uri, cats)
+        viewModel.completeExportDocument(context, uri, cats, owner)
     }
 
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
-        viewModel.completeImportDocument(context, uri)
+        viewModel.completeImportDocument(context, uri, owner)
     }
 
     return BackupDocumentActions(
         openImport = {
-            viewModel.requestImportDocument()?.let { id ->
+            viewModel.requestImportDocument(owner)?.let { id ->
                 try {
                     importLauncher.launch(arrayOf("*/*"))
                 } catch (failure: Exception) {
-                    viewModel.onPickerLaunchFailure(id, failure, pickerError)
+                    viewModel.onPickerLaunchFailure(id, failure)
                 }
             }
         },
         openExport = { selected ->
             if (selected.isNotEmpty()) {
-                viewModel.requestExportDocument()?.let { id ->
+                viewModel.requestExportDocument(owner)?.let { id ->
                     pendingExportCategories = selected
                     try {
                         exportLauncher.launch(filename)
                     } catch (failure: Exception) {
                         pendingExportCategories = emptySet()
-                        viewModel.onPickerLaunchFailure(id, failure, pickerError)
+                        viewModel.onPickerLaunchFailure(id, failure)
                     }
                 }
             }
@@ -163,9 +168,9 @@ private fun rememberBackupDocumentActions(
     )
 }
 
-private fun BackupViewModel.onPickerLaunchFailure(id: Long, failure: Exception, message: String) {
+private fun BackupViewModel.onPickerLaunchFailure(id: Long, failure: Exception) {
     when (failure) {
-        is ActivityNotFoundException, is SecurityException -> abandonDocumentRequest(id, message)
+        is ActivityNotFoundException, is SecurityException -> abandonDocumentRequest(id, unavailable = true)
         else -> {
             abandonDocumentRequest(id)
             throw failure
@@ -177,21 +182,17 @@ private fun BackupViewModel.onPickerLaunchFailure(id: Long, failure: Exception, 
 private fun BackupResultEffects(
     receipt: BackupReceipt?,
     snackbar: SnackbarHostState,
-    exportSuccessMsg: String,
-    importSuccessMsg: String,
-    errorPrefix: String,
-    genericError: String,
     viewModel: BackupViewModel,
 ) {
-    LaunchedEffect(receipt?.id) {
-        val result = receipt ?: return@LaunchedEffect
-        val message = when (val state = result.state) {
-            is BackupUiState.ExportSuccess -> exportSuccessMsg
-            is BackupUiState.ImportSuccess -> importSuccessMsg
-            is BackupUiState.Error ->
-                if (state.message == genericError) genericError else "$errorPrefix${state.message}"
-            else -> return@LaunchedEffect
-        }
+    val result = receipt ?: return
+    val message = when (val state = result.state) {
+        BackupUiState.ExportSuccess -> stringResource(R.string.backup_export_success)
+        BackupUiState.ImportSuccess -> stringResource(R.string.backup_import_success)
+        BackupUiState.PickerUnavailable -> stringResource(R.string.error_generic)
+        is BackupUiState.Error -> stringResource(R.string.backup_error, state.message)
+        else -> return
+    }
+    LaunchedEffect(viewModel, result.id, message) {
         snackbar.showSnackbar(message)
         viewModel.dismissReceipt(result.id)
     }

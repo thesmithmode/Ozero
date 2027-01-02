@@ -67,16 +67,18 @@ fun SplitTunnelScreen(
             onBack = { routingOpen = false },
             onChange = viewModel::onRoutingConfigChange,
             onReset = viewModel::resetRoutingPolicy,
+            currentWriteAttempt = { viewModel.routingPolicy.value.writeAttempt },
         )
         return
     }
+    val displayedMode = (state as? SplitTunnelUiState.Content)?.mode
     SplitTunnelScreenContent(
         state = state,
         onBack = onBack,
         onModeChange = viewModel::onModeChange,
-        onToggleApp = viewModel::onToggleApp,
+        onToggleApp = { pkg, checked -> viewModel.onToggleApp(pkg, checked, displayedMode) },
         onQuery = viewModel::onQuery,
-        onClearAll = viewModel::onClearAll,
+        onClearAll = { viewModel.onClearAll(displayedMode) },
         iconLoader = viewModel::loadIcon,
         onOpenRouting = { routingOpen = true },
     )
@@ -94,6 +96,10 @@ fun SplitTunnelScreenContent(
     iconLoader: suspend (String) -> ImageBitmap? = { null },
     onOpenRouting: (() -> Unit)? = null,
 ) {
+    val appSelection = (state as? SplitTunnelUiState.Content)?.takeIf {
+        it.mode.requiresAppList() &&
+            it.selectedCount > 0
+    }
     Scaffold(
         modifier = Modifier.testTag(SplitTunnelTestTags.SCREEN),
         topBar = {
@@ -101,9 +107,9 @@ fun SplitTunnelScreenContent(
                 title = {
                     Column {
                         Text(stringResource(R.string.split_tunnel_title))
-                        if (state is SplitTunnelUiState.Content && state.selectedCount > 0) {
+                        if (appSelection != null) {
                             Text(
-                                text = stringResource(R.string.split_tunnel_selected_count, state.selectedCount),
+                                text = stringResource(R.string.split_tunnel_selected_count, appSelection.selectedCount),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                                 modifier = Modifier.testTag(SplitTunnelTestTags.SELECTED_COUNT),
@@ -117,10 +123,10 @@ fun SplitTunnelScreenContent(
                     }
                 },
                 actions = {
-                    if (state is SplitTunnelUiState.Content && state.selectedCount > 0) {
+                    if (appSelection != null) {
                         TextButton(
                             onClick = onClearAll,
-                            enabled = state.editable,
+                            enabled = appSelection.editable,
                             modifier = Modifier.testTag(SplitTunnelTestTags.CLEAR_ALL),
                         ) {
                             Text(stringResource(R.string.split_tunnel_clear_all))

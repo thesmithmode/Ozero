@@ -64,7 +64,7 @@ class LinuxAuthOverlayTest {
                 LinuxAuthOverlayContent("Password:", null, false, { cancelled++ }, { submitted++ })
             }
         }
-        onNodeWithText("Authorize and remember").assertIsNotEnabled()
+        onNodeWithText("Authorize").assertIsNotEnabled()
         onNode(hasSetTextAction()).performKeyInput {
             keyDown(Key.Enter)
             keyUp(Key.Enter)

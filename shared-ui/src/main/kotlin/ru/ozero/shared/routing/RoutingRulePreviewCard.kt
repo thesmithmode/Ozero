@@ -36,6 +36,12 @@ data class RoutingRulePreviewLabels(
     val languageTag: String = "ru",
 )
 
+private sealed interface PreviewState {
+    data object Idle : PreviewState
+    data object Checking : PreviewState
+    data class Complete(val message: String) : PreviewState
+}
+
 /** Local preview only. Rule-set matching, when available, uses already installed files. */
 @Composable
 fun RoutingRulePreviewCard(
@@ -58,32 +64,32 @@ fun RoutingRulePreviewCard(
             )
             key(config, input, previewKey, labels.languageTag) {
                 val scope = rememberCoroutineScope()
-                var result by remember { mutableStateOf<String?>(null) }
-                var busy by remember { mutableStateOf(false) }
+                var state by remember { mutableStateOf<PreviewState>(PreviewState.Idle) }
+                val current = state
                 Button(
-                    enabled = input.isNotBlank() && !busy,
+                    enabled = input.isNotBlank() && current != PreviewState.Checking,
                     onClick = {
                         val query = input
-                        busy = true
+                        state = PreviewState.Checking
                         scope.launch {
-                            try {
-                                result = withContext(Dispatchers.IO) {
+                            val message = try {
+                                withContext(Dispatchers.IO) {
                                     preview?.invoke(config, query) ?: routingRulePreviewMessage(
                                         RoutingRulePreview.check(config, query, matchRuleSets),
                                         labels.languageTag,
                                     )
                                 }
                             } catch (cancelled: CancellationException) {
+                                state = PreviewState.Idle
                                 throw cancelled
                             } catch (_: Exception) {
-                                result = routingEditorText("preview_error", labels.languageTag)
-                            } finally {
-                                busy = false
+                                routingEditorText("preview_error", labels.languageTag)
                             }
+                            state = PreviewState.Complete(message)
                         }
                     },
                 ) { Text(routingEditorText("preview_check", labels.languageTag)) }
-                result?.let { Text(it, Modifier.testTag(labels.resultTag)) }
+                if (current is PreviewState.Complete) Text(current.message, Modifier.testTag(labels.resultTag))
             }
         }
     }

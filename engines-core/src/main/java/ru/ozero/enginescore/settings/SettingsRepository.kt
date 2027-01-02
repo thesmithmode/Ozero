@@ -8,6 +8,8 @@ interface SettingsRepository : EngineSettingsRepository {
 
     suspend fun setSplitMode(mode: SplitTunnelMode)
 
+    suspend fun migrateLegacySplitMode() = Unit
+
     suspend fun setRoutingConfigJson(json: String?) = Unit
 
     suspend fun setIpv6Enabled(enabled: Boolean)

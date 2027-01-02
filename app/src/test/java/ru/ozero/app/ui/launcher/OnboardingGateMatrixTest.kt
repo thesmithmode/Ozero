@@ -3,15 +3,19 @@ package ru.ozero.app.ui.launcher
 import android.app.Application
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -82,6 +86,50 @@ class OnboardingGateMatrixTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("main destination").assertIsDisplayed()
         composeRule.onAllNodesWithText("onboarding destination").assertCountEquals(0)
+    }
+
+    @Test
+    fun `recreation does not mount the saved destination before the current flag has loaded`() {
+        val reloaded = CompletableDeferred<Boolean>()
+        var reads = 0
+        val flags = FakeUserFlagsRepository { if (++reads == 1) true else reloaded.await() }
+        val restoration = StateRestorationTester(composeRule)
+        restoration.setContent {
+            OnboardingGate(
+                userFlags = flags,
+                main = { Text("main destination") },
+                onboardingContent = { Text("onboarding destination") },
+            )
+        }
+        composeRule.onNodeWithText("main destination").assertIsDisplayed()
+
+        restoration.emulateSavedInstanceStateRestore()
+        composeRule.waitForIdle()
+        assertEquals(2, reads)
+        composeRule.onAllNodesWithText("main destination").assertCountEquals(0)
+        composeRule.onAllNodesWithText("onboarding destination").assertCountEquals(0)
+
+        reloaded.complete(false)
+        composeRule.onNodeWithText("onboarding destination").assertIsDisplayed()
+        composeRule.onAllNodesWithText("main destination").assertCountEquals(0)
+    }
+
+    @Test
+    fun `a cancelled flags owner cannot send the replacement to main`() {
+        val current = mutableStateOf<UserFlagsRepository>(
+            FakeUserFlagsRepository { throw CancellationException("owner closed") },
+        )
+        composeRule.setContent {
+            OnboardingGate(
+                userFlags = current.value,
+                main = { Text("main destination") },
+                onboardingContent = { Text("onboarding destination") },
+            )
+        }
+        composeRule.onAllNodesWithText("main destination").assertCountEquals(0)
+        composeRule.runOnIdle { current.value = FakeUserFlagsRepository { false } }
+        composeRule.onNodeWithText("onboarding destination").assertIsDisplayed()
+        composeRule.onAllNodesWithText("main destination").assertCountEquals(0)
     }
 
     private class FakeUserFlagsRepository(

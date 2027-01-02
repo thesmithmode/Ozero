@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -9,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -16,12 +18,16 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -139,6 +145,22 @@ class DesktopHomeScreenStateMatrixTest {
         val name = if (connected) "connected" else "failed"
         val selected = if (connected) "WARP" else "SINGBOX"
         onNodeWithTag("desktop_traffic_stats").assertExists()
+        if (!connected) {
+            val row = onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG)
+            val chip = onNodeWithTag(DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX + selected)
+                .assertIsSelected().assertIsDisplayed()
+            val rowBounds = row.fetchSemanticsNode().boundsInRoot
+            val chipBounds = chip.fetchSemanticsNode().boundsInRoot
+            assertTrue(chipBounds.left >= rowBounds.left && chipBounds.right <= rowBounds.right)
+            val target = rowBounds.right - 16f * density.density
+            val scroll = onNode(
+                SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy) and
+                    hasAnyAncestor(hasTestTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG)),
+                useUnmergedTree = true,
+            )
+            scroll.performSemanticsAction(SemanticsActions.ScrollBy) { it(chipBounds.right - target, 0f) }
+            assertEquals(target, chip.fetchSemanticsNode().boundsInRoot.right, 1f)
+        }
         saveComparisonScreenshot(viewport, "home-$name-360x720.png")
         (listOf("AUTO") + visibleTransportOrder(homeComparisonEngineOrder).map { it.name }).forEach { id ->
             val chip = onNodeWithTag(DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX + id).performScrollTo().assertIsDisplayed()
@@ -206,6 +228,66 @@ class DesktopHomeScreenStateMatrixTest {
                 .assertIsSelected().assertIsDisplayed().getUnclippedBoundsInRoot()
             assertTrue(selected.left >= row.left && selected.right <= row.right, "$selected outside $row")
         }
+    }
+
+    @Test
+    fun `connected home preserves dock captions and scrolls to engine controls at 360 by 720 dp`() = runComposeUiTest {
+        val scroll = ScrollState(0)
+        val metadata = DesktopConnectionIpMetadata(
+            "WARP", DesktopIpInfo("192.0.2.7", "Example", "DE", "Town"),
+            session = DesktopPolicyRuntime.PolicySession(
+                DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()), "WARP", "1.1.1.1",
+            ),
+        )
+        fun unexpected(): Nothing = error("Unexpected action in a passive Home layout test")
+        setContent {
+            OzeroDesktopTheme(languageTag = "ru") {
+                Box(Modifier.size(360.dp, 720.dp)) {
+                    HomePage(
+                        model = comparisonModel(connected = true, metadata = metadata),
+                        actions = DesktopHomePageActions(
+                            onAutoConnectHandled = { unexpected() }, onAutoConnectUnavailable = { unexpected() },
+                            onManualEngineSelect = { unexpected() }, onCancelConnect = { unexpected() },
+                            onConnect = { unexpected() }, onDisconnect = { unexpected() },
+                            onDisconnectOther = { unexpected() }, onOpenManualEngineSettings = { unexpected() },
+                            onAutoConnect = { unexpected() }, onRefreshIp = { unexpected() },
+                        ),
+                        homeScrollState = scroll,
+                        dock = desktopHomeDock(DesktopTab.Home) { unexpected() },
+                    )
+                }
+            }
+        }
+        val dockNode = onNodeWithTag("bottom_dock").assertIsDisplayed()
+        val dock = dockNode.getUnclippedBoundsInRoot()
+        val labels = listOf(
+            "home" to "Главная", "servers" to "Параметры",
+            "split_tunnel" to "Туннелирование", "settings" to "Настройки",
+        )
+        for ((id, label) in labels) {
+            val tab = onNodeWithTag("bottom_dock_tab_$id").assertIsDisplayed().getUnclippedBoundsInRoot()
+            val text = onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue(tab.bottom - tab.top >= 48.dp)
+            assertEquals(16.dp, text.bottom - text.top)
+            assertTrue(text.top >= tab.top && text.bottom <= tab.bottom)
+            assertTrue(tab.top >= dock.top && tab.bottom <= dock.bottom && dock.bottom <= 720.dp)
+        }
+        val status = onNodeWithText("Подключено").assertIsDisplayed()
+        onNodeWithText("192.0.2.7").assertIsDisplayed()
+        onNodeWithTag("desktop_traffic_stats").assertIsDisplayed()
+        status.performMouseInput { scroll(100f) }
+        val thumb = onNodeWithTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val chip = onNodeWithTag(DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX + "WARP").assertIsDisplayed().assertIsSelected()
+            .getUnclippedBoundsInRoot()
+        runOnIdle { assertTrue(scroll.value > 0) }
+        assertTrue(chip.bottom <= thumb.top && thumb.bottom <= dock.top)
+        assertEquals(dock, dockNode.getUnclippedBoundsInRoot())
+        labels.forEach { (_, label) -> onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed() }
+        onNodeWithTag("power_disc").performMouseInput { scroll(-100f) }
+        runOnIdle { assertEquals(0, scroll.value) }
+        status.assertIsDisplayed()
+        onNodeWithText("192.0.2.7").assertIsDisplayed()
+        assertEquals(dock, dockNode.getUnclippedBoundsInRoot())
     }
 
     @Test

@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.bringyour.sdk.FilteredLocations
 import com.bringyour.sdk.LocationsViewController
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -22,6 +23,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import ru.ozero.commonvpn.TunnelController
 import ru.ozero.commonvpn.TunnelState
@@ -37,6 +40,7 @@ import ru.ozero.engineurnetwork.byClientJwt
 import ru.ozero.engineurnetwork.setCachedLocations
 import ru.ozero.engineurnetwork.setSelectedLocation
 import ru.ozero.engineurnetwork.walletAddress
+import ru.ozero.engineurnetwork.withUrnetworkLocationWrite
 import java.util.Locale
 import javax.inject.Inject
 
@@ -103,12 +107,29 @@ class UrnetworkLocationsViewModel @Inject constructor(
     private var allBestMatches: List<UrnetworkLocationItem> = emptyList()
     private var storedSelection: UrnetworkLocationSelection = UrnetworkLocationSelection.EMPTY
 
+    @Volatile private var observedStoreSelection: UrnetworkLocationSelection? = null
+    private var storeObservationRevision = 0L
+    private var pendingOfflineSelection: UrnetworkLocationSelection? = null
+    private val selectionWriteMutex = Mutex()
+    private var latestSelectionWrite: UrnetworkLocationSelection? = null
+    private var persistingDetailedSelection: UrnetworkLocationSelection? = null
+
     private val bootstrapJob: Job
 
     init {
         viewModelScope.launch {
             configStore.config().collectLatest { cfg ->
-                storedSelection = cfg.selectedLocation
+                // Compare confirmed store observations, not an optimistic selection awaiting its write.
+                val normalizedSelection = cfg.selectedLocation.normalized()
+                val observedChange = normalizedSelection != observedStoreSelection
+                val ownWrite = persistingDetailedSelection?.let { it.normalized() == normalizedSelection } == true
+                val pending = pendingOfflineSelection
+                val olderOwnWrite = ownWrite && pending != null && pending.normalized() != normalizedSelection
+                val selectionChanged = observedChange && !olderOwnWrite
+                if (observedChange) storeObservationRevision++
+                observedStoreSelection = normalizedSelection
+                if (selectionChanged) pendingOfflineSelection = null
+                storedSelection = pendingOfflineSelection ?: cfg.selectedLocation
                 allCountries = cfg.cachedCountries.map { it.toLocationItem() }
                 allRegions = cfg.cachedRegions.map { it.toLocationItem() }
                 allCities = cfg.cachedCities.map { it.toLocationItem() }
@@ -123,7 +144,7 @@ class UrnetworkLocationsViewModel @Inject constructor(
                                 regions = allRegions,
                                 cities = allCities,
                                 bestMatches = if (searchQuery.value.isBlank()) emptyList() else allBestMatches,
-                                selectedLocation = current.selectedLocation ?: selectedLocationForUi(),
+                                selectedLocation = selectedLocationForUi(current.selectedLocation, selectionChanged),
                             ).withLocationQuery(searchQuery.value, searchResult)
                             is UrnetworkSettingsUiState.NotConnected -> buildCachedReady()
                         }
@@ -135,7 +156,11 @@ class UrnetworkLocationsViewModel @Inject constructor(
                                 if (hasBootstrapJwt) current else UrnetworkSettingsUiState.NotConnected
                             is UrnetworkSettingsUiState.Ready ->
                                 if (shouldKeepReadyWithoutConfigCache(current)) {
-                                    current.copy(selectedLocation = current.selectedLocation ?: selectedLocationForUi())
+                                    current.copy(
+                                        selectedLocation = selectedLocationForUi(
+                                            current.selectedLocation, selectionChanged,
+                                        ),
+                                    )
                                 } else {
                                     UrnetworkSettingsUiState.NotConnected
                                 }
@@ -265,6 +290,9 @@ class UrnetworkLocationsViewModel @Inject constructor(
             region = location?.region,
             city = location?.city,
         )
+        val offlineWrite = targetSelection.takeIf { !isUrnetworkActive.value && !bridge.isRunning() }
+        pendingOfflineSelection = offlineWrite
+        latestSelectionWrite = targetSelection
         storedSelection = targetSelection
         if (isUrnetworkActive.value) {
             val previousCountry = bridge.selectedLocation()?.countryCode
@@ -279,8 +307,23 @@ class UrnetworkLocationsViewModel @Inject constructor(
             if (previousCountry != targetCountry) startSwitchingIndicator()
         }
         viewModelScope.launch {
-            runCatching { settingsRepository.setUrnetworkCountryCode(targetCountry) }
-            runCatching { configStore.setSelectedLocation(targetSelection) }
+            selectionWriteMutex.withLock {
+                if (latestSelectionWrite !== targetSelection) return@withLock
+                try {
+                    persistSelection(targetSelection)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    recoverFailedOfflineSelection(offlineWrite)
+                } finally {
+                    if (latestSelectionWrite === targetSelection) latestSelectionWrite = null
+                    if (pendingOfflineSelection === targetSelection &&
+                        observedStoreSelection == targetSelection.normalized()
+                    ) {
+                        pendingOfflineSelection = null
+                    }
+                }
+            }
         }
         runCatching { bridge.setPreferredLocation(targetSelection.normalized()) }
         _uiState.update { current ->
@@ -294,6 +337,77 @@ class UrnetworkLocationsViewModel @Inject constructor(
                     bestMatches = if (searchQuery.value.isBlank()) emptyList() else allBestMatches,
                     selectedLocation = location,
                 )
+            }
+        }
+    }
+
+    private suspend fun persistSelection(selection: UrnetworkLocationSelection): Unit = withUrnetworkLocationWrite {
+        if (latestSelectionWrite !== selection) return@withUrnetworkLocationWrite
+        val normalized = selection.normalized()
+        val country = normalized?.countryCode
+        // The engine falls back to the legacy country only when detailed storage has no country.
+        if (country == null) settingsRepository.setUrnetworkCountryCode(null)
+        persistingDetailedSelection = selection
+        val acknowledged = try {
+            configStore.setSelectedLocation(selection)
+            acknowledgeDetailedCommit(selection)
+        } finally {
+            persistingDetailedSelection = null
+        }
+        if (country != null && acknowledged) {
+            // Detailed country is already authoritative; a failed compatibility mirror cannot undo it.
+            runCatching {
+                settingsRepository.setUrnetworkCountryCodeIfCurrent(country) { observedStoreSelection == normalized }
+            }.onFailure {
+                if (it is CancellationException) throw it
+            }
+        }
+    }
+
+    private suspend fun acknowledgeDetailedCommit(selection: UrnetworkLocationSelection): Boolean {
+        // A long-lived observer may coalesce several commits. A fresh read retires this local
+        // acknowledgement before a later external restore, without keeping previous write values.
+        val revisionBeforeRead = storeObservationRevision
+        val confirmed = runCatching { configStore.config().first().selectedLocation }.onFailure {
+            if (it is CancellationException) throw it
+        }.getOrNull() ?: return false
+        val normalized = confirmed.normalized()
+        if (normalized != selection.normalized()) return false
+        // The fresh read may itself suspend while the observer accepts a newer external selection.
+        if (storeObservationRevision != revisionBeforeRead && normalized != observedStoreSelection) return false
+        val changed = normalized != observedStoreSelection
+        if (changed) storeObservationRevision++
+        observedStoreSelection = normalized
+        if (pendingOfflineSelection === selection) pendingOfflineSelection = null
+        storedSelection = pendingOfflineSelection ?: confirmed
+        if (changed && pendingOfflineSelection == null) {
+            _uiState.update { current ->
+                if (current is UrnetworkSettingsUiState.Ready) {
+                    current.copy(
+                        selectedLocation = selectedLocationForUi(
+                            current.selectedLocation, storedSelectionChanged = true,
+                        ),
+                    )
+                } else {
+                    current
+                }
+            }
+        }
+        return true
+    }
+
+    private fun recoverFailedOfflineSelection(request: UrnetworkLocationSelection?) {
+        if (request == null || pendingOfflineSelection !== request) return
+        pendingOfflineSelection = null
+        storedSelection = observedStoreSelection ?: UrnetworkLocationSelection.EMPTY
+        if (isUrnetworkActive.value || bridge.isRunning()) return
+        _uiState.update { current ->
+            if (current is UrnetworkSettingsUiState.Ready &&
+                current.selectedLocation.toStoredSelection() == request.normalized()
+            ) {
+                current.copy(selectedLocation = selectedLocationFromStore())
+            } else {
+                current
             }
         }
     }
@@ -471,11 +585,31 @@ class UrnetworkLocationsViewModel @Inject constructor(
         locationsVc = null
     }
 
-    private fun selectedLocationForUi(): UrnetworkSdkBridge.LocationToken? {
+    private fun selectedLocationForUi(
+        current: UrnetworkSdkBridge.LocationToken? = null,
+        storedSelectionChanged: Boolean = false,
+    ): UrnetworkSdkBridge.LocationToken? {
+        // Null is the actual Automatic choice, not an uninitialized selection, during an offline write.
+        if (pendingOfflineSelection?.let { it.normalized() == null } == true &&
+            !isUrnetworkActive.value &&
+            !bridge.isRunning()
+        ) {
+            return null
+        }
+        val offlineStoreChanged = storedSelectionChanged && !isUrnetworkActive.value && !bridge.isRunning()
+        if (current != null) {
+            if (!offlineStoreChanged) return current
+            val currentSelection = current.toStoredSelection()
+            // Acknowledging our own write must not replace the actual token that the user selected.
+            if (currentSelection == observedStoreSelection) return current
+        }
         val sdkSelected = bridge.selectedLocation()
-        if (sdkSelected != null && !sdkSelected.bestAvailable) return sdkSelected
+        if (sdkSelected != null && !sdkSelected.bestAvailable) return current ?: sdkSelected
         return selectedLocationFromStore()
     }
+
+    private fun UrnetworkSdkBridge.LocationToken?.toStoredSelection(): UrnetworkLocationSelection? =
+        UrnetworkLocationSelection(this?.countryCode, this?.region, this?.city).normalized()
 
     private fun selectedLocationFromStore(): UrnetworkSdkBridge.LocationToken? {
         val selection = storedSelection.normalized() ?: return null

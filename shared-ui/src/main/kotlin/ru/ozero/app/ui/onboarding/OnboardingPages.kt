@@ -23,6 +23,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
@@ -285,7 +286,8 @@ internal fun OnboardingLanguage(
             ) {
                 RadioButton(
                     selected = currentTag == tag,
-                    onClick = { onSelect(tag) },
+                    onClick = null,
+                    modifier = Modifier.minimumInteractiveComponentSize(),
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 LanguageName(tag, label)

@@ -3,8 +3,10 @@ package ru.ozero.desktop.engines.gfvpn
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.UncheckedIOException
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -14,6 +16,7 @@ import java.util.concurrent.atomic.AtomicReference
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -115,6 +118,12 @@ class GfVpnV2EngineLifecycleTest {
         val work = tempDir.resolve("work")
         var launches = 0
         var removals = 0
+        val observation = GfVpnRemovalObservation { directory ->
+            removals++
+            if (removals == 1) throw IOException("removal failed")
+            Files.deleteIfExists(directory.resolve("config.json"))
+            Files.deleteIfExists(directory)
+        }
         val engine = GfVpnV2Engine(
             binaries = { binary },
             workingRoot = work,
@@ -123,22 +132,19 @@ class GfVpnV2EngineLifecycleTest {
                 launches++
                 throw IOException("launch failed")
             },
-            removeDirectory = { directory ->
-                removals++
-                if (removals == 1) throw IOException("removal failed")
-                Files.deleteIfExists(directory.resolve("config.json"))
-                Files.deleteIfExists(directory)
-            },
+            removeDirectory = observation::remove,
         )
         val config = GfVpnV2Engine.configJson(listOf(vless, hy2))
         assertThrows(IllegalStateException::class.java) { engine.start(config) }
         assertEquals(1, launches)
         assertTrue(Files.list(work).use { it.findAny().isPresent })
+        assertEquals(GfVpnRemovalObservation.Outcome.IO_OTHER, observation.first)
         assertThrows(IllegalStateException::class.java) { engine.start(config) }
         assertEquals(1, launches)
         engine.closeOwnedProcess()
         assertEquals(2, removals)
         assertTrue(Files.list(work).use { it.findAny().isEmpty })
+        assertEquals(GfVpnRemovalObservation.Outcome.IO_OTHER, observation.first)
     }
 
     @Test
@@ -169,6 +175,7 @@ class GfVpnV2EngineLifecycleTest {
             }
         }
         var launches = 0
+        val observation = GfVpnRemovalObservation()
         val engine = GfVpnV2Engine(
             binaries = { binary },
             workingRoot = tempDir.resolve("work"),
@@ -177,6 +184,7 @@ class GfVpnV2EngineLifecycleTest {
                 launches++
                 process
             },
+            removeDirectory = observation::remove,
         )
         assertThrows(IllegalStateException::class.java) {
             engine.start(GfVpnV2Engine.configJson(listOf(vless, hy2)))
@@ -184,9 +192,31 @@ class GfVpnV2EngineLifecycleTest {
         assertEquals(1, launches)
         assertTrue(process.alive)
         assertTrue(Files.list(tempDir.resolve("work")).use { it.findAny().isPresent })
+        assertEquals(GfVpnRemovalObservation.Outcome.NOT_ENTERED, observation.first)
         engine.closeOwnedProcess()
         assertFalse(process.alive)
         assertTrue(Files.list(tempDir.resolve("work")).use { it.findAny().isEmpty })
+        assertEquals(GfVpnRemovalObservation.Outcome.RETURNED, observation.first)
+    }
+
+    @Test
+    fun observesOnlyTheFirstRemovalOfAnOwnedDirectory() {
+        val directory = Files.createDirectories(tempDir.resolve("owned").resolve("nested")).parent
+        Files.writeString(directory.resolve("nested").resolve("fixture"), "delete")
+        val sentinel = Files.writeString(tempDir.resolve("other"), "keep")
+        val denied = UncheckedIOException(AccessDeniedException("fixture"))
+        var fail = true
+        val observation = GfVpnRemovalObservation {
+            if (fail) throw denied
+            removeGfVpnRuntimeDirectory(it)
+        }
+        assertSame(denied, assertThrows(UncheckedIOException::class.java) { observation.remove(directory) })
+        assertEquals(GfVpnRemovalObservation.Outcome.IO_DENIED, observation.first)
+        fail = false
+        observation.remove(directory)
+        assertEquals(GfVpnRemovalObservation.Outcome.IO_DENIED, observation.first)
+        assertFalse(Files.exists(directory))
+        assertEquals("keep", Files.readString(sentinel))
     }
 
     @Test

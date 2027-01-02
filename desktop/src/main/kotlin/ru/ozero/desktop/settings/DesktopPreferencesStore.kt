@@ -2,18 +2,10 @@ package ru.ozero.desktop.settings
 
 import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.nio.file.StandardOpenOption
 import java.util.Properties
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.prefs.Preferences
 import org.json.JSONObject
 import ru.ozero.desktop.engines.fptn.isValidDesktopFptnSniDomain
@@ -30,6 +22,10 @@ private const val MAX_LANGUAGE_TAG_LENGTH = 63
 private const val MAX_OPERA_ADDRESS_LENGTH = OperaServerAddress.MAX_STORED_LENGTH
 internal const val DEFAULT_FPTN_SNI_DOMAIN = "ads.x5.ru"
 internal const val MAX_SINGBOX_CHAIN_PROFILES = 8
+private const val KEY_MANUAL_ENGINE_ID = "manualEngineId"
+private const val KEY_WARP_TRANSPORT_ID = "warpTransportId"
+private const val KEY_SINGBOX_EXCLUDED_COUNTRIES = "singboxExcludedCountries"
+private const val KEY_URNETWORK_LOCATION = "urNetworkLocation"
 private val IDENTIFIER = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 private val FPTN_SERVER_ID = Regex("fptn-[a-f0-9]{64}")
 private val LANGUAGE_TAG = Regex("[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*")
@@ -57,6 +53,22 @@ internal fun decodeSingboxCountryExclusions(value: String): Map<String, Set<Stri
         values.toSet()
     }
 }
+
+private fun readUrnetworkLocation(properties: Properties): UrnetworkDesktopLocationChoice? =
+    properties.getProperty(KEY_URNETWORK_LOCATION)?.let {
+        runCatching { UrnetworkDesktopLocationChoice.decode(it) }.getOrNull()
+    }
+
+private fun readWarpTransport(properties: Properties): String =
+    properties.getProperty(KEY_WARP_TRANSPORT_ID)
+        ?.takeIf { it == "WARP" || it == "MASQUE" }
+        ?: if (properties.getProperty(KEY_MANUAL_ENGINE_ID) == "MASQUE") "MASQUE" else "WARP"
+
+private fun readSingboxCountryExclusions(properties: Properties): Map<String, Set<String>> =
+    runCatching {
+        decodeSingboxCountryExclusions(properties.getProperty(KEY_SINGBOX_EXCLUDED_COUNTRIES) ?: "{}")
+    }
+        .getOrDefault(emptyMap())
 
 private fun isFptnServerId(value: String): Boolean = FPTN_SERVER_ID.matches(value)
 
@@ -180,6 +192,10 @@ class DesktopPreferencesStore(
     file: Path = DesktopPaths.current.preferences(),
 ) {
 
+    @Volatile
+    internal var initialReadFailed = false
+        private set
+
     private val settingsFile = file.toAbsolutePath().normalize()
     private val directory = settingsFile.parent
         ?: throw IllegalArgumentException("Settings file must have a parent directory")
@@ -190,7 +206,7 @@ class DesktopPreferencesStore(
         readProperties = { rejectMalformed ->
             readSettingsProperties(rejectMalformed = rejectMalformed, requireKnownPresence = true)
         },
-        writeProperties = { replacePreferencesBytes(localPreferencesBytes(it)) },
+        writeProperties = { replacePreferencesBytes(DesktopPreferencesFile.encode(it)) },
     )
 
     /** Loads known keys only; missing or malformed values fall back to defaults. */
@@ -198,6 +214,9 @@ class DesktopPreferencesStore(
     fun load(): DesktopUserPreferences {
         return preferencesFrom(readSettingsProperties())
     }
+
+    @Throws(IOException::class)
+    internal fun loadForStartup(): DesktopUserPreferences = readForStartup().second
 
     // Startup tolerates a damaged file; a backup must never advertise that fallback as saved settings.
     @Throws(IOException::class)
@@ -208,9 +227,8 @@ class DesktopPreferencesStore(
     internal fun loadMigratingLegacySetup(
         readLegacyMarker: () -> Boolean = { hasLegacySetupMarker() },
     ): DesktopUserPreferences {
-        val properties = readSettingsProperties()
-        val preferences = preferencesFrom(properties)
-        if (properties == null && Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS)) return preferences
+        val (properties, preferences) = readForStartup()
+        if (initialReadFailed) return preferences
         val legacyExists = try {
             readLegacyMarker()
         } catch (_: Exception) {
@@ -228,13 +246,17 @@ class DesktopPreferencesStore(
         return preferences
     }
 
-    private fun clearLegacySetupMarker() {
-        runCatching {
-            Preferences.userRoot().node(LEGACY_PREFERENCES_NODE).apply {
-                remove(LEGACY_APP_MODE_KEY)
-                flush()
-            }
+    private fun readForStartup(): Pair<Properties?, DesktopUserPreferences> {
+        initialReadFailed = true
+        if (Files.isRegularFile(directory)) return null to DesktopUserPreferences()
+        val properties = try {
+            readSettingsProperties(rejectMalformed = true, requireKnownPresence = true)
+        } catch (_: DesktopPreferencesFile.Malformed) {
+            return null to DesktopUserPreferences()
         }
+        val preferences = preferencesFrom(properties)
+        initialReadFailed = properties == null && !Files.notExists(settingsFile, LinkOption.NOFOLLOW_LINKS)
+        return properties to preferences
     }
 
     private fun readSettingsProperties(
@@ -246,16 +268,6 @@ class DesktopPreferencesStore(
         rejectMalformed,
         requireKnownPresence,
     )
-
-    private fun readUrnetworkLocation(properties: Properties): UrnetworkDesktopLocationChoice? =
-        properties.getProperty(KEY_URNETWORK_LOCATION)?.let {
-            runCatching { UrnetworkDesktopLocationChoice.decode(it) }.getOrNull()
-        }
-
-    private fun readWarpTransport(properties: Properties): String =
-        properties.getProperty(KEY_WARP_TRANSPORT_ID)
-            ?.takeIf { it == "WARP" || it == "MASQUE" }
-            ?: if (properties.getProperty(KEY_MANUAL_ENGINE_ID) == "MASQUE") "MASQUE" else "WARP"
 
     private fun preferencesFrom(properties: Properties?): DesktopUserPreferences {
         if (properties == null) return DesktopUserPreferences()
@@ -351,8 +363,75 @@ class DesktopPreferencesStore(
         pendingDisable: DesktopAutoStartDisableReceipt? =
             pendingAutoStartDisable.preserveForSave(preferences.autoConnect),
     ) {
-        require(pendingDisable == null || !preferences.autoConnect)
-        val properties = Properties().apply {
+        if (initialReadFailed) throw IOException("Desktop preferences have not been loaded")
+        saveForValidatedRestore(preferences, onboardingPending, pendingDisable)
+    }
+
+    internal fun saveForValidatedRestore(
+        preferences: DesktopUserPreferences, onboardingPending: Boolean,
+        receipt: DesktopAutoStartDisableReceipt? = pendingAutoStartDisable.preserveForSave(preferences.autoConnect),
+    ) {
+        require(receipt == null || !preferences.autoConnect)
+        val properties = preferenceFields(preferences).apply {
+            if (onboardingPending) setProperty(KEY_ONBOARDING_PENDING, "true")
+            receipt?.let { setProperty(DesktopAutoStartDisableReceiptStore.KEY, it.encode()) }
+        }
+        replacePreferencesBytes(DesktopPreferencesFile.encode(properties))
+    }
+
+    internal fun validatedRestoreCommitted() {
+        initialReadFailed = false
+    }
+
+    internal fun saveChange(
+        previous: DesktopUserPreferences,
+        login: DesktopLoginChange? = null,
+        change: (DesktopUserPreferences) -> DesktopUserPreferences,
+    ): DesktopUserPreferences {
+        val receipt = login?.pendingDisable
+        if (!initialReadFailed) {
+            val updated = change(previous)
+            require(receipt == null || !updated.autoConnect)
+            if (receipt == null) save(updated) else save(updated, onboardingPending = false, pendingDisable = receipt)
+            login?.applyRegistration()
+            return updated
+        }
+        val saved = DesktopPreferenceChanges.write {
+            val stored = readSettingsProperties(rejectMalformed = true, requireKnownPresence = true)
+                ?: throw IOException("Cannot recover missing desktop preferences")
+            val recovered = preferencesFrom(stored)
+            val updated = change(recovered)
+            require(receipt == null || !updated.autoConnect)
+            if (!recovered.autoConnect) stored.setProperty(KEY_AUTO_CONNECT, "false")
+            if (removedDesktopEngine(stored.getProperty(KEY_LAST_ENGINE_ID))) {
+                stored.remove(KEY_SELECTED_SERVER_ID)
+            }
+            stored.applyPreferenceChange(
+                preferenceFields(recovered),
+                preferenceFields(updated),
+                setOf(KEY_OPERA_REGION, KEY_OPERA_SELECTION, KEY_OPERA_SERVER_ADDRESS),
+            )
+            if (updated.manualEngineId != recovered.manualEngineId) {
+                stored.setProperty(KEY_WARP_TRANSPORT_ID, updated.warpTransportId)
+            }
+            if (login != null) stored.setProperty(KEY_AUTO_CONNECT, updated.autoConnect.toString())
+            receipt?.let { stored.setProperty(DesktopAutoStartDisableReceiptStore.KEY, it.encode()) }
+            val merged = preferencesFrom(stored)
+            login?.requireEffectiveAutoConnect(updated.autoConnect, merged.autoConnect)
+            if (merged.autoConnect) stored.remove(DesktopAutoStartDisableReceiptStore.KEY)
+            DesktopPreferencesFile.writeLocal(
+                settingsFile, DesktopPreferencesFile.encode(stored), MAX_FILE_SIZE_BYTES,
+                TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX,
+            )
+            merged
+        }
+        login?.applyRegistration()
+        initialReadFailed = false
+        return saved
+    }
+
+    private fun preferenceFields(preferences: DesktopUserPreferences): Properties {
+        return Properties().apply {
             preferences.languageTag?.let { setProperty(KEY_LANGUAGE_TAG, it) }
             preferences.lastTabId?.let { setProperty(KEY_LAST_TAB_ID, it) }
             preferences.lastEngineId?.let { setProperty(KEY_LAST_ENGINE_ID, it) }
@@ -388,11 +467,10 @@ class DesktopPreferencesStore(
             preferences.singboxAutoGroupId?.let { setProperty(KEY_SINGBOX_AUTO_GROUP_ID, it) }
             preferences.singboxPinnedProfileId?.let { setProperty(KEY_SINGBOX_PINNED_PROFILE_ID, it) }
             if (preferences.singboxExcludedCountriesByGroup.isNotEmpty()) {
-                val json = JSONObject()
-                preferences.singboxExcludedCountriesByGroup.toSortedMap().forEach { (id, countries) ->
-                    json.put(id, countries.sorted().joinToString(","))
-                }
-                setProperty(KEY_SINGBOX_EXCLUDED_COUNTRIES, json.toString())
+                setProperty(
+                    KEY_SINGBOX_EXCLUDED_COUNTRIES,
+                    encodeSingboxCountryExclusions(preferences.singboxExcludedCountriesByGroup),
+                )
             }
             setProperty(KEY_URNETWORK_TERMS_ACCEPTED, preferences.urNetworkTermsAccepted.toString())
             preferences.urNetworkPerformance?.let { setProperty(KEY_URNETWORK_PERFORMANCE, it.encode()) }
@@ -401,10 +479,7 @@ class DesktopPreferencesStore(
                 setProperty(KEY_URNETWORK_PROVIDE_NETWORK, preferences.urNetworkProvideNetwork.name)
             }
             setProperty(KEY_COLOR_MODE, preferences.colorMode.name)
-            if (onboardingPending) setProperty(KEY_ONBOARDING_PENDING, "true")
-            pendingDisable?.let { setProperty(DesktopAutoStartDisableReceiptStore.KEY, it.encode()) }
         }
-        replacePreferencesBytes(localPreferencesBytes(properties))
     }
 
     internal fun snapshot(): ByteArray? =
@@ -417,53 +492,18 @@ class DesktopPreferencesStore(
             throw IOException("Desktop preferences path is not a regular file")
         }
         if (contents == null) {
-            preferencesWriteStarted()
-            try {
-                Files.deleteIfExists(settingsFile)
-            } finally {
-                preferencesWriteFinished()
-            }
+            DesktopPreferenceChanges.write { Files.deleteIfExists(settingsFile) }
         } else {
             replacePreferencesBytes(contents)
         }
     }
 
-    private fun writeTemporaryPreferences(path: Path, contents: ByteArray) {
-        FileChannel.open(path, StandardOpenOption.WRITE).use { channel ->
-            val buffer = ByteBuffer.wrap(contents)
-            while (buffer.hasRemaining()) channel.write(buffer)
-            channel.force(true)
+    private fun replacePreferencesBytes(contents: ByteArray) =
+        DesktopPreferenceChanges.write {
+            DesktopPreferencesFile.writeLocal(
+                settingsFile, contents, MAX_FILE_SIZE_BYTES, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX,
+            )
         }
-    }
-
-    private fun replacePreferencesBytes(contents: ByteArray) {
-        if (contents.size > MAX_FILE_SIZE_BYTES) {
-            throw IOException("Desktop preferences file exceeds the size limit")
-        }
-        preferencesWriteStarted()
-        try {
-            Files.createDirectories(directory)
-            DesktopPrivateFiles.restrictDirectory(directory)
-            val temporaryFile = DesktopPrivateFiles.temporary(directory, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX)
-            try {
-                writeTemporaryPreferences(temporaryFile, contents)
-                try {
-                    Files.move(
-                        temporaryFile,
-                        settingsFile,
-                        StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING,
-                    )
-                } catch (unsupported: AtomicMoveNotSupportedException) {
-                    throw IOException("Filesystem does not support atomic preference replacement", unsupported)
-                }
-            } finally {
-                Files.deleteIfExists(temporaryFile)
-            }
-        } finally {
-            preferencesWriteFinished()
-        }
-    }
 
     /**
      * Exports the non-secret preference allowlist. VPN profiles and credentials are never included.
@@ -578,21 +618,21 @@ class DesktopPreferencesStore(
         return preferences
     }
 
-    private fun readBackupAutomaticSelection(properties: Properties, backupVersion: String?): Boolean =
-        if (backupVersion == AUTOMATIC_BACKUP_SCHEMA_VERSION || backupVersion == POLICY_BACKUP_SCHEMA_VERSION) {
-            when (properties.getProperty(KEY_SINGBOX_AUTO_SELECT)) {
-                "true" -> true
-                "false" -> false
-                else -> throw IOException("Desktop preferences backup has an invalid sing-box auto-select mode")
-            }
-        } else {
-            if (properties.containsKey(KEY_SINGBOX_AUTO_SELECT)) {
-                throw IOException("Desktop preferences backup contains unsupported fields")
-            }
-            false
-        }
-
     companion object {
+        private fun readBackupAutomaticSelection(properties: Properties, backupVersion: String?): Boolean =
+            if (backupVersion == AUTOMATIC_BACKUP_SCHEMA_VERSION || backupVersion == POLICY_BACKUP_SCHEMA_VERSION) {
+                when (properties.getProperty(KEY_SINGBOX_AUTO_SELECT)) {
+                    "true" -> true
+                    "false" -> false
+                    else -> throw IOException("Desktop preferences backup has an invalid sing-box auto-select mode")
+                }
+            } else {
+                if (properties.containsKey(KEY_SINGBOX_AUTO_SELECT)) {
+                    throw IOException("Desktop preferences backup contains unsupported fields")
+                }
+                false
+            }
+
         private fun validateBackupVersion(properties: Properties): String? {
             val allowedKeys = setOf(
                 KEY_BACKUP_SCHEMA_VERSION,
@@ -674,39 +714,10 @@ class DesktopPreferencesStore(
             }
         }
 
-        private fun readSingboxCountryExclusions(properties: Properties): Map<String, Set<String>> =
-            runCatching {
-                decodeSingboxCountryExclusions(properties.getProperty(KEY_SINGBOX_EXCLUDED_COUNTRIES) ?: "{}")
-            }
-                .getOrDefault(emptyMap())
+        internal fun revision(): Long = DesktopPreferenceChanges.revision()
 
-        private val changeRevision = AtomicLong()
-        private val activeWrites = AtomicInteger()
-        private val changeListeners = CopyOnWriteArrayList<() -> Unit>()
-
-        internal fun revision(): Long {
-            val before = changeRevision.get()
-            if (activeWrites.get() != 0) return Long.MIN_VALUE
-            val after = changeRevision.get()
-            return if (before == after && activeWrites.get() == 0) after else Long.MIN_VALUE
-        }
-
-        internal fun observeChanges(listener: () -> Unit): AutoCloseable {
-            changeListeners.add(listener)
-            return AutoCloseable { changeListeners.remove(listener) }
-        }
-
-        private fun preferencesWriteStarted() {
-            activeWrites.incrementAndGet()
-            changeRevision.incrementAndGet()
-            changeListeners.forEach { it() }
-        }
-
-        private fun preferencesWriteFinished() {
-            changeRevision.incrementAndGet()
-            activeWrites.decrementAndGet()
-            changeListeners.forEach { it() }
-        }
+        internal fun observeChanges(listener: () -> Unit): AutoCloseable =
+            DesktopPreferenceChanges.observeChanges(listener)
 
         internal fun hasLegacySetupMarker(): Boolean =
             Preferences.userRoot().node(LEGACY_PREFERENCES_NODE).get(LEGACY_APP_MODE_KEY, null) != null
@@ -717,7 +728,7 @@ class DesktopPreferencesStore(
         private const val KEY_LAST_ENGINE_ID = "lastEngineId"
         private const val KEY_SELECTED_SERVER_ID = "selectedServerId"
         private const val KEY_SINGBOX_SELECTION_ID = "singboxSelectionId"
-        private const val KEY_AUTO_CONNECT = "autoConnect"
+        internal const val KEY_AUTO_CONNECT = "autoConnect"
         private const val KEY_SPLIT_TUNNEL_MODE = "splitTunnelMode"
         private const val KEY_IPV6_ENABLED = "ipv6Enabled"
         private const val KEY_DNS_PRESET_ID = "dnsPresetId"
@@ -734,8 +745,6 @@ class DesktopPreferencesStore(
             AUTOMATIC_BACKUP_SCHEMA_VERSION,
             POLICY_BACKUP_SCHEMA_VERSION,
         )
-        private const val KEY_MANUAL_ENGINE_ID = "manualEngineId"
-        private const val KEY_WARP_TRANSPORT_ID = "warpTransportId"
         private const val KEY_SINGBOX_CHAIN_PROFILE_IDS = "singboxChainProfileIds"
         private const val KEY_ENGINE_AUTO_PRIORITY = "engineAutoPriority"
         private const val KEY_DESKTOP_PROXY_CHAIN_ENABLED = "desktopProxyChainEnabled"
@@ -750,23 +759,27 @@ class DesktopPreferencesStore(
         private const val KEY_SINGBOX_AUTO_SELECT = "singboxAutoSelect"
         private const val KEY_SINGBOX_AUTO_GROUP_ID = "singboxAutoGroupId"
         private const val KEY_SINGBOX_PINNED_PROFILE_ID = "singboxPinnedProfileId"
-        private const val KEY_SINGBOX_EXCLUDED_COUNTRIES = "singboxExcludedCountries"
         private const val KEY_URNETWORK_TERMS_ACCEPTED = "urNetworkTermsAccepted"
         private const val KEY_URNETWORK_PERFORMANCE = "urNetworkPerformance"
-        private const val KEY_URNETWORK_LOCATION = "urNetworkLocation"
         private const val KEY_URNETWORK_PROVIDE_NETWORK = "urNetworkProvideNetwork"
         private const val KEY_COLOR_MODE = "colorMode"
         private const val KEY_APP_MODE = "appMode"
-        private const val LEGACY_PREFERENCES_NODE = "ru/ozero/desktop"
-        private const val LEGACY_APP_MODE_KEY = "app_mode"
 
         private const val TEMP_FILE_PREFIX = ".ozero-preferences-"
         private const val TEMP_FILE_SUFFIX = ".tmp"
     }
 }
 
-private fun localPreferencesBytes(properties: Properties): ByteArray = ByteArrayOutputStream().also {
-    properties.store(it, "Ozero desktop user preferences; non-secret allowlisted values only")
-}.toByteArray()
-
 private const val MAX_FILE_SIZE_BYTES = 16 * 1024L
+
+private const val LEGACY_PREFERENCES_NODE = "ru/ozero/desktop"
+private const val LEGACY_APP_MODE_KEY = "app_mode"
+
+private fun clearLegacySetupMarker() {
+    runCatching {
+        Preferences.userRoot().node(LEGACY_PREFERENCES_NODE).apply {
+            remove(LEGACY_APP_MODE_KEY)
+            flush()
+        }
+    }
+}

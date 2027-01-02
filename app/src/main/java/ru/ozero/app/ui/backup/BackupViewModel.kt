@@ -52,13 +52,43 @@ class BackupViewModel internal constructor(
 
     private enum class OperationKind { PARSE, DURABLE }
     private enum class DocumentKind { IMPORT, EXPORT }
-    private data class DocumentRequest(val id: Long, val kind: DocumentKind)
+    private class DocumentSlot {
+        private class Request(val id: Long, val kind: DocumentKind, val owner: String?) {
+            var attached = true
+        }
+
+        private var current: Request? = null
+
+        fun setAttached(owner: String, attached: Boolean) {
+            current?.takeIf { it.owner == owner }?.attached = attached
+        }
+
+        fun reserve(kind: DocumentKind, owner: String?, nextId: () -> Long): Long? {
+            // A restored registration still owns its result; a discarded route cannot block a fresh registration.
+            val previous = current
+            if (previous != null && (previous.attached || previous.owner == owner)) return null
+            return nextId().also { current = Request(it, kind, owner) }
+        }
+
+        fun abandon(id: Long): Boolean {
+            if (current?.id != id) return false
+            current = null
+            return true
+        }
+
+        fun consume(kind: DocumentKind, owner: String?): Long? {
+            val request = current?.takeIf { it.kind == kind && it.owner == owner } ?: return null
+            current = null
+            return request.id
+        }
+    }
 
     private var generation = 0L
     private var visibleId: Long? = null
     private var visibleKind: OperationKind? = null
     private var activeDurableId: Long? = null
-    private var documentRequest: DocumentRequest? = null
+    private val documents = DocumentSlot()
+    private val acceptsDocument get() = _uiState.value == BackupUiState.Idle && !_durableBlocked.value
 
     // A legitimate newer preview can precede an earlier write's completion. Retain both write
     // receipts without letting either consume the other's UI state or admitting unbounded writes.
@@ -99,7 +129,7 @@ class BackupViewModel internal constructor(
             }
             if (durable) {
                 durableReceipts.addLast(BackupReceipt(id, state))
-            } else if (state is BackupUiState.Error) {
+            } else if (state is BackupUiState.Failure) {
                 parseReceipt = BackupReceipt(id, state)
             }
             if (visibleId == id) _uiState.value = state
@@ -191,39 +221,41 @@ class BackupViewModel internal constructor(
         }
     }
 
-    internal fun requestImportDocument(): Long? = requestDocument(DocumentKind.IMPORT)
-    internal fun requestExportDocument(): Long? = requestDocument(DocumentKind.EXPORT)
+    internal fun setDocumentHostAttached(owner: String, attached: Boolean) {
+        documents.setAttached(owner, attached)
+    }
 
-    internal fun abandonDocumentRequest(id: Long, error: String? = null) {
-        if (documentRequest?.id != id) return
-        documentRequest = null
-        if (error != null && id == generation) {
-            runOperation("document picker", OperationKind.PARSE) { BackupUiState.Error(error) }
+    internal fun requestImportDocument(owner: String? = null): Long? = requestDocument(DocumentKind.IMPORT, owner)
+    internal fun requestExportDocument(owner: String? = null): Long? = requestDocument(DocumentKind.EXPORT, owner)
+
+    internal fun abandonDocumentRequest(id: Long, unavailable: Boolean = false) {
+        if (documents.abandon(id) && unavailable && id == generation) {
+            runOperation("document picker", OperationKind.PARSE) { BackupUiState.PickerUnavailable }
         }
     }
 
-    internal fun completeImportDocument(context: Context, uri: Uri?) {
-        if (consumeDocument(DocumentKind.IMPORT) && uri != null) beginImport(context, uri)
+    internal fun completeImportDocument(context: Context, uri: Uri?, owner: String? = null) {
+        if (documents.consume(DocumentKind.IMPORT, owner) == generation && acceptsDocument && uri != null) {
+            beginImport(context, uri)
+        }
     }
 
-    internal fun completeExportDocument(context: Context, uri: Uri?, categories: Set<BackupCategory>) {
+    internal fun completeExportDocument(
+        context: Context,
+        uri: Uri?,
+        categories: Set<BackupCategory>,
+        owner: String? = null,
+    ) {
         // Export category authorization remains ephemeral in the originating composition.
-        if (consumeDocument(DocumentKind.EXPORT) && uri != null && categories.isNotEmpty()) {
+        val current = documents.consume(DocumentKind.EXPORT, owner) == generation && acceptsDocument
+        if (current && uri != null && categories.isNotEmpty()) {
             export(context, uri, categories)
         }
     }
 
-    private fun requestDocument(kind: DocumentKind): Long? {
-        if (documentRequest != null || _uiState.value != BackupUiState.Idle || _durableBlocked.value) return null
-        return (++generation).also { documentRequest = DocumentRequest(it, kind) }
-    }
-
-    private fun consumeDocument(kind: DocumentKind): Boolean {
-        // ActivityResult delivers one result for each actual launch. Keep a single outstanding
-        // request until that matching result (including cancellation); never reuse an invalidated slot.
-        val request = documentRequest?.takeIf { it.kind == kind } ?: return false
-        documentRequest = null
-        return request.id == generation && _uiState.value == BackupUiState.Idle && !_durableBlocked.value
+    private fun requestDocument(kind: DocumentKind, owner: String?): Long? {
+        if (!acceptsDocument) return null
+        return documents.reserve(kind, owner) { ++generation }
     }
 
     private fun resetVisible() {
@@ -258,8 +290,10 @@ sealed interface BackupUiState {
     data object ExportSuccess : BackupUiState
     data object ImportSuccess : BackupUiState
     data class PendingImport(val availableCategories: Set<BackupCategory>) : BackupUiState
-    data class Error(val message: String) : BackupUiState
+    sealed interface Failure : BackupUiState
+    data object PickerUnavailable : Failure
+    data class Error(val message: String) : Failure
 }
 
 private val BackupUiState.isTerminal: Boolean
-    get() = this == BackupUiState.ExportSuccess || this == BackupUiState.ImportSuccess || this is BackupUiState.Error
+    get() = this == BackupUiState.ExportSuccess || this == BackupUiState.ImportSuccess || this is BackupUiState.Failure

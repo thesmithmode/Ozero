@@ -63,7 +63,7 @@ internal fun LinuxAuthOverlayContent(
     onCancel: () -> Unit,
     onSubmit: (CharArray) -> Unit,
     retryNotice: String? = null,
-    confirmLabel: String = "Authorize and remember",
+    confirmLabel: String = "Authorize",
 ) {
     var answer by remember { mutableStateOf("") }
     var completed by remember { mutableStateOf(false) }

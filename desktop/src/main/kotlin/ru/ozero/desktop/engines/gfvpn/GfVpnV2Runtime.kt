@@ -5,7 +5,6 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
-import java.util.Comparator
 import java.util.Locale
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopExecutableWorkspace
@@ -66,7 +65,7 @@ class GfVpnV2Runtime internal constructor(
         if (!platformSupported) throw UnsupportedOperationException(UNSUPPORTED_MESSAGE)
         check(supported) { MISSING_RUNTIME_MESSAGE }
         val workspace = createWorkspace()
-        return cleanupGfVpnOnFailure({ removeWorkspace(workspace) }) {
+        return cleanupGfVpnOnFailure({ removeGfVpnRuntimeDirectory(workspace) }) {
             val staged = mutableMapOf<GfVpnRuntimeKind, Path?>()
             val binaries: (GfVpnRuntimeKind) -> Path? = { kind ->
                 synchronized(staged) { staged.getOrPut(kind) { stage(kind, workspace) } }
@@ -223,13 +222,8 @@ class StagedGfVpnV2Engine internal constructor(
 
     override fun close() {
         engine.closeOwnedProcess()
-        removeWorkspace(workspace)
+        removeGfVpnRuntimeDirectory(workspace)
     }
-}
-
-private fun removeWorkspace(workspace: Path) {
-    if (!Files.exists(workspace)) return
-    Files.walk(workspace).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
 }
 
 /** Keep runtime directories private before creating configs or executables inside them. */

@@ -4,6 +4,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
@@ -57,10 +61,32 @@ class SharedStrategyScaffoldTest {
         runOnIdle { assertEquals(false, settings.evolutionMode) }
     }
 
+    @Test
+    fun `available settings control exposes the existing localized title without activation`() = runComposeUiTest {
+        var settings by mutableStateOf<StrategyTestSettings?>(StrategyTestSettings(evolutionMode = false))
+        fun unexpected(): Nothing = error("Unexpected action in a passive name test")
+        setContent {
+            OzeroDesktopTheme(languageTag = "en") {
+                SharedStrategyTestScaffold(
+                    isRunning = false, strategies = emptyList(), savedStrategies = emptyList(),
+                    evolutionState = null, runSummary = "", settings = settings,
+                    labels = strategyLabels(), onBack = { unexpected() }, onShowSheet = { unexpected() },
+                    onModeChange = { unexpected() }, onRunToggle = { unexpected() },
+                    onApply = { unexpected() }, onToggleSave = { unexpected() },
+                )
+            }
+        }
+        onNodeWithTag("strategy_settings_btn").assertIsDisplayed().assertIsEnabled().assertHasClickAction()
+            .assertContentDescriptionEquals("Test settings")
+        runOnIdle { settings = null }
+        onNodeWithTag("strategy_settings_btn").assertDoesNotExist()
+    }
+
     private val labels = StrategyScaffoldLabels(
         title = "Strategy", back = "Back", domainLists = "Lists", savedStrategies = "Saved",
         fast = "Fast", deep = "Deep", start = "Start", stop = "Stop", save = "Save", apply = "Apply",
         candidateBuilding = "Building", initialPopulation = "Initial", generation = { current, max -> "$current/$max" },
         finished = "Finished", stagnating = "Stagnating", population = "Population",
+        settingsTitle = "Test settings",
     )
 }

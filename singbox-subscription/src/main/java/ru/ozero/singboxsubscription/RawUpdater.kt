@@ -374,8 +374,11 @@ class RawUpdater(
     private fun downloadRoute(group: SubscriptionGroup, allowInsecureRetry: Boolean) = SubscriptionDownloadRoute(
         direct = httpClientFor(group, allowInsecureRetry),
         policy = {
-            if (group.updateWhenConnectedOnly || !directAllowed()) SubscriptionRoutePolicy.PROXY_ONLY
-            else SubscriptionRoutePolicy.DIRECT_THEN_PROXY
+            if (group.updateWhenConnectedOnly || !directAllowed()) {
+                SubscriptionRoutePolicy.PROXY_ONLY
+            } else {
+                SubscriptionRoutePolicy.DIRECT_THEN_PROXY
+            }
         },
         verifiedTls = !group.allowInsecureTls && !allowInsecureRetry,
         activeProxy = proxySession(),

@@ -330,6 +330,33 @@ internal class DomainListStateOwnerTest {
     }
 
     @Test
+    fun `duplicate dismissal of an acknowledged domain failure leaves later failures owned`() = runTest {
+        val actual = store
+        actual.save(listOf(row))
+        val before = Files.readAllBytes(file)
+        val manager = DomainListManager(actual, emptyList())
+        val owner = DomainListStateOwner(manager)
+        val io = StandardTestDispatcher(testScheduler)
+        owner.load(io)
+
+        owner.edit(io) { manager.addCustom(it, "First", listOf("not a host")) }
+        val first = requireNotNull(owner.failure.value)
+        owner.dismissFailure(first.id)
+        assertNull(owner.failure.value)
+        owner.dismissFailure(first.id)
+        assertNull(owner.failure.value)
+
+        owner.edit(io) { manager.addCustom(it, "Second", listOf("not a host")) }
+        val second = requireNotNull(owner.failure.value)
+        assertEquals(DomainListFailure.InvalidDomain, second.kind)
+        assertTrue(second.id > first.id)
+        owner.dismissFailure(first.id)
+        assertEquals(second, owner.failure.value)
+        assertEquals(listOf(row), owner.lists.value)
+        assertArrayEquals(before, Files.readAllBytes(file))
+    }
+
+    @Test
     fun `load and edit actual store run on injected IO executor rather than admitting thread`() = runTest {
         val actual = store
         actual.save(listOf(row))

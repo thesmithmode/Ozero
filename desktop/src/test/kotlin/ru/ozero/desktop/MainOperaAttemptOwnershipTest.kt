@@ -224,7 +224,7 @@ internal class MainOperaAttemptOwnershipTest : MainDesktopActionFixture() {
                 try {
                     assertFalse(saveOperaSettings("AS", "FIRST", null))
                     assertTrue(operaSaveErrorMessage.value.orEmpty().contains("Дождитесь"))
-                    assertTrue(saveLocalizedPreferenceChange(userPreferences, "desktop_pref_language"))
+                    assertTrue(saveLocalizedPreferenceChange({ it.copy(languageTag = "ru") }, "desktop_pref_language"))
                     assertTrue(operaSaveErrorMessage.value.orEmpty().contains("Дождитесь"))
                 } finally {
                     operaAttemptInputsByOwner.remove(owner)

@@ -24,6 +24,8 @@ import ru.ozero.enginesingbox.singboxExcludedCountriesKey
 import ru.ozero.singboxfmt.KryoSerializer
 import ru.ozero.singboxconfig.PersistedProtocol
 import ru.ozero.singboxfmt.LocalProxyBean
+import ru.ozero.singboxfmt.TrojanBean
+import ru.ozero.singboxsubscription.RawUpdater
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -287,6 +289,39 @@ class SingboxEngineSettingsViewModelChainSelectionTest : SingboxSettingsViewMode
         assertEquals(stale.id, selected[SingboxProbeService.SELECTED_PROFILE_KEY])
         assertNull(selected[SINGBOX_PINNED_PROFILE_KEY])
         assertTrue(stale.beanBlob.contentEquals(selected[SingboxProbeService.BEAN_KEY]))
+    }
+
+    @Test
+    fun `a restored row with a different protocol cannot reuse an old visible profile selection`() = runTest {
+        val current = profile(1L, 1L, "Current", 0)
+        val stale = profile(2L, 1L, "Original", 1)
+        val restored = stale.copy(
+            name = "Restored",
+            protocolType = RawUpdater.PROTOCOL_TROJAN,
+            beanBlob = KryoSerializer.serialize(
+                TrojanBean().apply {
+                    serverAddress = "restored.example"
+                    serverPort = 443
+                    password = "fixture-value"
+                },
+            ),
+        )
+        val harness = Harness(initialProfiles = listOf(current, stale))
+        harness.viewModel.onPinProfile(current)
+        advanceUntilIdle()
+        val pinned = harness.prefsFlow.value
+
+        harness.profilesFlow.value = listOf(current, restored)
+        harness.viewModel.onProfileSelect(stale)
+        advanceUntilIdle()
+        assertEquals(pinned, harness.prefsFlow.value)
+
+        harness.viewModel.onProfileSelect(restored)
+        advanceUntilIdle()
+        val selected = harness.prefsFlow.value
+        assertEquals(restored.id, selected[SingboxProbeService.SELECTED_PROFILE_KEY])
+        assertNull(selected[SINGBOX_PINNED_PROFILE_KEY])
+        assertTrue(restored.beanBlob.contentEquals(selected[SingboxProbeService.BEAN_KEY]))
     }
 
     @Test

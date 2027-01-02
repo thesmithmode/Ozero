@@ -302,4 +302,5 @@ private fun strategyScaffoldLabels(): StrategyScaffoldLabels = StrategyScaffoldL
     finished = stringResource(R.string.evolution_phase_finished),
     stagnating = stringResource(R.string.evolution_stagnating),
     population = stringResource(R.string.evolution_population_label),
+    settingsTitle = stringResource(R.string.strategy_settings_title),
 )

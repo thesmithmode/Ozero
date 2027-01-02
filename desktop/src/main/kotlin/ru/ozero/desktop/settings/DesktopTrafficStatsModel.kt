@@ -1,5 +1,7 @@
 package ru.ozero.desktop.settings
 
+import ru.ozero.app.ui.stats.nextTrafficHistoryBoundary
+
 private const val HOUR_MS = 3_600_000L
 private const val DAY_MS = 24L * HOUR_MS
 private const val WEEK_MS = 7L * DAY_MS
@@ -68,8 +70,7 @@ internal object DesktopTrafficStatsModel {
     ): DesktopTrafficStats {
         val cutoff = timeframe.periodMs?.let { nowMs - it }
         val inTimeframe = allSessions.asSequence()
-            .filterNot { removedDesktopEngine(it.engineId) }
-            .filter { it.status != DesktopSessionStatus.RUNNING && it.endedAt != null }
+            .filter(::isCompletedHistoryRow)
             .filter { cutoff == null || it.startedAt in cutoff..nowMs }
             .toList()
         val selected = inTimeframe.filter { engineFilter.isEmpty() || it.engineId in engineFilter }
@@ -107,6 +108,23 @@ internal object DesktopTrafficStatsModel {
             chartLines = chart.second,
         )
     }
+
+    fun nextWindowBoundary(
+        allSessions: List<DesktopTrafficSession>,
+        timeframe: DesktopTrafficTimeframe,
+        nowMs: Long,
+    ): Long? {
+        val period = timeframe.periodMs ?: return null
+        return nextTrafficHistoryBoundary(
+            allSessions.asSequence().filter(::isCompletedHistoryRow).map(DesktopTrafficSession::startedAt),
+            nowMs, period, timeframe.bucketMs,
+        )
+    }
+
+    private fun isCompletedHistoryRow(session: DesktopTrafficSession): Boolean =
+        !removedDesktopEngine(session.engineId) &&
+            session.status != DesktopSessionStatus.RUNNING &&
+            session.endedAt != null
 
     fun buildChart(
         sessions: List<DesktopTrafficSession>,

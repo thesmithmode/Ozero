@@ -182,14 +182,13 @@ class UrnetworkRelayCoordinator(
                 )
             }.getOrNull()
             if (result is UrnetworkSdkBridge.StartResult.Success) return result
-            val isLast = attempt == maxAttempts - 1
             val delayMs = RETRY_BACKOFF_MS.getOrNull(attempt)
             PersistentLoggers.warn(
                 TAG,
                 "mesh session: start attempt ${attempt + 1}/$maxAttempts failed: $result" +
-                    if (isLast || delayMs == null) " — giving up" else " — retry in ${delayMs / 1000}s",
+                    if (delayMs == null) " — giving up" else " — retry in ${delayMs / 1000}s",
             )
-            if (!isLast && delayMs != null) {
+            if (delayMs != null) {
                 delay(delayMs)
                 if (!scope.isActive) return null
             }

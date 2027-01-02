@@ -208,6 +208,7 @@ class StartSequenceProxyExtraTest : StartSequenceExtraFixture() {
 
         assertEquals(1, engine.startedConfigs.size)
         assertEquals(-1L, fixture.state.sessionIdRef.get())
+        assertEquals(null, fixture.state.elapsedAnchorRef.get())
         assertIs<TunnelState.Connected>(fixture.tunnelController.state.value)
         verify(exactly = 1) { fixture.engineWatchdog.startHealthKillswitchWatcher(EngineId.WARP) }
         verify(exactly = 0) { fixture.engineWatchdog.startStagnationWatchdog(any()) }
@@ -258,6 +259,10 @@ class StartSequenceProxyExtraTest : StartSequenceExtraFixture() {
 
         assertEquals(listOf("WARP:PROXY"), recorder.startedEngines)
         assertEquals(1L, fixture.state.sessionIdRef.get())
+        assertEquals(
+            SessionElapsedAnchor(1L, requireNotNull(fixture.tunnelController.connectedSession.value).elapsedStartMs),
+            fixture.state.elapsedAnchorRef.get(),
+        )
         verify(exactly = 1) { fixture.engineWatchdog.startHealthKillswitchWatcher(EngineId.WARP) }
         verify(exactly = 0) { fixture.engineWatchdog.startPeerWatchdog(any()) }
         verify(exactly = 0) { fixture.engineWatchdog.startStagnationWatchdog(any()) }
@@ -314,6 +319,7 @@ class StartSequenceProxyExtraTest : StartSequenceExtraFixture() {
         fixture.coordinator.run()
 
         assertEquals(-1L, fixture.state.sessionIdRef.get())
+        assertEquals(null, fixture.state.elapsedAnchorRef.get())
         assertIs<TunnelState.Connected>(fixture.tunnelController.state.value)
         coVerify(exactly = 1) { fixture.healthMonitor.start(2167) }
         verify(exactly = 1) { fixture.engineWatchdog.startHealthKillswitchWatcher(EngineId.WARP) }

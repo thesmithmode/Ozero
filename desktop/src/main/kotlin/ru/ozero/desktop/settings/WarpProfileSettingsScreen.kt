@@ -173,6 +173,7 @@ private fun desktopWarpProfileLabels(cooldownRemainingMs: Long) = WarpProfileScr
     registering = desktopString("warp_registering"),
     cancel = desktopString("warp_cancel_generation"),
     editLabel = desktopString("warp_edit_title"),
+    deleteLabel = desktopString("saved_strategy_delete"),
     cooldown = if (cooldownRemainingMs > 0L) {
         desktopString("warp_next_generation_in_fmt", formatWarpCooldown(cooldownRemainingMs))
     } else {

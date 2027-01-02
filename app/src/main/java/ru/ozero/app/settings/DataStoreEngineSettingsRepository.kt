@@ -99,16 +99,27 @@ internal class DataStoreEngineSettingsRepository(
     }
 
     override suspend fun setEngineAutoPriority(priority: List<EngineId>) {
-        dataStore.edit { prefs ->
-            val operaEnabled = prefs[SettingsKeys.OPERA_AUTO_ENABLED] == true
-            val cleaned = priority.distinct().filter {
-                !it.isStub && (it != EngineId.OPERA || operaEnabled)
-            }
-            if (cleaned.isEmpty()) {
-                prefs.remove(SettingsKeys.ENGINE_AUTO_PRIORITY)
-            } else {
-                prefs[SettingsKeys.ENGINE_AUTO_PRIORITY] = cleaned.joinToString(",") { it.name }
-            }
+        dataStore.edit { it.writeEngineAutoPriority(priority) }
+    }
+
+    override suspend fun setEngineAutoPriorityIfCurrent(expected: List<EngineId>, priority: List<EngineId>): Boolean {
+        var accepted = false
+        dataStore.updateData { prefs ->
+            accepted = prefs.readEngineAutoPriority() == expected
+            if (accepted) prefs.toMutablePreferences().apply { writeEngineAutoPriority(priority) } else prefs
+        }
+        return accepted
+    }
+
+    private fun MutablePreferences.writeEngineAutoPriority(priority: List<EngineId>) {
+        val operaEnabled = this[SettingsKeys.OPERA_AUTO_ENABLED] == true
+        val cleaned = priority.distinct().filter {
+            !it.isStub && (it != EngineId.OPERA || operaEnabled)
+        }
+        if (cleaned.isEmpty()) {
+            remove(SettingsKeys.ENGINE_AUTO_PRIORITY)
+        } else {
+            this[SettingsKeys.ENGINE_AUTO_PRIORITY] = cleaned.joinToString(",") { it.name }
         }
     }
 
@@ -127,13 +138,21 @@ internal class DataStoreEngineSettingsRepository(
     }
 
     override suspend fun setUrnetworkCountryCode(code: String?) {
+        dataStore.edit { prefs -> prefs.writeUrnetworkCountryCode(code) }
+    }
+
+    override suspend fun setUrnetworkCountryCodeIfCurrent(code: String, isCurrent: () -> Boolean) {
         dataStore.edit { prefs ->
-            val cleaned = code?.trim()?.uppercase()?.takeIf { it.length == 2 && it.all { ch -> ch.isLetter() } }
-            if (cleaned == null) {
-                prefs.remove(SettingsKeys.URNETWORK_COUNTRY_CODE)
-            } else {
-                prefs[SettingsKeys.URNETWORK_COUNTRY_CODE] = cleaned
-            }
+            if (isCurrent()) prefs.writeUrnetworkCountryCode(code)
+        }
+    }
+
+    private fun MutablePreferences.writeUrnetworkCountryCode(code: String?) {
+        val cleaned = code?.trim()?.uppercase()?.takeIf { it.length == 2 && it.all { ch -> ch.isLetter() } }
+        if (cleaned == null) {
+            remove(SettingsKeys.URNETWORK_COUNTRY_CODE)
+        } else {
+            this[SettingsKeys.URNETWORK_COUNTRY_CODE] = cleaned
         }
     }
 }

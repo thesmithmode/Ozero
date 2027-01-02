@@ -53,7 +53,6 @@ class SplitTunnelViewModel @Inject constructor(
     val routingApps: StateFlow<List<InstalledApp>?> = apps.asStateFlow()
     private val _routingPolicy = MutableStateFlow(AndroidRoutingPolicyState())
     val routingPolicy: StateFlow<AndroidRoutingPolicyState> = _routingPolicy.asStateFlow()
-    private var pendingRoutingWrite: PendingRoutingWrite? = null
     private var observedRoutingJson: String? = null
     private val appLoadGeneration = AtomicInteger()
     private var appRetryJob: Job? = null
@@ -63,13 +62,7 @@ class SplitTunnelViewModel @Inject constructor(
         settingsRepository.settings.map { it.routingConfigJson }.distinctUntilChanged()
             .onEach { json ->
                 observedRoutingJson = json
-                val pending = pendingRoutingWrite
-                if (pending == null || pending.json == json) {
-                    pendingRoutingWrite = null
-                    _routingPolicy.value = decodeRoutingPolicy(json).copy(
-                        writeAttempt = _routingPolicy.value.writeAttempt,
-                    )
-                }
+                if (!_routingPolicy.value.saving) publishObservedPolicy()
             }.launchIn(viewModelScope)
         loadApps(refresh = false)
         appListProvider.packageChanges
@@ -78,7 +71,7 @@ class SplitTunnelViewModel @Inject constructor(
         writeMode {
             val current = settingsRepository.settings.map { it.splitMode }.first()
             if (current == SplitTunnelMode.BYPASS_LAN) {
-                settingsRepository.setSplitMode(SplitTunnelMode.ALL)
+                settingsRepository.migrateLegacySplitMode()
             }
         }
         combine(
@@ -88,7 +81,7 @@ class SplitTunnelViewModel @Inject constructor(
             query,
             tunnelController.state.map { it is TunnelState.Idle },
         ) { appsList, rules, persistedMode, q, editable ->
-            val mode = if (persistedMode == SplitTunnelMode.BYPASS_LAN) SplitTunnelMode.ALL else persistedMode
+            val mode = displayedSplitMode(persistedMode)
             val isBlocklist = mode == SplitTunnelMode.BLOCKLIST
             val included = rules.filter { it.isExcluded == isBlocklist }.map { it.packageName }.toSet()
             val filtered = if (q.isBlank()) appsList else appsList.filter { it.matches(q) }
@@ -117,14 +110,11 @@ class SplitTunnelViewModel @Inject constructor(
 
     fun onRoutingConfigChange(config: RoutingConfig) {
         val current = _routingPolicy.value
-        if (!current.loaded || config == current.config) return
+        if (current.saving || !current.loaded || config == current.config) return
         val json = try {
             if (config == RoutingConfig()) null else RoutingConfigCodec.toJson(config)
         } catch (_: IllegalArgumentException) {
-            _routingPolicy.value = _routingPolicy.value.copy(
-                error = "Проверьте правила маршрутизации.",
-                writeAttempt = _routingPolicy.value.writeAttempt + 1,
-            )
+            completeRoutingWrite(_routingPolicy.value.writeAttempt + 1, "Проверьте правила маршрутизации.")
             return
         }
         writeRoutingPolicy(json)
@@ -139,39 +129,43 @@ class SplitTunnelViewModel @Inject constructor(
     }
 
     private fun writeRoutingPolicy(json: String?) {
-        if (pendingRoutingWrite != null) return
+        if (_routingPolicy.value.saving) return
         val attempt = _routingPolicy.value.writeAttempt + 1
         if (tunnelController.state.value !is TunnelState.Idle) {
-            _routingPolicy.value = _routingPolicy.value.copy(
-                error = "Остановите VPN для изменения правил.",
-                writeAttempt = attempt,
-            )
+            completeRoutingWrite(attempt, "Остановите VPN для изменения правил.")
             return
         }
-        val pending = PendingRoutingWrite(json)
-        pendingRoutingWrite = pending
         _routingPolicy.value = _routingPolicy.value.copy(saving = true, error = null, writeAttempt = attempt)
         viewModelScope.launch {
             try {
                 if (tunnelController.state.value !is TunnelState.Idle) {
-                    failRoutingWrite(pending, "Остановите VPN для изменения правил.")
+                    completeRoutingWrite(attempt, "Остановите VPN для изменения правил.")
                     return@launch
                 }
                 settingsRepository.setRoutingConfigJson(json)
+                completeRoutingWrite(attempt, null)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                failRoutingWrite(pending, "Не удалось сохранить правила.")
+                completeRoutingWrite(attempt, "Не удалось сохранить правила.")
             }
         }
     }
 
-    private fun failRoutingWrite(pending: PendingRoutingWrite, error: String) {
-        if (pendingRoutingWrite !== pending) return
-        pendingRoutingWrite = null
+    private fun completeRoutingWrite(attempt: Long, failure: String?) {
+        val confirmed = decodeRoutingPolicy(observedRoutingJson)
+        _routingPolicy.value = confirmed.copy(
+            error = failure ?: confirmed.error,
+            writeAttempt = attempt,
+            lastWrite = AndroidRoutingWriteResult(attempt, failure),
+        )
+    }
+
+    private fun publishObservedPolicy() {
+        val state = _routingPolicy.value
         _routingPolicy.value = decodeRoutingPolicy(observedRoutingJson).copy(
-            error = error,
-            writeAttempt = _routingPolicy.value.writeAttempt,
+            writeAttempt = state.writeAttempt,
+            lastWrite = state.lastWrite,
         )
     }
 
@@ -195,18 +189,25 @@ class SplitTunnelViewModel @Inject constructor(
         }
     }
 
-    fun onToggleApp(packageName: String, checked: Boolean) {
-        if (tunnelController.state.value !is TunnelState.Idle) return
+    fun onToggleApp(
+        packageName: String,
+        checked: Boolean,
+        displayedMode: SplitTunnelMode? = (_uiState.value as? SplitTunnelUiState.Content)?.mode,
+    ) {
+        if (displayedMode == null || tunnelController.state.value !is TunnelState.Idle) return
         viewModelScope.launch {
             try {
                 if (tunnelController.state.value !is TunnelState.Idle) return@launch
+                val excluded = displayedMode == SplitTunnelMode.BLOCKLIST
                 if (checked) {
-                    val mode = settingsRepository.settings.map { it.splitMode }.first()
-                    if (tunnelController.state.value !is TunnelState.Idle) return@launch
-                    dao.upsert(AppSplitRule(packageName = packageName, isExcluded = mode == SplitTunnelMode.BLOCKLIST))
+                    val mode = settingsRepository.settings.map { displayedSplitMode(it.splitMode) }.first()
+                    if (mode != displayedMode || tunnelController.state.value !is TunnelState.Idle) return@launch
+                    dao.upsert(AppSplitRule(packageName = packageName, isExcluded = excluded))
                 } else {
-                    dao.delete(packageName)
+                    dao.deleteForModeAndPackages(excluded, listOf(packageName))
                 }
+            } catch (failure: IOException) {
+                AppLogger.w("SplitTunnel", "Could not read app rule mode: ${failure.javaClass.simpleName}")
             } catch (failure: SQLiteDiskIOException) {
                 AppLogger.w("SplitTunnel", "Could not save app rule: ${failure.javaClass.simpleName}")
             } catch (failure: SQLiteFullException) {
@@ -227,14 +228,15 @@ class SplitTunnelViewModel @Inject constructor(
         loadApps(refresh = true)
     }
 
-    fun onClearAll() {
-        if (tunnelController.state.value !is TunnelState.Idle) return
+    fun onClearAll(displayedMode: SplitTunnelMode? = (_uiState.value as? SplitTunnelUiState.Content)?.mode) {
+        if (displayedMode == null || tunnelController.state.value !is TunnelState.Idle) return
         viewModelScope.launch {
-            val mode = settingsRepository.settings.map { it.splitMode }.first()
-            val isBlocklist = mode == SplitTunnelMode.BLOCKLIST
-            if (tunnelController.state.value !is TunnelState.Idle) return@launch
             try {
-                dao.clearModeSnapshot(isBlocklist) { tunnelController.state.value is TunnelState.Idle }
+                val mode = settingsRepository.settings.map { displayedSplitMode(it.splitMode) }.first()
+                if (mode != displayedMode || tunnelController.state.value !is TunnelState.Idle) return@launch
+                dao.clearModeSnapshot(mode == SplitTunnelMode.BLOCKLIST) {
+                    tunnelController.state.value is TunnelState.Idle
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -307,4 +309,5 @@ private fun RuntimeException.appListFailureCause(): Throwable? {
     }
 }
 
-private data class PendingRoutingWrite(val json: String?)
+private fun displayedSplitMode(mode: SplitTunnelMode): SplitTunnelMode =
+    if (mode == SplitTunnelMode.BYPASS_LAN) SplitTunnelMode.ALL else mode

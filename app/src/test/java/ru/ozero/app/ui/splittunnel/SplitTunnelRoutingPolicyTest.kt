@@ -12,6 +12,8 @@ import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.commonvpn.TunnelController
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.settings.SettingsRepository
@@ -44,6 +46,42 @@ class SplitTunnelRoutingPolicyTest {
     @AfterEach
     fun tearDown() {
         Dispatchers.resetMain()
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun matchingExternalValueCannotAdmitAnotherWriteWhileOriginalSetterIsStillSuspended(writeFails: Boolean) = runTest {
+        val requested = RoutingConfig(dnsProvider = DnsProvider.CLOUDFLARE)
+        val newer = RoutingConfig(dnsProvider = DnsProvider.QUAD9)
+        val gate = CompletableDeferred<Unit>()
+        settings.routingGate = gate
+        settings.failRoutingWrite = writeFails
+        try {
+            advanceUntilIdle()
+            viewModel.onRoutingConfigChange(requested)
+            advanceUntilIdle()
+            settings.emitRoutingJson(RoutingConfigCodec.toJson(requested))
+            advanceUntilIdle()
+            viewModel.onRoutingConfigChange(newer)
+            advanceUntilIdle()
+            assertTrue(viewModel.routingPolicy.value.saving)
+            assertEquals(listOf(RoutingConfigCodec.toJson(requested)), settings.routingWrites.toList())
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(requested, viewModel.routingPolicy.value.config)
+            assertEquals(writeFails, viewModel.routingPolicy.value.error != null)
+            val settled = requireNotNull(viewModel.routingPolicy.value.lastWrite)
+            assertEquals(viewModel.routingPolicy.value.writeAttempt, settled.attempt)
+            assertEquals(writeFails, settled.error != null)
+            settings.emitRoutingJson(RoutingConfigCodec.toJson(newer))
+            advanceUntilIdle()
+            assertEquals(newer, viewModel.routingPolicy.value.config)
+            assertEquals(settled, viewModel.routingPolicy.value.lastWrite)
+            assertEquals(null, viewModel.routingPolicy.value.error)
+            assertFalse(viewModel.routingPolicy.value.saving)
+        } finally {
+            gate.complete(Unit)
+        }
     }
 
     @Test

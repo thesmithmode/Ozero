@@ -2,6 +2,11 @@ package ru.ozero.app.ui.backup
 
 import android.app.Application
 import android.content.Context
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.core.app.ActivityOptionsCompat
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -20,8 +25,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
+import io.mockk.Runs
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -60,7 +68,11 @@ class BackupAndLogsScreenInteractionMatrixTest {
         val preview = MutableStateFlow<BackupPreview?>(null)
         val receipt = MutableStateFlow<BackupReceipt?>(null)
         val durableBlocked = MutableStateFlow(false)
-        val viewModel = mockk<BackupViewModel>(relaxed = true)
+        val viewModel = mockk<BackupViewModel>()
+        val owner = slot<String>()
+        val picker = RecordingPicker()
+        every { viewModel.setDocumentHostAttached(capture(owner), true) } just Runs
+        every { viewModel.setDocumentHostAttached(match { owner.isCaptured && it == owner.captured }, false) } just Runs
         every { viewModel.uiState } returns uiState
         every { viewModel.preview } returns preview
         every { viewModel.receipt } returns receipt
@@ -69,14 +81,16 @@ class BackupAndLogsScreenInteractionMatrixTest {
         var showTopBar by mutableStateOf(true)
         var showWarning by mutableStateOf(true)
         composeRule.setContent {
-            OzeroTheme {
-                BackupScreen(
-                    onBack = {},
-                    viewModel = viewModel,
-                    importOnly = importOnly,
-                    showTopBar = showTopBar,
-                    showWarning = showWarning,
-                )
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
+                OzeroTheme {
+                    BackupScreen(
+                        onBack = {},
+                        viewModel = viewModel,
+                        importOnly = importOnly,
+                        showTopBar = showTopBar,
+                        showWarning = showWarning,
+                    )
+                }
             }
         }
 
@@ -87,7 +101,9 @@ class BackupAndLogsScreenInteractionMatrixTest {
         composeRule.onNodeWithTag(BackupTestTags.CATEGORY_CANCEL).performClick()
         composeRule.onAllNodesWithText(context.getString(R.string.backup_select_export_title)).assertCountEquals(0)
 
-        assertDocumentAdmissionIsRequired(context, viewModel)
+        assertTrue(owner.isCaptured && owner.captured.isNotBlank())
+        verify(exactly = 1) { viewModel.setDocumentHostAttached(owner.captured, true) }
+        assertDocumentAdmissionIsRequired(context, viewModel, owner.captured, picker)
 
         composeRule.runOnIdle {
             importOnly = true
@@ -125,17 +141,40 @@ class BackupAndLogsScreenInteractionMatrixTest {
         assertPendingImportRequiresReceiptCapacity(viewModel, uiState, preview, durableBlocked)
     }
 
-    private fun assertDocumentAdmissionIsRequired(context: Context, viewModel: BackupViewModel) {
+    private fun assertDocumentAdmissionIsRequired(
+        context: Context,
+        viewModel: BackupViewModel,
+        owner: String,
+        picker: RecordingPicker,
+    ) {
         // A request can become unavailable after a button was rendered. Neither
         // action may launch a document picker without admission from the model.
-        every { viewModel.requestImportDocument() } returns null
-        every { viewModel.requestExportDocument() } returns null
+        every { viewModel.requestImportDocument(owner) } returns null
+        every { viewModel.requestExportDocument(owner) } returns null
         composeRule.onNodeWithText(context.getString(R.string.backup_import_button)).performClick()
-        verify(exactly = 1) { viewModel.requestImportDocument() }
+        verify(exactly = 1) { viewModel.requestImportDocument(owner) }
+        assertEquals(0, picker.launches)
         composeRule.onNodeWithText(context.getString(R.string.backup_export_button)).performClick()
         composeRule.onNodeWithTag(BackupTestTags.CATEGORY_CONFIRM).performClick()
-        verify(exactly = 1) { viewModel.requestExportDocument() }
+        verify(exactly = 1) { viewModel.requestExportDocument(owner) }
+        assertEquals(0, picker.launches)
         composeRule.onAllNodesWithText(context.getString(R.string.backup_select_export_title)).assertCountEquals(0)
+    }
+
+    private class RecordingPicker : ActivityResultRegistryOwner {
+        var launches = 0
+            private set
+
+        override val activityResultRegistry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(
+                requestCode: Int,
+                contract: ActivityResultContract<I, O>,
+                input: I,
+                options: ActivityOptionsCompat?,
+            ) {
+                launches++
+            }
+        }
     }
 
     private fun assertPendingImportRequiresReceiptCapacity(
@@ -160,6 +199,7 @@ class BackupAndLogsScreenInteractionMatrixTest {
         val confirm = composeRule.onNodeWithTag(BackupTestTags.CATEGORY_CONFIRM)
         confirm.assertIsNotEnabled()
         verify(exactly = 0) { viewModel.confirmPreview(any(), any()) }
+        every { viewModel.confirmPreview(previewId, available) } just Runs
         composeRule.runOnIdle { durableBlocked.value = false }
         confirm.assertIsEnabled().performClick()
         verify(exactly = 1) { viewModel.confirmPreview(previewId, available) }

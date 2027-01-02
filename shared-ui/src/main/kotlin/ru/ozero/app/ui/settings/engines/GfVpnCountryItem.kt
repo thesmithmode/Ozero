@@ -4,9 +4,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import java.util.Locale
 import ru.ozero.app.ui.settings.SettingsDropdown
 import ru.ozero.app.ui.settings.SettingsOptionCard
+import ru.ozero.app.ui.theme.LocalCountryFlagFont
 
 internal data class GfVpnCountryItem(
     val code: String,
@@ -42,7 +45,16 @@ internal fun GfVpnCountryCard(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    SettingsOptionCard(label, selected, enabled, { onSelect(item.code) }, modifier)
+    val font = LocalCountryFlagFont.current
+    val start = label.indexOf(item.flag)
+    val text = if (font == null || item.flag.isEmpty() || start < 0) {
+        AnnotatedString(label)
+    } else {
+        AnnotatedString.Builder(label).apply {
+            addStyle(SpanStyle(fontFamily = font), start, start + item.flag.length)
+        }.toAnnotatedString()
+    }
+    SettingsOptionCard(text, selected, enabled, { onSelect(item.code) }, modifier)
 }
 
 @Composable

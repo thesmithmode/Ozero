@@ -14056,6 +14056,20 @@ def read_authorization_rule(directory, name):
         return data
 
 
+def remember_authorization_supported():
+    try:
+        validate_installed_executable(BUSCTL_PATH)
+        result = subprocess.run(
+            [BUSCTL_PATH, "--system", "--timeout=5s", "get-property", "org.freedesktop.PolicyKit1",
+             "/org/freedesktop/PolicyKit1/Authority", "org.freedesktop.PolicyKit1.Authority", "BackendName"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS, check=False, close_fds=True, env=SAFE_ENVIRONMENT, shell=False,
+        )
+    except (HelperError, OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and result.stdout.strip() == b's "js"'
+
+
 def install_user_authorization(uid):
     name = authorization_rule_name(uid)
     try:
@@ -14186,7 +14200,8 @@ def main(arguments):
         STOP_REQUESTED = False
         uid, gid = validate_caller_identity()
         validate_installation()
-        install_user_authorization(uid)
+        if remember_authorization_supported():
+            install_user_authorization(uid)
         sys.stdout.write(json.dumps({"event": "authorized", "version": 1, "uid": uid}, separators=(",", ":")) + "\n")
         sys.stdout.flush()
         signal.signal(signal.SIGTERM, signal_stop_requested)

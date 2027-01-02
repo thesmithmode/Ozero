@@ -201,6 +201,21 @@ class ShutdownCoordinatorBehaviorTest {
     }
 
     @Test
+    fun `onDestroy consumes only the current session elapsed anchor`() = runTest {
+        val fixture = shutdownFixture(this, sessionId = 71L, sessionStartedAt = 1_000L)
+        fixture.state.elapsedAnchorRef.set(SessionElapsedAnchor(71L, 0L))
+        fixture.coordinator.performShutdown(callStopSelf = false)
+        advanceUntilIdle()
+
+        assertEquals(null, fixture.state.elapsedAnchorRef.get())
+        assertEquals(-1L, fixture.state.sessionIdRef.get())
+        assertEquals(71L, fixture.sessionRecorder.ended.single().id)
+        fixture.coordinator.performShutdown(callStopSelf = false)
+        advanceUntilIdle()
+        assertEquals(1, fixture.sessionRecorder.ended.size)
+    }
+
+    @Test
     fun `hung start cleanup and chain stop each consume one budget before state is released`() = runTest {
         val fixture = shutdownFixture(this)
         val budget = ShutdownCoordinator.PARALLEL_STOP_TIMEOUT_MS

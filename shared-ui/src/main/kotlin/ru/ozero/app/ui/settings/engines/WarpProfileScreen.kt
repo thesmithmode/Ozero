@@ -54,6 +54,7 @@ internal data class WarpProfileScreenLabels(
     val cancel: String,
     val cooldown: String?,
     val editLabel: String,
+    val deleteLabel: String? = null,
 )
 
 internal data class WarpEditorState(
@@ -131,13 +132,9 @@ internal fun WarpProfileScreen(state: WarpProfileState, header: WarpTransportSta
                         empty = { WarpEmptyProfileContent(state) },
                         profiles = {
                             WarpProfileListContent(
-                                profiles = profiles,
-                                callbacks = callbacks,
-                                enabled = canManage,
-                                editLabel = labels.editLabel,
-                                error = error,
-                                lazy = true,
-                                modifier = scrollModifier,
+                                profiles = profiles, callbacks = callbacks, enabled = canManage,
+                                editLabel = labels.editLabel, deleteLabel = labels.deleteLabel, error = error,
+                                lazy = true, modifier = scrollModifier,
                             )
                         },
                         profileActions = {
@@ -160,17 +157,20 @@ internal fun WarpProfileScreen(state: WarpProfileState, header: WarpTransportSta
                     if (importSuccessAlpha > 0f) {
                         WarpImportSuccess(importSuccessAlpha, Modifier.align(Alignment.Center))
                     }
-                    provingProgress?.let { progress ->
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                CircularProgressIndicator()
-                                Spacer(Modifier.height(16.dp))
-                                Text(progress, style = MaterialTheme.typography.bodyMedium)
-                            }
-                        }
-                    }
+                    provingProgress?.let { WarpProofProgress(it) }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun WarpProofProgress(progress: String) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator()
+            Spacer(Modifier.height(16.dp))
+            Text(progress, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

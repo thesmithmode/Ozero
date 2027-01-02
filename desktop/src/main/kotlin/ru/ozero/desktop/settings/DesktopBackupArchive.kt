@@ -326,15 +326,7 @@ internal object DesktopBackupArchive {
             version == PARTIAL_VERSION || version >= LOCAL_PROFILE_PARTIAL_VERSION,
             version >= GFVPN_VERSION,
         )
-        if (byeDpi.hasSavedStrategies && BackupCategory.BYEDPI !in categories) {
-            throw IOException("Missing ByeDPI category for saved strategies")
-        }
-        if (preferences.singboxAutoSelect && BackupCategory.CORE !in categories) {
-            throw IOException("Sing-box auto-select must belong to core settings")
-        }
-        if (version >= WARP_TRANSPORT_CHOICE_VERSION && BackupCategory.CORE !in categories) {
-            throw IOException("WARP transport must belong to core settings")
-        }
+        validateBackupCategoryMembership(categories, byeDpi.hasSavedStrategies, preferences, version)
         return DesktopBackupData(
             categories = categories,
             containsFptnTokenSection = root.has("fptnToken"),
@@ -360,6 +352,28 @@ internal object DesktopBackupArchive {
             subscriptionGroups = subscriptionGroups,
             byeDpiSettings = byeDpi.settings,
         )
+    }
+
+    private fun validateBackupCategoryMembership(
+        categories: Set<BackupCategory>,
+        hasSavedStrategies: Boolean,
+        preferences: DesktopUserPreferences,
+        version: Int,
+    ) {
+        if (hasSavedStrategies && BackupCategory.BYEDPI !in categories) {
+            throw IOException("Missing ByeDPI category for saved strategies")
+        }
+        if (BackupCategory.CORE in categories) return
+        if (preferences.singboxAutoSelect) {
+            throw IOException("Sing-box auto-select must belong to core settings")
+        }
+        // A custom ByeDPI DNS list selects v21 even when core settings were excluded.
+        val partialDnsBackup = version == BYEDPI_DNS_VERSION &&
+            BackupCategory.BYEDPI in categories &&
+            preferences == DesktopUserPreferences()
+        if (version >= WARP_TRANSPORT_CHOICE_VERSION && !partialDnsBackup) {
+            throw IOException("WARP transport must belong to core settings")
+        }
     }
 
     private fun validateBackupPreferences(preferencesJson: JSONObject, version: Int) {

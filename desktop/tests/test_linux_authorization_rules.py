@@ -1,5 +1,6 @@
 import importlib.machinery
 import importlib.util
+import io
 import os
 from pathlib import Path
 import tempfile
@@ -168,6 +169,52 @@ class AuthorizationRulesTest(unittest.TestCase):
             (self.directory / "symlink").symlink_to(path)
             with self.assertRaises(OSError):
                 helper.read_authorization_rule(directory, "symlink")
+
+    def test_interactive_session_persists_only_on_verified_javascript_backend(self):
+        account = types.SimpleNamespace(pw_uid=1001, pw_name="alice")
+        for raw, status, expected in ((b's "local"\n', 0, False), (b's "unknown"\n', 0, False),
+                                      (b'', 0, False), (b's "js"\n', 1, False), (b's "js"\n', 0, True)):
+            with self.subTest(raw=raw, status=status), \
+                 mock.patch.object(helper, "validate_caller_identity", return_value=(1001, 1001)), \
+                 mock.patch.object(helper, "validate_installation"), \
+                 mock.patch.object(helper, "validate_installed_executable"), \
+                 mock.patch.object(helper.subprocess, "run", return_value=types.SimpleNamespace(
+                     returncode=status, stdout=raw,
+                 )) as inspect_backend, \
+                 mock.patch.object(helper, "open_authorization_directory", side_effect=self.open_test_directory), \
+                 mock.patch.object(helper.os, "fstat", side_effect=self.root_owned_fstat), \
+                 mock.patch.object(helper.pwd, "getpwuid", return_value=account), \
+                 mock.patch.object(helper.signal, "signal"), \
+                 mock.patch.object(helper, "SessionBroker") as broker, \
+                 mock.patch.object(helper.sys, "stdout", io.StringIO()):
+                broker.return_value.run.return_value = 0
+                self.assertEqual(0, helper.main(["helper", "session"]))
+            rule = self.directory / helper.authorization_rule_name(1001)
+            self.assertEqual(expected, rule.exists())
+            self.assertEqual(helper.SAFE_ENVIRONMENT, inspect_backend.call_args.kwargs["env"])
+            if rule.exists():
+                rule.unlink()
+
+    def test_backend_query_failure_does_not_enable_remembered_authorization(self):
+        for failure in (OSError("fixture"), helper.subprocess.TimeoutExpired("fixture", 1)):
+            with mock.patch.object(helper, "validate_installed_executable"), \
+                 mock.patch.object(helper.subprocess, "run", side_effect=failure):
+                self.assertFalse(helper.remember_authorization_supported())
+        with mock.patch.object(helper, "validate_installed_executable",
+                               side_effect=helper.HelperError("fixture")):
+            self.assertFalse(helper.remember_authorization_supported())
+
+    def test_invalid_caller_still_prevents_backend_lookup_or_new_grant(self):
+        with mock.patch.object(helper, "validate_caller_identity", side_effect=helper.HelperError("fixture")), \
+             mock.patch.object(helper, "validate_installation"), \
+             mock.patch.object(helper.subprocess, "run") as inspect_backend, \
+             mock.patch.object(helper, "install_user_authorization") as install, \
+             mock.patch.object(helper, "log_session_startup_failure"), \
+             mock.patch.object(helper.sys, "stderr", io.StringIO()):
+            self.assertEqual(1, helper.main(["helper", "session"]))
+        inspect_backend.assert_not_called()
+        install.assert_not_called()
+        self.assertEqual([], list(self.directory.iterdir()))
 
     def test_install_is_atomic_idempotent_and_rejects_changed_rule(self):
         account = types.SimpleNamespace(pw_uid=1001, pw_name="alice")

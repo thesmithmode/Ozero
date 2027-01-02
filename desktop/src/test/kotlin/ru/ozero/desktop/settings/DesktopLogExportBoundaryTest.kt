@@ -26,6 +26,13 @@ class DesktopLogExportBoundaryTest {
     }
 
     @Test
+    fun `mixed export separators preserve masking across folded headers`() {
+        val source = "Authorization:\r\nBearer\r\nprivate-value\n\r\nINFO [app] ready"
+        val expected = "Authorization=<redacted>\n<redacted>\n<redacted>\n\nINFO [app] ready"
+        assertEquals(expected, DesktopLogExport.sanitize(source))
+    }
+
+    @Test
     fun `write rejects a missing or non-directory parent without creating output`() {
         val missingParentTarget = directory.resolve("missing").resolve("export.log")
         val missingParentFailure = assertThrows(IOException::class.java) {

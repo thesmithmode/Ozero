@@ -20,9 +20,9 @@ class RoutingPolicyDraftStateTest {
         editor.submit(submitted, 4)
         editor.observe(original, saving = false, error = "Save failed", writeAttempt = 4)
         assertNotNull(editor.draft)
-        assertNull(editor.error)
+        assertNull(editor.feedback)
         editor.observe(original, saving = false, error = "Save failed", writeAttempt = 5)
-        assertEquals("Save failed", editor.error)
+        assertEquals(RoutingDraftFeedback.Message("Save failed"), editor.feedback)
         assertNotNull(editor.draft)
         editor.submit(submitted, 5)
         editor.observe(submitted, saving = false, error = null, writeAttempt = 6)
@@ -39,5 +39,21 @@ class RoutingPolicyDraftStateTest {
         assertEquals("Draft", editor.draft?.name)
         editor.open(group.copy(name = "External"))
         assertEquals("External", editor.draft?.name)
+    }
+
+    @Test
+    fun matchingExternalConfigDoesNotAcknowledgeAnUnfinishedOrFailedWrite() {
+        val group = RoutingGroup(id = "one", name = "One", enabled = false, action = RoutingGroupAction.Auto)
+        val pending = RoutingConfig(groups = listOf(group.copy(name = "Updated")))
+        val editor = RoutingPolicyDraftState()
+        editor.open(group)
+        editor.change(requireNotNull(editor.draft).copy(name = "Updated"))
+        editor.submit(pending, 4)
+        editor.observe(pending, saving = true, error = null, writeAttempt = 5)
+        assertNotNull(editor.draft)
+        editor.observe(pending, saving = false, error = "Storage error", writeAttempt = 5)
+        assertNotNull(editor.draft)
+        assertEquals(RoutingDraftFeedback.Message("Storage error"), editor.feedback)
+        assertNull(editor.submitted)
     }
 }

@@ -1,5 +1,6 @@
 package ru.ozero.app.ui
 
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -338,7 +339,9 @@ class MainViewModel @Inject constructor(
         val cached = synchronized(speedHistoryLock) {
             if (cachedSpeedHistorySession === session) cachedSpeedHistory else emptyList()
         }
-        val restored = cached.ifEmpty { buildSpeedHistoryFromSessionTotals(stats, System.currentTimeMillis()) }
+        val restored = cached.ifEmpty {
+            buildSpeedHistoryFromSessionTotals(stats, System.currentTimeMillis(), SystemClock.elapsedRealtime())
+        }
         if (restored.isNotEmpty() && tunnelController.connectedSession.value === session) {
             speedHistorySession = session
             _speedHistory.value = restored.takeLast(MAX_SPEED_HISTORY_POINTS)
@@ -359,7 +362,7 @@ class MainViewModel @Inject constructor(
         }
         val prev = if (session === speedHistorySession) _speedHistory.value else emptyList()
         val sample = SpeedSample(System.currentTimeMillis(), stats.bpsIn.toFloat(), stats.bpsOut.toFloat())
-        val next = (prev + sample).takeLast(MAX_SPEED_HISTORY_POINTS)
+        val next = appendLiveSpeedSample(prev, sample, MAX_SPEED_HISTORY_POINTS)
         speedHistorySession = session
         _speedHistory.value = next
         cacheSpeedHistory(session, next)
@@ -477,16 +480,25 @@ class MainViewModel @Inject constructor(
             }
         }
 
-        fun buildSpeedHistoryFromSessionTotals(stats: TunnelStats, now: Long): List<SpeedSample> {
+        fun buildSpeedHistoryFromSessionTotals(stats: TunnelStats, now: Long, elapsedNow: Long): List<SpeedSample> {
             val sessionStartMs = stats.sessionStartMs
-            if (sessionStartMs <= 0L || now <= sessionStartMs) return emptyList()
-            val durationMs = now - sessionStartMs
+            if (sessionStartMs <= 0L) return emptyList()
+            val wallDurationMs = now - sessionStartMs
+            val durationMs = stats.sessionStartElapsedMs?.let { elapsedNow - it } ?: wallDurationMs
+            if (durationMs <= 0L) return emptyList()
+            val rxBps = stats.rxBytes * 1000f / durationMs
+            val txBps = stats.txBytes * 1000f / durationMs
+            // After a visible wall-clock correction, only the current timestamp is trustworthy.
+            // Keep the measured session average without backfilling a fabricated wall-clock window.
+            if (wallDurationMs <= 0L ||
+                kotlin.math.abs(wallDurationMs - durationMs) >= SPEED_SAMPLE_INTERVAL_MS
+            ) {
+                return listOf(SpeedSample(now, rxBps, txBps))
+            }
             val pointCount = (durationMs / SPEED_SAMPLE_INTERVAL_MS)
                 .coerceIn(1L, MAX_SPEED_HISTORY_POINTS.toLong())
                 .toInt()
             val firstTs = (now - (pointCount - 1L) * SPEED_SAMPLE_INTERVAL_MS).coerceAtLeast(sessionStartMs)
-            val rxBps = stats.rxBytes * 1000f / durationMs
-            val txBps = stats.txBytes * 1000f / durationMs
             return List(pointCount) { i ->
                 SpeedSample(firstTs + i * SPEED_SAMPLE_INTERVAL_MS, rxBps, txBps)
             }

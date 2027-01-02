@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.singbox.DesktopSingboxRoutes.Observation
 import ru.ozero.enginescore.RouteLogBuffer
 import ru.ozero.enginescore.RouteNetwork
 import ru.ozero.enginescore.RouteOutbound
@@ -25,6 +26,45 @@ class DesktopSingboxRoutesTest {
     private val upstream = "outbound/socks[internal]: outbound connection to 192.0.2.1:443"
     private val direct = "outbound/direct[direct]: outbound connection to secret.example:443"
     private val finished = "connection: connection download finished"
+
+    @Test
+    fun `observations distinguish correlated completion from closure and error without publishing either`() {
+        val stages = mutableListOf<Observation>()
+        val failures = mutableListOf<Pair<RouteNetwork, RouteOutbound>>()
+        DesktopSingboxRoutes(SingboxRoutes(config), buffer) { network, hop ->
+            failures.add(network to hop)
+        }.use { routes ->
+            routes.start()
+            fun accept(line: String) = routes.acceptWithObservation(line, stages::add)
+            fun begin(id: Int) {
+                accept("INFO[0000] [$id 0ms] $inbound")
+                accept("INFO[0000] [$id 1ms] $direct")
+            }
+            begin(1)
+            accept("TRACE[0000] [1 2ms] connection: connection download closed")
+            assertEquals(listOf(Observation.SOCKS_INBOUND, Observation.CONFIGURED_HOP_COMPLETE), stages)
+            assertTrue(buffer.events.value.isEmpty())
+            accept("DEBUG[0000] [1 3ms] connection: connection download closed")
+            accept("DEBUG[0000] [1 4ms] $finished")
+            begin(2)
+            accept("ERROR[0000] [2 2ms] connection: connection refused")
+            assertEquals(listOf(RouteNetwork.TCP to RouteOutbound.DIRECT), failures)
+            assertTrue(buffer.events.value.isEmpty())
+            begin(3)
+            accept("DEBUG[0000] [3 2ms] $finished")
+            assertEquals(
+                listOf(
+                    Observation.SOCKS_INBOUND, Observation.CONFIGURED_HOP_COMPLETE,
+                    Observation.DOWNLOAD_FINISHED_SEEN,
+                    Observation.SOCKS_INBOUND, Observation.CONFIGURED_HOP_COMPLETE, Observation.ROUTE_ERROR_CORRELATED,
+                    Observation.SOCKS_INBOUND, Observation.CONFIGURED_HOP_COMPLETE,
+                    Observation.DOWNLOAD_FINISHED_SEEN, Observation.DOWNLOAD_CORRELATED,
+                ),
+                stages,
+            )
+            assertEquals(listOf("#1 TCP DIRECT DIRECT"), buffer.events.value.map(::formatRouteLogEvent))
+        }
+    }
 
     @Test
     fun `only correlated failure ends an observed attempt without publishing a route`() {

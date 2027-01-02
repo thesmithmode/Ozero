@@ -12,6 +12,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.Test
 import ru.ozero.app.settings.UserFlagsRepository
 import ru.ozero.app.ui.settings.LocaleApplier
 import ru.ozero.app.ui.settings.engines.FakeSettingsRepo
+import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.SettingsRepository
 import java.io.IOException
 import kotlin.test.assertEquals
@@ -115,11 +117,13 @@ class OnboardingCompletionOrderTest {
     @Test
     fun failedLocaleWriteDoesNotApplyUncommittedLanguageAndRetryDoesNotFinishOnboarding() = runTest {
         var attempts = 0
-        var persisted: String? = "en"
+        val stored = MutableStateFlow(SettingsModel.DEFAULT.copy(uiLocaleTag = "en"))
         val repo = object : SettingsRepository by FakeSettingsRepo() {
+            override val settings = stored
+
             override suspend fun setUiLocaleTag(tag: String?) {
                 if (++attempts == 1) throw IOException("disk full")
-                persisted = tag
+                stored.value = stored.value.copy(uiLocaleTag = tag)
             }
         }
         model = OnboardingViewModel(flags, bootstrap, repo)
@@ -128,12 +132,12 @@ class OnboardingCompletionOrderTest {
             every { LocaleApplier.apply("de") } returns Unit
             model.onLocaleSelect("de")
             runCurrent()
-            assertEquals("en", persisted)
+            assertEquals("en", stored.value.uiLocaleTag)
             assertEquals(OnboardingCompletion.Idle, model.state.value.completion)
             verify(exactly = 0) { LocaleApplier.apply(any()) }
             model.onLocaleSelect("de")
             runCurrent()
-            assertEquals("de", persisted)
+            assertEquals("de", stored.value.uiLocaleTag)
             verify(exactly = 1) { LocaleApplier.apply("de") }
             coVerify(exactly = 0) { flags.markOnboardingCompleted() }
         } finally {

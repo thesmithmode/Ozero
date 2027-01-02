@@ -30,6 +30,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import ru.ozero.app.ui.settings.WithSettingsLocale
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.shared.routing.RoutingRulePreviewCard
 import ru.ozero.shared.routing.RoutingRulePreviewLabels
@@ -187,16 +188,19 @@ class AndroidRoutingPolicyScreenComposeTest {
             RoutingGroupSources(domains = listOf("example.com"), ports = listOf(443)),
         )
         val config = mutableStateOf(RoutingConfig(groups = listOf(group)))
+        val locale = mutableStateOf("ru")
         compose.setContent {
-            OzeroTheme {
-                AndroidRoutingPolicyScreen(
-                    AndroidRoutingPolicyState(config = config.value, loaded = true),
-                    apps = emptyList(),
-                    editable = true,
-                    onBack = {},
-                    onChange = { config.value = it },
-                    onReset = {},
-                )
+            WithSettingsLocale(locale.value) {
+                OzeroTheme {
+                    AndroidRoutingPolicyScreen(
+                        AndroidRoutingPolicyState(config = config.value, loaded = true),
+                        apps = emptyList(),
+                        editable = true,
+                        onBack = {},
+                        onChange = { config.value = it },
+                        onReset = {},
+                    )
+                }
             }
         }
         compose.onNode(hasText("Редактировать") and hasAnyAncestor(hasTestTag("android_routing_group_first")))
@@ -207,9 +211,15 @@ class AndroidRoutingPolicyScreenComposeTest {
         compose.onNodeWithText("Сохранить").performScrollTo().performClick()
         compose.onNodeWithText("Проверьте порт. Допустимы значения от 1 до 65535.").performScrollTo().assertExists()
         compose.runOnIdle { assertEquals(group, config.value.groups.single()) }
-        port.performScrollTo().performTextClearance()
-        port.performTextInput("8443")
-        compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        compose.runOnIdle { locale.value = "en" }
+        compose.onNodeWithText("Save").assertExists()
+        compose.onNodeWithText("Enter a port from 1 to 65535.").performScrollTo().assertExists()
+        compose.onNodeWithText("Проверьте порт. Допустимы значения от 1 до 65535.").assertDoesNotExist()
+        val englishPort = compose.onNodeWithText("Ports (443 or 1000:2000)")
+        compose.onNode(hasSetTextAction() and hasText("100001")).assertExists()
+        englishPort.performScrollTo().performTextClearance()
+        englishPort.performTextInput("8443")
+        compose.onNodeWithText("Save").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(listOf(8443), config.value.groups.single().sources.ports) }
     }
 

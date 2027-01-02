@@ -225,7 +225,7 @@
     <string name="saved_strategy_save">حفظ</string>
     <string name="saved_strategy_apply">تطبيق</string>
     <string name="saved_strategy_delete">حذف</string>
-    <string name="saved_strategy_pin">Pin</string>
+    <string name="saved_strategy_pin">تثبيت</string>
     <string name="saved_strategy_unpin">إلغاء التثبيت</string>
     <string name="saved_strategy_rename_hint">التسمية (اختياري)</string>
     <string name="scan_mode_fast">سريع</string>

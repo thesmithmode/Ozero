@@ -122,7 +122,7 @@ class OnboardingSplitTunnelStrategyScreenMatrixTest {
         composeRule.onNodeWithTag(SplitTunnelTestTags.CLEAR_ALL).performClick()
         verify(exactly = 1) { viewModel.onModeChange(SplitTunnelMode.BLOCKLIST) }
         verify(exactly = 1) { viewModel.onQuery("browser") }
-        verify(exactly = 1) { viewModel.onClearAll() }
+        verify(exactly = 1) { viewModel.onClearAll(SplitTunnelMode.ALLOWLIST) }
 
         composeRule.runOnIdle {
             state.value = SplitTunnelUiState.Content(

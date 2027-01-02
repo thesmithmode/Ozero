@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -73,6 +74,8 @@ class AndroidRoutingTransferComposeTest {
             input.performScrollTo().performTextReplacement("{}")
             input.performTextReplacement(oversized)
             compose.onNodeWithText("JSON превышает допустимый размер.").performScrollTo().assertExists()
+            val fields = input.performScrollTo().fetchSemanticsNode().config
+            assertEquals("{}", fields[SemanticsProperties.EditableText].text)
             compose.onNodeWithText("Проверить импорт").performScrollTo().assertIsNotEnabled()
             compose.onNodeWithText("Заменить текущую политику?").assertDoesNotExist()
         }
@@ -103,6 +106,38 @@ class AndroidRoutingTransferComposeTest {
         compose.onNodeWithText("Экспорт").performScrollTo().performClick()
         compose.onNodeWithText("Показать").performClick()
         compose.onNodeWithText("Скрыть экспорт").performScrollTo().assertExists()
+    }
+
+    @Test
+    fun failedExportDoesNotFollowANewImportOrReturnAfterEditingIsLocked() {
+        val broken = RoutingConfig(finalAction = RoutingGroupAction.engine("masterdns"))
+        val enabled = mutableStateOf(true)
+        val imports = mutableListOf<RoutingConfig>()
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    AndroidRoutingPolicyTransfer(broken, enabled.value) { imports += it }
+                }
+            }
+        }
+        val failed = compose.onNodeWithText("Не удалось подготовить экспорт.")
+        fun failExport() {
+            compose.onNodeWithText("Экспорт").performScrollTo().performClick()
+            compose.onNodeWithText("Показать").performClick()
+            failed.performScrollTo().assertExists()
+        }
+
+        failExport()
+        compose.onNodeWithText("Импорт").performScrollTo().performClick()
+        compose.onNodeWithText("Вставьте JSON правил").performScrollTo().assertExists()
+        failed.assertDoesNotExist()
+        failExport()
+        compose.runOnIdle { enabled.value = false }
+        failed.assertDoesNotExist()
+        compose.onNodeWithText("Экспорт").assertIsNotEnabled()
+        compose.runOnIdle { enabled.value = true }
+        failed.assertDoesNotExist()
+        compose.runOnIdle { assertEquals(emptyList<RoutingConfig>(), imports) }
     }
 
     @Test

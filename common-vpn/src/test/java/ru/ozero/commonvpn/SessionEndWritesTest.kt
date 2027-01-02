@@ -146,6 +146,32 @@ class SessionEndWritesTest {
     }
 
     @Test
+    fun `independent session can finish while an earlier receipt awaits retry`() = runTest {
+        val writes = SessionEndWriteQueue(backgroundScope)
+        val completed = mutableListOf<Long>()
+        val firstId = 17L
+        val secondId = 18L
+        var firstAttempts = 0
+        writes.submit(
+            SessionEndReceipt(firstId) {
+                firstAttempts++
+                if (firstAttempts == 1) error("temporarily unavailable")
+                completed += firstId
+            },
+        )
+        runCurrent()
+        writes.submit(SessionEndReceipt(firstId) { completed += firstId })
+        writes.submit(SessionEndReceipt(secondId) { completed += secondId })
+        runCurrent()
+        assertEquals(listOf(secondId), completed)
+
+        advanceTimeBy(200)
+        runCurrent()
+        assertEquals(listOf(secondId, firstId), completed)
+        assertEquals(2, firstAttempts)
+    }
+
+    @Test
     fun `failed write retains snapshot for retry`() = runTest {
         val writes = SessionEndWriteQueue(backgroundScope)
         val attempts = mutableListOf<Long>()

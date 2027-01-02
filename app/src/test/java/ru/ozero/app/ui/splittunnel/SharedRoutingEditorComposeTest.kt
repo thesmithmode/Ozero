@@ -120,6 +120,7 @@ class SharedRoutingEditorComposeTest {
             sources = RoutingGroupSources(domains = listOf("example.org")),
         )
         val draft = mutableStateOf(RoutingGroupDraft(group))
+        val language = mutableStateOf("ru")
         var saved: RoutingGroup? = null
         var cancelled = false
         compose.setContent {
@@ -129,6 +130,7 @@ class SharedRoutingEditorComposeTest {
                         draft = draft.value,
                         availableEngineIds = emptyList(),
                         directAllowed = true,
+                        languageTag = language.value,
                         onDraftChange = { draft.value = it },
                         onCancel = { cancelled = true },
                         onSave = { saved = draft.value.toGroup() },
@@ -148,15 +150,20 @@ class SharedRoutingEditorComposeTest {
         compose.onNodeWithText("HTTPS URL").performScrollTo().performTextInput("http://example.org/work.srs")
         compose.onNodeWithText("Применить список").performScrollTo().performClick()
         compose.onNodeWithText("Укажите HTTPS URL без учётных данных и фрагмента.").performScrollTo()
+        compose.runOnIdle { language.value = "en" }
+        compose.onNodeWithText("Apply list").assertExists()
+        compose.onNodeWithText("Enter an HTTPS URL without credentials or a fragment.").performScrollTo().assertExists()
+        compose.onNodeWithText("Укажите HTTPS URL без учётных данных и фрагмента.").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(null, saved) }
         compose.onNodeWithText("HTTPS URL").performScrollTo().performTextClearance()
         compose.onNodeWithText("HTTPS URL").performTextInput("https://example.org/work.srs")
-        compose.onNodeWithText("IP-подсети").performScrollTo().performClick()
-        compose.onNodeWithText("Применить список").performScrollTo().performClick()
-        compose.onNodeWithText("Редактировать").performScrollTo().performClick()
+        compose.onNodeWithText("IP subnets").performScrollTo().performClick()
+        compose.onNodeWithText("Apply list").performScrollTo().performClick()
+        compose.onNodeWithText("Edit").performScrollTo().performClick()
         compose.onNodeWithText("HTTPS URL").performScrollTo().performTextClearance()
         compose.onNodeWithText("HTTPS URL").performTextInput("https://example.org/unsaved.srs")
-        compose.onNodeWithText("Отмена списка").performScrollTo().performClick()
-        compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        compose.onNodeWithText("Cancel list").performScrollTo().performClick()
+        compose.onNodeWithText("Save").performScrollTo().performClick()
         compose.runOnIdle {
             assertEquals(
                 RemoteRuleSet("work-list", "https://example.org/work.srs", RuleSetKind.IP),

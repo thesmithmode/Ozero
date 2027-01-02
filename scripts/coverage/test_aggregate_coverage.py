@@ -15,6 +15,7 @@ from pathlib import Path
 
 from scripts.coverage import aggregate_coverage as coverage
 from scripts.coverage import windows_thread_dump
+from scripts.coverage.stage_python_helper_report import stage
 
 
 class WindowsThreadDumpTest(unittest.TestCase):
@@ -116,6 +117,24 @@ class AggregatePythonTest(AggregateFixtures, unittest.TestCase):
             (coverage.PYTHON_MODULES[0], 3): [(2, 2)],
             (coverage.POLICY_PROBE, 1): [(1, 2)],
         })
+
+    def test_file_level_publication_preserves_collector_results(self):
+        self.make_reports()
+        self.files[coverage.HELPER]["functions"] = {"install_user_authorization": {"executed_lines": [1]}}
+        self.files[coverage.HELPER]["classes"] = {"HelperClass": {"missing_branches": []}}
+        expected_sources = self.aggregate()
+        report = self.root / "coverage.xml"
+        generated = report.with_suffix(".json")
+        original = self.root / "coverage-raw.json"
+        generated.rename(original)
+        stage(original, generated)
+        lines, branches = defaultdict(list), defaultdict(list)
+        self.assertEqual(expected_sources, coverage.add_python_lines(report, lines, branches))
+        self.assertEqual(self.lines, lines)
+        self.assertEqual(self.branches, branches)
+        raw = json.loads(original.read_text())
+        del raw["files"][coverage.HELPER]["functions"], raw["files"][coverage.HELPER]["classes"]
+        self.assertEqual(raw, json.loads(generated.read_text()))
 
     def test_bridge_probe_source_is_counted_at_its_exact_generated_lines(self):
         source = "desktop/linux/helper-src/core-bridge-probe-lookups.template"

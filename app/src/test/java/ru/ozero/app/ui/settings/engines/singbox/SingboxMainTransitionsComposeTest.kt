@@ -41,6 +41,47 @@ class SingboxMainTransitionsComposeTest : SingboxProfilesComposeFixture() {
     }
 
     @Test
+    fun openBulkConfirmationFollowsAvailabilityOfTheOriginalAction() {
+        render()
+        compose.onNodeWithTag("singbox_ping_all_button").performClick()
+        val confirm = compose.onNode(
+            hasText(app.getString(R.string.singbox_probe_all_privacy_confirm)) and hasAnyAncestor(isDialog()),
+        )
+        confirm.assertIsEnabled()
+
+        update { copy(groups = emptyList()) }
+        confirm.assertIsNotEnabled()
+        verify(exactly = 0) { model.onPing() }
+
+        update { copy(groups = listOf(group), isPinging = setOf(group.id)) }
+        confirm.assertIsNotEnabled()
+        verify(exactly = 0) { model.onPing() }
+
+        update { copy(isPinging = emptySet()) }
+        confirm.assertIsEnabled().performClick()
+        text(R.string.singbox_probe_all_privacy_message).assertDoesNotExist()
+        verify(exactly = 1) { model.onPing() }
+    }
+
+    @Test
+    fun cancellingBulkProbeWhileGroupsDisappearDoesNotProbeRestoredGroups() {
+        render()
+        val ping = compose.onNodeWithTag("singbox_ping_all_button")
+        ping.performClick()
+        update { copy(groups = emptyList()) }
+        text(R.string.singbox_cancel).performClick()
+        text(R.string.singbox_probe_all_privacy_message).assertDoesNotExist()
+        ping.assertIsNotEnabled()
+
+        update { copy(groups = listOf(group)) }
+        ping.assertIsEnabled().performClick()
+        text(R.string.singbox_probe_all_privacy_message).assertExists()
+        verify(exactly = 0) { model.onPing() }
+        verify(exactly = 0) { model.onPing(group.id) }
+        verify(exactly = 0) { model.onRefresh() }
+    }
+
+    @Test
     fun bulkActionsFollowTheAvailabilityOfGroupsAndRefreshSources() {
         val local = group.copy(subscriptionUrl = "")
         render(state.value.copy(groups = emptyList()))

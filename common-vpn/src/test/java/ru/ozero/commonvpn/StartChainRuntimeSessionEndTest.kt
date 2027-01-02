@@ -19,6 +19,7 @@ class StartChainRuntimeSessionEndTest {
     @Test
     fun `failed session retirement waits for storage and retries the captured session`() = runTest {
         val attempts = mutableListOf<Pair<Long, SessionStatsRecorder.Status>>()
+        val terminalTimes = mutableListOf<Pair<Long, Long>>()
         val recorder = object : SessionStatsRecorder by SessionStatsRecorder.NoOp {
             override suspend fun endSession(
                 id: Long,
@@ -29,16 +30,14 @@ class StartChainRuntimeSessionEndTest {
                 status: SessionStatsRecorder.Status,
             ) {
                 attempts += id to status
+                terminalTimes += endedAt to durationMs
                 if (attempts.size == 1) error("storage unavailable")
             }
         }
         val deps = mockk<StartSequenceCollaborators>(relaxed = true)
         every { deps.sessionStatsRecorder } returns recorder
         every { deps.tunnelController } returns TunnelController()
-        val state = mockk<StartSequenceState>()
-        val sessionId = AtomicReference(42L)
-        every { state.sessionIdRef } returns sessionId
-        every { state.sessionStartMsRef } returns AtomicReference(0L)
+        val state = unmeasuredSessionState()
         val runtime = StartChainRuntime(deps, state, mockk(relaxed = true), {})
 
         val job = launch { runtime.retireFailedSession() }
@@ -53,6 +52,8 @@ class StartChainRuntimeSessionEndTest {
             listOf(42L to SessionStatsRecorder.Status.FAILED, 42L to SessionStatsRecorder.Status.FAILED),
             attempts,
         )
+        assertEquals(terminalTimes.first(), terminalTimes.last())
+        assertEquals(0L, terminalTimes.last().second)
     }
 
     @Test
@@ -73,9 +74,7 @@ class StartChainRuntimeSessionEndTest {
         val deps = mockk<StartSequenceCollaborators>(relaxed = true)
         every { deps.sessionStatsRecorder } returns recorder
         every { deps.tunnelController } returns TunnelController()
-        val state = mockk<StartSequenceState>()
-        every { state.sessionIdRef } returns AtomicReference(42L)
-        every { state.sessionStartMsRef } returns AtomicReference(0L)
+        val state = unmeasuredSessionState()
         val runtime = StartChainRuntime(deps, state, mockk(relaxed = true), {})
         val job = launch { runtime.retireFailedSession() }
         runCurrent()
@@ -85,5 +84,13 @@ class StartChainRuntimeSessionEndTest {
         release.complete(Unit)
         runCurrent()
         assertTrue(job.isCompleted)
+    }
+
+    private fun unmeasuredSessionState(): StartSequenceState {
+        val state = mockk<StartSequenceState>()
+        every { state.sessionIdRef } returns AtomicReference(42L)
+        every { state.sessionStartMsRef } returns AtomicReference(0L)
+        every { state.elapsedAnchorRef } returns AtomicReference(null)
+        return state
     }
 }

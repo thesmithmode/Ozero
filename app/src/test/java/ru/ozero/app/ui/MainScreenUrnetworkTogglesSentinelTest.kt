@@ -139,7 +139,9 @@ class MainScreenUrnetworkTogglesSentinelTest {
         )
         assertTrue(
             layout.contains("CompactHomeLayout(scrollState, status, power, cards, dock, engineSelector)") &&
-                layout.contains("RegularHomeLayout(status, power, cards, dock, engineSliderVisible, engineSelector)") &&
+                layout.contains(
+                    "RegularHomeLayout(scrollState, status, power, cards, dock, engineSliderVisible, engineSelector)",
+                ) &&
                 compact.contains("HomeCards(cards, compact = true)") &&
                 regular.contains("HomeCards(cards, compact = false)") &&
                 cards.contains("ip = cards.ip") &&

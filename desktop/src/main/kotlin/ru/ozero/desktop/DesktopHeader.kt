@@ -36,7 +36,7 @@ internal fun DesktopHeader(title: String, actions: @Composable () -> Unit = {}, 
         }
         Text(
             text = title,
-            modifier = Modifier.weight(1f).padding(start = 12.dp).semantics { heading() },
+            modifier = Modifier.weight(1f).padding(start = 4.dp).semantics { heading() },
             color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.titleLarge,
         )

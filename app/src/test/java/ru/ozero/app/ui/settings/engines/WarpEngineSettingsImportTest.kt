@@ -2,6 +2,7 @@ package ru.ozero.app.ui.settings.engines
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import ru.ozero.app.R
@@ -13,6 +14,46 @@ import kotlin.test.assertNull
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class WarpEngineSettingsImportTest : WarpEngineSettingsTestFixtures() {
+
+    @Test
+    fun `available picker clears only its own unavailable error`() = runTest {
+        vm.onImportPickerLaunch(false)
+        assertEquals(R.string.warp_import_error, vm.uiState.value.errorMessageRes)
+        vm.onImportPickerLaunch(true)
+        assertNull(vm.uiState.value.errorMessageRes)
+        vm.onImportOpenFailed(IOException("revoked"))
+        vm.onImportPickerLaunch(true)
+        assertEquals("revoked", vm.uiState.value.errorMessage)
+        assertEquals(0, store.slotCount())
+
+        importer.setConfig(sampleConfig)
+        vm.onImportFile({ ByteArrayInputStream(ByteArray(0)) })
+        vm.uiState.first { it.importSuccessCount == 1 }
+        vm.onImportFile({ ByteArrayInputStream(ByteArray(0)) })
+        vm.uiState.first { it.errorMessageRes == R.string.warp_duplicate_hint }
+        vm.onImportPickerLaunch(true)
+        assertEquals(R.string.warp_duplicate_hint, vm.uiState.value.errorMessageRes)
+        assertEquals(1, store.slotCount())
+    }
+
+    @Test
+    fun `activating another slot preserves the unrelated duplicate import hint`() = runTest {
+        val first = store.addSlot("First", sampleConfig)
+        val second = store.addSlot("Second", sampleConfig.copy(privateKey = "second-private-key"))
+        vm.uiState.first { it.activeSlotId == first && it.slots.size == 2 }
+        importer.setConfig(sampleConfig)
+        vm.onImportFile({ ByteArrayInputStream(ByteArray(0)) })
+        vm.uiState.first { it.errorMessageRes == R.string.warp_duplicate_hint }
+
+        vm.onSetActive(second)
+        vm.uiState.first { it.activeSlotId == second }
+        advanceUntilIdle()
+        assertEquals(second, store.setActiveCalls.single())
+        assertEquals(second, store.activeSlot().first()?.id)
+        assertEquals(R.string.warp_duplicate_hint, vm.uiState.value.errorMessageRes)
+        assertNull(vm.uiState.value.errorMessage)
+        assertEquals(2, store.slotCount())
+    }
 
     @Test
     fun `unreadable document leaves the current catalog intact and another selection can succeed`() = runTest {

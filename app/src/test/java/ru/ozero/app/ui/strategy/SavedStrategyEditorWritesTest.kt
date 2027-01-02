@@ -138,6 +138,261 @@ internal class SavedStrategyEditorWritesTest {
         assertEquals(listOf(duplicate.copy(name = "Renamed"), other), disk.load())
     }
 
+    @Test
+    fun `rename confirms the requested id and normalized name on latest durable rows`() = runTest {
+        val restored = initial.copy(command = "restored label", isPinned = true, lastVerifiedAtMs = 3)
+        val other = SavedStrategy("other", "distinct label", addedAt = 2)
+        val disk = FileSavedStrategyStore(root.toFile()).also { it.save(listOf(restored, other)) }
+        val rows = MutableStateFlow(listOf(initial))
+        val editor = SavedStrategyEditorWrites(disk, rows)
+
+        assertTrue(editor.rename(initial.id, "Renamed", Dispatchers.IO))
+        assertEquals(listOf(restored.copy(name = "Renamed"), other), rows.value)
+        assertTrue(editor.rename(initial.id, "  ", Dispatchers.IO))
+        val committed = listOf(restored.copy(name = null), other)
+        assertEquals(committed, FileSavedStrategyStore(root.toFile()).load())
+        assertFalse(editor.rename("missing", "Renamed", Dispatchers.IO))
+        assertEquals(committed, rows.value)
+        assertEquals(committed, disk.load())
+    }
+
+    @Test
+    fun `refused rename does not acknowledge a draft and successful retry preserves restored fields`() = runTest {
+        val restored = initial.copy(command = "restored label", isPinned = true)
+        val disk = FileSavedStrategyStore(root.toFile()).also { it.save(listOf(restored)) }
+        val file = root.resolve("saved_strategies.json")
+        val valid = Files.readAllBytes(file)
+        val refused = "{malformed local metadata}".toByteArray()
+        Files.write(file, refused)
+        val rows = MutableStateFlow(listOf(initial))
+        val editor = SavedStrategyEditorWrites(disk, rows)
+
+        assertFalse(editor.rename(initial.id, "Draft", Dispatchers.IO))
+        assertContentEquals(refused, Files.readAllBytes(file))
+        Files.write(file, valid)
+        assertTrue(editor.rename(initial.id, "Draft", Dispatchers.IO))
+        assertEquals(listOf(restored.copy(name = "Draft")), rows.value)
+        assertEquals(rows.value, disk.load())
+    }
+
+    @Test
+    fun `command only edit preserves latest title and metadata and confirms same id`() = runTest {
+        val restored = initial.copy(name = "Restored title", isPinned = true, lastVerifiedAtMs = 3)
+        val other = SavedStrategy("other", "other label", addedAt = 2)
+        val disk = FileSavedStrategyStore(root.toFile()).also { it.save(listOf(restored, other)) }
+        val rows = MutableStateFlow(listOf(initial))
+        val editor = SavedStrategyEditorWrites(disk, rows)
+
+        // Existing edits permit a duplicate command. Preserve normalization and the current title.
+        assertTrue(editor.editCommand(initial.id, "  other label  ", Dispatchers.IO))
+        val committed = listOf(restored.copy(command = "other label"), other)
+        assertEquals(committed, rows.value)
+        assertEquals(committed, disk.loadForBackup())
+        val file = root.resolve("saved_strategies.json")
+        val before = Files.readAllBytes(file)
+        assertFalse(editor.editCommand("missing", "other label", Dispatchers.IO))
+        assertEquals(committed, rows.value)
+        assertContentEquals(before, Files.readAllBytes(file))
+    }
+
+    @Test
+    fun `refused command only edit preserves restored title and retries with a real receipt`() = runTest {
+        val restored = initial.copy(name = "Restored title", isPinned = true)
+        val disk = FileSavedStrategyStore(root.toFile()).also { it.save(listOf(restored)) }
+        val file = root.resolve("saved_strategies.json")
+        val valid = Files.readAllBytes(file)
+        val refused = "{malformed local metadata}".toByteArray()
+        Files.write(file, refused)
+        val rows = MutableStateFlow(listOf(initial))
+        val editor = SavedStrategyEditorWrites(disk, rows)
+
+        assertFalse(editor.editCommand(initial.id, "draft label", Dispatchers.IO))
+        assertContentEquals(refused, Files.readAllBytes(file))
+        Files.write(file, valid)
+        assertTrue(editor.editCommand(initial.id, "draft label", Dispatchers.IO))
+        assertEquals(listOf(restored.copy(command = "draft label")), rows.value)
+        assertEquals(rows.value, disk.loadForBackup())
+    }
+
+    @Test
+    fun `unchanged confirmation reads current durable identity without rewriting metadata`() = runTest {
+        val restored = initial.copy(command = "restored label", isPinned = true, lastVerifiedAtMs = 3)
+        val other = SavedStrategy("other", "distinct label", addedAt = 2)
+        val disk = FileSavedStrategyStore(root.toFile()).also { it.save(listOf(restored, other)) }
+        val file = root.resolve("saved_strategies.json")
+        val before = Files.readAllBytes(file)
+        val rows = MutableStateFlow(listOf(initial))
+        var writes = 0
+        val store = object : SavedStrategyStore by disk {
+            override fun update(transform: (List<SavedStrategy>) -> List<SavedStrategy>): List<SavedStrategy> {
+                writes++
+                return disk.update(transform)
+            }
+
+            override fun save(strategies: List<SavedStrategy>) {
+                writes++
+                disk.save(strategies)
+            }
+        }
+        val editor = SavedStrategyEditorWrites(store, rows)
+
+        assertTrue(editor.confirmExisting(initial.id, Dispatchers.IO))
+        assertEquals(listOf(restored, other), rows.value)
+        assertFalse(editor.confirmExisting("missing", Dispatchers.IO))
+        assertEquals(listOf(restored, other), rows.value)
+        assertEquals(rows.value, disk.loadForBackup())
+        assertEquals(0, writes)
+        assertContentEquals(before, Files.readAllBytes(file))
+    }
+
+    @Test
+    fun `unchanged confirmation refuses malformed readable row and retries without rewriting`() = runTest {
+        val disk = FileSavedStrategyStore(root.toFile()).also { it.save(listOf(initial)) }
+        val file = root.resolve("saved_strategies.json")
+        val valid = Files.readAllBytes(file)
+        val malformed = """[{"id":"fixture","command":"restored label","isPinned":"invalid"}]""".toByteArray()
+        Files.write(file, malformed)
+        assertEquals(initial.id, disk.load().single().id)
+        val rows = MutableStateFlow(listOf(initial))
+        val editor = SavedStrategyEditorWrites(disk, rows)
+
+        assertFalse(editor.confirmExisting(initial.id, Dispatchers.IO))
+        assertContentEquals(malformed, Files.readAllBytes(file))
+        Files.write(file, valid)
+        assertTrue(editor.confirmExisting(initial.id, Dispatchers.IO))
+        assertEquals(listOf(initial), rows.value)
+        assertContentEquals(valid, Files.readAllBytes(file))
+    }
+
+    @Test
+    fun `cancelled unchanged confirmation never acknowledges a delayed read`() = runTest {
+        val disk = FileSavedStrategyStore(root.toFile()).also { it.save(listOf(initial)) }
+        val file = root.resolve("saved_strategies.json")
+        val before = Files.readAllBytes(file)
+        val reached = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val store = object : SavedStrategyStore by disk {
+            override fun loadForBackup(): List<SavedStrategy> {
+                val durable = disk.loadForBackup()
+                reached.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                return durable
+            }
+        }
+        val editor = SavedStrategyEditorWrites(store, MutableStateFlow(listOf(initial)))
+        var acknowledged = false
+        Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { worker ->
+            try {
+                val pending = launch { acknowledged = editor.confirmExisting(initial.id, worker) }
+                runCurrent()
+                assertTrue(reached.await(4, TimeUnit.SECONDS))
+                pending.cancel()
+                release.countDown()
+                pending.join()
+                assertTrue(pending.isCancelled)
+                assertFalse(acknowledged)
+            } finally {
+                release.countDown()
+            }
+        }
+        assertContentEquals(before, Files.readAllBytes(file))
+    }
+
+    @Test
+    fun `clock rollback at the row limit does not report an evicted addition as saved`() = runTest {
+        val disk = FileSavedStrategyStore(root.toFile(), maxUnpinned = 2)
+        val tomorrow = System.currentTimeMillis() + TimeUnit.DAYS.toMillis(1)
+        val first = initial.copy(addedAt = tomorrow)
+        val second = initial.copy(id = "second", command = "second text", addedAt = tomorrow + 1)
+        disk.save(listOf(first, second))
+        val rows = MutableStateFlow(disk.load())
+        val editor = SavedStrategyEditorWrites(disk, rows)
+
+        assertFalse(editor.write(null, "", "draft text", Dispatchers.IO))
+        assertEquals(listOf(first, second), rows.value)
+        assertEquals(rows.value, FileSavedStrategyStore(root.toFile()).load())
+        assertTrue(editor.delete(first.id, Dispatchers.IO))
+        assertTrue(editor.write(null, "", "draft text", Dispatchers.IO))
+        assertEquals(listOf(second.command, "draft text"), rows.value.map { it.command })
+        assertEquals(null, rows.value.last().name)
+    }
+
+    @Test
+    fun `blank name clears title and edited command is trimmed`() = runTest {
+        val disk = FileSavedStrategyStore(root.toFile()).also { it.save(listOf(initial)) }
+        val rows = MutableStateFlow(listOf(initial))
+        val editor = SavedStrategyEditorWrites(disk, rows)
+
+        assertTrue(editor.write(initial.id, "  ", "  changed command  ", Dispatchers.IO))
+        val expected = listOf(initial.copy(name = null, command = "changed command"))
+        assertEquals(expected, disk.load())
+        assertEquals(expected, rows.value)
+    }
+
+    @Test
+    fun `manual addition preserves command whitespace and clears blank title`() = runTest {
+        val disk = FileSavedStrategyStore(root.toFile()).also { it.save(listOf(initial)) }
+        val rows = MutableStateFlow(listOf(initial))
+        val editor = SavedStrategyEditorWrites(disk, rows)
+
+        assertTrue(editor.write(null, "  ", "  new command  ", Dispatchers.IO))
+        assertEquals(disk.load(), rows.value)
+        val added = rows.value.single { it.id != initial.id }
+        assertEquals(null, added.name)
+        assertEquals("  new command  ", added.command)
+    }
+
+    @Test
+    fun `receipt requires name and command to match the same durable row`() = runTest {
+        val disk = FileSavedStrategyStore(root.toFile()).also { it.save(listOf(initial)) }
+        val projections = listOf<(SavedStrategy) -> SavedStrategy>(
+            { it.copy(name = initial.name) },
+            { it.copy(command = initial.command) },
+            { it.copy(id = "replacement") },
+        )
+        for (project in projections) {
+            disk.save(listOf(initial))
+            val receiptStore = object : SavedStrategyStore by disk {
+                override fun update(transform: (List<SavedStrategy>) -> List<SavedStrategy>) =
+                    disk.update { current -> transform(current).map(project) }
+            }
+            val rows = MutableStateFlow(disk.load())
+            val editor = SavedStrategyEditorWrites(receiptStore, rows)
+            assertFalse(editor.write(initial.id, "Draft", "draft text", Dispatchers.IO))
+            assertEquals(listOf(project(initial.copy(name = "Draft", command = "draft text"))), rows.value)
+            assertEquals(rows.value, FileSavedStrategyStore(root.toFile()).load())
+        }
+    }
+
+    @Test
+    fun `partial edit receipt requires the actual requested field and retry can confirm it`() = runTest {
+        val disk = FileSavedStrategyStore(root.toFile()).also { it.save(listOf(initial)) }
+        for (rename in listOf(true, false)) {
+            disk.save(listOf(initial))
+            val restored = initial.copy(name = "Restored title", command = "restored command", isPinned = true)
+            var replace = true
+            val store = object : SavedStrategyStore by disk {
+                override fun update(transform: (List<SavedStrategy>) -> List<SavedStrategy>): List<SavedStrategy> =
+                    disk.update { current -> if (replace) listOf(restored) else transform(current) }
+            }
+            val rows = MutableStateFlow(listOf(initial))
+            val editor = SavedStrategyEditorWrites(store, rows)
+            suspend fun edit(): Boolean = if (rename) {
+                editor.rename(initial.id, "Draft title", Dispatchers.IO)
+            } else {
+                editor.editCommand(initial.id, "draft command", Dispatchers.IO)
+            }
+            assertFalse(edit())
+            assertEquals(listOf(restored), rows.value)
+            assertEquals(rows.value, disk.loadForBackup())
+            replace = false
+            assertTrue(edit())
+            val expected = if (rename) restored.copy(name = "Draft title") else restored.copy(command = "draft command")
+            assertEquals(listOf(expected), rows.value)
+            assertEquals(rows.value, disk.loadForBackup())
+        }
+    }
+
     private suspend fun refuseThenRetry(id: String?) {
         val parent = Files.createDirectory(root.resolve("metadata"))
         val file = parent.resolve("saved_strategies.json")

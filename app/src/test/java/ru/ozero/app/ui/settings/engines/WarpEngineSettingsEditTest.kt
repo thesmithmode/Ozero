@@ -1,6 +1,7 @@
 package ru.ozero.app.ui.settings.engines
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
@@ -101,11 +102,13 @@ class WarpEngineSettingsEditTest : WarpEngineSettingsTestFixtures() {
     fun `onSaveEdit с пустым именем — fallback WARP`() = runTest {
         val id = store.addSlot("S", sampleConfig)
         advanceUntilIdle()
+        val previous = store.slots().first().single()
         vm.onStartEdit(id)
         vm.onEditDraftChange(vm.uiState.value.editDraft!!.copy(name = "   "))
         vm.onSaveEdit()
         advanceUntilIdle()
-        assertEquals("WARP", store.lastUpdateCall?.second)
+        assertTrue(store.slots().first().single() == previous.copy(name = "WARP"), "Only the name should change")
+        assertNull(store.lastUpdateCall)
     }
 
     @Test

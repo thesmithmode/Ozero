@@ -99,13 +99,12 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
                         responseWritten.await(5, TimeUnit.SECONDS),
                         "Manual refresh should finish its loopback response",
                     )
-                    waitUntil(timeoutMillis = 10_000) {
+                    awaitRefresh {
                         DesktopSubscriptionStore().load().single().profiles.single().name == "FreshPrimary"
                     }
                     settle()
                     val freshId = DesktopSubscriptionStore().load().single().profiles.single().id
-                    waitUntil(timeoutMillis = 10_000) {
-                        mainClock.advanceTimeBy(50)
+                    awaitRefresh {
                         val indexForKey = onNodeWithTag(DESKTOP_SINGBOX_SETTINGS_SCROLL_TEST_TAG)
                             .fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
                         runOnIdle { indexForKey("profile:$groupId:$freshId") >= 0 }
@@ -201,6 +200,19 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
         onNodeWithTag(DesktopSettingsNavTestTags.SINGBOX)
             .assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
         settle()
+    }
+
+    private fun ComposeUiTest.awaitRefresh(condition: () -> Boolean) {
+        val started = System.nanoTime()
+        val limit = TimeUnit.SECONDS.toNanos(10)
+        val message = "Subscription refresh did not complete within 10 seconds"
+        waitUntil(timeoutMillis = 10_000) {
+            assertTrue(System.nanoTime() - started < limit, message)
+            mainClock.advanceTimeBy(50)
+            condition().also {
+                assertTrue(System.nanoTime() - started < limit, message)
+            }
+        }
     }
 
     private fun ComposeUiTest.settle() {

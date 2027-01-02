@@ -33,14 +33,19 @@ class OperaEngineSettingsViewModel @Inject constructor(
         val failed: Boolean = false,
     )
 
+    enum class SaveFailure { SETTINGS, AUTO_PRIORITY }
+
     val settings = repository.settings.stateIn(viewModelScope, SharingStarted.Eagerly, SettingsModel.DEFAULT)
     private val _servers = MutableStateFlow(ServerListState())
     val servers = _servers.asStateFlow()
+    private val _saveFailure = MutableStateFlow<SaveFailure?>(null)
+    val saveFailure = _saveFailure.asStateFlow()
+    private var latestWrite = 0L
     private var serverListJob: Job? = null
     private val settingsWrites = Mutex()
 
     fun setAutoEnabled(enabled: Boolean) {
-        saveSetting { repository.setOperaAutoEnabled(enabled) }
+        saveSetting(SaveFailure.AUTO_PRIORITY) { repository.setOperaAutoEnabled(enabled) }
     }
 
     fun selectRegion(region: String) {
@@ -65,13 +70,15 @@ class OperaEngineSettingsViewModel @Inject constructor(
         saveSetting { repository.setOperaServerAddressForRegion(displayedRegion, address) }
     }
 
-    private fun saveSetting(write: suspend () -> Unit) {
+    private fun saveSetting(failure: SaveFailure = SaveFailure.SETTINGS, write: suspend () -> Unit) {
+        val attempt = ++latestWrite
+        _saveFailure.value = null
         viewModelScope.launch {
             settingsWrites.withLock {
                 try {
                     write()
                 } catch (_: IOException) {
-                    // The committed settings remain available for a retry.
+                    if (attempt == latestWrite) _saveFailure.value = failure
                 }
             }
         }

@@ -8,6 +8,16 @@ data class SpeedSample(
     val txBps: Float,
 )
 
+/** A corrected device clock starts a new live chart window. */
+internal fun appendLiveSpeedSample(
+    previous: List<SpeedSample>,
+    sample: SpeedSample,
+    maxPoints: Int,
+): List<SpeedSample> {
+    val window = if (previous.lastOrNull()?.let { it.tsMs > sample.tsMs } == true) emptyList() else previous
+    return (window + sample).takeLast(maxPoints)
+}
+
 internal fun bucketizeTimeAligned(
     samples: List<SpeedSample>,
     windowMs: Long,

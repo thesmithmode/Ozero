@@ -2,6 +2,7 @@ package ru.ozero.app.ui.settings.engines
 
 import android.app.Activity
 import android.app.Application
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Looper
@@ -63,6 +64,7 @@ class WarpImportReceiptComposeTest {
     private val app get() = ApplicationProvider.getApplicationContext<Application>()
     private val resolver get() = shadowOf(app.contentResolver)
     private var pendingRequest: Int? = null
+    private var pickerFailure: RuntimeException? = null
     private lateinit var request: Intent
 
     private val picker = object : ActivityResultRegistryOwner {
@@ -73,6 +75,7 @@ class WarpImportReceiptComposeTest {
                 input: I,
                 options: ActivityOptionsCompat?,
             ) {
+                pickerFailure?.let { throw it }
                 check(pendingRequest == null)
                 pendingRequest = requestCode
                 request = contract.createIntent(app, input)
@@ -139,6 +142,7 @@ class WarpImportReceiptComposeTest {
             }
             compose.waitUntil(10_000L) { model.uiState.value.slots.any { it.id == primary.id } }
             compose.onNodeWithTag("warp_import_success").assertDoesNotExist()
+            rejectUnavailablePickers(model, primary)
             chooseWarp(uri, configured = true)
             awaitWarpFeedbackRead(model, metadata, entered)
             openWarpFeedbackEditor(primary.name)
@@ -154,21 +158,21 @@ class WarpImportReceiptComposeTest {
             compose.onNodeWithTag("warp_edit_name").assertIsDisplayed()
             assertTrue(stream.closed && metadata.getCloseWasCalled())
             compose.mainClock.autoAdvance = false
-            advanceWarpFeedback(2_300)
+            compose.advanceWarpFeedback(2_300)
             compose.onNodeWithTag("warp_edit_name").assertIsDisplayed()
             compose.onNodeWithTag("warp_import_success").assertDoesNotExist()
 
             compose.onNodeWithTag("warp_edit_back").performClick()
-            advanceWarpFeedback(650)
+            compose.advanceWarpFeedback(650)
             compose.onNodeWithTag("warp_import_success").assertIsDisplayed()
             compose.onNodeWithText("Fresh.conf").assertIsDisplayed()
-            advanceWarpFeedback(1_600)
+            compose.advanceWarpFeedback(1_600)
             compose.onNodeWithTag("warp_import_success").assertDoesNotExist()
             openWarpFeedbackEditor("Fresh.conf")
-            advanceWarpFeedback(80)
+            compose.advanceWarpFeedback(80)
             compose.onNodeWithTag("warp_edit_name").assertIsDisplayed()
             compose.onNodeWithTag("warp_edit_back").performClick()
-            advanceWarpFeedback(650)
+            compose.advanceWarpFeedback(650)
             compose.onNodeWithTag("warp_import_success").assertDoesNotExist()
             assertEquals(1, model.uiState.value.importSuccessCount)
         } finally {
@@ -176,6 +180,21 @@ class WarpImportReceiptComposeTest {
             compose.mainClock.autoAdvance = true
             compose.runOnUiThread { model.viewModelScope.cancel() }
         }
+    }
+
+    private fun rejectUnavailablePickers(model: WarpEngineSettingsViewModel, primary: WarpConfigSlot) {
+        for (failure in listOf(ActivityNotFoundException(), SecurityException("private provider detail"))) {
+            compose.runOnIdle { pickerFailure = failure }
+            compose.onNodeWithTag("warp_import_button").performClick()
+            compose.onNodeWithText(app.getString(R.string.warp_import_error)).assertIsDisplayed()
+            compose.onNodeWithText("private provider detail").assertDoesNotExist()
+            compose.runOnIdle {
+                assertEquals(null, pendingRequest)
+                assertEquals(listOf(primary), model.uiState.value.slots)
+                assertEquals(0, model.uiState.value.importSuccessCount)
+            }
+        }
+        compose.runOnIdle { pickerFailure = null }
     }
 
     private fun awaitWarpFeedbackRead(
@@ -230,14 +249,6 @@ class WarpImportReceiptComposeTest {
             hasAnyAncestor(hasText(name)) and hasClickAction() and
                 hasContentDescription(app.getString(R.string.warp_edit_title)),
         ).performClick()
-    }
-
-    private fun advanceWarpFeedback(ms: Long) {
-        val end = compose.mainClock.currentTime + ms
-        while (compose.mainClock.currentTime < end) {
-            compose.mainClock.advanceTimeByFrame()
-            compose.waitForIdle()
-        }
     }
 
     private class TrackedInput(bytes: ByteArray) : ByteArrayInputStream(bytes) {
@@ -315,4 +326,12 @@ private class WarpImportReceiptFixture(
     override suspend fun delete(id: String): Unit = error("Unexpected delete")
     override suspend fun clear(): Unit = error("Unexpected clear")
     override suspend fun replaceAll(slots: List<WarpConfigSlot>): Unit = error("Unexpected replace")
+}
+
+internal fun androidx.compose.ui.test.junit4.ComposeContentTestRule.advanceWarpFeedback(ms: Long) {
+    val end = mainClock.currentTime + ms
+    while (mainClock.currentTime < end) {
+        mainClock.advanceTimeByFrame()
+        waitForIdle()
+    }
 }

@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import ru.ozero.app.ui.strategy.DomainList
 import ru.ozero.app.ui.strategy.SavedStrategy
 import ru.ozero.app.ui.strategy.SavedStrategyAddResult
+import ru.ozero.app.ui.strategy.SavedStrategyEdit
 import ru.ozero.app.ui.strategy.SharedSavedStrategiesSheet
 import ru.ozero.app.ui.strategy.SharedStrategyDomainListsSheet
 import ru.ozero.app.ui.strategy.SharedStrategyTestScaffold
@@ -97,7 +98,7 @@ internal fun DesktopByeDpiStrategyScreen(
             onApply = { editor.apply(saved, it) },
             onDelete = { editor.actionFailed = !saved.delete(it) },
             onPin = { id, pin -> editor.actionFailed = !saved.pin(id, pin) },
-            onEdit = { id, name, args, receipt -> editor.edit(saved, id, name, args, rows.clearError, receipt) },
+            onEdit = { edit, receipt -> editor.edit(saved, edit, rows.clearError, receipt) },
             onAddManual = { name, args, receipt -> editor.add(saved, name, args, rows.clearError, receipt) },
             actionError = failure.takeIf { editor.actionFailed },
         )
@@ -116,13 +117,11 @@ private class StrategyEditorState {
 
     fun edit(
         saved: DesktopSavedByeDpiPanel,
-        id: String,
-        name: String,
-        args: String,
+        edit: SavedStrategyEdit,
         clearError: () -> Unit,
         receipt: (Boolean) -> Unit,
     ) {
-        val success = saved.edit(id, name, args)
+        val success = saved.edit(edit.id, edit.name, edit.command)
         edited(success, clearError)
         receipt(success)
     }

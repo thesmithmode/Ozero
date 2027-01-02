@@ -57,6 +57,7 @@ import ru.ozero.app.ui.strategy.DomainListFailureReceipt
 import ru.ozero.app.ui.strategy.EvolutionUiPhase
 import ru.ozero.app.ui.strategy.EvolutionUiState
 import ru.ozero.app.ui.strategy.SavedStrategy
+import ru.ozero.app.ui.strategy.SavedStrategyEdit
 import ru.ozero.app.ui.strategy.StrategyTestError
 import ru.ozero.app.ui.strategy.StrategyTestSettings
 import ru.ozero.app.ui.strategy.StrategyTestViewModel
@@ -301,7 +302,7 @@ class HistoryRouteRecoveryComposeTest {
         rule.onNodeWithText(label(R.string.saved_strategy_cancel)).performClick()
         tag("saved_edit_a").performClick()
         rule.onAllNodes(hasSetTextAction())[0].assertTextContains("saved")
-        verify(exactly = 0) { model.onEdit(any(), any(), any(), any()) }
+        verify(exactly = 0) { model.onEdit(any<SavedStrategyEdit>(), any()) }
         verify(exactly = 0) { model.onStart() }
     }
 }

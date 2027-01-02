@@ -39,6 +39,7 @@ import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.verify
 import io.mockk.verifyOrder
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -104,6 +105,7 @@ class SetupAndSettingsRecoveryTest {
         every { preview } returns MutableStateFlow<BackupPreview?>(null)
         every { receipt } returns MutableStateFlow<BackupReceipt?>(null)
         every { durableBlocked } returns MutableStateFlow(false)
+        every { setDocumentHostAttached(match { it.isNotBlank() }, any()) } returns Unit
     }
 
     private fun render(screen: TopScreen, back: () -> Unit) {
@@ -265,7 +267,14 @@ class SetupAndSettingsRecoveryTest {
         text(R.string.onboarding_title_1).assertIsDisplayed()
         rule.onNodeWithTag("onboarding_next").performClick()
         text(R.string.onboarding_title_2).assertIsDisplayed()
+        val attachment = slot<String>()
+        verify(exactly = 1) { backup.setDocumentHostAttached(capture(attachment), true) }
         restoration.emulateSavedInstanceStateRestore()
+        verifyOrder {
+            backup.setDocumentHostAttached(attachment.captured, true)
+            backup.setDocumentHostAttached(attachment.captured, false)
+            backup.setDocumentHostAttached(attachment.captured, true)
+        }
         text(R.string.backup_import_button).assertIsDisplayed().assertIsEnabled()
         text(R.string.backup_export_button).assertDoesNotExist()
         text(R.string.backup_warning).assertDoesNotExist()
@@ -312,7 +321,7 @@ class SetupAndSettingsRecoveryTest {
         rule.onNodeWithTag(SplitTunnelTestTags.EMPTY).assertDoesNotExist()
         val row = hasTestTag(SplitTunnelTestTags.APP_ROW_PREFIX + app.packageName)
         rule.onNode(isToggleable() and hasAnyAncestor(row)).performClick()
-        verify(exactly = 1) { model.onToggleApp(app.packageName, true) }
+        verify(exactly = 1) { model.onToggleApp(app.packageName, true, SplitTunnelMode.BLOCKLIST) }
         coVerify(exactly = 0) { model.loadIcon(any()) }
         rule.runOnIdle { state.value = empty.copy(mode = SplitTunnelMode.BYPASS_LAN) }
         text(R.string.split_tunnel_mode_bypass_lan_description).assertIsDisplayed()
@@ -352,12 +361,6 @@ class SetupAndSettingsRecoveryTest {
         val input = Uri.parse("content://example.invalid/import")
         val cancelledCategories = BackupCategory.ALL - BackupCategory.GENERAL_SETTINGS
         val outputCategories = BackupCategory.ALL - BackupCategory.DNS_HOSTS
-        every { model.requestExportDocument() } returnsMany listOf(1L, 3L)
-        every { model.requestImportDocument() } returnsMany listOf(2L, 4L)
-        every { model.completeExportDocument(any(), null, cancelledCategories) } returns Unit
-        every { model.completeImportDocument(any(), null) } returns Unit
-        every { model.completeExportDocument(any(), output, outputCategories) } returns Unit
-        every { model.completeImportDocument(any(), input) } returns Unit
         val requests = mutableListOf<String?>()
         val activity = rule.activity
         var result: Uri? = null
@@ -380,6 +383,15 @@ class SetupAndSettingsRecoveryTest {
                 OzeroTheme { BackupScreen(onBack = {}, viewModel = model) }
             }
         }
+        val attachment = slot<String>()
+        verify(exactly = 1) { model.setDocumentHostAttached(capture(attachment), true) }
+        val documentOwner = attachment.captured
+        every { model.requestExportDocument(documentOwner) } returnsMany listOf(1L, 3L)
+        every { model.requestImportDocument(documentOwner) } returnsMany listOf(2L, 4L)
+        every { model.completeExportDocument(any(), null, cancelledCategories, documentOwner) } returns Unit
+        every { model.completeImportDocument(any(), null, documentOwner) } returns Unit
+        every { model.completeExportDocument(any(), output, outputCategories, documentOwner) } returns Unit
+        every { model.completeImportDocument(any(), input, documentOwner) } returns Unit
         val general = BackupTestTags.CATEGORY_CHECKBOX_PREFIX + BackupCategory.GENERAL_SETTINGS.name
         val dns = BackupTestTags.CATEGORY_CHECKBOX_PREFIX + BackupCategory.DNS_HOSTS.name
         text(R.string.backup_export_button).performClick()
@@ -387,8 +399,8 @@ class SetupAndSettingsRecoveryTest {
         rule.onNodeWithTag(BackupTestTags.CATEGORY_CONFIRM).performClick()
         text(R.string.backup_import_button).performClick()
         rule.waitForIdle()
-        verify(exactly = 1) { model.completeExportDocument(any(), null, cancelledCategories) }
-        verify(exactly = 1) { model.completeImportDocument(any(), null) }
+        verify(exactly = 1) { model.completeExportDocument(any(), null, cancelledCategories, documentOwner) }
+        verify(exactly = 1) { model.completeImportDocument(any(), null, documentOwner) }
         verify(exactly = 0) { model.export(any(), any(), any()) }
         verify(exactly = 0) { model.beginImport(any(), any()) }
 
@@ -399,21 +411,21 @@ class SetupAndSettingsRecoveryTest {
         rule.runOnIdle { result = input }
         text(R.string.backup_import_button).performClick()
         rule.waitForIdle()
-        verify(exactly = 2) { model.requestExportDocument() }
-        verify(exactly = 2) { model.requestImportDocument() }
-        verify(exactly = 1) { model.completeExportDocument(any(), output, outputCategories) }
-        verify(exactly = 1) { model.completeImportDocument(any(), input) }
+        verify(exactly = 2) { model.requestExportDocument(documentOwner) }
+        verify(exactly = 2) { model.requestImportDocument(documentOwner) }
+        verify(exactly = 1) { model.completeExportDocument(any(), output, outputCategories, documentOwner) }
+        verify(exactly = 1) { model.completeImportDocument(any(), input, documentOwner) }
         verify(exactly = 0) { model.export(any(), any(), any()) }
         verify(exactly = 0) { model.beginImport(any(), any()) }
         verifyOrder {
-            model.requestExportDocument()
-            model.completeExportDocument(any(), null, cancelledCategories)
-            model.requestImportDocument()
-            model.completeImportDocument(any(), null)
-            model.requestExportDocument()
-            model.completeExportDocument(any(), output, outputCategories)
-            model.requestImportDocument()
-            model.completeImportDocument(any(), input)
+            model.requestExportDocument(documentOwner)
+            model.completeExportDocument(any(), null, cancelledCategories, documentOwner)
+            model.requestImportDocument(documentOwner)
+            model.completeImportDocument(any(), null, documentOwner)
+            model.requestExportDocument(documentOwner)
+            model.completeExportDocument(any(), output, outputCategories, documentOwner)
+            model.requestImportDocument(documentOwner)
+            model.completeImportDocument(any(), input, documentOwner)
         }
         val actions = listOf(Intent.ACTION_CREATE_DOCUMENT, Intent.ACTION_OPEN_DOCUMENT)
         assertEquals(actions + actions, requests)

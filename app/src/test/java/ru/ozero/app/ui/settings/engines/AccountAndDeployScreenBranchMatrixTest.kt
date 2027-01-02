@@ -123,21 +123,25 @@ class AccountAndDeployScreenBranchMatrixTest {
         composeRule.setContent { OzeroTheme { FptnEngineSettingsScreen(onBack = {}, viewModel = viewModel) } }
         composeRule.onNodeWithTag("fptn_bypass_card").performScrollTo().performClick()
         composeRule.onNodeWithTag("fptn_sni_field").assertIsDisplayed()
-        composeRule.onNodeWithTag("fptn_bypass_obfuscation").performClick()
+        composeRule.namedRadioRow(
+            "fptn_bypass_obfuscation", composeRule.appString(R.string.fptn_bypass_obfuscation_label),
+        ).performClick()
         verify(exactly = 1) { viewModel.onBypassMethodChange(FptnBypassMethod.OBFUSCATION) }
         composeRule.onAllNodesWithTag("fptn_sni_field").assertCountEquals(0)
-        composeRule.onNodeWithTag("fptn_bypass_reality").performClick()
+        composeRule.namedRadioRow(
+            "fptn_bypass_reality", composeRule.appString(R.string.fptn_bypass_reality_label),
+        ).performClick()
         verify(exactly = 1) { viewModel.onBypassMethodChange(FptnBypassMethod.DEFAULT_REALITY) }
         composeRule.onNodeWithText(composeRule.appString(R.string.fptn_bypass_reality_warning))
             .performScrollTo().assertIsDisplayed()
         val variant = FptnBypassMethod.SNI_REALITY_YANDEX_26_4
-        composeRule.onNodeWithTag("fptn_bypass_reality_${variant.name.lowercase()}")
-            .performScrollTo().performClick().assertIsSelected()
+        composeRule.namedRadioRow("fptn_bypass_reality_${variant.name.lowercase()}", variant.displayName)
+            .tapRadioIndicator(startPaddingDp = 32).assertIsSelected()
         verify(exactly = 1) { viewModel.onBypassMethodChange(variant) }
         composeRule.onNodeWithTag("fptn_close").performScrollTo().performClick()
         composeRule.onNodeWithTag("fptn_bypass_card").performScrollTo().performClick()
-        composeRule.onNodeWithTag("fptn_bypass_reality_${variant.name.lowercase()}")
-            .performScrollTo().assertIsSelected()
+        composeRule.namedRadioRow("fptn_bypass_reality_${variant.name.lowercase()}", variant.displayName)
+            .assertIsSelected()
         composeRule.onNodeWithTag("fptn_close").performScrollTo().performClick()
     }
 

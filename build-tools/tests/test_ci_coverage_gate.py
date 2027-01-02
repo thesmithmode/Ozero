@@ -14,6 +14,22 @@ WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.y
 
 
 class CoverageGateContractTest(unittest.TestCase):
+    def test_pc_pull_request_runs_android_once_through_desktop(self):
+        android = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        desktop = yaml.safe_load(WORKFLOW.with_name("desktop.yml").read_text(encoding="utf-8"))
+        triggers = android.get("on", android.get(True))
+        self.assertCountEqual(triggers["pull_request"]["branches"], ["main", "dev"])
+        self.assertIn("workflow_call", triggers)
+        self.assertIn("PC", desktop.get("on", desktop.get(True))["pull_request"]["branches"])
+        callers = [
+            name for name, job in desktop["jobs"].items()
+            if job.get("uses") == "./.github/workflows/ci.yml"
+        ]
+        self.assertEqual(callers, ["android-ci"])
+        caller = desktop["jobs"]["android-ci"]
+        self.assertIn("github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'", caller["if"])
+        self.assertIs(caller["with"]["desktop-validation"], True)
+
     def test_rollup_depends_on_every_build_job_and_fails_closed(self):
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         jobs = workflow["jobs"]

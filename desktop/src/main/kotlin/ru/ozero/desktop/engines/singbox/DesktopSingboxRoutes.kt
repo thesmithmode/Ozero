@@ -12,6 +12,14 @@ internal class DesktopSingboxRoutes(
     private val buffer: RouteLogBuffer = RouteLogs.buffer,
     private val onRouteError: (RouteNetwork, RouteOutbound) -> Unit = { _, _ -> },
 ) : AutoCloseable {
+    enum class Observation {
+        SOCKS_INBOUND,
+        CONFIGURED_HOP_COMPLETE,
+        DOWNLOAD_FINISHED_SEEN,
+        DOWNLOAD_CORRELATED,
+        ROUTE_ERROR_CORRELATED,
+    }
+
     private var routes: SingboxRoutes? = catalog
     private var active = false
     private val pending = linkedMapOf<String, Attempt>()
@@ -28,28 +36,33 @@ internal class DesktopSingboxRoutes(
         routes = null
     }
 
+    fun accept(line: String) = acceptWithObservation(line, null)
+
+    /** Optional test-only stage evidence. Never publishes raw output or establishes transfer success. */
     @Synchronized
-    fun accept(line: String) {
+    fun acceptWithObservation(line: String, onObservation: ((Observation) -> Unit)?) {
         if (!active) return
         val match = frame.matchEntire(stripSingboxColors(line)) ?: return
         val (level, id, body) = match.destructured
         when (level) {
-            "INFO" -> observe(id, body)
-            "DEBUG" -> finish(id, body)
+            "INFO" -> observe(id, body, onObservation)
+            "DEBUG" -> finish(id, body, onObservation)
             "ERROR" -> pending.remove(id)?.let { attempt ->
                 val hop = attempt.completeHop() ?: return
+                onObservation?.invoke(Observation.ROUTE_ERROR_CORRELATED)
                 onRouteError(attempt.network, hop.outbound)
             }
             else -> pending.remove(id)
         }
     }
 
-    private fun observe(id: String, body: String) {
+    private fun observe(id: String, body: String, onObservation: ((Observation) -> Unit)?) {
         if (body.startsWith("inbound/")) {
             val ingress = inbound.matchEntire(body) ?: return
             pending.remove(id)
             if (pending.size >= MAX_PENDING) pending.remove(pending.keys.first())
             pending[id] = Attempt(network(ingress.groupValues[1]), buffer.generation())
+            onObservation?.invoke(Observation.SOCKS_INBOUND)
         } else if (body.startsWith("outbound/")) {
             val attempt = pending[id] ?: return
             val egress = outbound.matchEntire(body)
@@ -59,11 +72,15 @@ internal class DesktopSingboxRoutes(
             }
             val (type, tag, packet) = egress.destructured
             val hop = routes?.resolve(tag, type)
-            if (hop == null || !attempt.observe(hop, network(packet))) pending.remove(id)
+            if (hop == null || !attempt.observe(hop, network(packet))) {
+                pending.remove(id)
+            } else if (onObservation != null && attempt.completeHop() != null) {
+                onObservation(Observation.CONFIGURED_HOP_COMPLETE)
+            }
         }
     }
 
-    private fun finish(id: String, body: String) {
+    private fun finish(id: String, body: String, onObservation: ((Observation) -> Unit)?) {
         val network = when (body) {
             "connection: connection download finished" -> RouteNetwork.TCP
             "connection: packet download finished" -> RouteNetwork.UDP
@@ -72,9 +89,11 @@ internal class DesktopSingboxRoutes(
                 return
             }
         }
+        onObservation?.invoke(Observation.DOWNLOAD_FINISHED_SEEN)
         val attempt = pending.remove(id) ?: return
         if (attempt.network != network) return
         val route = attempt.completeHop() ?: return
+        onObservation?.invoke(Observation.DOWNLOAD_CORRELATED)
         buffer.recordIfCurrent(network, route, attempt.generation)
     }
 

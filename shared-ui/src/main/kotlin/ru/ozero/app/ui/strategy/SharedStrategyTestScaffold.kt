@@ -45,6 +45,7 @@ data class StrategyScaffoldLabels(
     val candidateBuilding: String, val initialPopulation: String,
     val generation: @Composable (Int, Int) -> String,
     val finished: String, val stagnating: String, val population: String,
+    val settingsTitle: String,
 )
 
 enum class SheetTarget { Saved, Settings, DomainLists }
@@ -151,7 +152,7 @@ private fun StrategyTopBarActions(
             onClick = { onShowSheet(SheetTarget.Settings) },
             modifier = Modifier.testTag("strategy_settings_btn"),
         ) {
-            Icon(Icons.Filled.Settings, contentDescription = null)
+            Icon(Icons.Filled.Settings, contentDescription = labels.settingsTitle)
         }
     }
 }
@@ -169,7 +170,8 @@ private fun ScanModeSelector(
     ) {
         SegmentedButton(
             selected = !isDeep,
-            onClick = { if (enabled) onModeChange(false) },
+            enabled = enabled,
+            onClick = { onModeChange(false) },
             shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
             modifier = Modifier.testTag("scan_mode_fast"),
         ) {
@@ -177,7 +179,8 @@ private fun ScanModeSelector(
         }
         SegmentedButton(
             selected = isDeep,
-            onClick = { if (enabled) onModeChange(true) },
+            enabled = enabled,
+            onClick = { onModeChange(true) },
             shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
             modifier = Modifier.testTag("scan_mode_deep"),
         ) {

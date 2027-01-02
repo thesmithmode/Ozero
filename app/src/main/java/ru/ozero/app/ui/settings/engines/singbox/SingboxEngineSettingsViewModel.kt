@@ -11,15 +11,15 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.IOException
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -108,6 +108,20 @@ data class SingboxSettingsUiState(
 
 internal val SubscriptionGroup.hasRefreshSource: Boolean get() = subscriptionUrl.isNotBlank()
 
+private fun CoroutineScope.saveAdvancedPreference(
+    dataStore: DataStore<Preferences>,
+    logTag: String,
+    update: (MutablePreferences) -> Unit,
+) {
+    launch {
+        try {
+            dataStore.edit { update(it) }
+        } catch (_: IOException) {
+            PersistentLoggers.warn(logTag, "settings write failed")
+        }
+    }
+}
+
 private fun MutablePreferences.clearPin() {
     remove(SINGBOX_PINNED_PROFILE_KEY)
     remove(SINGBOX_PIN_IDENTITY_KEY)
@@ -134,9 +148,7 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     }
     private var expandedGroupProfilesJob: Job? = null
     private val automaticRefreshJobs = mutableMapOf<Long, Job>()
-    private val refreshOwners = SingboxRefreshOwnership { groupId ->
-        _uiState.update { it.copy(isRefreshing = it.isRefreshing - groupId) }
-    }
+    private val publication = SingboxRefreshPublication(_uiState, groupDao, profileDao, MAX_VISIBLE_PROFILES)
     private var refreshJob: Job? = null
     private val catalogImport = SingboxCyberportalImport(viewModelScope, _uiState, cyberportalCatalog)
     private val regularGroupSave = SingboxRegularGroupSave(viewModelScope, _uiState) { name, url ->
@@ -390,21 +402,21 @@ class SingboxEngineSettingsViewModel @Inject constructor(
             SingboxProbeService.MIN_PROBE_TIMEOUT_MS / 1_000,
             SingboxProbeService.MAX_PROBE_TIMEOUT_MS / 1_000,
         )
-        viewModelScope.launch {
-            dataStore.edit { prefs ->
-                prefs[SingboxProbeService.PROBE_TIMEOUT_MS_KEY] = normalizedSeconds * 1_000
-            }
+        viewModelScope.saveAdvancedPreference(dataStore, TAG) { prefs ->
+            prefs[SingboxProbeService.PROBE_TIMEOUT_MS_KEY] = normalizedSeconds * 1_000
         }
     }
 
     fun onSetAutoSelect(enabled: Boolean) {
         if (!enabled) return
         viewModelScope.launch {
-            dataStore.edit { prefs ->
-                prefs[SingboxProbeService.SELECTED_PROFILE_KEY] = -1L
-                prefs.remove(SINGBOX_AUTO_GROUP_KEY)
-                prefs.clearPin()
-                prefs.remove(SingboxProbeService.BEAN_KEY)
+            withSingboxStorageCoordination {
+                dataStore.edit { prefs ->
+                    prefs[SingboxProbeService.SELECTED_PROFILE_KEY] = -1L
+                    prefs.remove(SINGBOX_AUTO_GROUP_KEY)
+                    prefs.clearPin()
+                    prefs.remove(SingboxProbeService.BEAN_KEY)
+                }
             }
         }
     }
@@ -427,12 +439,11 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     fun onCancel(ping: Boolean = false, refresh: Boolean = false) {
         if (ping) probes.cancel()
         if (refresh) {
-            refreshOwners.cancelAll()
+            publication.cancelAll()
             refreshJob?.cancel()
             // Keep each owner until it exits; reopening must not overlap an unfinished refresh.
             automaticRefreshJobs.values.toList().forEach { it.cancel() }
             insecureRetry.cancel()
-            _uiState.update { it.copy(isRefreshing = emptySet()) }
         }
     }
 
@@ -441,58 +452,40 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     fun onAutoSelectBest() = probes.onAutoSelectBest()
 
     private suspend fun refreshGroupInternal(groupId: Long, allowInsecureRetry: Boolean = false) {
-        val group = groupDao.getById(groupId) ?: return
-        if (!group.hasRefreshSource) return
-        val secureRefreshGeneration = if (allowInsecureRetry) null else insecureRetry.beginSecureRefresh(groupId)
-        val owner = refreshOwners.begin(groupId)
-        _uiState.update {
-            it.copy(
-                isRefreshing = it.isRefreshing + groupId,
-                groupRefreshErrors = it.groupRefreshErrors - groupId,
-            )
-        }
+        val refresh = publication.begin(groupId) ?: return
+        val group = refresh.group
+        val owner = refresh.owner
+        val requestGeneration = if (allowInsecureRetry) null else insecureRetry.beginSecureRefresh(groupId)
+        var resultGeneration: Long? = null
         var errorMsg: String? = null
         try {
-            val result = rawUpdater.refresh(group, allowInsecureRetry)
+            val result = try {
+                rawUpdater.refresh(group, allowInsecureRetry)
+            } finally {
+                if (publication.resultReady(groupId, owner) && requestGeneration != null) {
+                    // The coordinator returns on Main after completing or validating the flight.
+                    // Record that order before the error lookup can suspend.
+                    resultGeneration = insecureRetry.recordSecureResult(groupId, requestGeneration)
+                }
+            }
             val code = result.exceptionOrNull()?.let { failure ->
                 SubscriptionRefreshErrorCode.safeCode(
                     groupDao.getById(groupId)?.lastRefreshErrorCode ?: failure.message,
                 )
             }
-            if (secureRefreshGeneration != null) {
-                insecureRetry.updateInsecureRefreshEligibility(group, code, secureRefreshGeneration)
+            if (resultGeneration != null) {
+                insecureRetry.updateInsecureRefreshEligibility(group, code, resultGeneration)
             }
             errorMsg = code
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            if (secureRefreshGeneration != null) {
-                insecureRetry.removeInsecureRefreshIfCurrent(groupId, secureRefreshGeneration)
+            if (resultGeneration != null) {
+                insecureRetry.removeInsecureRefreshIfCurrent(groupId, resultGeneration)
             }
             errorMsg = SubscriptionRefreshErrorCode.safeCode(t.message)
         } finally {
-            try {
-                publishRefreshResult(groupId, owner, errorMsg)
-            } finally {
-                refreshOwners.finish(groupId, owner)
-            }
-        }
-    }
-
-    private suspend fun publishRefreshResult(groupId: Long, owner: Any, errorMsg: String?) {
-        currentCoroutineContext().ensureActive()
-        val visibleProfiles = profileDao.getByGroupIdLimited(groupId, MAX_VISIBLE_PROFILES)
-        currentCoroutineContext().ensureActive()
-        if (!refreshOwners.owns(groupId, owner)) return
-        _uiState.update {
-            it.copy(
-                groupProfiles = it.groupProfiles + (groupId to visibleProfiles),
-                groupRefreshErrors = if (errorMsg != null) {
-                    it.groupRefreshErrors + (groupId to errorMsg)
-                } else {
-                    it.groupRefreshErrors - groupId
-                },
-            )
+            publication.finish(groupId, owner, errorMsg)
         }
     }
 
@@ -551,8 +544,13 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     fun onDeleteGroup(group: SubscriptionGroup) {
         viewModelScope.launch {
             try {
-                withSingboxStorageCoordination {
+                val deleted = withSingboxStorageCoordination {
                     groupSeeder.deleteGroup(group) { clearGroupReferences(group.id) }
+                    groupDao.getById(group.id) == null
+                }
+                if (deleted) {
+                    insecureRetry.forgetGroup(group.id)
+                    publication.forget(group.id)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -588,15 +586,15 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     fun onShowAddMenu(show: Boolean) = _uiState.update { it.copy(showAddMenu = show) }
 
     fun onSortOrderChanged(order: SortOrder) {
-        viewModelScope.launch {
-            dataStore.edit { prefs -> prefs[SORT_ORDER_KEY] = order.ordinal }
+        viewModelScope.saveAdvancedPreference(dataStore, TAG) { prefs ->
+            prefs[SORT_ORDER_KEY] = order.ordinal
         }
     }
 
     fun onDnsPresetChanged(presetId: String) {
         val preset = DnsPresets.ALL.firstOrNull { it.id == presetId } ?: return
-        viewModelScope.launch {
-            dataStore.edit { prefs -> prefs[SINGBOX_DNS_SERVERS_KEY] = preset.servers.toSet() }
+        viewModelScope.saveAdvancedPreference(dataStore, TAG) { prefs ->
+            prefs[SINGBOX_DNS_SERVERS_KEY] = preset.servers.toSet()
         }
     }
 

@@ -230,49 +230,48 @@ class SingboxProbeBinderTest {
         verify(exactly = 0) { context.bindService(any(), any(), any<Int>()) }
     }
 
-    @Test
-    fun singleProfileDistinguishesBusyRuntimeFromFailedLatency() = runBlocking {
-        every { process.startProxyModeIfIdle(any(), any(), any()) } returns false
-        assertEquals(LATENCY_SKIPPED_ACTIVE_RUNTIME, runtimeProbe.probeLatencyMs(candidate(1), settings))
-        assertCleanup(false)
-    }
-
-    @Test
-    fun singleProfileReturnsMeasuredLatencyAndStopsItsRuntime() {
-        every { process.runtimeRunning() } returns true
-        mockkConstructor(SingboxHttp204RoutedProbe::class) {
-            every { anyConstructed<SingboxHttp204RoutedProbe>().probeUntil(any(), any(), any()) } returns
-                RoutedProbeResult.Success(37)
-            val latency = runBlocking { runtimeProbe.probeLatencyMs(candidate(1), settings) }
-            assertEquals(37, latency)
+    @Nested
+    inner class SingleProfileProbeTests {
+        @Test
+        fun singleProfileDistinguishesBusyRuntimeFromFailedLatency() = runBlocking {
+            every { process.startProxyModeIfIdle(any(), any(), any()) } returns false
+            assertEquals(LATENCY_SKIPPED_ACTIVE_RUNTIME, runtimeProbe.probeLatencyMs(candidate(1), settings))
+            assertCleanup(false)
         }
-        assertCleanup(true)
-    }
 
-    @Test
-    fun successfulProbeFailsWhenDeathRecipientCannotBeUnlinked() {
-        every { process.runtimeRunning() } returns true
-        every { binder.unlinkToDeath(any(), 0) } returns false
-        mockkConstructor(SingboxHttp204RoutedProbe::class) {
-            every { anyConstructed<SingboxHttp204RoutedProbe>().probeUntil(any(), any(), any()) } returns
-                RoutedProbeResult.Success(37)
-            val latency = runBlocking { runtimeProbe.probeLatencyMs(candidate(1), settings) }
-            assertEquals(SingboxProbeService.LATENCY_FAILED, latency)
+        @Test
+        fun singleProfileReturnsMeasuredLatencyAndStopsItsRuntime() {
+            assertMeasuredLatency(37)
         }
-        assertCleanup(true)
-    }
 
-    @Test
-    fun successfulProbeFailsWhenServiceCannotBeUnbound() {
-        every { process.runtimeRunning() } returns true
-        every { context.unbindService(any()) } throws IllegalArgumentException()
-        mockkConstructor(SingboxHttp204RoutedProbe::class) {
-            every { anyConstructed<SingboxHttp204RoutedProbe>().probeUntil(any(), any(), any()) } returns
-                RoutedProbeResult.Success(37)
-            val latency = runBlocking { runtimeProbe.probeLatencyMs(candidate(1), settings) }
-            assertEquals(SingboxProbeService.LATENCY_FAILED, latency)
+        @Test
+        fun successfulProbeFailsWhenDeathRecipientCannotBeUnlinked() {
+            every { binder.unlinkToDeath(any(), 0) } returns false
+            assertMeasuredLatency(SingboxProbeService.LATENCY_FAILED)
         }
-        assertCleanup(true)
+
+        @Test
+        fun successfulProbeFailsWhenOwnedRuntimeDoesNotStop() {
+            every { process.stopAndWait(any(), any()) } returns false
+            assertMeasuredLatency(SingboxProbeService.LATENCY_FAILED)
+        }
+
+        @Test
+        fun successfulProbeFailsWhenServiceCannotBeUnbound() {
+            every { context.unbindService(any()) } throws IllegalArgumentException()
+            assertMeasuredLatency(SingboxProbeService.LATENCY_FAILED)
+        }
+
+        private fun assertMeasuredLatency(expected: Int) {
+            every { process.runtimeRunning() } returns true
+            mockkConstructor(SingboxHttp204RoutedProbe::class) {
+                every { anyConstructed<SingboxHttp204RoutedProbe>().probeUntil(any(), any(), any()) } returns
+                    RoutedProbeResult.Success(37)
+                val latency = runBlocking { runtimeProbe.probeLatencyMs(candidate(1), settings) }
+                assertEquals(expected, latency)
+            }
+            assertCleanup(true)
+        }
     }
 
     @Test

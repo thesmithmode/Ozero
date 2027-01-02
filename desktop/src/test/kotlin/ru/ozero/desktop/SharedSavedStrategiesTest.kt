@@ -27,7 +27,7 @@ class SharedSavedStrategiesTest {
                     usageHistory = listOf(UsageEntry("history command")), currentNetworkId = "",
                     labels = labels, onApply = { applied = it }, onPin = { id, _ -> pin = id },
                     onDelete = {},
-                    onEdit = { _, _, _, receipt -> receipt(true) },
+                    onEdit = { _, receipt -> receipt(true) },
                     onAddManual = { _, _, receipt -> receipt(SavedStrategyAddResult.SAVED) },
                 )
             }

@@ -3,6 +3,7 @@ package ru.ozero.app.ui.settings.engines
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -22,7 +23,7 @@ fun UrnetworkEngineSettingsScreen(
     locationsVm: UrnetworkLocationsViewModel = hiltViewModel(),
 ) {
     BackHandler(onBack = onBack)
-    val state by locationsVm.uiState.collectAsStateWithLifecycle()
+    val state by key(locationsVm) { locationsVm.uiState.collectAsStateWithLifecycle() }
     val insufficientBalance by settingsVm.insufficientBalance.collectAsStateWithLifecycle()
     UrnetworkSettingsScreen(
         title = stringResource(R.string.urnetwork_settings_title),
@@ -65,7 +66,7 @@ private fun settingsData(
     )
     return UrnetworkScreenData(
         locations = ready?.let {
-            locationCatalog(
+            androidUrnetworkLocationCatalog(
                 it, locationsVm.searchQuery.collectAsStateWithLifecycle().value,
                 locationsVm::setSearchQuery, locationsVm::selectLocation,
             )
@@ -83,14 +84,21 @@ private fun settingsData(
 }
 
 @Composable
-private fun locationCatalog(
+internal fun androidUrnetworkLocationCatalog(
     ready: UrnetworkSettingsUiState.Ready,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     onSelect: (UrnetworkSdkBridge.LocationToken?) -> Unit,
 ): UrnetworkLocationCatalog {
-    val selectedLocation = ready.selectedLocation
-    val isBestAvailable = selectedLocation == null || selectedLocation.bestAvailable
+    val selectedLocation = ready.selectedLocation?.takeUnless { it.bestAvailable }
+    fun matches(
+        location: UrnetworkSdkBridge.LocationToken,
+        region: String? = location.region,
+        city: String? = location.city,
+    ): Boolean {
+        val selected = selectedLocation ?: return false
+        return selected.countryCode == location.countryCode && selected.region == region && selected.city == city
+    }
     val targets = mutableMapOf<String, UrnetworkSdkBridge.LocationToken>()
     fun rows(
         prefix: String,
@@ -108,35 +116,16 @@ private fun locationCatalog(
         bestMatchesTitle = stringResource(R.string.urnetwork_location_best_matches),
         regionsTitle = stringResource(R.string.urnetwork_location_regions),
         citiesTitle = stringResource(R.string.urnetwork_location_cities),
-        bestMatches = rows("bm", ready.bestMatches) { item ->
-            !isBestAvailable &&
-                selectedLocation?.countryCode == item.location.countryCode &&
-                selectedLocation?.region == item.location.region &&
-                selectedLocation?.city == item.location.city
-        },
-        countries = rows("c", ready.countries) { item ->
-            !isBestAvailable &&
-                selectedLocation?.countryCode == item.location.countryCode &&
-                selectedLocation?.region == null &&
-                selectedLocation?.city == null
-        },
-        regions = rows("r", ready.regions) { item ->
-            !isBestAvailable &&
-                selectedLocation?.countryCode == item.location.countryCode &&
-                selectedLocation?.region == item.location.region &&
-                selectedLocation?.city == null
-        },
-        cities = rows("ct", ready.cities) { item ->
-            !isBestAvailable &&
-                selectedLocation?.countryCode == item.location.countryCode &&
-                selectedLocation?.city == item.location.city
-        },
+        bestMatches = rows("bm", ready.bestMatches) { matches(it.location) },
+        countries = rows("c", ready.countries) { matches(it.location, region = null, city = null) },
+        regions = rows("r", ready.regions) { matches(it.location, city = null) },
+        cities = rows("ct", ready.cities) { matches(it.location) },
         header = UrnetworkLocationHeaderState(
             title = stringResource(R.string.urnetwork_location_title),
             searchHint = stringResource(R.string.urnetwork_search_hint),
             query = searchQuery,
             bestAvailable = stringResource(R.string.urnetwork_location_best_available),
-            bestSelected = isBestAvailable,
+            bestSelected = selectedLocation == null,
         ),
         onQueryChange = onSearchQueryChange,
         onSelectBest = { onSelect(null) },

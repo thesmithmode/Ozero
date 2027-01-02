@@ -74,7 +74,7 @@ internal class LinuxAuthPrompt internal constructor(
     val echo: Boolean,
     val identityCaption: String?,
     val retryNotice: String? = null,
-    val confirmLabel: String = "Authorize and remember",
+    val confirmLabel: String = "Authorize",
     private val answer: (ByteArray?) -> Unit,
 ) {
     private val completed = AtomicBoolean(false)

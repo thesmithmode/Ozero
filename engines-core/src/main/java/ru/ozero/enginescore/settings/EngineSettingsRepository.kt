@@ -9,6 +9,8 @@ interface EngineSettingsRepository {
 
     suspend fun setEngineAutoPriority(priority: List<EngineId>) = Unit
 
+    suspend fun setEngineAutoPriorityIfCurrent(expected: List<EngineId>, priority: List<EngineId>): Boolean = false
+
     suspend fun setSingboxUseByeDpiUpstream(enabled: Boolean) = Unit
 
     suspend fun setOperaAutoEnabled(enabled: Boolean) = Unit
@@ -28,4 +30,6 @@ interface EngineSettingsRepository {
     suspend fun setUrnetworkJwt(jwt: String?)
 
     suspend fun setUrnetworkCountryCode(code: String?)
+
+    suspend fun setUrnetworkCountryCodeIfCurrent(code: String, isCurrent: () -> Boolean) = Unit
 }

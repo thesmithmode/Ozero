@@ -294,6 +294,25 @@ class UrnetworkSdkLocationsFlowTest {
     }
 
     @Test
+    fun callbackWithoutQueryDoesNotReplaceCurrentSearchOrCachedCatalog() = runTest(dispatcher) {
+        runCurrent()
+        val listener = controller().listener
+        listener.filteredLocationsChanged(batch(row("Oslo", "Norway", "NO")), "")
+        runCurrent()
+        model.setSearchQuery("capital")
+        listener.filteredLocationsChanged(batch(row("Berlin", "Germany", "DE")), "capital")
+        runCurrent()
+        listener.filteredLocationsChanged(batch(row("Paris", "France", "FR")), null)
+        runCurrent()
+        assertEquals("Berlin", ready().countries.single().name)
+        assertEquals("Berlin", ready().bestMatches.single().name)
+        assertEquals("Oslo", store.config().first().cachedCountries.single().name)
+        model.setSearchQuery("")
+        runCurrent()
+        assertEquals("Oslo", ready().countries.single().name)
+    }
+
+    @Test
     fun searchCallbacksNeverReplaceTheOfflineCatalogOrPopulateANewerSearch() = runTest(dispatcher) {
         runCurrent()
         val listener = controller().listener

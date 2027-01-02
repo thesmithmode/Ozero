@@ -46,6 +46,7 @@ import ru.ozero.shared.routing.RoutingGroupEditorTags
 import ru.ozero.shared.routing.RoutingGroupListItem
 import ru.ozero.shared.routing.RoutingPolicyDefaultLabels
 import ru.ozero.shared.routing.RoutingPolicyDefaultOptions
+import ru.ozero.shared.routing.RoutingDraftFeedback
 import ru.ozero.shared.routing.RoutingPolicyDraftState
 import ru.ozero.shared.routing.RoutingPolicyGroupActions
 import ru.ozero.shared.routing.RoutingPolicyGroupLabels
@@ -110,7 +111,7 @@ internal fun DesktopRoutingScreen(
 ) {
     val editor = remember { RoutingPolicyDraftState() }
     val editing = editor.draft
-    val editingError = editor.error
+    val editingError = (editor.feedback as? RoutingDraftFeedback.Message)?.value
     var importError by remember { mutableStateOf<String?>(null) }
     var ruleSetRevision by remember { mutableStateOf(0) }
     val regionLanguageTag = LocalDesktopLanguageTag.current
@@ -488,6 +489,9 @@ private fun RoutingPreviewCard(
     ruleSetRevision: Int,
 ) {
     val languageTag = LocalDesktopLanguageTag.current
+    val processRules = config.enabledGroups.any {
+        it.sources.processNames.isNotEmpty() || it.sources.processPaths.isNotEmpty()
+    }
     RoutingRulePreviewCard(
         config = config,
         preview = { current, value ->
@@ -496,8 +500,8 @@ private fun RoutingPreviewCard(
         },
         previewKey = checker to ruleSetRevision,
         labels = RoutingRulePreviewLabels(
-            title = routingEditorText("preview_desktop_title", languageTag),
-            input = routingEditorText("preview_desktop_input", languageTag),
+            title = routingEditorText(if (processRules) "preview_desktop_title" else "preview_title", languageTag),
+            input = routingEditorText(if (processRules) "preview_desktop_input" else "preview_input", languageTag),
             inputTag = DesktopRoutingScreenTags.CHECK_INPUT,
             resultTag = DesktopRoutingScreenTags.CHECK_RESULT,
             languageTag = languageTag,
@@ -510,22 +514,22 @@ private fun saveDraft(
     draft: DesktopRoutingGroupDraft,
     creating: Boolean,
     language: String,
-): String? {
+): RoutingDraftFeedback? {
     if (!creating && state.config.groups.firstOrNull { it.id == draft.original.id } != draft.original) {
-        return routingEditorText("group_changed", language)
+        return RoutingDraftFeedback.Label("group_changed")
     }
     val group = runCatching { draft.toGroup(creating = creating, languageTag = language) }.getOrElse {
         return if (it is RoutingDraftFailure) {
-            it.message ?: DesktopRoutingEditorState.INVALID_CHANGE
+            RoutingDraftFeedback.Label(it.key)
         } else {
-            routingFailureMessage(it, DesktopRoutingEditorState.INVALID_CHANGE)
+            RoutingDraftFeedback.Message(routingFailureMessage(it, DesktopRoutingEditorState.INVALID_CHANGE))
         }
     }
     val saved = if (creating) state.insert(group) else state.update(group)
     if (saved) return null
     val error = state.error ?: DesktopRoutingEditorState.INVALID_CHANGE
     state.showMessage(null)
-    return error
+    return RoutingDraftFeedback.Message(error)
 }
 
 @Composable

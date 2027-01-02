@@ -5,8 +5,10 @@ import android.content.Context
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
@@ -38,6 +40,35 @@ import ru.ozero.enginescore.settings.SettingsModel
 class SettingsScreenStateMatrixTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun returningToLoadingHidesSettingsAndKeepsBackAvailable() {
+        val state = mutableStateOf<SettingsUiState>(SettingsUiState.Loading)
+        var backCount = 0
+        composeRule.setContent {
+            OzeroTheme {
+                SettingsScreenContent(
+                    state = state.value,
+                    onBack = { backCount++ },
+                    onIpv6Toggle = {},
+                    onAutoStartToggle = {},
+                    onManualEngineSelect = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(SettingsTestTags.LOADING).assertIsDisplayed()
+        composeRule.onNodeWithTag(SettingsTestTags.SECTION_CONNECTION).assertDoesNotExist()
+        composeRule.onNodeWithTag(SettingsTestTags.BACK).performClick()
+        composeRule.runOnIdle { state.value = SettingsUiState.Content(SettingsModel.DEFAULT) }
+        composeRule.onNodeWithTag(SettingsTestTags.LOADING).assertDoesNotExist()
+        composeRule.onNodeWithTag(SettingsTestTags.SECTION_CONNECTION).assertIsDisplayed()
+        composeRule.runOnIdle { state.value = SettingsUiState.Loading }
+        composeRule.onNodeWithTag(SettingsTestTags.LOADING).assertIsDisplayed()
+        composeRule.onNodeWithTag(SettingsTestTags.SECTION_CONNECTION).assertDoesNotExist()
+        composeRule.onNodeWithTag(SettingsTestTags.BACK).performClick()
+        composeRule.runOnIdle { assertEquals(2, backCount) }
+    }
 
     @Test
     fun languageRowDisplaysTheSelectedLanguageAndFallsBackToSystem() {
@@ -74,6 +105,30 @@ class SettingsScreenStateMatrixTest {
             composeRule.runOnIdle { language.value = tag }
             composeRule.onNodeWithTag(SettingsTestTags.LANGUAGE_ROW)
                 .assertTextContains(context.getString(label))
+        }
+    }
+
+    @Test
+    fun switchesExposeTheirVisibleTitlesAndCurrentValuesWithoutActivation() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        render(
+            SettingsModel.DEFAULT.copy(
+                ipv6Enabled = true, autoStart = false, killswitchEnabled = true, alwaysOnBannerDismissed = true,
+            ),
+        )
+        val rows = listOf(
+            Triple(SettingsTestTags.IPV6_SWITCH, R.string.settings_ipv6_title, true),
+            Triple(SettingsTestTags.AUTO_START_SWITCH, R.string.settings_auto_start_title, false),
+            Triple(SettingsTestTags.KILLSWITCH_SWITCH, R.string.settings_killswitch_title, true),
+        )
+        for ((tag, title, checked) in rows) {
+            composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+                .performScrollToNode(hasTestTag(tag))
+            val label = context.getString(title)
+            composeRule.onNodeWithText(label).assertIsDisplayed()
+            val control = composeRule.onNode(isToggleable() and hasAnyAncestor(hasTestTag(tag)))
+                .assertIsDisplayed().assertIsEnabled().assertContentDescriptionEquals(label)
+            if (checked) control.assertIsOn() else control.assertIsOff()
         }
     }
 

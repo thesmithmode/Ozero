@@ -13,6 +13,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,7 +40,9 @@ internal fun WarpDnsPresetCard(
     WarpPresetCard(title, "warp_dns_presets", color) {
         DnsPresets.ALL.forEach { preset ->
             val dns = preset.servers.joinToString(", ")
-            WarpPresetOption(preset.name, dns, draft.dns == dns, "warp_dns_preset_${preset.id}", role) {
+            WarpPresetOption(
+                preset.name, dns, draft.dns == dns, "warp_dns_preset_${preset.id}", role ?: Role.RadioButton,
+            ) {
                 onChange(draft.copy(dns = dns))
             }
         }
@@ -57,7 +60,8 @@ internal fun WarpEndpointPresetCard(
     WarpPresetCard(title, "warp_tweaks_endpoint", color) {
         EndpointPresets.ALL.forEach { preset ->
             WarpPresetOption(
-                preset.name, preset.endpoint, draft.endpoint == preset.endpoint, "warp_tweaks_ep_${preset.id}", role,
+                preset.name, preset.endpoint, draft.endpoint == preset.endpoint, "warp_tweaks_ep_${preset.id}",
+                role ?: Role.RadioButton,
             ) { onChange(draft.copy(endpoint = preset.endpoint)) }
         }
     }
@@ -120,9 +124,12 @@ private fun WarpPresetOption(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().selectable(selected = selected, role = role, onClick = onClick).testTag(tag),
+        modifier = Modifier.fillMaxWidth()
+            .selectable(selected = selected, role = role, onClick = onClick)
+            .testTag(tag)
+            .radioChoiceSemantics("$name\n$detail", selected, role),
     ) {
-        RadioButton(selected = selected, onClick = onClick)
+        RadioButton(selected = selected, onClick = null, modifier = Modifier.minimumInteractiveComponentSize())
         Column(modifier = Modifier.weight(1f)) {
             Text(text = name, style = MaterialTheme.typography.bodyMedium)
             Text(

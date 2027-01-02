@@ -113,6 +113,21 @@ class LogEntryAndTailReaderTest {
     }
 
     @Test
+    fun recordModeAddsOnlyAMissingBoundaryBetweenTwoTails() {
+        val previous = file("previous.log", "archive")
+        val current = file("current.log", "active")
+        assertEquals("archive\nactive", LogTailReader.readTail(current, previous, 20, separateRecords = true))
+        previous.writeText("archive\n")
+        assertEquals("archive\nactive", LogTailReader.readTail(current, previous, 20, separateRecords = true))
+
+        current.writeText("")
+        assertEquals("archive\n", LogTailReader.readTail(current, previous, 20, separateRecords = true))
+        previous.writeText("")
+        current.writeText("active")
+        assertEquals("active", LogTailReader.readTail(current, previous, 20, separateRecords = true))
+    }
+
+    @Test
     fun `now creates entry with requested level tag and message`() {
         val before = System.currentTimeMillis()
         val entry = LogEntry.now(LogLevel.WARN, "Tag", "message")

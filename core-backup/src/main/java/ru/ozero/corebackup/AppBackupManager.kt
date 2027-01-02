@@ -28,6 +28,7 @@ import ru.ozero.engineurnetwork.UrnetworkProvideControlMode
 import ru.ozero.engineurnetwork.UrnetworkProvideNetworkMode
 import ru.ozero.engineurnetwork.UrnetworkWindowType
 import ru.ozero.engineurnetwork.auth.UrnetworkDeviceIdentity
+import ru.ozero.engineurnetwork.withUrnetworkLocationWrite
 import ru.ozero.enginewarp.WarpConfigSlot
 import ru.ozero.enginewarp.WarpConfigSlotStore
 import java.text.SimpleDateFormat
@@ -47,6 +48,7 @@ class AppBackupManager(
     private val masqueStore: MasqueProfileStore? = null,
     private val autoStartGateway: AutoStartGateway? = null,
     private val singboxProvider: SingboxBackupProvider? = null,
+    private val onLocaleRestored: (suspend (String) -> Unit)? = null,
 ) {
     private val backupOperation = Mutex()
 
@@ -186,10 +188,19 @@ class AppBackupManager(
         val pairedStrategy = strategy?.takeIf {
             strategyProvider != null && !hasIndependentWritesBeforeStrategy(data, categories)
         }
-        val restoredAutoStart = importLocalSettings(importedSettings, categories, pairedStrategy)
-        restoredAutoStart?.let { autoStartGateway?.setAutoStart(it) }
-        if (BackupCategory.GENERAL_SETTINGS in categories) importFptnToken(importedSettings)
-        if (BackupCategory.URNETWORK in categories) importUrnConfig(data.urnetwork)
+        suspend fun restoreLocalSettings() {
+            val restoredAutoStart = importLocalSettings(importedSettings, categories, pairedStrategy)
+            restoredAutoStart?.let { autoStartGateway?.setAutoStart(it) }
+            if (BackupCategory.GENERAL_SETTINGS in categories) importFptnToken(importedSettings)
+        }
+        if (BackupCategory.URNETWORK in categories) {
+            withUrnetworkLocationWrite {
+                restoreLocalSettings()
+                importUrnConfig(data.urnetwork)
+            }
+        } else {
+            restoreLocalSettings()
+        }
         if (BackupCategory.WARP in categories && data.warpSlots.isNotEmpty()) {
             warpSlotStore.replaceAll(data.warpSlots.map { it.toSlot() })
         }
@@ -197,6 +208,9 @@ class AppBackupManager(
         if (BackupCategory.SPLIT_TUNNEL in categories) importSplitTunnel(data)
         if (masque != null && masqueTransport != null) {
             masqueStore?.restore(masqueProfile, masqueTransport, masque.autoEnabled)
+        }
+        if (BackupCategory.GENERAL_SETTINGS in categories) {
+            importedSettings.uiLocaleTag?.let { onLocaleRestored?.invoke(it) }
         }
     }
 

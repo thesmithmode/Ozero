@@ -136,6 +136,9 @@ internal class FakeSettingsRepo : ru.ozero.enginescore.settings.SettingsReposito
     override suspend fun setUrnetworkCountryCode(code: String?) {
         countryCodeUpdates += code
     }
+    override suspend fun setUrnetworkCountryCodeIfCurrent(code: String, isCurrent: () -> Boolean) {
+        if (isCurrent()) setUrnetworkCountryCode(code)
+    }
     override suspend fun setByedpiWinningArgs(args: String?) = Unit
     override suspend fun setByedpiDefaultAccepted(accepted: Boolean) = Unit
     override suspend fun setByedpiUseUiMode(enabled: Boolean) = Unit
