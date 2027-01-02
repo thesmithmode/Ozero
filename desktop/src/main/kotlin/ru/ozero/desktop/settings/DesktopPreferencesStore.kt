@@ -391,6 +391,9 @@ class DesktopPreferencesStore(
                 preferenceFields(updated),
                 setOf(KEY_OPERA_REGION, KEY_OPERA_SELECTION, KEY_OPERA_SERVER_ADDRESS),
             )
+            if (updated.manualEngineId != recovered.manualEngineId) {
+                stored.setProperty(KEY_WARP_TRANSPORT_ID, updated.warpTransportId)
+            }
             if (login != null) stored.setProperty(KEY_AUTO_CONNECT, updated.autoConnect.toString())
             receipt?.let { stored.setProperty(DesktopAutoStartDisableReceiptStore.KEY, it.encode()) }
             val merged = preferencesFrom(stored)

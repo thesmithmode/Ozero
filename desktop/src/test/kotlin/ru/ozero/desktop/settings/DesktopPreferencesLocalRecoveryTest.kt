@@ -260,6 +260,44 @@ class DesktopPreferencesLocalRecoveryTest {
         assertEquals(explicit, DesktopPreferencesStore(path).load())
     }
 
+    @Test
+    fun `changing manual engine after recovery retains the independent legacy transport`() {
+        val cases = listOf(
+            Triple("MASQUE", "SINGBOX", null),
+            Triple("MASQUE", "FPTN", "WAR"),
+            Triple("SINGBOX", "MASQUE", null),
+            Triple("MASQUE", "SINGBOX", "WARP"),
+        )
+        for ((originalEngine, newEngine, storedTransport) in cases) {
+            val path = directory.resolve("preferences-$originalEngine-$newEngine-$storedTransport.properties")
+            val store = DesktopPreferencesStore(path)
+            Files.createDirectory(path)
+            assertThrows(IOException::class.java) { store.loadForStartup() }
+            Files.delete(path)
+            val original = DesktopUserPreferences(manualEngineId = originalEngine, ipv6Enabled = true)
+            DesktopPreferencesStore(path).save(original)
+            edit(path) {
+                if (storedTransport == null) {
+                    remove("warpTransportId")
+                } else {
+                    setProperty("warpTransportId", storedTransport)
+                }
+                setProperty("unknownFutureField", "preserve")
+            }
+            val recovered = DesktopPreferencesStore(path).load()
+            val expected = recovered.copy(manualEngineId = newEngine)
+
+            assertEquals(
+                expected,
+                store.saveChange(DesktopUserPreferences()) { it.copy(manualEngineId = newEngine) },
+            )
+            assertEquals(expected, DesktopPreferencesStore(path).load())
+            val persisted = Properties().also { saved -> Files.newInputStream(path).use(saved::load) }
+            assertEquals(expected.warpTransportId, persisted.getProperty("warpTransportId"))
+            assertEquals("preserve", persisted.getProperty("unknownFutureField"))
+        }
+    }
+
     private fun edit(path: Path, update: Properties.() -> Unit) {
         val properties = Properties().also { saved -> Files.newInputStream(path).use(saved::load) }
         properties.update()
